@@ -355,3 +355,206 @@ export function computeFadeMultiplier(
   }
   return mult;
 }
+
+export const CUT_SCHEMA_VERSION = 3;
+
+export const DEFAULT_T1_CLIPS: TextClip[] = [
+  {
+    id: 't1-intro',
+    track: 'T1',
+    text: 'Gleedwave Studio',
+    subtitle: 'Local-First Cinema Suite',
+    start: 0.4,
+    duration: 2.8,
+    color: '#ffffff',
+    bgColor: 'rgba(15, 23, 42, 0.82)',
+    fontSize: 26,
+    position: 'bottom',
+    posX: 50,
+    posY: 84,
+    opacity: 1,
+    fadeIn: 0.25,
+    fadeOut: 0.25,
+  },
+];
+
+export const DEFAULT_DELIVER_SETTINGS: DeliverSettings = {
+  presetId: 'youtube-1080p',
+  width: 1920,
+  height: 1080,
+  fps: 30,
+  bitrateKbps: 8000,
+  burnTextOverlays: true,
+};
+
+export const DEFAULT_CUT_PERSISTED_STATE: CutPersistedState = {
+  darkMode: true,
+  zoom: 95,
+  snapEnabled: true,
+  magneticRipple: true,
+  safeGuides: false,
+  t1Visible: true,
+  t1Clips: DEFAULT_T1_CLIPS,
+  markers: [],
+  channels: DEFAULT_AUDIO_CHANNELS,
+  deliver: DEFAULT_DELIVER_SETTINGS,
+};
+
+function asFiniteNumber(val: unknown, fallback: number): number {
+  return typeof val === 'number' && Number.isFinite(val) ? val : fallback;
+}
+
+function asBoolean(val: unknown, fallback: boolean): boolean {
+  return typeof val === 'boolean' ? val : fallback;
+}
+
+function normalizeTextClip(raw: unknown, idx: number): TextClip | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const posRaw = r.position;
+  const position: OverlayPosition =
+    posRaw === 'top' || posRaw === 'center' || posRaw === 'bottom'
+      ? posRaw
+      : 'bottom';
+  const defaultPosY = position === 'top' ? 16 : position === 'center' ? 50 : 84;
+  return {
+    id: typeof r.id === 'string' && r.id ? r.id : `t1-migrated-${idx}`,
+    track: 'T1',
+    text: typeof r.text === 'string' ? r.text : 'Title',
+    subtitle: typeof r.subtitle === 'string' ? r.subtitle : undefined,
+    start: Math.max(0, asFiniteNumber(r.start, 0.4)),
+    duration: Math.max(0.25, asFiniteNumber(r.duration, 2.8)),
+    color: typeof r.color === 'string' && r.color ? r.color : '#ffffff',
+    bgColor:
+      typeof r.bgColor === 'string' && r.bgColor
+        ? r.bgColor
+        : 'rgba(15, 23, 42, 0.8)',
+    fontSize: Math.max(12, Math.min(72, asFiniteNumber(r.fontSize, 26))),
+    position,
+    posX: Math.max(5, Math.min(95, asFiniteNumber(r.posX, 50))),
+    posY: Math.max(5, Math.min(95, asFiniteNumber(r.posY, defaultPosY))),
+    opacity: Math.max(0.05, Math.min(1, asFiniteNumber(r.opacity, 1))),
+    fadeIn: Math.max(0, asFiniteNumber(r.fadeIn, 0.2)),
+    fadeOut: Math.max(0, asFiniteNumber(r.fadeOut, 0.2)),
+  };
+}
+
+function normalizeMarker(raw: unknown, idx: number): TimelineMarker | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  return {
+    id: typeof r.id === 'string' && r.id ? r.id : `mk-${idx}`,
+    time: Math.max(0, asFiniteNumber(r.time, 0)),
+    label: typeof r.label === 'string' ? r.label : `Marker ${idx + 1}`,
+    color: typeof r.color === 'string' ? r.color : '#f59e0b',
+  };
+}
+
+function normalizeChannel(
+  track: 'V1' | 'A1' | 'A2',
+  rawChannel: unknown,
+  legacyMuted?: unknown,
+): AudioChannelState {
+  const base = DEFAULT_AUDIO_CHANNELS[track];
+  const r =
+    rawChannel && typeof rawChannel === 'object'
+      ? (rawChannel as Record<string, unknown>)
+      : {};
+  return {
+    track,
+    label: typeof r.label === 'string' && r.label ? r.label : base.label,
+    gainDb: Math.max(-48, Math.min(12, asFiniteNumber(r.gainDb, base.gainDb))),
+    pan: Math.max(-1, Math.min(1, asFiniteNumber(r.pan, base.pan))),
+    muted: asBoolean(r.muted, asBoolean(legacyMuted, base.muted)),
+    solo: asBoolean(r.solo, base.solo),
+    eqLow: Math.max(-12, Math.min(12, asFiniteNumber(r.eqLow, base.eqLow))),
+    eqMid: Math.max(-12, Math.min(12, asFiniteNumber(r.eqMid, base.eqMid))),
+    eqHigh: Math.max(-12, Math.min(12, asFiniteNumber(r.eqHigh, base.eqHigh))),
+  };
+}
+
+/**
+ * Migrates and normalizes any legacy or partial Cut project snapshot stored in
+ * IndexedDB / localStorage so missing fields default cleanly and never crash.
+ */
+export function normalizeCutPersistedState(raw: unknown): CutPersistedState {
+  if (!raw || typeof raw !== 'object') {
+    return structuredClone(DEFAULT_CUT_PERSISTED_STATE);
+  }
+  const r = raw as Record<string, unknown>;
+
+  // Migrate legacy `textClips` or `titleClips` into `t1Clips`
+  const rawTitles = Array.isArray(r.t1Clips)
+    ? r.t1Clips
+    : Array.isArray(r.textClips)
+      ? r.textClips
+      : Array.isArray(r.titleClips)
+        ? r.titleClips
+        : null;
+
+  const t1Clips: TextClip[] = rawTitles
+    ? rawTitles
+        .map((item, idx) => normalizeTextClip(item, idx))
+        .filter((item): item is TextClip => item !== null)
+    : structuredClone(DEFAULT_T1_CLIPS);
+
+  const markers: TimelineMarker[] = Array.isArray(r.markers)
+    ? r.markers
+        .map((item, idx) => normalizeMarker(item, idx))
+        .filter((item): item is TimelineMarker => item !== null)
+    : [];
+
+  const rawChannels =
+    r.channels && typeof r.channels === 'object'
+      ? (r.channels as Record<string, unknown>)
+      : {};
+
+  const channels: Record<'V1' | 'A1' | 'A2', AudioChannelState> = {
+    V1: normalizeChannel('V1', rawChannels.V1, r.v1Muted),
+    A1: normalizeChannel('A1', rawChannels.A1, r.a1Muted),
+    A2: normalizeChannel('A2', rawChannels.A2, false),
+  };
+
+  const rawDeliver =
+    r.deliver && typeof r.deliver === 'object'
+      ? (r.deliver as Record<string, unknown>)
+      : {};
+  const presetCandidate = rawDeliver.presetId;
+  const presetId: DeliverPresetId =
+    typeof presetCandidate === 'string' && presetCandidate in DELIVER_PRESETS
+      ? (presetCandidate as DeliverPresetId)
+      : DEFAULT_DELIVER_SETTINGS.presetId;
+  const presetDefaults = DELIVER_PRESETS[presetId];
+
+  const deliver: DeliverSettings = {
+    presetId,
+    width: Math.max(0, asFiniteNumber(rawDeliver.width, presetDefaults.width)),
+    height: Math.max(0, asFiniteNumber(rawDeliver.height, presetDefaults.height)),
+    fps: Math.max(0, asFiniteNumber(rawDeliver.fps, presetDefaults.fps)),
+    bitrateKbps: Math.max(
+      500,
+      asFiniteNumber(rawDeliver.bitrateKbps, presetDefaults.bitrateKbps),
+    ),
+    burnTextOverlays: asBoolean(
+      rawDeliver.burnTextOverlays,
+      asBoolean(r.burnTextOverlays, DEFAULT_DELIVER_SETTINGS.burnTextOverlays),
+    ),
+  };
+
+  return {
+    darkMode: asBoolean(r.darkMode, DEFAULT_CUT_PERSISTED_STATE.darkMode),
+    zoom: Math.max(30, Math.min(220, asFiniteNumber(r.zoom, DEFAULT_CUT_PERSISTED_STATE.zoom))),
+    snapEnabled: asBoolean(r.snapEnabled, DEFAULT_CUT_PERSISTED_STATE.snapEnabled),
+    magneticRipple: asBoolean(
+      r.magneticRipple,
+      DEFAULT_CUT_PERSISTED_STATE.magneticRipple,
+    ),
+    safeGuides: asBoolean(r.safeGuides, DEFAULT_CUT_PERSISTED_STATE.safeGuides),
+    t1Visible: asBoolean(r.t1Visible, DEFAULT_CUT_PERSISTED_STATE.t1Visible),
+    t1Clips,
+    markers,
+    channels,
+    deliver,
+  };
+}
+

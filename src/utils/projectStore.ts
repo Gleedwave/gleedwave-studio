@@ -7,6 +7,7 @@ export interface StudioProjectSummary {
   name: string;
   updatedAt: number;
   summary?: string;
+  schemaVersion?: number;
 }
 
 export interface StudioProjectRecord<T = unknown> extends StudioProjectSummary {
@@ -152,6 +153,7 @@ export async function saveProject<T>(
     name: record.name,
     updatedAt: record.updatedAt,
     summary: record.summary,
+    schemaVersion: record.schemaVersion,
   });
   writeIndex(current);
 }
@@ -196,23 +198,60 @@ export function createProjectId(toolId: string): string {
   return `${toolId}-${Date.now().toString(36)}-${rand}`;
 }
 
+function isPlainRecord(val: unknown): val is Record<string, unknown> {
+  return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
+}
+
+/**
+ * Safely merges a raw persisted plain object over default values without ever
+ * overwriting arrays with undefined/null/non-arrays or breaking nested defaults.
+ */
+export function mergeWithDefaults<T>(defaults: T, raw: unknown): T {
+  if (!isPlainRecord(defaults) || !isPlainRecord(raw)) {
+    return defaults;
+  }
+  const result: Record<string, unknown> = { ...defaults };
+  for (const key of Object.keys(defaults)) {
+    const defVal = defaults[key];
+    const rawVal = raw[key];
+    if (rawVal === undefined || rawVal === null) continue;
+    if (Array.isArray(defVal)) {
+      if (Array.isArray(rawVal)) {
+        result[key] = rawVal;
+      }
+    } else if (isPlainRecord(defVal)) {
+      if (isPlainRecord(rawVal)) {
+        result[key] = mergeWithDefaults(defVal, rawVal);
+      }
+    } else if (typeof defVal === typeof rawVal) {
+      result[key] = rawVal;
+    }
+  }
+  return result as T;
+}
+
 export type SaveStatus = 'idle' | 'saving' | 'saved';
 
 interface UseStudioProjectOptions<T> {
   toolId: string;
   defaultName: string;
   initialData: T;
+  schemaVersion?: number;
+  normalize?: (raw: unknown) => T;
   getSummary?: (data: T) => string;
 }
 
 /**
  * Manages project identity, URL `?project=<id>` loading, editable project title,
- * and debounced auto-save into IndexedDB + localStorage index.
+ * schema migration/normalization of legacy snapshots, and debounced auto-save
+ * into IndexedDB + localStorage index.
  */
 export function useStudioProject<T>({
   toolId,
   defaultName,
   initialData,
+  schemaVersion = 1,
+  normalize,
   getSummary,
 }: UseStudioProjectOptions<T>) {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -230,21 +269,51 @@ export function useStudioProject<T>({
 
   const hydrated = hydratedId === projectId;
   const initialDataRef = useRef(initialData);
+  const normalizeRef = useRef(normalize);
   const getSummaryRef = useRef(getSummary);
+
+  useEffect(() => {
+    normalizeRef.current = normalize;
+  }, [normalize]);
+
   useEffect(() => {
     getSummaryRef.current = getSummary;
   }, [getSummary]);
 
   const userDirtyRef = useRef(false);
 
-  // Hydrate stored state from IndexedDB/localStorage whenever projectId changes
+  // Hydrate & normalize stored state safely from IndexedDB / localStorage
   useEffect(() => {
     let active = true;
-    void loadProject<T>(projectId).then((record) => {
+    void loadProject<unknown>(projectId).then((record) => {
       if (!active) return;
-      if (record && record.toolId === toolId) {
-        setProjectName(record.name);
-        setData(record.data);
+      if (isPlainRecord(record) && record.toolId === toolId) {
+        let nextData: T = initialDataRef.current;
+        try {
+          if (normalizeRef.current) {
+            nextData = normalizeRef.current(record.data);
+          } else if (
+            isPlainRecord(initialDataRef.current) &&
+            isPlainRecord(record.data)
+          ) {
+            nextData = mergeWithDefaults(initialDataRef.current, record.data);
+          } else if (
+            (record.schemaVersion ?? 1) === schemaVersion &&
+            record.data !== undefined &&
+            record.data !== null
+          ) {
+            nextData = record.data as T;
+          }
+        } catch {
+          nextData = initialDataRef.current;
+        }
+
+        setProjectName(
+          typeof record.name === 'string' && record.name.trim()
+            ? record.name
+            : defaultName,
+        );
+        setData(nextData);
         setSaveStatus('saved');
       } else {
         setProjectName(defaultName);
@@ -257,7 +326,7 @@ export function useStudioProject<T>({
     return () => {
       active = false;
     };
-  }, [projectId, toolId, defaultName]);
+  }, [projectId, toolId, defaultName, schemaVersion]);
 
   const updateProjectName = useCallback((nextName: string) => {
     userDirtyRef.current = true;
@@ -276,19 +345,26 @@ export function useStudioProject<T>({
     if (!hydrated || !userDirtyRef.current) return;
     const timer = window.setTimeout(() => {
       const trimmedName = projectName.trim() || defaultName;
+      let summary: string | undefined;
+      try {
+        summary = getSummaryRef.current ? getSummaryRef.current(data) : undefined;
+      } catch {
+        summary = undefined;
+      }
       void saveProject<T>({
         id: projectId,
         toolId,
         name: trimmedName,
         updatedAt: Date.now(),
-        summary: getSummaryRef.current ? getSummaryRef.current(data) : undefined,
+        schemaVersion,
+        summary,
         data,
       }).then(() => {
         setSaveStatus('saved');
       });
     }, 450);
     return () => window.clearTimeout(timer);
-  }, [hydrated, projectId, toolId, projectName, defaultName, data]);
+  }, [hydrated, projectId, toolId, projectName, defaultName, schemaVersion, data]);
 
   const createNewProject = useCallback(
     (freshData?: T, freshName?: string) => {

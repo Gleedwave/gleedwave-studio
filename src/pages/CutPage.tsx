@@ -34,8 +34,11 @@ import {
 import { EditorToolbar } from '../components/EditorToolbar';
 import { useStudioProject } from '../utils/projectStore';
 import {
+  CUT_SCHEMA_VERSION,
   DEFAULT_AUDIO_CHANNELS,
   DEFAULT_COLOR_GRADE,
+  DEFAULT_CUT_PERSISTED_STATE,
+  DEFAULT_T1_CLIPS,
   DEFAULT_TRANSFORM,
   DELIVER_PRESETS,
   type AudioChannelState,
@@ -60,6 +63,7 @@ import {
   dbToGain,
   fmtShortTime,
   makeId,
+  normalizeCutPersistedState,
 } from '../cut/types';
 import {
   createMediaAssetFromBlob,
@@ -76,46 +80,6 @@ import { ProgramViewer } from '../cut/ProgramViewer';
 import { MagneticTimeline } from '../cut/MagneticTimeline';
 
 type EditBinTab = 'media' | 'titles' | 'transitions' | 'effects';
-
-const DEFAULT_T1_CLIPS: TextClip[] = [
-  {
-    id: 't1-intro',
-    track: 'T1',
-    text: 'Gleedwave Studio',
-    subtitle: 'Local-First Cinema Suite',
-    start: 0.4,
-    duration: 2.8,
-    color: '#ffffff',
-    bgColor: 'rgba(15, 23, 42, 0.82)',
-    fontSize: 26,
-    position: 'bottom',
-    posX: 50,
-    posY: 84,
-    opacity: 1,
-    fadeIn: 0.25,
-    fadeOut: 0.25,
-  },
-];
-
-const DEFAULT_PERSISTED: CutPersistedState = {
-  darkMode: true,
-  zoom: 95,
-  snapEnabled: true,
-  magneticRipple: true,
-  safeGuides: false,
-  t1Visible: true,
-  t1Clips: DEFAULT_T1_CLIPS,
-  markers: [],
-  channels: DEFAULT_AUDIO_CHANNELS,
-  deliver: {
-    presetId: 'youtube-1080p',
-    width: 1920,
-    height: 1080,
-    fps: 30,
-    bitrateKbps: 8000,
-    burnTextOverlays: true,
-  },
-};
 
 const TITLE_PRESETS: {
   label: string;
@@ -293,10 +257,14 @@ function packMagneticV1(clips: VideoClip[]): VideoClip[] {
 
 function isTrackAudible(
   track: 'V1' | 'A1' | 'A2',
-  channels: Record<'V1' | 'A1' | 'A2', AudioChannelState>,
+  channels: Record<'V1' | 'A1' | 'A2', AudioChannelState> | undefined,
 ): boolean {
-  const anySolo = channels.V1.solo || channels.A1.solo || channels.A2.solo;
-  const ch = channels[track];
+  const safeChannels = channels ?? DEFAULT_AUDIO_CHANNELS;
+  const v1 = safeChannels.V1 ?? DEFAULT_AUDIO_CHANNELS.V1;
+  const a1 = safeChannels.A1 ?? DEFAULT_AUDIO_CHANNELS.A1;
+  const a2 = safeChannels.A2 ?? DEFAULT_AUDIO_CHANNELS.A2;
+  const anySolo = Boolean(v1.solo || a1.solo || a2.solo);
+  const ch = safeChannels[track] ?? DEFAULT_AUDIO_CHANNELS[track];
   if (ch.muted) return false;
   if (anySolo && !ch.solo) return false;
   return true;
@@ -339,8 +307,13 @@ export default function CutPage() {
   } = useStudioProject<CutPersistedState>({
     toolId: 'cut',
     defaultName: 'Cinema Edit 01',
-    initialData: DEFAULT_PERSISTED,
-    getSummary: (s) => `${s.t1Clips.length} titles · ${s.deliver.presetId}`,
+    initialData: DEFAULT_CUT_PERSISTED_STATE,
+    schemaVersion: CUT_SCHEMA_VERSION,
+    normalize: normalizeCutPersistedState,
+    getSummary: (raw) => {
+      const s = normalizeCutPersistedState(raw);
+      return `${s.t1Clips.length} titles · ${s.deliver.presetId}`;
+    },
   });
 
   const [activePage, setActivePage] = useState<CutPageTab>('edit');
@@ -384,6 +357,11 @@ export default function CutPage() {
   );
   const [lastLog, setLastLog] = useState('');
 
+  const safePersisted = useMemo(
+    () => normalizeCutPersistedState(persisted),
+    [persisted],
+  );
+
   const {
     darkMode,
     zoom,
@@ -395,14 +373,17 @@ export default function CutPage() {
     markers,
     channels,
     deliver,
-  } = persisted;
+  } = safePersisted;
 
   const isolated =
     typeof window !== 'undefined' && Boolean(window.crossOriginIsolated);
 
   const patchPersisted = useCallback(
     (partial: Partial<CutPersistedState>) => {
-      setPersisted((prev) => ({ ...prev, ...partial }));
+      setPersisted((prev) => ({
+        ...normalizeCutPersistedState(prev),
+        ...partial,
+      }));
     },
     [setPersisted],
   );
@@ -418,17 +399,17 @@ export default function CutPage() {
   }, []);
 
   const mediaBinById = useMemo(
-    () => new Map(mediaBin.map((asset) => [asset.id, asset])),
+    () => new Map((mediaBin ?? []).map((asset) => [asset.id, asset])),
     [mediaBin],
   );
 
   const currentSnapshot = useCallback(
     (): TimelineSnapshot => ({
-      v1Clips,
-      a1Clips,
-      a2Clips,
-      t1Clips,
-      markers,
+      v1Clips: v1Clips ?? [],
+      a1Clips: a1Clips ?? [],
+      a2Clips: a2Clips ?? [],
+      t1Clips: t1Clips ?? [],
+      markers: markers ?? [],
     }),
     [v1Clips, a1Clips, a2Clips, t1Clips, markers],
   );
@@ -440,10 +421,13 @@ export default function CutPage() {
 
   const applySnapshot = useCallback(
     (snap: TimelineSnapshot) => {
-      setV1Clips(snap.v1Clips);
-      setA1Clips(snap.a1Clips);
-      setA2Clips(snap.a2Clips);
-      patchPersisted({ t1Clips: snap.t1Clips, markers: snap.markers });
+      setV1Clips(snap.v1Clips ?? []);
+      setA1Clips(snap.a1Clips ?? []);
+      setA2Clips(snap.a2Clips ?? []);
+      patchPersisted({
+        t1Clips: snap.t1Clips ?? [],
+        markers: snap.markers ?? [],
+      });
     },
     [patchPersisted],
   );
@@ -469,10 +453,10 @@ export default function CutPage() {
   }, [currentSnapshot, applySnapshot]);
 
   const totalDuration = useMemo(() => {
-    const mV1 = v1Clips.reduce((m, c) => Math.max(m, c.start + c.duration), 0);
-    const mA1 = a1Clips.reduce((m, c) => Math.max(m, c.start + c.duration), 0);
-    const mA2 = a2Clips.reduce((m, c) => Math.max(m, c.start + c.duration), 0);
-    const mT1 = t1Clips.reduce((m, c) => Math.max(m, c.start + c.duration), 0);
+    const mV1 = (v1Clips ?? []).reduce((m, c) => Math.max(m, c.start + c.duration), 0);
+    const mA1 = (a1Clips ?? []).reduce((m, c) => Math.max(m, c.start + c.duration), 0);
+    const mA2 = (a2Clips ?? []).reduce((m, c) => Math.max(m, c.start + c.duration), 0);
+    const mT1 = (t1Clips ?? []).reduce((m, c) => Math.max(m, c.start + c.duration), 0);
     return Math.max(8, Number(Math.max(mV1, mA1, mA2, mT1).toFixed(2)));
   }, [v1Clips, a1Clips, a2Clips, t1Clips]);
 
@@ -836,8 +820,11 @@ export default function CutPage() {
 
       if (asset.kind === 'audio') {
         const targetTrack = explicitTrack === 'A2' ? 'A2' : 'A1';
-        const existing = targetTrack === 'A2' ? a2Clips : a1Clips;
-        const end = existing.reduce((m, c) => Math.max(m, c.start + c.duration), 0);
+        const existing = (targetTrack === 'A2' ? a2Clips : a1Clips) ?? [];
+        const end = (existing ?? []).reduce(
+          (m, c) => Math.max(m, c.start + c.duration),
+          0,
+        );
         const start =
           explicitStart !== undefined
             ? Number(Math.max(0, explicitStart).toFixed(2))
@@ -863,7 +850,10 @@ export default function CutPage() {
         return;
       }
 
-      const endOfV1 = v1Clips.reduce((m, c) => Math.max(m, c.start + c.duration), 0);
+      const endOfV1 = (v1Clips ?? []).reduce(
+        (m, c) => Math.max(m, c.start + c.duration),
+        0,
+      );
       const start =
         explicitStart !== undefined
           ? Number(Math.max(0, explicitStart).toFixed(2))

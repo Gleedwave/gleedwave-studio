@@ -22,7 +22,9 @@ export function AudioMixerView({
   onUpdateChannel,
   onResetMixer,
 }: AudioMixerViewProps) {
-  const anySolo = channels.V1.solo || channels.A1.solo || channels.A2.solo;
+  const anySolo = Boolean(
+    channels?.V1?.solo || channels?.A1?.solo || channels?.A2?.solo,
+  );
 
   return (
     <div className="cut-fairlight-page">
@@ -45,9 +47,9 @@ export function AudioMixerView({
 
       <div className="cut-fairlight-strips">
         {STRIP_ORDER.map((track) => {
-          const ch = channels[track] ?? DEFAULT_AUDIO_CHANNELS[track];
+          const ch = channels?.[track] ?? DEFAULT_AUDIO_CHANNELS[track];
           const mutedBySolo = anySolo && !ch.solo;
-          const level = ch.muted || mutedBySolo ? 0 : meterLevels[track] ?? 0;
+          const level = ch.muted || mutedBySolo ? 0 : (meterLevels?.[track] ?? 0);
           const levelPct = Math.round(Math.max(0, Math.min(1, level)) * 100);
           const dbText =
             ch.gainDb <= -47.5
@@ -206,7 +208,7 @@ export function AudioMixerView({
                 <div
                   className="cut-meter-fill"
                   style={{
-                    height: `${Math.round(Math.min(1, meterLevels.MASTER) * 100)}%`,
+                    height: `${Math.round(Math.min(1, meterLevels?.MASTER ?? 0) * 100)}%`,
                   }}
                 />
               </div>
@@ -214,7 +216,7 @@ export function AudioMixerView({
                 <div
                   className="cut-meter-fill"
                   style={{
-                    height: `${Math.round(Math.min(1, meterLevels.MASTER * 0.94) * 100)}%`,
+                    height: `${Math.round(Math.min(1, (meterLevels?.MASTER ?? 0) * 0.94) * 100)}%`,
                   }}
                 />
               </div>
@@ -222,8 +224,8 @@ export function AudioMixerView({
           </div>
 
           <div className="cut-fader-readout mono">
-            {meterLevels.MASTER > 0.01
-              ? `${(20 * Math.log10(Math.max(0.001, meterLevels.MASTER))).toFixed(1)} dBFS`
+            {(meterLevels?.MASTER ?? 0) > 0.01
+              ? `${(20 * Math.log10(Math.max(0.001, meterLevels?.MASTER ?? 0))).toFixed(1)} dBFS`
               : '-∞ dBFS'}
           </div>
         </div>

@@ -29,7 +29,7 @@ interface MediaPoolViewProps {
 }
 
 export function MediaPoolView({
-  mediaBin,
+  mediaBin = [],
   importing,
   generating,
   onTriggerImport,
@@ -43,16 +43,17 @@ export function MediaPoolView({
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [dragActive, setDragActive] = useState(false);
 
+  const safeBin = mediaBin ?? [];
   const filtered =
     smartBin === 'all'
-      ? mediaBin
-      : mediaBin.filter((item) => item.kind === smartBin);
+      ? safeBin
+      : safeBin.filter((item) => item.kind === smartBin);
 
   const counts = {
-    all: mediaBin.length,
-    video: mediaBin.filter((a) => a.kind === 'video').length,
-    audio: mediaBin.filter((a) => a.kind === 'audio').length,
-    image: mediaBin.filter((a) => a.kind === 'image').length,
+    all: safeBin.length,
+    video: safeBin.filter((a) => a.kind === 'video').length,
+    audio: safeBin.filter((a) => a.kind === 'audio').length,
+    image: safeBin.filter((a) => a.kind === 'image').length,
   };
 
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
@@ -198,7 +199,7 @@ export function MediaPoolView({
                   <div className="cut-media-tile-thumb">
                     {asset.kind === 'audio' ? (
                       <div className="cut-media-wave-preview">
-                        {asset.waveform.slice(0, 42).map((pk, idx) => (
+                        {(asset.waveform ?? []).slice(0, 42).map((pk, idx) => (
                           <span
                             key={idx}
                             style={{
@@ -210,8 +211,8 @@ export function MediaPoolView({
                           />
                         ))}
                       </div>
-                    ) : asset.thumbnails[0] ? (
-                      <img src={asset.thumbnails[0]} alt={asset.name} />
+                    ) : (asset.thumbnails ?? [])[0] ? (
+                      <img src={(asset.thumbnails ?? [])[0]} alt={asset.name} />
                     ) : (
                       <Film size={24} color="#64748b" />
                     )}

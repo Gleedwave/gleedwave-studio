@@ -93,13 +93,13 @@ interface MagneticTimelineProps {
 
 export function MagneticTimeline({
   height,
-  v1Clips,
-  a1Clips,
-  a2Clips,
-  t1Clips,
-  markers,
+  v1Clips = [],
+  a1Clips = [],
+  a2Clips = [],
+  t1Clips = [],
+  markers = [],
   mediaBinById,
-  selectedKeys,
+  selectedKeys = [],
   playhead,
   totalDuration,
   zoom,
@@ -138,6 +138,10 @@ export function MagneticTimeline({
     label: string;
   } | null>(null);
 
+  const v1Muted = Boolean(channels?.V1?.muted);
+  const a1Muted = Boolean(channels?.A1?.muted);
+  const a2Muted = Boolean(channels?.A2?.muted);
+
   const timelineWidthPx = Math.max(720, Math.ceil((totalDuration + 2) * zoom));
 
   const rulerStepSec = zoom >= 130 ? 0.5 : zoom >= 65 ? 1 : 2;
@@ -152,17 +156,17 @@ export function MagneticTimeline({
 
   const getSnapPoints = useCallback(
     (excludeId: string): number[] => {
-      const pts = [0, playhead, ...markers.map((m) => m.time)];
-      for (const c of v1Clips) {
+      const pts = [0, playhead, ...(markers ?? []).map((m) => m.time)];
+      for (const c of v1Clips ?? []) {
         if (c.id !== excludeId) pts.push(c.start, c.start + c.duration);
       }
-      for (const c of a1Clips) {
+      for (const c of a1Clips ?? []) {
         if (c.id !== excludeId) pts.push(c.start, c.start + c.duration);
       }
-      for (const c of a2Clips) {
+      for (const c of a2Clips ?? []) {
         if (c.id !== excludeId) pts.push(c.start, c.start + c.duration);
       }
-      for (const c of t1Clips) {
+      for (const c of t1Clips ?? []) {
         if (c.id !== excludeId) pts.push(c.start, c.start + c.duration);
       }
       return pts;
@@ -558,11 +562,11 @@ export function MagneticTimeline({
             <button
               id="cut-mute-v1-btn"
               type="button"
-              className={`cut-track-action ${channels.V1.muted ? 'muted' : ''}`}
+              className={`cut-track-action ${v1Muted ? 'muted' : ''}`}
               onClick={() => onToggleMuteTrack('V1')}
               title="Mute/Unmute V1"
             >
-              {channels.V1.muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
+              {v1Muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
             </button>
           </div>
 
@@ -574,11 +578,11 @@ export function MagneticTimeline({
             <button
               id="cut-mute-a1-btn"
               type="button"
-              className={`cut-track-action ${channels.A1.muted ? 'muted' : ''}`}
+              className={`cut-track-action ${a1Muted ? 'muted' : ''}`}
               onClick={() => onToggleMuteTrack('A1')}
               title="Mute/Unmute A1"
             >
-              {channels.A1.muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
+              {a1Muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
             </button>
           </div>
 
@@ -590,11 +594,11 @@ export function MagneticTimeline({
             <button
               id="cut-mute-a2-btn"
               type="button"
-              className={`cut-track-action ${channels.A2.muted ? 'muted' : ''}`}
+              className={`cut-track-action ${a2Muted ? 'muted' : ''}`}
               onClick={() => onToggleMuteTrack('A2')}
               title="Mute/Unmute A2"
             >
-              {channels.A2.muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
+              {a2Muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
             </button>
           </div>
         </div>
@@ -689,7 +693,7 @@ export function MagneticTimeline({
 
             {/* V1 Primary Video / Image Magnetic Lane */}
             <div
-              className={`cut-lane v1 ${channels.V1.muted ? 'muted-lane' : ''} ${tool === 'blade' ? 'blade-cursor' : ''}`}
+              className={`cut-lane v1 ${v1Muted ? 'muted-lane' : ''} ${tool === 'blade' ? 'blade-cursor' : ''}`}
               onDragOver={(e) => e.preventDefault()}
               onDrop={(e) => handleLaneDrop(e, 'V1')}
               onPointerDown={(e) => {
@@ -760,8 +764,8 @@ export function MagneticTimeline({
             </div>
 
             {/* A1 & A2 Audio Lanes */}
-            {renderAudioLane('A1', a1Clips, channels.A1.muted)}
-            {renderAudioLane('A2', a2Clips, channels.A2.muted)}
+            {renderAudioLane('A1', a1Clips, a1Muted)}
+            {renderAudioLane('A2', a2Clips, a2Muted)}
 
             {/* Live Trim Duration Tooltip */}
             {trimTooltip && (

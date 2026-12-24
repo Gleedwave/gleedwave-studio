@@ -71,9 +71,11 @@ export function DeliverView({
   onRenderQueue,
   onRenderImmediate,
 }: DeliverViewProps) {
+  const safeQueue = queue ?? [];
   const isBusy = ffmpegStatus === 'loading' || ffmpegStatus === 'processing';
   const estBytes = Math.round(((settings.bitrateKbps * 1000) / 8) * Math.max(1, totalDuration));
-  const presetMeta = DELIVER_PRESETS[settings.presetId];
+  const presetMeta =
+    DELIVER_PRESETS[settings.presetId] ?? DELIVER_PRESETS['youtube-1080p'];
 
   const selectPreset = (presetId: DeliverPresetId) => {
     const p = DELIVER_PRESETS[presetId];
@@ -284,9 +286,9 @@ export function DeliverView({
               type="button"
               className="cut-nle-btn primary"
               onClick={onRenderQueue}
-              disabled={isBusy || queue.filter((q) => q.status === 'queued').length === 0}
+              disabled={isBusy || safeQueue.filter((q) => q.status === 'queued').length === 0}
             >
-              <Play size={13} /> Render All ({queue.filter((q) => q.status === 'queued').length})
+              <Play size={13} /> Render All ({safeQueue.filter((q) => q.status === 'queued').length})
             </button>
           </div>
         </div>
@@ -316,7 +318,7 @@ export function DeliverView({
           </div>
 
           {/* Queue Jobs */}
-          {queue.length === 0 ? (
+          {safeQueue.length === 0 ? (
             <div className="cut-media-empty" style={{ minHeight: 220 }}>
               <Film size={26} color="#3b82f6" />
               <div style={{ fontWeight: 700, fontSize: '0.92rem' }}>
@@ -329,7 +331,7 @@ export function DeliverView({
             </div>
           ) : (
             <div className="cut-queue-list">
-              {queue.map((job) => (
+              {safeQueue.map((job) => (
                 <div key={job.id} className="cut-queue-card">
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                     <div>
@@ -337,7 +339,7 @@ export function DeliverView({
                         {job.name}
                       </div>
                       <div className="mono" style={{ fontSize: '0.7rem', opacity: 0.72 }}>
-                        {DELIVER_PRESETS[job.presetId].label} · {job.resolution}
+                        {(DELIVER_PRESETS[job.presetId] ?? DELIVER_PRESETS['youtube-1080p']).label} · {job.resolution}
                         {job.fps > 0 ? ` · ${job.fps}fps` : ''}
                       </div>
                     </div>

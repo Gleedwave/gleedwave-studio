@@ -10,6 +10,8 @@ import {
   Film,
 } from 'lucide-react';
 import {
+  DEFAULT_COLOR_GRADE,
+  DEFAULT_TRANSFORM,
   type MediaAsset,
   type TextClip,
   type VideoClip,
@@ -45,7 +47,7 @@ export function ProgramViewer({
   imageRef,
   activeV1Clip,
   activeV1Asset,
-  activeT1Clips,
+  activeT1Clips = [],
   v1ClipsCount,
   v1Muted,
   playhead,
@@ -80,7 +82,7 @@ export function ProgramViewer({
       activeV1Clip.fadeIn,
       activeV1Clip.fadeOut,
     );
-    const gradeCss = buildLiveGradeCss(activeV1Clip.color);
+    const gradeCss = buildLiveGradeCss(activeV1Clip.color ?? DEFAULT_COLOR_GRADE);
     tintOverlay = gradeCss.tintOverlay;
     vignetteOpacity = gradeCss.vignetteOpacity;
 
@@ -102,7 +104,7 @@ export function ProgramViewer({
       }
     }
 
-    const tr = activeV1Clip.transform;
+    const tr = activeV1Clip.transform ?? DEFAULT_TRANSFORM;
     mediaStyle = {
       opacity: Math.max(0, Math.min(1, activeV1Clip.opacity * fade * transOpacity)),
       filter: gradeCss.filter,
