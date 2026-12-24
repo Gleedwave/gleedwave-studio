@@ -5,10 +5,10 @@ import {
   useCallback,
   useMemo,
   type ChangeEvent,
+  type DragEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { FFmpeg } from '@ffmpeg/ffmpeg';
-import { fetchFile } from '@ffmpeg/util';
+import type { FFmpeg } from '@ffmpeg/ffmpeg';
 import {
   Upload,
   Play,
@@ -25,8 +25,6 @@ import {
   Volume2,
   VolumeX,
   Trash2,
-  ArrowLeft,
-  ArrowRight,
   ZoomIn,
   ZoomOut,
   Type,
@@ -34,244 +32,171 @@ import {
   Eye,
   EyeOff,
   SkipBack,
+  SkipForward,
+  Undo2,
+  Redo2,
+  Magnet,
+  Plus,
+  Image as ImageIcon,
+  FolderOpen,
+  SlidersHorizontal,
+  Copy,
+  RotateCcw,
 } from 'lucide-react';
 import { EditorToolbar } from '../components/EditorToolbar';
 import { useStudioProject } from '../utils/projectStore';
+import {
+  type AudioClip,
+  type CutPersistedState,
+  type ExportMode,
+  type MediaAsset,
+  type OverlayPosition,
+  type TextClip,
+  type TimelineSnapshot,
+  type TrackId,
+  type VideoClip,
+  computeFadeMultiplier,
+  fmtTimecode,
+  makeId,
+} from '../cut/types';
+import {
+  createMediaAssetFromBlob,
+  generateSampleAudioBlob,
+  generateSampleVideoBlob,
+} from '../cut/mediaUtils';
+import {
+  exportSingleClipStreamCopy,
+  exportTimelineSequenceMp4,
+  loadSelfHostedFfmpeg,
+} from '../cut/ffmpegExport';
 
-type ExportMode = 'copy' | 'mp4-reencode' | 'audio-wav';
-type TrackId = 'V1' | 'A1' | 'T1';
-type OverlayPosition = 'top' | 'center' | 'bottom';
+type BinTab = 'media' | 'text' | 'audio';
+type InspectorTab = 'clip' | 'export';
 
-interface MediaAsset {
-  id: string;
-  name: string;
-  kind: 'video' | 'audio';
-  blob: Blob;
-  url: string;
-  duration: number;
-}
-
-interface MediaClip {
-  id: string;
-  mediaId: string;
-  name: string;
-  sourceStart: number;
-  sourceEnd: number;
-  sourceDuration: number;
-}
-
-interface TextClip {
-  id: string;
-  text: string;
-  start: number;
-  duration: number;
-  color: string;
-  bgColor: string;
-  fontSize: number;
-  position: OverlayPosition;
-}
-
-interface SelectedClipRef {
+interface ClipDragSession {
   track: TrackId;
-  id: string;
+  clipId: string;
+  mode: 'move' | 'trim-left' | 'trim-right';
+  startClientX: number;
+  origStart: number;
+  origDuration: number;
+  origSourceStart: number;
+  sourceDuration: number;
+  speed: number;
+  isImage: boolean;
+  snapshotBefore: TimelineSnapshot;
+  moved: boolean;
 }
 
-interface CutPersistedState {
-  exportMode: ExportMode;
-  zoom: number;
-  v1Muted: boolean;
-  a1Muted: boolean;
-  t1Visible: boolean;
-  textClips: TextClip[];
-}
-
-interface FfmpegManifest {
-  coreUrl: string;
-  wasmParts: string[];
-  totalBytes: number;
-}
-
-interface PlacedClip<T> {
-  clip: T;
-  timelineStart: number;
-  timelineEnd: number;
-  duration: number;
-}
+const DEFAULT_T1_CLIPS: TextClip[] = [
+  {
+    id: 't1-intro',
+    track: 'T1',
+    text: 'Gleedwave Cut',
+    start: 0.4,
+    duration: 2.8,
+    color: '#ffffff',
+    bgColor: 'rgba(15, 23, 42, 0.78)',
+    fontSize: 28,
+    position: 'bottom',
+    opacity: 1,
+    fadeIn: 0.25,
+    fadeOut: 0.25,
+  },
+];
 
 const DEFAULT_PERSISTED_STATE: CutPersistedState = {
-  exportMode: 'copy',
-  zoom: 90,
+  exportMode: 'sequence-mp4',
+  burnTextOverlays: true,
+  zoom: 95,
+  snapEnabled: true,
   v1Muted: false,
   a1Muted: false,
   t1Visible: true,
-  textClips: [
-    {
-      id: 't1-intro',
-      text: 'Gleedwave Cut',
-      start: 0.4,
-      duration: 2.8,
-      color: '#ffffff',
-      bgColor: 'rgba(15, 23, 42, 0.72)',
-      fontSize: 28,
-      position: 'bottom',
-    },
-  ],
+  t1Clips: DEFAULT_T1_CLIPS,
 };
 
-function fmtTimecode(sec: number): string {
-  if (!Number.isFinite(sec) || sec < 0) return '00:00.0';
-  const m = Math.floor(sec / 60);
-  const s = Math.floor(sec % 60);
-  const d = Math.floor((sec % 1) * 10);
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${d}`;
-}
+const TEXT_PRESETS: {
+  label: string;
+  desc: string;
+  template: Omit<TextClip, 'id' | 'track' | 'start'>;
+}[] = [
+  {
+    label: 'Lower Third',
+    desc: 'Bottom pill caption with soft fade',
+    template: {
+      text: 'Speaker · Gleedwave Studio',
+      duration: 3,
+      color: '#ffffff',
+      bgColor: 'rgba(15, 23, 42, 0.8)',
+      fontSize: 24,
+      position: 'bottom',
+      opacity: 1,
+      fadeIn: 0.25,
+      fadeOut: 0.25,
+    },
+  },
+  {
+    label: 'Bold Headline',
+    desc: 'Centered title card',
+    template: {
+      text: 'Introducing Studio Cut',
+      duration: 2.8,
+      color: '#ffffff',
+      bgColor: 'rgba(37, 99, 235, 0.88)',
+      fontSize: 34,
+      position: 'center',
+      opacity: 1,
+      fadeIn: 0.3,
+      fadeOut: 0.3,
+    },
+  },
+  {
+    label: 'Top Tagline',
+    desc: 'Compact chapter badge at top',
+    template: {
+      text: 'CHAPTER 01 · OVERVIEW',
+      duration: 3.2,
+      color: '#e0f2fe',
+      bgColor: 'rgba(15, 23, 42, 0.72)',
+      fontSize: 18,
+      position: 'top',
+      opacity: 0.95,
+      fadeIn: 0.2,
+      fadeOut: 0.2,
+    },
+  },
+  {
+    label: 'Clean Subtitle',
+    desc: 'Subtle dark backdrop subtitle',
+    template: {
+      text: 'Edited 100% locally in WebAssembly',
+      duration: 3.5,
+      color: '#f8fafc',
+      bgColor: 'rgba(2, 6, 23, 0.62)',
+      fontSize: 22,
+      position: 'bottom',
+      opacity: 1,
+      fadeIn: 0.15,
+      fadeOut: 0.15,
+    },
+  },
+];
 
-function getFileExtension(name: string): string {
-  const match = /\.([a-zA-Z0-9]+)$/.exec(name);
-  return match ? match[1].toLowerCase() : 'mp4';
-}
-
-function makeId(prefix: string): string {
-  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-}
-
-function layoutSequentialClips(clips: MediaClip[]): PlacedClip<MediaClip>[] {
-  let cursor = 0;
-  return clips.map((clip) => {
-    const dur = Math.max(0.2, clip.sourceEnd - clip.sourceStart);
-    const placed: PlacedClip<MediaClip> = {
-      clip,
-      timelineStart: cursor,
-      timelineEnd: cursor + dur,
-      duration: dur,
-    };
-    cursor += dur;
-    return placed;
-  });
-}
-
-function probeMediaDuration(url: string, kind: 'video' | 'audio'): Promise<number> {
-  return new Promise((resolve) => {
-    const el = document.createElement(kind);
-    el.preload = 'metadata';
-    const done = (val: number) => {
-      el.removeAttribute('src');
-      el.load();
-      resolve(Number.isFinite(val) && val > 0.1 ? val : 4);
-    };
-    el.onloadedmetadata = () => done(el.duration);
-    el.onerror = () => done(4);
-    el.src = url;
-  });
-}
-
-/**
- * Generates a real 4-second procedural WebM clip in-browser via Canvas + MediaRecorder
- * so users can test multi-clip splitting, reordering, overlays, and ffmpeg.wasm export right away.
- */
-async function generateSampleVideoBlob(clipIndex: number): Promise<Blob> {
-  const canvas = document.createElement('canvas');
-  canvas.width = 640;
-  canvas.height = 360;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    throw new Error('Canvas 2D context unavailable.');
-  }
-
-  const mimeCandidates = [
-    'video/webm;codecs=vp8',
-    'video/webm;codecs=vp9',
-    'video/webm',
-  ];
-  const mimeType =
-    mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) ?? '';
-
-  const stream = canvas.captureStream(30);
-  const recorder = new MediaRecorder(
-    stream,
-    mimeType ? { mimeType } : undefined,
-  );
-  const chunks: BlobPart[] = [];
-  recorder.ondataavailable = (ev) => {
-    if (ev.data.size > 0) chunks.push(ev.data);
-  };
-
-  const stopped = new Promise<Blob>((resolve) => {
-    recorder.onstop = () => {
-      resolve(new Blob(chunks, { type: mimeType || 'video/webm' }));
-    };
-  });
-
-  const palettes: [string, string, string][] = [
-    ['#f8fafc', '#dbeafe', '#2563eb'],
-    ['#f0fdfa', '#ccfbf1', '#0d9488'],
-    ['#eef2ff', '#e0e7ff', '#4f46e5'],
-  ];
-  const [bgA, bgB, accent] = palettes[(clipIndex - 1) % palettes.length];
-
-  recorder.start(100);
-  const totalMs = 4000;
-  const startMs = performance.now();
-
-  await new Promise<void>((resolve) => {
-    const drawFrame = () => {
-      const elapsed = performance.now() - startMs;
-      const t = Math.min(1, elapsed / totalMs);
-
-      const grad = ctx.createLinearGradient(0, 0, 640, 360);
-      grad.addColorStop(0, bgA);
-      grad.addColorStop(1, bgB);
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, 640, 360);
-
-      ctx.beginPath();
-      ctx.strokeStyle = accent;
-      ctx.lineWidth = 4;
-      for (let x = 0; x <= 640; x += 8) {
-        const y = 220 + Math.sin(x * 0.02 + t * Math.PI * 6 + clipIndex) * 34;
-        if (x === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.stroke();
-
-      const orbX = 110 + t * 420;
-      ctx.fillStyle = `${accent}33`;
-      ctx.beginPath();
-      ctx.arc(orbX, 124, 44, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#0f172a';
-      ctx.font = '700 28px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.fillText(`Gleedwave Cut · Sample #${clipIndex}`, 42, 72);
-
-      ctx.fillStyle = '#475569';
-      ctx.font = '600 18px ui-monospace, monospace';
-      ctx.fillText(`Timecode ${(elapsed / 1000).toFixed(2)}s / 4.00s`, 42, 108);
-
-      if (elapsed < totalMs) {
-        requestAnimationFrame(drawFrame);
-      } else {
-        resolve();
-      }
-    };
-    drawFrame();
-  });
-
-  recorder.stop();
-  stream.getTracks().forEach((tr) => tr.stop());
-  return stopped;
+function clipKey(track: TrackId, id: string): string {
+  return `${track}:${id}`;
 }
 
 export default function CutPage() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const videoInputRef = useRef<HTMLInputElement | null>(null);
-  const audioInputRef = useRef<HTMLInputElement | null>(null);
+  const mediaInputRef = useRef<HTMLInputElement | null>(null);
   const tracksCanvasRef = useRef<HTMLDivElement | null>(null);
   const ffmpegRef = useRef<FFmpeg | null>(null);
-  const mediaBinRef = useRef<Map<string, MediaAsset>>(new Map());
-  const sampleCounterRef = useRef(0);
+  const mediaBinMapRef = useRef<Map<string, MediaAsset>>(new Map());
+  const sampleVideoCountRef = useRef(0);
   const scrubbingRef = useRef(false);
+  const clipDragRef = useRef<ClipDragSession | null>(null);
   const activeVideoUrlRef = useRef<string | null>(null);
   const activeAudioUrlRef = useRef<string | null>(null);
 
@@ -283,20 +208,31 @@ export default function CutPage() {
     saveStatus,
   } = useStudioProject<CutPersistedState>({
     toolId: 'cut',
-    defaultName: 'Multi-Track Edit',
+    defaultName: 'OpenCut Multi-Track Edit',
     initialData: DEFAULT_PERSISTED_STATE,
-    getSummary: (s) => `${s.textClips.length} T1 overlays · ${s.exportMode}`,
+    getSummary: (s) => `${s.t1Clips.length} T1 · ${s.exportMode}`,
   });
 
-  const [videoClips, setVideoClips] = useState<MediaClip[]>([]);
-  const [audioClips, setAudioClips] = useState<MediaClip[]>([]);
-  const [selected, setSelected] = useState<SelectedClipRef | null>({
-    track: 'T1',
-    id: DEFAULT_PERSISTED_STATE.textClips[0].id,
-  });
+  const [binTab, setBinTab] = useState<BinTab>('media');
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('clip');
+  const [dropZoneActive, setDropZoneActive] = useState(false);
+
+  const [mediaBin, setMediaBin] = useState<MediaAsset[]>([]);
+  const [v1Clips, setV1Clips] = useState<VideoClip[]>([]);
+  const [a1Clips, setA1Clips] = useState<AudioClip[]>([]);
+  const [selectedKeys, setSelectedKeys] = useState<string[]>([
+    clipKey('T1', DEFAULT_T1_CLIPS[0].id),
+  ]);
+
+  const [past, setPast] = useState<TimelineSnapshot[]>([]);
+  const [future, setFuture] = useState<TimelineSnapshot[]>([]);
 
   const [playhead, setPlayhead] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [snapGuideTime, setSnapGuideTime] = useState<number | null>(null);
+
+  const [importingMedia, setImportingMedia] = useState(false);
+  const [generatingSample, setGeneratingSample] = useState(false);
 
   const [outputUrl, setOutputUrl] = useState<string | null>(null);
   const [outputName, setOutputName] = useState('');
@@ -308,9 +244,18 @@ export default function CutPage() {
     'Self-hosted ffmpeg.wasm core loads on demand (0 KB until used).',
   );
   const [lastLog, setLastLog] = useState('');
-  const [generatingSample, setGeneratingSample] = useState(false);
 
-  const { exportMode, zoom, v1Muted, a1Muted, t1Visible, textClips } = persisted;
+  const {
+    exportMode,
+    burnTextOverlays,
+    zoom,
+    snapEnabled,
+    v1Muted,
+    a1Muted,
+    t1Visible,
+    t1Clips,
+  } = persisted;
+
   const isolated =
     typeof window !== 'undefined' && Boolean(window.crossOriginIsolated);
 
@@ -323,10 +268,10 @@ export default function CutPage() {
 
   // Clean up object URLs on unmount
   useEffect(() => {
-    const bin = mediaBinRef.current;
+    const map = mediaBinMapRef.current;
     return () => {
-      bin.forEach((asset) => URL.revokeObjectURL(asset.url));
-      bin.clear();
+      map.forEach((asset) => URL.revokeObjectURL(asset.url));
+      map.clear();
     };
   }, []);
 
@@ -336,110 +281,176 @@ export default function CutPage() {
     };
   }, [outputUrl]);
 
-  const placedV1 = useMemo(() => layoutSequentialClips(videoClips), [videoClips]);
-  const placedA1 = useMemo(() => layoutSequentialClips(audioClips), [audioClips]);
+  const currentSnapshot = useCallback(
+    (): TimelineSnapshot => ({
+      v1Clips,
+      a1Clips,
+      t1Clips,
+    }),
+    [v1Clips, a1Clips, t1Clips],
+  );
+
+  const pushHistorySnapshot = useCallback((snap: TimelineSnapshot) => {
+    setPast((prev) => [...prev.slice(-39), snap]);
+    setFuture([]);
+  }, []);
+
+  const applySnapshot = useCallback(
+    (snap: TimelineSnapshot) => {
+      setV1Clips(snap.v1Clips);
+      setA1Clips(snap.a1Clips);
+      patchPersisted({ t1Clips: snap.t1Clips });
+    },
+    [patchPersisted],
+  );
+
+  const handleUndo = useCallback(() => {
+    setPast((prevPast) => {
+      if (prevPast.length === 0) return prevPast;
+      const previous = prevPast[prevPast.length - 1];
+      setFuture((f) => [currentSnapshot(), ...f.slice(0, 39)]);
+      applySnapshot(previous);
+      return prevPast.slice(0, -1);
+    });
+  }, [currentSnapshot, applySnapshot]);
+
+  const handleRedo = useCallback(() => {
+    setFuture((prevFuture) => {
+      if (prevFuture.length === 0) return prevFuture;
+      const next = prevFuture[0];
+      setPast((p) => [...p.slice(-39), currentSnapshot()]);
+      applySnapshot(next);
+      return prevFuture.slice(1);
+    });
+  }, [currentSnapshot, applySnapshot]);
 
   const totalDuration = useMemo(() => {
-    const v1End = placedV1.length > 0 ? placedV1[placedV1.length - 1].timelineEnd : 0;
-    const a1End = placedA1.length > 0 ? placedA1[placedA1.length - 1].timelineEnd : 0;
-    const t1End = textClips.reduce(
-      (max, clip) => Math.max(max, clip.start + clip.duration),
-      0,
-    );
-    return Math.max(6, Number(Math.max(v1End, a1End, t1End).toFixed(2)));
-  }, [placedV1, placedA1, textClips]);
+    const maxV1 = v1Clips.reduce((m, c) => Math.max(m, c.start + c.duration), 0);
+    const maxA1 = a1Clips.reduce((m, c) => Math.max(m, c.start + c.duration), 0);
+    const maxT1 = t1Clips.reduce((m, c) => Math.max(m, c.start + c.duration), 0);
+    return Math.max(8, Number(Math.max(maxV1, maxA1, maxT1).toFixed(2)));
+  }, [v1Clips, a1Clips, t1Clips]);
 
-  const timelineWidthPx = Math.max(640, Math.ceil((totalDuration + 1) * zoom));
+  const timelineWidthPx = Math.max(680, Math.ceil((totalDuration + 2) * zoom));
 
-  const activeV1Placement = useMemo(() => {
-    if (placedV1.length === 0) return null;
-    const found = placedV1.find(
-      (p) => playhead >= p.timelineStart && playhead < p.timelineEnd,
-    );
-    if (found) return found;
-    if (playhead >= placedV1[placedV1.length - 1].timelineEnd) {
-      return placedV1[placedV1.length - 1];
-    }
-    return placedV1[0];
-  }, [placedV1, playhead]);
-
-  const activeA1Placement = useMemo(() => {
-    if (placedA1.length === 0) return null;
+  const activeV1Clip = useMemo(() => {
     return (
-      placedA1.find(
-        (p) => playhead >= p.timelineStart && playhead < p.timelineEnd,
+      v1Clips.find(
+        (c) => playhead >= c.start && playhead < c.start + c.duration,
       ) ?? null
     );
-  }, [placedA1, playhead]);
+  }, [v1Clips, playhead]);
 
-  const activeTextClips = useMemo(() => {
-    if (!t1Visible) return [];
-    return textClips.filter(
-      (clip) => playhead >= clip.start && playhead <= clip.start + clip.duration,
+  const activeA1Clip = useMemo(() => {
+    return (
+      a1Clips.find(
+        (c) => playhead >= c.start && playhead < c.start + c.duration,
+      ) ?? null
     );
-  }, [t1Visible, textClips, playhead]);
+  }, [a1Clips, playhead]);
 
-  // Keep <video> and <audio> synced with playhead, active clip, and mute states
+  const activeT1Clips = useMemo(() => {
+    if (!t1Visible) return [];
+    return t1Clips.filter(
+      (c) => playhead >= c.start && playhead <= c.start + c.duration,
+    );
+  }, [t1Visible, t1Clips, playhead]);
+
+  const mediaBinById = useMemo(
+    () => new Map(mediaBin.map((asset) => [asset.id, asset])),
+    [mediaBin],
+  );
+
+  const activeV1Asset = activeV1Clip
+    ? mediaBinById.get(activeV1Clip.mediaId) ?? null
+    : null;
+
+  // Live visual filter & opacity envelope for the active V1 clip
+  const activeV1VisualStyle = useMemo(() => {
+    if (!activeV1Clip) return undefined;
+    const localTime = Math.max(0, playhead - activeV1Clip.start);
+    const fade = computeFadeMultiplier(
+      localTime,
+      activeV1Clip.duration,
+      activeV1Clip.fadeIn,
+      activeV1Clip.fadeOut,
+    );
+    return {
+      opacity: Math.max(0, Math.min(1, activeV1Clip.opacity * fade)),
+      filter: `brightness(${activeV1Clip.brightness}%) contrast(${activeV1Clip.contrast}%) saturate(${activeV1Clip.saturate}%)`,
+    };
+  }, [activeV1Clip, playhead]);
+
+  // Sync <video> and <audio> elements with playhead, speed, volume, fades, and mute
   useEffect(() => {
     const video = videoRef.current;
     if (video) {
-      video.muted = v1Muted;
-      if (activeV1Placement) {
-        const asset = mediaBinRef.current.get(activeV1Placement.clip.mediaId);
-        if (asset) {
-          if (activeVideoUrlRef.current !== asset.url) {
-            activeVideoUrlRef.current = asset.url;
-            video.src = asset.url;
-          }
-          const targetSourceTime = Math.min(
-            activeV1Placement.clip.sourceEnd,
-            Math.max(
-              activeV1Placement.clip.sourceStart,
-              activeV1Placement.clip.sourceStart +
-                (playhead - activeV1Placement.timelineStart),
-            ),
-          );
-          if (Math.abs(video.currentTime - targetSourceTime) > 0.16) {
-            try {
-              video.currentTime = targetSourceTime;
-            } catch {
-              // Ignore seek while metadata is still loading.
-            }
-          }
-          if (isPlaying && video.paused) {
-            void video.play().catch(() => {});
-          } else if (!isPlaying && !video.paused) {
-            video.pause();
+      if (activeV1Clip && activeV1Clip.kind === 'video' && activeV1Asset) {
+        if (activeVideoUrlRef.current !== activeV1Asset.url) {
+          activeVideoUrlRef.current = activeV1Asset.url;
+          video.src = activeV1Asset.url;
+        }
+        const localTime = Math.max(0, playhead - activeV1Clip.start);
+        const fade = computeFadeMultiplier(
+          localTime,
+          activeV1Clip.duration,
+          activeV1Clip.fadeIn,
+          activeV1Clip.fadeOut,
+        );
+        video.muted = v1Muted;
+        video.volume = Math.max(0, Math.min(1, activeV1Clip.volume * fade));
+        video.playbackRate = activeV1Clip.speed;
+
+        const targetSrc = Math.min(
+          activeV1Clip.sourceDuration,
+          activeV1Clip.sourceStart + localTime * activeV1Clip.speed,
+        );
+        if (Math.abs(video.currentTime - targetSrc) > 0.18) {
+          try {
+            video.currentTime = targetSrc;
+          } catch {
+            // Ignore seek while metadata is loading.
           }
         }
-      } else {
-        if (!video.paused) video.pause();
+        if (isPlaying && video.paused) {
+          void video.play().catch(() => {});
+        } else if (!isPlaying && !video.paused) {
+          video.pause();
+        }
+      } else if (!video.paused) {
+        video.pause();
       }
     }
 
     const audio = audioRef.current;
     if (audio) {
-      audio.muted = a1Muted;
-      if (activeA1Placement) {
-        const asset = mediaBinRef.current.get(activeA1Placement.clip.mediaId);
+      if (activeA1Clip) {
+        const asset = mediaBinMapRef.current.get(activeA1Clip.mediaId);
         if (asset) {
           if (activeAudioUrlRef.current !== asset.url) {
             activeAudioUrlRef.current = asset.url;
             audio.src = asset.url;
           }
-          const targetSourceTime = Math.min(
-            activeA1Placement.clip.sourceEnd,
-            Math.max(
-              activeA1Placement.clip.sourceStart,
-              activeA1Placement.clip.sourceStart +
-                (playhead - activeA1Placement.timelineStart),
-            ),
+          const localTime = Math.max(0, playhead - activeA1Clip.start);
+          const fade = computeFadeMultiplier(
+            localTime,
+            activeA1Clip.duration,
+            activeA1Clip.fadeIn,
+            activeA1Clip.fadeOut,
           );
-          if (Math.abs(audio.currentTime - targetSourceTime) > 0.2) {
+          audio.muted = a1Muted;
+          audio.volume = Math.max(0, Math.min(1, activeA1Clip.volume * fade));
+          audio.playbackRate = activeA1Clip.speed;
+
+          const targetSrc = Math.min(
+            activeA1Clip.sourceDuration,
+            activeA1Clip.sourceStart + localTime * activeA1Clip.speed,
+          );
+          if (Math.abs(audio.currentTime - targetSrc) > 0.2) {
             try {
-              audio.currentTime = targetSourceTime;
+              audio.currentTime = targetSrc;
             } catch {
-              // Ignore seek while audio metadata loads.
+              // Ignore seek while loading.
             }
           }
           if (isPlaying && !a1Muted && audio.paused) {
@@ -452,7 +463,7 @@ export default function CutPage() {
         audio.pause();
       }
     }
-  }, [activeV1Placement, activeA1Placement, playhead, isPlaying, v1Muted, a1Muted]);
+  }, [activeV1Clip, activeV1Asset, activeA1Clip, playhead, isPlaying, v1Muted, a1Muted]);
 
   // Smooth master clock driving multi-clip playback across V1 / A1 / T1
   useEffect(() => {
@@ -478,82 +489,130 @@ export default function CutPage() {
     return () => cancelAnimationFrame(rafId);
   }, [isPlaying, totalDuration]);
 
-  const addVideoAsset = useCallback(async (blob: Blob, name: string) => {
-    const url = URL.createObjectURL(blob);
-    const dur = await probeMediaDuration(url, 'video');
-    const mediaId = makeId('vid');
-    mediaBinRef.current.set(mediaId, {
-      id: mediaId,
-      name,
-      kind: 'video',
-      blob,
-      url,
-      duration: dur,
-    });
-    const clipId = makeId('v1');
-    const newClip: MediaClip = {
-      id: clipId,
-      mediaId,
-      name,
-      sourceStart: 0,
-      sourceEnd: Number(dur.toFixed(2)),
-      sourceDuration: Number(dur.toFixed(2)),
-    };
-    setVideoClips((prev) => [...prev, newClip]);
-    setSelected({ track: 'V1', id: clipId });
-    setStatusMessage(`Added "${name}" (${fmtTimecode(dur)}) to V1.`);
-  }, []);
+  // Add asset to timeline (appending at end of track or at an explicit drop timestamp)
+  const addAssetToTimeline = useCallback(
+    (asset: MediaAsset, explicitStart?: number) => {
+      pushHistorySnapshot(currentSnapshot());
 
-  const addAudioAsset = useCallback(async (blob: Blob, name: string) => {
-    const url = URL.createObjectURL(blob);
-    const dur = await probeMediaDuration(url, 'audio');
-    const mediaId = makeId('aud');
-    mediaBinRef.current.set(mediaId, {
-      id: mediaId,
-      name,
-      kind: 'audio',
-      blob,
-      url,
-      duration: dur,
-    });
-    const clipId = makeId('a1');
-    const newClip: MediaClip = {
-      id: clipId,
-      mediaId,
-      name,
-      sourceStart: 0,
-      sourceEnd: Number(dur.toFixed(2)),
-      sourceDuration: Number(dur.toFixed(2)),
-    };
-    setAudioClips((prev) => [...prev, newClip]);
-    setSelected({ track: 'A1', id: clipId });
-    setStatusMessage(`Added "${name}" (${fmtTimecode(dur)}) to A1.`);
-  }, []);
+      if (asset.kind === 'audio') {
+        const endOfA1 = a1Clips.reduce(
+          (m, c) => Math.max(m, c.start + c.duration),
+          0,
+        );
+        const start =
+          explicitStart !== undefined
+            ? Number(Math.max(0, explicitStart).toFixed(2))
+            : Number(endOfA1.toFixed(2));
+        const clip: AudioClip = {
+          id: makeId('a1'),
+          track: 'A1',
+          mediaId: asset.id,
+          name: asset.name,
+          start,
+          duration: asset.duration,
+          sourceStart: 0,
+          sourceDuration: asset.duration,
+          speed: 1,
+          volume: 1,
+          fadeIn: 0,
+          fadeOut: 0,
+        };
+        setA1Clips((prev) => [...prev, clip]);
+        setSelectedKeys([clipKey('A1', clip.id)]);
+        setInspectorTab('clip');
+        setStatusMessage(`Added "${asset.name}" to A1 at ${fmtTimecode(start)}.`);
+        return;
+      }
 
-  const handleImportVideos = async (e: ChangeEvent<HTMLInputElement>) => {
+      const endOfV1 = v1Clips.reduce(
+        (m, c) => Math.max(m, c.start + c.duration),
+        0,
+      );
+      const start =
+        explicitStart !== undefined
+          ? Number(Math.max(0, explicitStart).toFixed(2))
+          : Number(endOfV1.toFixed(2));
+      const clip: VideoClip = {
+        id: makeId('v1'),
+        track: 'V1',
+        mediaId: asset.id,
+        kind: asset.kind === 'image' ? 'image' : 'video',
+        name: asset.name,
+        start,
+        duration: asset.duration,
+        sourceStart: 0,
+        sourceDuration: asset.duration,
+        speed: 1,
+        volume: 1,
+        opacity: 1,
+        fadeIn: 0,
+        fadeOut: 0,
+        brightness: 100,
+        contrast: 100,
+        saturate: 100,
+      };
+      setV1Clips((prev) => [...prev, clip]);
+      setSelectedKeys([clipKey('V1', clip.id)]);
+      setInspectorTab('clip');
+      setStatusMessage(`Added "${asset.name}" to V1 at ${fmtTimecode(start)}.`);
+    },
+    [a1Clips, v1Clips, currentSnapshot, pushHistorySnapshot],
+  );
+
+  const registerFilesToBin = useCallback(
+    async (files: File[], autoAddFirstToTimeline = true) => {
+      if (files.length === 0) return;
+      setImportingMedia(true);
+      try {
+        let addedCount = 0;
+        for (const file of files) {
+          setStatusMessage(`Extracting thumbnails / waveform for ${file.name}…`);
+          const asset = await createMediaAssetFromBlob(file, file.name);
+          mediaBinMapRef.current.set(asset.id, asset);
+          setMediaBin((prev) => [asset, ...prev]);
+          if (autoAddFirstToTimeline) {
+            addAssetToTimeline(asset);
+          }
+          addedCount += 1;
+        }
+        setStatusMessage(`Imported ${addedCount} asset${addedCount === 1 ? '' : 's'} into Media Bin.`);
+      } finally {
+        setImportingMedia(false);
+      }
+    },
+    [addAssetToTimeline],
+  );
+
+  const handleFileInput = (e: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
-    for (const file of files) {
-      await addVideoAsset(file, file.name);
-    }
+    void registerFilesToBin(files, true);
     e.target.value = '';
   };
 
-  const handleImportAudio = async (e: ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files ?? []);
-    for (const file of files) {
-      await addAudioAsset(file, file.name);
+  const handleDropZoneDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDropZoneActive(false);
+    const files = Array.from(e.dataTransfer.files ?? []);
+    if (files.length > 0) {
+      void registerFilesToBin(files, false);
     }
-    e.target.value = '';
   };
 
-  const handleGenerateSample = async () => {
+  const handleGenerateSampleVideo = async () => {
     try {
       setGeneratingSample(true);
-      sampleCounterRef.current += 1;
-      const idx = sampleCounterRef.current;
-      setStatusMessage(`Recording 4s procedural WebM sample #${idx} locally…`);
+      sampleVideoCountRef.current += 1;
+      const idx = sampleVideoCountRef.current;
+      setStatusMessage(`Generating 4s procedural WebM sample #${idx}…`);
       const blob = await generateSampleVideoBlob(idx);
-      await addVideoAsset(blob, `sample-clip-${idx}.webm`);
+      const asset = await createMediaAssetFromBlob(
+        blob,
+        `sample-clip-${idx}.webm`,
+        'video',
+      );
+      mediaBinMapRef.current.set(asset.id, asset);
+      setMediaBin((prev) => [asset, ...prev]);
+      addAssetToTimeline(asset);
     } catch (err) {
       setStatusMessage(
         err instanceof Error ? err.message : 'Unable to generate sample clip.',
@@ -563,194 +622,208 @@ export default function CutPage() {
     }
   };
 
-  const handleAddTextClip = useCallback(() => {
-    const id = makeId('t1');
-    const nextClip: TextClip = {
-      id,
-      text: 'Title Overlay',
-      start: Number(Math.max(0, playhead).toFixed(2)),
-      duration: 2.5,
-      color: '#ffffff',
-      bgColor: 'rgba(15, 23, 42, 0.72)',
-      fontSize: 28,
-      position: 'bottom',
-    };
-    setPersisted((prev) => ({
-      ...prev,
-      t1Visible: true,
-      textClips: [...prev.textClips, nextClip],
-    }));
-    setSelected({ track: 'T1', id });
-  }, [playhead, setPersisted]);
+  const handleGenerateSampleAudio = async () => {
+    try {
+      setGeneratingSample(true);
+      setStatusMessage('Synthesizing 5s stereo audio track & waveform…');
+      const blob = generateSampleAudioBlob();
+      const asset = await createMediaAssetFromBlob(
+        blob,
+        'studio-synth-bed.wav',
+        'audio',
+      );
+      mediaBinMapRef.current.set(asset.id, asset);
+      setMediaBin((prev) => [asset, ...prev]);
+      addAssetToTimeline(asset);
+    } finally {
+      setGeneratingSample(false);
+    }
+  };
 
+  const handleAddTextPreset = (
+    template: Omit<TextClip, 'id' | 'track' | 'start'>,
+  ) => {
+    pushHistorySnapshot(currentSnapshot());
+    const clip: TextClip = {
+      ...template,
+      id: makeId('t1'),
+      track: 'T1',
+      start: Number(Math.max(0, playhead).toFixed(2)),
+    };
+    patchPersisted({
+      t1Visible: true,
+      t1Clips: [...t1Clips, clip],
+    });
+    setSelectedKeys([clipKey('T1', clip.id)]);
+    setInspectorTab('clip');
+    setStatusMessage(`Added "${clip.text}" to T1 at ${fmtTimecode(clip.start)}.`);
+  };
+
+  // Multi-select Split at Playhead (`S`)
   const handleSplitAtPlayhead = useCallback(() => {
     const minSlice = 0.2;
+    const targets = new Set(selectedKeys);
+    const hasSelection = targets.size > 0;
+    let didSplit = false;
 
-    // Try splitting selected clip first; fall back to active V1 clip under playhead
-    const targetTrack: TrackId | null = selected?.track ?? (activeV1Placement ? 'V1' : null);
-    if (!targetTrack) return;
-
-    if (targetTrack === 'V1') {
-      const targetPlacement =
-        placedV1.find((p) => p.clip.id === selected?.id) ?? activeV1Placement;
-      if (!targetPlacement) return;
-      const offset = playhead - targetPlacement.timelineStart;
-      if (offset <= minSlice || offset >= targetPlacement.duration - minSlice) {
-        setStatusMessage('Move the playhead inside the video clip to split it.');
-        return;
-      }
-      const splitSourceTime = Number(
-        (targetPlacement.clip.sourceStart + offset).toFixed(2),
-      );
-      const secondId = makeId('v1');
-      setVideoClips((prev) => {
-        const idx = prev.findIndex((c) => c.id === targetPlacement.clip.id);
-        if (idx === -1) return prev;
-        const orig = prev[idx];
-        const firstPart: MediaClip = { ...orig, sourceEnd: splitSourceTime };
-        const secondPart: MediaClip = {
-          ...orig,
-          id: secondId,
-          name: `${orig.name} (Part 2)`,
-          sourceStart: splitSourceTime,
-        };
-        const copy = [...prev];
-        copy.splice(idx, 1, firstPart, secondPart);
-        return copy;
-      });
-      setSelected({ track: 'V1', id: secondId });
-      setStatusMessage(`Split V1 clip at ${fmtTimecode(playhead)}.`);
-      return;
-    }
-
-    if (targetTrack === 'A1') {
-      const targetPlacement =
-        placedA1.find((p) => p.clip.id === selected?.id) ?? activeA1Placement;
-      if (!targetPlacement) return;
-      const offset = playhead - targetPlacement.timelineStart;
-      if (offset <= minSlice || offset >= targetPlacement.duration - minSlice) {
-        setStatusMessage('Move the playhead inside the audio clip to split it.');
-        return;
-      }
-      const splitSourceTime = Number(
-        (targetPlacement.clip.sourceStart + offset).toFixed(2),
-      );
-      const secondId = makeId('a1');
-      setAudioClips((prev) => {
-        const idx = prev.findIndex((c) => c.id === targetPlacement.clip.id);
-        if (idx === -1) return prev;
-        const orig = prev[idx];
-        const firstPart: MediaClip = { ...orig, sourceEnd: splitSourceTime };
-        const secondPart: MediaClip = {
-          ...orig,
-          id: secondId,
-          name: `${orig.name} (Part 2)`,
-          sourceStart: splitSourceTime,
-        };
-        const copy = [...prev];
-        copy.splice(idx, 1, firstPart, secondPart);
-        return copy;
-      });
-      setSelected({ track: 'A1', id: secondId });
-      setStatusMessage(`Split A1 clip at ${fmtTimecode(playhead)}.`);
-      return;
-    }
-
-    if (targetTrack === 'T1' && selected) {
-      const target = textClips.find((t) => t.id === selected.id);
-      if (!target) return;
-      const offset = playhead - target.start;
-      if (offset <= minSlice || offset >= target.duration - minSlice) {
-        setStatusMessage('Move the playhead inside the text clip to split it.');
-        return;
-      }
-      const secondId = makeId('t1');
-      setPersisted((prev) => {
-        const idx = prev.textClips.findIndex((t) => t.id === target.id);
-        if (idx === -1) return prev;
-        const orig = prev.textClips[idx];
-        const part1: TextClip = { ...orig, duration: Number(offset.toFixed(2)) };
-        const part2: TextClip = {
-          ...orig,
-          id: secondId,
+    const nextV1: VideoClip[] = [];
+    for (const c of v1Clips) {
+      const eligible = hasSelection
+        ? targets.has(clipKey('V1', c.id))
+        : playhead > c.start + minSlice && playhead < c.start + c.duration - minSlice;
+      const offset = playhead - c.start;
+      if (eligible && offset > minSlice && offset < c.duration - minSlice) {
+        didSplit = true;
+        const leftDur = Number(offset.toFixed(2));
+        const rightDur = Number((c.duration - leftDur).toFixed(2));
+        nextV1.push({ ...c, duration: leftDur });
+        nextV1.push({
+          ...c,
+          id: makeId('v1'),
+          name: `${c.name} (2)`,
           start: Number(playhead.toFixed(2)),
-          duration: Number((orig.duration - offset).toFixed(2)),
-        };
-        const copy = [...prev.textClips];
-        copy.splice(idx, 1, part1, part2);
-        return { ...prev, textClips: copy };
-      });
-      setSelected({ track: 'T1', id: secondId });
-      setStatusMessage(`Split T1 text overlay at ${fmtTimecode(playhead)}.`);
+          duration: rightDur,
+          sourceStart:
+            c.kind === 'video'
+              ? Number((c.sourceStart + leftDur * c.speed).toFixed(2))
+              : c.sourceStart,
+        });
+      } else {
+        nextV1.push(c);
+      }
     }
+
+    const nextA1: AudioClip[] = [];
+    for (const c of a1Clips) {
+      const eligible = hasSelection
+        ? targets.has(clipKey('A1', c.id))
+        : playhead > c.start + minSlice && playhead < c.start + c.duration - minSlice;
+      const offset = playhead - c.start;
+      if (eligible && offset > minSlice && offset < c.duration - minSlice) {
+        didSplit = true;
+        const leftDur = Number(offset.toFixed(2));
+        const rightDur = Number((c.duration - leftDur).toFixed(2));
+        nextA1.push({ ...c, duration: leftDur });
+        nextA1.push({
+          ...c,
+          id: makeId('a1'),
+          name: `${c.name} (2)`,
+          start: Number(playhead.toFixed(2)),
+          duration: rightDur,
+          sourceStart: Number((c.sourceStart + leftDur * c.speed).toFixed(2)),
+        });
+      } else {
+        nextA1.push(c);
+      }
+    }
+
+    const nextT1: TextClip[] = [];
+    for (const c of t1Clips) {
+      const eligible = hasSelection
+        ? targets.has(clipKey('T1', c.id))
+        : playhead > c.start + minSlice && playhead < c.start + c.duration - minSlice;
+      const offset = playhead - c.start;
+      if (eligible && offset > minSlice && offset < c.duration - minSlice) {
+        didSplit = true;
+        const leftDur = Number(offset.toFixed(2));
+        const rightDur = Number((c.duration - leftDur).toFixed(2));
+        nextT1.push({ ...c, duration: leftDur });
+        nextT1.push({
+          ...c,
+          id: makeId('t1'),
+          start: Number(playhead.toFixed(2)),
+          duration: rightDur,
+        });
+      } else {
+        nextT1.push(c);
+      }
+    }
+
+    if (!didSplit) {
+      setStatusMessage('Position the playhead inside a selected clip to split.');
+      return;
+    }
+
+    pushHistorySnapshot(currentSnapshot());
+    setV1Clips(nextV1);
+    setA1Clips(nextA1);
+    patchPersisted({ t1Clips: nextT1 });
+    setStatusMessage(`Split clip(s) at ${fmtTimecode(playhead)}.`);
   }, [
-    selected,
-    placedV1,
-    placedA1,
-    activeV1Placement,
-    activeA1Placement,
+    selectedKeys,
+    v1Clips,
+    a1Clips,
+    t1Clips,
     playhead,
-    textClips,
-    setPersisted,
+    currentSnapshot,
+    pushHistorySnapshot,
+    patchPersisted,
   ]);
 
+  // Multi-select Delete
   const handleDeleteSelected = useCallback(() => {
-    if (!selected) return;
-    if (selected.track === 'V1') {
-      setVideoClips((prev) => prev.filter((c) => c.id !== selected.id));
-    } else if (selected.track === 'A1') {
-      setAudioClips((prev) => prev.filter((c) => c.id !== selected.id));
-    } else if (selected.track === 'T1') {
-      setPersisted((prev) => ({
-        ...prev,
-        textClips: prev.textClips.filter((t) => t.id !== selected.id),
-      }));
+    if (selectedKeys.length === 0) return;
+    const toDelete = new Set(selectedKeys);
+    pushHistorySnapshot(currentSnapshot());
+    setV1Clips((prev) => prev.filter((c) => !toDelete.has(clipKey('V1', c.id))));
+    setA1Clips((prev) => prev.filter((c) => !toDelete.has(clipKey('A1', c.id))));
+    patchPersisted({
+      t1Clips: t1Clips.filter((c) => !toDelete.has(clipKey('T1', c.id))),
+    });
+    setSelectedKeys([]);
+    setStatusMessage(`Deleted ${toDelete.size} clip${toDelete.size === 1 ? '' : 's'}.`);
+  }, [selectedKeys, t1Clips, currentSnapshot, pushHistorySnapshot, patchPersisted]);
+
+  const handleDuplicateSelected = useCallback(() => {
+    if (selectedKeys.length !== 1) return;
+    const [onlyKey] = selectedKeys;
+    const [track, id] = onlyKey.split(':') as [TrackId, string];
+    pushHistorySnapshot(currentSnapshot());
+
+    if (track === 'V1') {
+      const orig = v1Clips.find((c) => c.id === id);
+      if (!orig) return;
+      const copy: VideoClip = {
+        ...orig,
+        id: makeId('v1'),
+        name: `${orig.name} Copy`,
+        start: Number((orig.start + orig.duration).toFixed(2)),
+      };
+      setV1Clips((prev) => [...prev, copy]);
+      setSelectedKeys([clipKey('V1', copy.id)]);
+    } else if (track === 'A1') {
+      const orig = a1Clips.find((c) => c.id === id);
+      if (!orig) return;
+      const copy: AudioClip = {
+        ...orig,
+        id: makeId('a1'),
+        name: `${orig.name} Copy`,
+        start: Number((orig.start + orig.duration).toFixed(2)),
+      };
+      setA1Clips((prev) => [...prev, copy]);
+      setSelectedKeys([clipKey('A1', copy.id)]);
+    } else if (track === 'T1') {
+      const orig = t1Clips.find((c) => c.id === id);
+      if (!orig) return;
+      const copy: TextClip = {
+        ...orig,
+        id: makeId('t1'),
+        start: Number((orig.start + orig.duration + 0.2).toFixed(2)),
+      };
+      patchPersisted({ t1Clips: [...t1Clips, copy] });
+      setSelectedKeys([clipKey('T1', copy.id)]);
     }
-    setSelected(null);
-    setStatusMessage(`Removed clip from ${selected.track}.`);
-  }, [selected, setPersisted]);
+  }, [
+    selectedKeys,
+    v1Clips,
+    a1Clips,
+    t1Clips,
+    currentSnapshot,
+    pushHistorySnapshot,
+    patchPersisted,
+  ]);
 
-  const handleReorderSelected = useCallback(
-    (direction: -1 | 1) => {
-      if (!selected) return;
-      if (selected.track === 'V1') {
-        setVideoClips((prev) => {
-          const idx = prev.findIndex((c) => c.id === selected.id);
-          const nextIdx = idx + direction;
-          if (idx === -1 || nextIdx < 0 || nextIdx >= prev.length) return prev;
-          const copy = [...prev];
-          const [item] = copy.splice(idx, 1);
-          copy.splice(nextIdx, 0, item);
-          return copy;
-        });
-      } else if (selected.track === 'A1') {
-        setAudioClips((prev) => {
-          const idx = prev.findIndex((c) => c.id === selected.id);
-          const nextIdx = idx + direction;
-          if (idx === -1 || nextIdx < 0 || nextIdx >= prev.length) return prev;
-          const copy = [...prev];
-          const [item] = copy.splice(idx, 1);
-          copy.splice(nextIdx, 0, item);
-          return copy;
-        });
-      } else if (selected.track === 'T1') {
-        setPersisted((prev) => ({
-          ...prev,
-          textClips: prev.textClips.map((t) =>
-            t.id === selected.id
-              ? {
-                  ...t,
-                  start: Number(Math.max(0, t.start + direction * 0.5).toFixed(2)),
-                }
-              : t,
-          ),
-        }));
-      }
-    },
-    [selected, setPersisted],
-  );
-
-  // Keyboard shortcuts: Space (play/pause), S (split), Delete/Backspace (delete clip)
+  // Global NLE keyboard shortcuts: Space, S, Delete/Backspace, Cmd/Ctrl+Z, Cmd/Ctrl+Shift+Z
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
@@ -763,6 +836,14 @@ export default function CutPage() {
       ) {
         return;
       }
+
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') {
+        event.preventDefault();
+        if (event.shiftKey) handleRedo();
+        else handleUndo();
+        return;
+      }
+
       if (event.code === 'Space') {
         event.preventDefault();
         setIsPlaying((p) => !p);
@@ -770,7 +851,7 @@ export default function CutPage() {
         event.preventDefault();
         handleSplitAtPlayhead();
       } else if (event.key === 'Delete' || event.key === 'Backspace') {
-        if (selected) {
+        if (selectedKeys.length > 0) {
           event.preventDefault();
           handleDeleteSelected();
         }
@@ -778,9 +859,217 @@ export default function CutPage() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleSplitAtPlayhead, handleDeleteSelected, selected]);
+  }, [handleUndo, handleRedo, handleSplitAtPlayhead, handleDeleteSelected, selectedKeys]);
 
-  // Scrubbing helper on the timeline ruler / lanes
+  // Snap candidates for magnetic dragging & trimming
+  const getSnapPoints = useCallback(
+    (excludeId: string): number[] => {
+      const points = [0, playhead];
+      for (const c of v1Clips) {
+        if (c.id !== excludeId) points.push(c.start, c.start + c.duration);
+      }
+      for (const c of a1Clips) {
+        if (c.id !== excludeId) points.push(c.start, c.start + c.duration);
+      }
+      for (const c of t1Clips) {
+        if (c.id !== excludeId) points.push(c.start, c.start + c.duration);
+      }
+      return points;
+    },
+    [playhead, v1Clips, a1Clips, t1Clips],
+  );
+
+  const applySnap = useCallback(
+    (rawTime: number, excludeId: string): number => {
+      if (!snapEnabled) {
+        setSnapGuideTime(null);
+        return Math.max(0, rawTime);
+      }
+      const thresholdSec = 10 / zoom;
+      let best = rawTime;
+      let bestDist = thresholdSec;
+      let snappedTo: number | null = null;
+
+      for (const pt of getSnapPoints(excludeId)) {
+        const dist = Math.abs(rawTime - pt);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = pt;
+          snappedTo = pt;
+        }
+      }
+      setSnapGuideTime(snappedTo);
+      return Math.max(0, Number(best.toFixed(2)));
+    },
+    [snapEnabled, zoom, getSnapPoints],
+  );
+
+  // Direct pointer drag (reposition + left/right edge trim) on timeline clips
+  const handleClipPointerDown = (
+    e: ReactPointerEvent<HTMLElement>,
+    track: TrackId,
+    clipId: string,
+    mode: 'move' | 'trim-left' | 'trim-right',
+  ) => {
+    e.stopPropagation();
+    const key = clipKey(track, clipId);
+
+    if (e.shiftKey || e.metaKey || e.ctrlKey) {
+      setSelectedKeys((prev) =>
+        prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key],
+      );
+      if (mode === 'move') return;
+    } else if (!selectedKeys.includes(key)) {
+      setSelectedKeys([key]);
+    }
+    setInspectorTab('clip');
+
+    const vClip = track === 'V1' ? v1Clips.find((c) => c.id === clipId) : null;
+    const aClip = track === 'A1' ? a1Clips.find((c) => c.id === clipId) : null;
+    const tClip = track === 'T1' ? t1Clips.find((c) => c.id === clipId) : null;
+    const target = vClip ?? aClip ?? tClip;
+    if (!target) return;
+
+    e.currentTarget.setPointerCapture(e.pointerId);
+    clipDragRef.current = {
+      track,
+      clipId,
+      mode,
+      startClientX: e.clientX,
+      origStart: target.start,
+      origDuration: target.duration,
+      origSourceStart: vClip?.sourceStart ?? aClip?.sourceStart ?? 0,
+      sourceDuration: vClip?.sourceDuration ?? aClip?.sourceDuration ?? 60,
+      speed: vClip?.speed ?? aClip?.speed ?? 1,
+      isImage: vClip?.kind === 'image',
+      snapshotBefore: currentSnapshot(),
+      moved: false,
+    };
+  };
+
+  const handleClipPointerMove = (e: ReactPointerEvent<HTMLElement>) => {
+    const drag = clipDragRef.current;
+    if (!drag) return;
+    const deltaSec = (e.clientX - drag.startClientX) / zoom;
+    if (Math.abs(deltaSec) > 0.02) {
+      drag.moved = true;
+    }
+
+    const minDur = 0.25;
+
+    if (drag.mode === 'move') {
+      const nextStart = applySnap(drag.origStart + deltaSec, drag.clipId);
+      if (drag.track === 'V1') {
+        setV1Clips((prev) =>
+          prev.map((c) => (c.id === drag.clipId ? { ...c, start: nextStart } : c)),
+        );
+      } else if (drag.track === 'A1') {
+        setA1Clips((prev) =>
+          prev.map((c) => (c.id === drag.clipId ? { ...c, start: nextStart } : c)),
+        );
+      } else {
+        patchPersisted({
+          t1Clips: t1Clips.map((c) =>
+            c.id === drag.clipId ? { ...c, start: nextStart } : c,
+          ),
+        });
+      }
+      return;
+    }
+
+    if (drag.mode === 'trim-left') {
+      const origEnd = drag.origStart + drag.origDuration;
+      let nextStart = applySnap(drag.origStart + deltaSec, drag.clipId);
+      nextStart = Math.min(origEnd - minDur, Math.max(0, nextStart));
+
+      if (drag.track === 'V1' || drag.track === 'A1') {
+        const appliedDelta = nextStart - drag.origStart;
+        if (!drag.isImage) {
+          const minDelta = -(drag.origSourceStart / drag.speed);
+          const clampedDelta = Math.max(minDelta, appliedDelta);
+          nextStart = Number((drag.origStart + clampedDelta).toFixed(2));
+          const nextDur = Number(Math.max(minDur, origEnd - nextStart).toFixed(2));
+          const nextSrcStart = Number(
+            Math.max(0, drag.origSourceStart + clampedDelta * drag.speed).toFixed(2),
+          );
+          if (drag.track === 'V1') {
+            setV1Clips((prev) =>
+              prev.map((c) =>
+                c.id === drag.clipId
+                  ? { ...c, start: nextStart, duration: nextDur, sourceStart: nextSrcStart }
+                  : c,
+              ),
+            );
+          } else {
+            setA1Clips((prev) =>
+              prev.map((c) =>
+                c.id === drag.clipId
+                  ? { ...c, start: nextStart, duration: nextDur, sourceStart: nextSrcStart }
+                  : c,
+              ),
+            );
+          }
+        } else {
+          const nextDur = Number(Math.max(minDur, origEnd - nextStart).toFixed(2));
+          setV1Clips((prev) =>
+            prev.map((c) =>
+              c.id === drag.clipId
+                ? { ...c, start: Number(nextStart.toFixed(2)), duration: nextDur }
+                : c,
+            ),
+          );
+        }
+      } else {
+        const nextDur = Number(Math.max(minDur, origEnd - nextStart).toFixed(2));
+        patchPersisted({
+          t1Clips: t1Clips.map((c) =>
+            c.id === drag.clipId
+              ? { ...c, start: Number(nextStart.toFixed(2)), duration: nextDur }
+              : c,
+          ),
+        });
+      }
+      return;
+    }
+
+    // trim-right
+    const rawEnd = drag.origStart + drag.origDuration + deltaSec;
+    const snappedEnd = applySnap(rawEnd, drag.clipId);
+    let nextDur = Math.max(minDur, snappedEnd - drag.origStart);
+
+    if ((drag.track === 'V1' || drag.track === 'A1') && !drag.isImage) {
+      const maxDur = (drag.sourceDuration - drag.origSourceStart) / drag.speed;
+      nextDur = Math.min(Math.max(minDur, maxDur), nextDur);
+    }
+
+    const roundedDur = Number(nextDur.toFixed(2));
+    if (drag.track === 'V1') {
+      setV1Clips((prev) =>
+        prev.map((c) => (c.id === drag.clipId ? { ...c, duration: roundedDur } : c)),
+      );
+    } else if (drag.track === 'A1') {
+      setA1Clips((prev) =>
+        prev.map((c) => (c.id === drag.clipId ? { ...c, duration: roundedDur } : c)),
+      );
+    } else {
+      patchPersisted({
+        t1Clips: t1Clips.map((c) =>
+          c.id === drag.clipId ? { ...c, duration: roundedDur } : c,
+        ),
+      });
+    }
+  };
+
+  const handleClipPointerUp = () => {
+    const drag = clipDragRef.current;
+    if (drag && drag.moved) {
+      pushHistorySnapshot(drag.snapshotBefore);
+    }
+    clipDragRef.current = null;
+    setSnapGuideTime(null);
+  };
+
+  // Ruler scrubbing
   const scrubToClientX = useCallback(
     (clientX: number) => {
       const el = tracksCanvasRef.current;
@@ -793,225 +1082,114 @@ export default function CutPage() {
     [zoom, totalDuration],
   );
 
-  const handleRulerPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    scrubbingRef.current = true;
-    setIsPlaying(false);
-    e.currentTarget.setPointerCapture(e.pointerId);
-    scrubToClientX(e.clientX);
+  // Drop a Media Bin item directly onto a timeline lane at exact drop timestamp
+  const handleLaneDrop = (e: DragEvent<HTMLDivElement>, targetTrack: 'V1' | 'A1') => {
+    e.preventDefault();
+    const assetId = e.dataTransfer.getData('text/gleedwave-asset-id');
+    if (!assetId) return;
+    const asset = mediaBinMapRef.current.get(assetId);
+    if (!asset) return;
+    if (targetTrack === 'A1' && asset.kind !== 'audio') return;
+    if (targetTrack === 'V1' && asset.kind === 'audio') return;
+
+    const el = tracksCanvasRef.current;
+    const rect = el?.getBoundingClientRect();
+    const dropSec = rect ? Math.max(0, (e.clientX - rect.left) / zoom) : playhead;
+    addAssetToTimeline(asset, dropSec);
   };
 
-  const handleRulerPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!scrubbingRef.current) return;
-    scrubToClientX(e.clientX);
-  };
-
-  const handleRulerPointerUp = () => {
-    scrubbingRef.current = false;
-  };
-
-  // Preserved self-hosted chunked ffmpeg.wasm core loader
+  // FFmpeg.wasm core loader + True Multi-Clip MP4 Export
   const ensureFfmpegLoaded = useCallback(async (): Promise<FFmpeg> => {
     if (ffmpegRef.current && ffmpegRef.current.loaded) {
       return ffmpegRef.current;
     }
-
     setFfmpegStatus('loading');
-    setProgress(8);
-    setStatusMessage('Fetching self-hosted ffmpeg.wasm manifest…');
-
-    const manifestRes = await fetch('/ffmpeg-core/manifest.json');
-    if (!manifestRes.ok) {
-      throw new Error(
-        `Failed to fetch /ffmpeg-core/manifest.json (${manifestRes.status})`,
-      );
-    }
-    const manifest = (await manifestRes.json()) as FfmpegManifest;
-
-    setStatusMessage('Loading self-hosted ffmpeg-core.js & chunked WASM…');
-    const [coreRes, ...partResponses] = await Promise.all([
-      fetch(manifest.coreUrl),
-      ...manifest.wasmParts.map((partUrl) => fetch(partUrl)),
-    ]);
-
-    if (!coreRes.ok) {
-      throw new Error(`Failed to fetch ${manifest.coreUrl} (${coreRes.status})`);
-    }
-    for (const partRes of partResponses) {
-      if (!partRes.ok) {
-        throw new Error(`Failed to fetch WASM chunk (${partRes.status})`);
-      }
-    }
-
-    setProgress(52);
-    const coreText = await coreRes.text();
-    const partBuffers = await Promise.all(partResponses.map((r) => r.arrayBuffer()));
-    setProgress(78);
-
-    const coreBlobUrl = URL.createObjectURL(
-      new Blob([coreText], { type: 'text/javascript' }),
+    const instance = await loadSelfHostedFfmpeg(
+      setStatusMessage,
+      setProgress,
+      setLastLog,
     );
-    const wasmBlobUrl = URL.createObjectURL(
-      new Blob(partBuffers, { type: 'application/wasm' }),
-    );
-
-    const ffmpeg = new FFmpeg();
-    ffmpeg.on('log', ({ message }) => {
-      if (message.trim()) setLastLog(message.trim());
-    });
-    ffmpeg.on('progress', ({ progress: p }) => {
-      if (Number.isFinite(p)) {
-        setProgress(Math.min(100, Math.max(0, Math.round(p * 100))));
-      }
-    });
-
-    setStatusMessage('Initializing FFmpeg WebAssembly worker…');
-    await ffmpeg.load({
-      coreURL: coreBlobUrl,
-      wasmURL: wasmBlobUrl,
-    });
-
-    URL.revokeObjectURL(coreBlobUrl);
-    URL.revokeObjectURL(wasmBlobUrl);
-
-    ffmpegRef.current = ffmpeg;
+    ffmpegRef.current = instance;
     setFfmpegStatus('ready');
-    setProgress(100);
-    setStatusMessage('ffmpeg.wasm loaded and ready locally.');
-    return ffmpeg;
+    return instance;
   }, []);
 
-  // Determine which V1 clip will be exported by ffmpeg.wasm
-  const exportTargetClip = useMemo(() => {
-    if (selected?.track === 'V1') {
-      const found = videoClips.find((c) => c.id === selected.id);
-      if (found) return found;
-    }
-    if (activeV1Placement) return activeV1Placement.clip;
-    return videoClips[0] ?? null;
-  }, [selected, videoClips, activeV1Placement]);
-
-  const handleTrimExport = async () => {
-    if (!exportTargetClip) {
-      setStatusMessage('Add a video clip to V1 (or generate a sample clip) to export.');
-      return;
-    }
-    const asset = mediaBinRef.current.get(exportTargetClip.mediaId);
-    if (!asset) {
-      setStatusMessage('Source media asset is unavailable in memory.');
+  const handleExport = async () => {
+    if (v1Clips.length === 0) {
+      setInspectorTab('export');
+      setStatusMessage('Add at least one video or image clip to V1 to export.');
       return;
     }
 
+    setInspectorTab('export');
     try {
       const ffmpeg = await ensureFfmpegLoaded();
       setFfmpegStatus('processing');
-      setProgress(5);
-      setStatusMessage(`Writing "${exportTargetClip.name}" into local FFmpeg memory…`);
+      setProgress(8);
 
-      const inputExt = getFileExtension(asset.name);
-      const inputFile = `input.${inputExt}`;
-      const trimIn = exportTargetClip.sourceStart;
-      const trimDuration = Math.max(0.2, exportTargetClip.sourceEnd - trimIn);
+      let outBlob: Blob;
+      let ext = 'mp4';
 
-      let outExt = inputExt;
-      let mime = asset.blob.type || 'video/mp4';
-      let args: string[];
-
-      if (exportMode === 'audio-wav') {
-        outExt = 'wav';
-        mime = 'audio/wav';
-        args = [
-          '-ss',
-          trimIn.toFixed(2),
-          '-i',
-          inputFile,
-          '-t',
-          trimDuration.toFixed(2),
-          '-vn',
-          '-c:a',
-          'pcm_s16le',
-          `output.${outExt}`,
-        ];
-      } else if (exportMode === 'mp4-reencode') {
-        outExt = 'mp4';
-        mime = 'video/mp4';
-        args = [
-          '-ss',
-          trimIn.toFixed(2),
-          '-i',
-          inputFile,
-          '-t',
-          trimDuration.toFixed(2),
-          '-c:v',
-          'libx264',
-          '-preset',
-          'ultrafast',
-          '-crf',
-          '24',
-          '-pix_fmt',
-          'yuv420p',
-          ...(v1Muted ? ['-an'] : []),
-          '-movflags',
-          '+faststart',
-          `output.${outExt}`,
-        ];
-      } else {
-        outExt = inputExt === 'webm' ? 'webm' : 'mp4';
-        mime = outExt === 'webm' ? 'video/webm' : 'video/mp4';
-        args = [
-          '-ss',
-          trimIn.toFixed(2),
-          '-i',
-          inputFile,
-          '-t',
-          trimDuration.toFixed(2),
-          ...(v1Muted ? ['-an'] : []),
-          '-c',
-          'copy',
-          `output.${outExt}`,
-        ];
-      }
-
-      const outputFile = `output.${outExt}`;
-      await ffmpeg.writeFile(inputFile, await fetchFile(asset.blob));
-
-      setStatusMessage(`Exporting "${exportTargetClip.name}" (${exportMode})…`);
-      const exitCode = await ffmpeg.exec(args);
-      if (exitCode !== 0) {
-        throw new Error(
-          `ffmpeg exited with code ${exitCode}. Try MP4 H.264 Re-encode mode.`,
+      if (exportMode === 'single-copy') {
+        const singleClip =
+          (selectedKeys.length === 1 && selectedKeys[0].startsWith('V1:')
+            ? v1Clips.find((c) => clipKey('V1', c.id) === selectedKeys[0])
+            : null) ??
+          activeV1Clip ??
+          v1Clips[0];
+        if (!singleClip || singleClip.kind === 'image') {
+          throw new Error(
+            'Stream Copy requires a video clip. Use Multi-Clip Sequence MP4 for images.',
+          );
+        }
+        const asset = mediaBinMapRef.current.get(singleClip.mediaId);
+        if (!asset) throw new Error('Source video asset not found in memory.');
+        const res = await exportSingleClipStreamCopy(
+          ffmpeg,
+          singleClip,
+          asset,
+          v1Muted,
+          setStatusMessage,
         );
+        outBlob = res.blob;
+        ext = res.ext;
+      } else {
+        outBlob = await exportTimelineSequenceMp4({
+          ffmpeg,
+          mediaBin: mediaBinMapRef.current,
+          v1Clips,
+          a1Clips,
+          t1Clips,
+          v1Muted,
+          a1Muted,
+          t1Visible,
+          burnTextOverlays,
+          onStatus: setStatusMessage,
+          onProgress: setProgress,
+        });
+        ext = 'mp4';
       }
 
-      const outData = await ffmpeg.readFile(outputFile);
-      const bytes =
-        outData instanceof Uint8Array
-          ? new Uint8Array(outData)
-          : new TextEncoder().encode(outData);
-      const outBlob = new Blob([bytes], { type: mime });
-
-      await ffmpeg.deleteFile(inputFile).catch(() => {});
-      await ffmpeg.deleteFile(outputFile).catch(() => {});
-
-      const slug = (projectName.trim() || 'cut-export')
+      const slug = (projectName.trim() || 'gleedwave-cut')
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-');
-      const finalFileName = `${slug}.${outExt}`;
+      const fileName = `${slug}.${ext}`;
       const nextUrl = URL.createObjectURL(outBlob);
 
       setOutputUrl((prev) => {
         if (prev) URL.revokeObjectURL(prev);
         return nextUrl;
       });
-      setOutputName(finalFileName);
+      setOutputName(fileName);
       setFfmpegStatus('ready');
       setProgress(100);
       setStatusMessage(
-        `Exported ${finalFileName} (${(outBlob.size / 1024).toFixed(1)} KB) locally.`,
+        `Exported ${fileName} (${(outBlob.size / 1024).toFixed(1)} KB) locally.`,
       );
 
       const link = document.createElement('a');
       link.href = nextUrl;
-      link.download = finalFileName;
+      link.download = fileName;
       link.click();
     } catch (err) {
       setFfmpegStatus('error');
@@ -1021,46 +1199,77 @@ export default function CutPage() {
     }
   };
 
-  // Selected clip lookup for Inspector
-  const selectedV1Clip =
-    selected?.track === 'V1'
-      ? videoClips.find((c) => c.id === selected.id) ?? null
+  // Single selected clip lookup for Inspector
+  const singleSelectedKey = selectedKeys.length === 1 ? selectedKeys[0] : null;
+  const selectedV1 =
+    singleSelectedKey?.startsWith('V1:')
+      ? v1Clips.find((c) => clipKey('V1', c.id) === singleSelectedKey) ?? null
       : null;
-  const selectedA1Clip =
-    selected?.track === 'A1'
-      ? audioClips.find((c) => c.id === selected.id) ?? null
+  const selectedA1 =
+    singleSelectedKey?.startsWith('A1:')
+      ? a1Clips.find((c) => clipKey('A1', c.id) === singleSelectedKey) ?? null
       : null;
-  const selectedT1Clip =
-    selected?.track === 'T1'
-      ? textClips.find((c) => c.id === selected.id) ?? null
+  const selectedT1 =
+    singleSelectedKey?.startsWith('T1:')
+      ? t1Clips.find((c) => clipKey('T1', c.id) === singleSelectedKey) ?? null
       : null;
 
-  const updateSelectedMediaClip = (
-    track: 'V1' | 'A1',
-    id: string,
-    patch: Partial<MediaClip>,
-  ) => {
-    const setter = track === 'V1' ? setVideoClips : setAudioClips;
-    setter((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+  const patchV1Clip = (id: string, patch: Partial<VideoClip>, record = false) => {
+    if (record) pushHistorySnapshot(currentSnapshot());
+    setV1Clips((prev) =>
+      prev.map((c) => {
+        if (c.id !== id) return c;
+        const next = { ...c, ...patch };
+        // Keep duration coherent with available source length when speed changes on video
+        if (patch.speed !== undefined && c.kind === 'video') {
+          const remainingSource = Math.max(0.2, c.sourceDuration - c.sourceStart);
+          next.duration = Number(
+            Math.max(0.25, remainingSource / patch.speed).toFixed(2),
+          );
+        }
+        return next;
+      }),
+    );
   };
 
-  const updateSelectedTextClip = (id: string, patch: Partial<TextClip>) => {
-    setPersisted((prev) => ({
-      ...prev,
-      textClips: prev.textClips.map((t) => (t.id === id ? { ...t, ...patch } : t)),
-    }));
+  const patchA1Clip = (id: string, patch: Partial<AudioClip>, record = false) => {
+    if (record) pushHistorySnapshot(currentSnapshot());
+    setA1Clips((prev) =>
+      prev.map((c) => {
+        if (c.id !== id) return c;
+        const next = { ...c, ...patch };
+        if (patch.speed !== undefined) {
+          const remainingSource = Math.max(0.2, c.sourceDuration - c.sourceStart);
+          next.duration = Number(
+            Math.max(0.25, remainingSource / patch.speed).toFixed(2),
+          );
+        }
+        return next;
+      }),
+    );
   };
 
-  // Graduated ruler ticks
-  const rulerStepSec = zoom >= 120 ? 0.5 : zoom >= 65 ? 1 : 2;
+  const patchT1Clip = (id: string, patch: Partial<TextClip>, record = false) => {
+    if (record) pushHistorySnapshot(currentSnapshot());
+    patchPersisted({
+      t1Clips: t1Clips.map((c) => (c.id === id ? { ...c, ...patch } : c)),
+    });
+  };
+
+  const rulerStepSec = zoom >= 130 ? 0.5 : zoom >= 70 ? 1 : 2;
   const rulerTicks = useMemo(() => {
     const ticks: number[] = [];
-    const maxSec = Math.ceil(totalDuration + 1);
+    const maxSec = Math.ceil(totalDuration + 2);
     for (let t = 0; t <= maxSec; t += rulerStepSec) {
       ticks.push(Number(t.toFixed(2)));
     }
     return ticks;
   }, [totalDuration, rulerStepSec]);
+
+  const audioBinAssets = useMemo(
+    () => mediaBin.filter((a) => a.kind === 'audio'),
+    [mediaBin],
+  );
 
   const isBusy = ffmpegStatus === 'loading' || ffmpegStatus === 'processing';
 
@@ -1082,192 +1291,483 @@ export default function CutPage() {
               : ffmpegStatus === 'loading'
                 ? 'Loading WASM…'
                 : ffmpegStatus === 'processing'
-                  ? 'Encoding…'
+                  ? `Exporting ${progress}%`
                   : 'ffmpeg.wasm Standby'}
           </span>
         }
         actions={
           <>
-            <input
-              ref={videoInputRef}
-              id="cut-file-input"
-              type="file"
-              accept="video/*"
-              multiple
-              onChange={(e) => void handleImportVideos(e)}
-              style={{ display: 'none' }}
-            />
-            <input
-              ref={audioInputRef}
-              id="cut-audio-input"
-              type="file"
-              accept="audio/*"
-              multiple
-              onChange={(e) => void handleImportAudio(e)}
-              style={{ display: 'none' }}
-            />
             <button
-              id="cut-import-btn"
+              id="cut-undo-btn"
               type="button"
               className="btn btn-sm"
-              onClick={() => videoInputRef.current?.click()}
-              disabled={isBusy}
+              title="Undo (Cmd/Ctrl+Z)"
+              onClick={handleUndo}
+              disabled={past.length === 0}
             >
-              <Upload size={14} /> Add Video
+              <Undo2 size={14} /> Undo
             </button>
             <button
-              id="cut-import-audio-btn"
+              id="cut-redo-btn"
               type="button"
               className="btn btn-sm"
-              onClick={() => audioInputRef.current?.click()}
-              disabled={isBusy}
+              title="Redo (Cmd/Ctrl+Shift+Z)"
+              onClick={handleRedo}
+              disabled={future.length === 0}
             >
-              <Music size={14} /> Add Audio
-            </button>
-            <button
-              id="cut-sample-btn"
-              type="button"
-              className="btn btn-sm"
-              onClick={() => void handleGenerateSample()}
-              disabled={isBusy || generatingSample}
-            >
-              {generatingSample ? (
-                <Loader2 size={14} className="spin" />
-              ) : (
-                <Sparkles size={14} />
-              )}
-              Sample Clip
+              <Redo2 size={14} /> Redo
             </button>
           </>
         }
         exportId="cut-export-btn"
-        exportLabel={isBusy ? 'Processing…' : 'Export Clip'}
-        onExport={() => void handleTrimExport()}
-        exportDisabled={!exportTargetClip || isBusy}
+        exportLabel={isBusy ? 'Exporting…' : 'Export MP4'}
+        onExport={() => void handleExport()}
+        exportDisabled={v1Clips.length === 0 || isBusy}
       />
 
-      <div className="workspace-body">
-        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-          {/* Hidden audio element synced to A1 clips */}
-          <audio ref={audioRef} style={{ display: 'none' }} />
+      <div className="cut-nle-root">
+        {/* UPPER 3-PANEL WORKSPACE: Media Bin | Full-Bleed Preview | Contextual Inspector */}
+        <div className="cut-upper-grid">
+          {/* 1. LEFT PANEL: Media / Text / Audio Bin */}
+          <aside className="cut-bin-panel" aria-label="Media, Text, and Audio Bin">
+            <div className="cut-panel-tabs" role="tablist">
+              <button
+                id="cut-bin-tab-media"
+                type="button"
+                role="tab"
+                aria-selected={binTab === 'media'}
+                className={`cut-panel-tab ${binTab === 'media' ? 'active' : ''}`}
+                onClick={() => setBinTab('media')}
+              >
+                <FolderOpen size={13} /> Media
+              </button>
+              <button
+                id="cut-bin-tab-text"
+                type="button"
+                role="tab"
+                aria-selected={binTab === 'text'}
+                className={`cut-panel-tab ${binTab === 'text' ? 'active' : ''}`}
+                onClick={() => setBinTab('text')}
+              >
+                <Type size={13} /> Text
+              </button>
+              <button
+                id="cut-bin-tab-audio"
+                type="button"
+                role="tab"
+                aria-selected={binTab === 'audio'}
+                className={`cut-panel-tab ${binTab === 'audio' ? 'active' : ''}`}
+                onClick={() => setBinTab('audio')}
+              >
+                <Music size={13} /> Audio
+              </button>
+            </div>
 
-          {/* Preview Player + Live T1 Text Overlay */}
-          <div className="preview-stage-card">
-            <div className="cut-preview-frame">
-              {videoClips.length > 0 ? (
-                <video
-                  ref={videoRef}
-                  className="cut-preview-video"
-                  playsInline
-                  muted={v1Muted}
-                />
-              ) : (
-                <div
-                  style={{
-                    padding: '24px 28px',
-                    maxWidth: 430,
-                    textAlign: 'center',
-                    color: '#e2e8f0',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    gap: 10,
-                  }}
-                >
-                  <Film size={28} color="#60a5fa" />
-                  <div style={{ fontWeight: 700, fontSize: '0.98rem', color: '#ffffff' }}>
-                    Multi-Track Local Video Studio
+            <input
+              ref={mediaInputRef}
+              id="cut-file-input"
+              type="file"
+              accept="video/*,audio/*,image/*"
+              multiple
+              onChange={handleFileInput}
+              style={{ display: 'none' }}
+            />
+
+            <div className="cut-bin-body">
+              {binTab === 'media' && (
+                <>
+                  <div
+                    className={`cut-dropzone ${dropZoneActive ? 'drag-over' : ''}`}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setDropZoneActive(true);
+                    }}
+                    onDragLeave={() => setDropZoneActive(false)}
+                    onDrop={handleDropZoneDrop}
+                  >
+                    <div style={{ fontSize: '0.76rem', fontWeight: 650, color: '#0f172a' }}>
+                      Drop video, image, or audio
+                    </div>
+                    <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', justifyContent: 'center' }}>
+                      <button
+                        id="cut-import-btn"
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        onClick={() => mediaInputRef.current?.click()}
+                        disabled={importingMedia}
+                      >
+                        {importingMedia ? (
+                          <Loader2 size={12} className="spin" />
+                        ) : (
+                          <Upload size={12} />
+                        )}
+                        Import
+                      </button>
+                      <button
+                        id="cut-sample-btn"
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => void handleGenerateSampleVideo()}
+                        disabled={generatingSample}
+                      >
+                        {generatingSample ? (
+                          <Loader2 size={12} className="spin" />
+                        ) : (
+                          <Sparkles size={12} />
+                        )}
+                        Sample Video
+                      </button>
+                    </div>
                   </div>
-                  <div style={{ fontSize: '0.8rem', color: '#94a3b8', lineHeight: 1.5 }}>
-                    Add one or more video clips to V1, layer audio on A1, and
-                    preview live T1 text overlays — exported locally with
-                    self-hosted ffmpeg.wasm.
+
+                  {mediaBin.length === 0 ? (
+                    <div
+                      style={{
+                        padding: '18px 8px',
+                        textAlign: 'center',
+                        fontSize: '0.76rem',
+                        color: '#64748b',
+                        lineHeight: 1.5,
+                      }}
+                    >
+                      Your Media Bin is empty. Import files from disk or generate
+                      a sample clip to start editing.
+                    </div>
+                  ) : (
+                    <div className="cut-bin-grid">
+                      {mediaBin.map((asset) => (
+                        <div
+                          key={asset.id}
+                          className="cut-bin-card"
+                          draggable
+                          onDragStart={(e) => {
+                            e.dataTransfer.setData(
+                              'text/gleedwave-asset-id',
+                              asset.id,
+                            );
+                          }}
+                          title="Drag onto timeline or click + to add"
+                        >
+                          <div className="cut-bin-thumb">
+                            {asset.kind === 'audio' ? (
+                              <div
+                                style={{
+                                  width: '100%',
+                                  height: '100%',
+                                  padding: '10px 8px',
+                                  background:
+                                    'linear-gradient(135deg, #0f172a, #115e59)',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: 1.5,
+                                }}
+                              >
+                                {asset.waveform.slice(0, 28).map((pk, idx) => (
+                                  <span
+                                    key={idx}
+                                    style={{
+                                      flex: 1,
+                                      height: `${Math.max(14, Math.round(pk * 100))}%`,
+                                      background: '#5eead4',
+                                      borderRadius: 2,
+                                    }}
+                                  />
+                                ))}
+                              </div>
+                            ) : asset.thumbnails[0] ? (
+                              <img src={asset.thumbnails[0]} alt={asset.name} />
+                            ) : (
+                              <Film size={20} color="#94a3b8" />
+                            )}
+
+                            <button
+                              type="button"
+                              className="cut-bin-add"
+                              aria-label={`Add ${asset.name} to timeline`}
+                              onClick={() => addAssetToTimeline(asset)}
+                            >
+                              <Plus size={13} />
+                            </button>
+                            <span className="cut-bin-dur">
+                              {fmtTimecode(asset.duration)}
+                            </span>
+                          </div>
+                          <div className="cut-bin-meta">
+                            {asset.kind === 'video' ? (
+                              <Film size={11} color="#2563eb" />
+                            ) : asset.kind === 'image' ? (
+                              <ImageIcon size={11} color="#0d9488" />
+                            ) : (
+                              <Music size={11} color="#0f766e" />
+                            )}
+                            <span className="cut-bin-name">{asset.name}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+
+              {binTab === 'text' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ fontSize: '0.73rem', color: '#64748b' }}>
+                    Click any preset to insert a T1 overlay at the playhead (
+                    <span className="mono">{fmtTimecode(playhead)}</span>).
                   </div>
-                  <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+                  {TEXT_PRESETS.map((preset) => (
+                    <button
+                      key={preset.label}
+                      id={`cut-text-preset-${preset.label.toLowerCase().replace(/\s+/g, '-')}`}
+                      type="button"
+                      className="cut-text-preset"
+                      onClick={() => handleAddTextPreset(preset.template)}
+                    >
+                      <div>
+                        <div style={{ fontSize: '0.8rem', fontWeight: 650 }}>
+                          {preset.label}
+                        </div>
+                        <div style={{ fontSize: '0.7rem', color: '#64748b' }}>
+                          {preset.desc}
+                        </div>
+                      </div>
+                      <Plus size={14} color="#2563eb" />
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {binTab === 'audio' && (
+                <>
+                  <div style={{ display: 'flex', gap: 6 }}>
                     <button
                       type="button"
-                      className="btn btn-accent btn-sm"
-                      onClick={() => videoInputRef.current?.click()}
+                      className="btn btn-sm btn-primary"
+                      style={{ flex: 1 }}
+                      onClick={() => mediaInputRef.current?.click()}
                     >
-                      <Upload size={13} /> Import Video
+                      <Upload size={12} /> Import Audio
                     </button>
                     <button
+                      id="cut-sample-audio-btn"
                       type="button"
                       className="btn btn-sm"
-                      onClick={() => void handleGenerateSample()}
+                      style={{ flex: 1 }}
+                      onClick={() => void handleGenerateSampleAudio()}
                       disabled={generatingSample}
                     >
-                      <Sparkles size={13} /> 4s Sample Clip
+                      <Sparkles size={12} /> Synth Bed
                     </button>
                   </div>
-                </div>
-              )}
 
-              {/* Live T1 Text Overlays */}
-              {activeTextClips.length > 0 && (
-                <div
-                  className="cut-preview-overlay-layer"
-                  aria-label="Active T1 text overlays"
-                >
-                  {(['top', 'center', 'bottom'] as OverlayPosition[]).map((slot) => {
-                    const slotClips = activeTextClips.filter((c) => c.position === slot);
-                    return (
-                      <div
-                        key={slot}
-                        style={{
-                          flex: slot === 'center' ? 1 : '0 0 auto',
-                          display: 'flex',
-                          flexDirection: 'column',
-                          justifyContent:
-                            slot === 'top'
-                              ? 'flex-start'
-                              : slot === 'bottom'
-                                ? 'flex-end'
-                                : 'center',
-                          gap: 6,
-                        }}
-                      >
-                        {slotClips.map((tClip) => (
-                          <div
-                            key={tClip.id}
-                            className="cut-overlay-pill"
-                            style={{
-                              color: tClip.color,
-                              background: tClip.bgColor,
-                              fontSize: `${tClip.fontSize}px`,
-                            }}
-                          >
-                            {tClip.text}
+                  {audioBinAssets.length === 0 ? (
+                    <div
+                      style={{
+                        padding: '16px 6px',
+                        textAlign: 'center',
+                        fontSize: '0.75rem',
+                        color: '#64748b',
+                      }}
+                    >
+                      Import MP3/WAV audio or click <strong>Synth Bed</strong> to
+                      add a waveform clip to A1.
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                      {audioBinAssets.map((asset) => (
+                        <div
+                          key={asset.id}
+                          className="cut-text-preset"
+                          draggable
+                          onDragStart={(e) => {
+                            e.dataTransfer.setData(
+                              'text/gleedwave-asset-id',
+                              asset.id,
+                            );
+                          }}
+                          onClick={() => addAssetToTimeline(asset)}
+                        >
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div
+                              style={{
+                                fontSize: '0.76rem',
+                                fontWeight: 650,
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {asset.name}
+                            </div>
+                            <div
+                              style={{
+                                height: 18,
+                                marginTop: 4,
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 1.5,
+                              }}
+                            >
+                              {asset.waveform.slice(0, 36).map((pk, idx) => (
+                                <span
+                                  key={idx}
+                                  style={{
+                                    flex: 1,
+                                    height: `${Math.max(18, Math.round(pk * 100))}%`,
+                                    background: '#0d9488',
+                                    borderRadius: 2,
+                                  }}
+                                />
+                              ))}
+                            </div>
                           </div>
-                        ))}
-                      </div>
-                    );
-                  })}
-                </div>
+                          <span className="mono" style={{ fontSize: '0.68rem', color: '#64748b' }}>
+                            {fmtTimecode(asset.duration)}
+                          </span>
+                          <Plus size={14} color="#0d9488" />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
               )}
             </div>
-          </div>
+          </aside>
 
-          {/* OpenCut-Classic Multi-Track Timeline Dock */}
-          <div className="cut-timeline-dock">
-            <div className="cut-timeline-toolbar">
-              <div className="cut-timeline-group">
+          {/* 2. CENTER PANEL: Full-Bleed Large 16:9 Preview Canvas */}
+          <section className="cut-center-stage" aria-label="16:9 video preview stage">
+            <audio ref={audioRef} style={{ display: 'none' }} />
+
+            <div className="cut-stage-canvas-area">
+              <div className="cut-preview-frame">
+                <div className="cut-preview-box-16x9">
+                  {activeV1Clip && activeV1Asset ? (
+                    activeV1Clip.kind === 'image' ? (
+                      <img
+                        src={activeV1Asset.url}
+                        alt={activeV1Clip.name}
+                        className="cut-preview-image"
+                        style={activeV1VisualStyle}
+                      />
+                    ) : (
+                      <video
+                        ref={videoRef}
+                        className="cut-preview-video"
+                        playsInline
+                        muted={v1Muted}
+                        style={activeV1VisualStyle}
+                      />
+                    )
+                  ) : (
+                    <>
+                      <video
+                        ref={videoRef}
+                        style={{ display: 'none' }}
+                        playsInline
+                        muted={v1Muted}
+                      />
+                      <div
+                        style={{
+                          padding: 20,
+                          textAlign: 'center',
+                          color: '#94a3b8',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          gap: 8,
+                        }}
+                      >
+                        <Film size={28} color="#3b82f6" />
+                        <div style={{ fontSize: '0.9rem', fontWeight: 650, color: '#f8fafc' }}>
+                          {v1Clips.length === 0
+                            ? 'Add media from the Bin to begin editing'
+                            : 'Playhead is over an empty gap'}
+                        </div>
+                        <div style={{ fontSize: '0.75rem', maxWidth: 340 }}>
+                          Import videos, images, or audio on the left, or click
+                          Sample Video to test filmstrips, trims, grading, and MP4 export.
+                        </div>
+                      </div>
+                    </>
+                  )}
+
+                  {/* Live T1 Text Overlay Composition */}
+                  {activeT1Clips.length > 0 && (
+                    <div
+                      className="cut-preview-overlay-layer"
+                      aria-label="Live T1 text overlays"
+                    >
+                      {(['top', 'center', 'bottom'] as OverlayPosition[]).map((slot) => {
+                        const slotClips = activeT1Clips.filter(
+                          (c) => c.position === slot,
+                        );
+                        return (
+                          <div
+                            key={slot}
+                            style={{
+                              flex: slot === 'center' ? 1 : '0 0 auto',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              justifyContent:
+                                slot === 'top'
+                                  ? 'flex-start'
+                                  : slot === 'bottom'
+                                    ? 'flex-end'
+                                    : 'center',
+                              gap: 6,
+                            }}
+                          >
+                            {slotClips.map((tClip) => {
+                              const localT = Math.max(0, playhead - tClip.start);
+                              const fade = computeFadeMultiplier(
+                                localT,
+                                tClip.duration,
+                                tClip.fadeIn,
+                                tClip.fadeOut,
+                              );
+                              return (
+                                <div
+                                  key={tClip.id}
+                                  className="cut-overlay-pill"
+                                  style={{
+                                    color: tClip.color,
+                                    background: tClip.bgColor,
+                                    fontSize: `${tClip.fontSize}px`,
+                                    opacity: Math.max(0, Math.min(1, tClip.opacity * fade)),
+                                  }}
+                                >
+                                  {tClip.text}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Compact Dark Transport Bar */}
+            <div className="cut-stage-transport">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                 <button
                   id="cut-jump-start-btn"
                   type="button"
-                  className="btn btn-icon btn-sm"
+                  className="cut-dark-btn"
                   title="Jump to start"
                   onClick={() => {
                     setIsPlaying(false);
                     setPlayhead(0);
                   }}
                 >
-                  <SkipBack size={14} />
+                  <SkipBack size={13} />
                 </button>
                 <button
                   id="cut-play-btn"
                   type="button"
-                  className="btn btn-sm btn-primary"
+                  className="cut-dark-btn primary"
                   onClick={() => {
                     if (!isPlaying && playhead >= totalDuration - 0.05) {
                       setPlayhead(0);
@@ -1278,637 +1778,1117 @@ export default function CutPage() {
                   {isPlaying ? <Pause size={13} /> : <Play size={13} />}
                   {isPlaying ? 'Pause' : 'Play'}
                 </button>
-                <span className="chip mono">
-                  {fmtTimecode(playhead)} / {fmtTimecode(totalDuration)}
-                </span>
-              </div>
-
-              <div className="cut-timeline-group">
                 <button
-                  id="cut-split-btn"
                   type="button"
-                  className="btn btn-sm"
-                  title="Split clip at playhead (S)"
-                  onClick={handleSplitAtPlayhead}
-                  disabled={!selected && !activeV1Placement}
+                  className="cut-dark-btn"
+                  title="Jump to end"
+                  onClick={() => {
+                    setIsPlaying(false);
+                    setPlayhead(totalDuration);
+                  }}
                 >
-                  <Scissors size={13} /> Split
-                </button>
-                <button
-                  id="cut-move-left-btn"
-                  type="button"
-                  className="btn btn-icon btn-sm"
-                  title="Move clip earlier / reorder left"
-                  onClick={() => handleReorderSelected(-1)}
-                  disabled={!selected}
-                >
-                  <ArrowLeft size={13} />
-                </button>
-                <button
-                  id="cut-move-right-btn"
-                  type="button"
-                  className="btn btn-icon btn-sm"
-                  title="Move clip later / reorder right"
-                  onClick={() => handleReorderSelected(1)}
-                  disabled={!selected}
-                >
-                  <ArrowRight size={13} />
-                </button>
-                <button
-                  id="cut-delete-btn"
-                  type="button"
-                  className="btn btn-icon btn-sm"
-                  title="Delete selected clip (Del)"
-                  onClick={handleDeleteSelected}
-                  disabled={!selected}
-                >
-                  <Trash2 size={13} />
-                </button>
-                <button
-                  id="cut-add-text-btn"
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={handleAddTextClip}
-                >
-                  <Type size={13} /> + Text
+                  <SkipForward size={13} />
                 </button>
               </div>
 
-              <div className="cut-timeline-group">
+              <div className="mono" style={{ fontSize: '0.78rem', fontWeight: 600 }}>
+                {fmtTimecode(playhead)}{' '}
+                <span style={{ opacity: 0.5 }}>/ {fmtTimecode(totalDuration)}</span>
+              </div>
+
+              <div
+                className="mono"
+                style={{ fontSize: '0.7rem', color: '#94a3b8' }}
+              >
+                16:9 · 1280×720
+              </div>
+            </div>
+          </section>
+
+          {/* 3. RIGHT PANEL: Contextual Clip & Export Inspector */}
+          <aside className="cut-inspector-panel" aria-label="Clip and export inspector">
+            <div
+              className="cut-panel-tabs"
+              style={{ gridTemplateColumns: 'repeat(2, 1fr)' }}
+              role="tablist"
+            >
+              <button
+                id="cut-inspector-tab-clip"
+                type="button"
+                role="tab"
+                aria-selected={inspectorTab === 'clip'}
+                className={`cut-panel-tab ${inspectorTab === 'clip' ? 'active' : ''}`}
+                onClick={() => setInspectorTab('clip')}
+              >
+                <SlidersHorizontal size={13} /> Clip
+              </button>
+              <button
+                id="cut-inspector-tab-export"
+                type="button"
+                role="tab"
+                aria-selected={inspectorTab === 'export'}
+                className={`cut-panel-tab ${inspectorTab === 'export' ? 'active' : ''}`}
+                onClick={() => setInspectorTab('export')}
+              >
+                <Download size={13} /> Export
+              </button>
+            </div>
+
+            <div className="cut-inspector-body">
+              {inspectorTab === 'clip' ? (
+                <>
+                  {selectedKeys.length > 1 ? (
+                    <section className="inspector-section">
+                      <h2 className="inspector-title">
+                        Multi-Selection ({selectedKeys.length} clips)
+                      </h2>
+                      <div style={{ fontSize: '0.78rem', color: '#475569' }}>
+                        Bulk actions apply to all selected clips across tracks.
+                      </div>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ flex: 1 }}
+                          onClick={handleSplitAtPlayhead}
+                        >
+                          <Scissors size={13} /> Split All (S)
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ flex: 1 }}
+                          onClick={handleDeleteSelected}
+                        >
+                          <Trash2 size={13} /> Delete All
+                        </button>
+                      </div>
+                    </section>
+                  ) : selectedV1 ? (
+                    <>
+                      <section className="inspector-section">
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 6,
+                          }}
+                        >
+                          <h2 className="inspector-title">V1 · {selectedV1.name}</h2>
+                          <button
+                            type="button"
+                            className="btn btn-icon btn-sm"
+                            title="Reset clip adjustments"
+                            onClick={() =>
+                              patchV1Clip(
+                                selectedV1.id,
+                                {
+                                  speed: 1,
+                                  volume: 1,
+                                  opacity: 1,
+                                  fadeIn: 0,
+                                  fadeOut: 0,
+                                  brightness: 100,
+                                  contrast: 100,
+                                  saturate: 100,
+                                },
+                                true,
+                              )
+                            }
+                          >
+                            <RotateCcw size={12} />
+                          </button>
+                        </div>
+
+                        {selectedV1.kind === 'video' && (
+                          <label className="control-row">
+                            <span className="control-label-row">
+                              <span>Speed</span>
+                              <span className="mono">{selectedV1.speed.toFixed(2)}x</span>
+                            </span>
+                            <input
+                              id="cut-clip-speed"
+                              type="range"
+                              min={0.5}
+                              max={2}
+                              step={0.05}
+                              value={selectedV1.speed}
+                              onChange={(e) =>
+                                patchV1Clip(selectedV1.id, {
+                                  speed: Number(e.target.value),
+                                })
+                              }
+                              className="range-input"
+                            />
+                          </label>
+                        )}
+
+                        {selectedV1.kind === 'video' && (
+                          <label className="control-row">
+                            <span className="control-label-row">
+                              <span>Volume</span>
+                              <span className="mono">
+                                {Math.round(selectedV1.volume * 100)}%
+                              </span>
+                            </span>
+                            <input
+                              id="cut-clip-volume"
+                              type="range"
+                              min={0}
+                              max={2}
+                              step={0.05}
+                              value={selectedV1.volume}
+                              onChange={(e) =>
+                                patchV1Clip(selectedV1.id, {
+                                  volume: Number(e.target.value),
+                                })
+                              }
+                              className="range-input"
+                            />
+                          </label>
+                        )}
+
+                        <label className="control-row">
+                          <span className="control-label-row">
+                            <span>Opacity</span>
+                            <span className="mono">
+                              {Math.round(selectedV1.opacity * 100)}%
+                            </span>
+                          </span>
+                          <input
+                            id="cut-clip-opacity"
+                            type="range"
+                            min={0}
+                            max={1}
+                            step={0.02}
+                            value={selectedV1.opacity}
+                            onChange={(e) =>
+                              patchV1Clip(selectedV1.id, {
+                                opacity: Number(e.target.value),
+                              })
+                            }
+                            className="range-input"
+                          />
+                        </label>
+
+                        <div className="segmented-grid">
+                          <label className="control-row">
+                            <span className="control-label-row">
+                              <span>Fade In</span>
+                              <span className="mono">{selectedV1.fadeIn.toFixed(1)}s</span>
+                            </span>
+                            <input
+                              type="range"
+                              min={0}
+                              max={Math.min(3, selectedV1.duration / 2)}
+                              step={0.1}
+                              value={selectedV1.fadeIn}
+                              onChange={(e) =>
+                                patchV1Clip(selectedV1.id, {
+                                  fadeIn: Number(e.target.value),
+                                })
+                              }
+                              className="range-input"
+                            />
+                          </label>
+                          <label className="control-row">
+                            <span className="control-label-row">
+                              <span>Fade Out</span>
+                              <span className="mono">{selectedV1.fadeOut.toFixed(1)}s</span>
+                            </span>
+                            <input
+                              type="range"
+                              min={0}
+                              max={Math.min(3, selectedV1.duration / 2)}
+                              step={0.1}
+                              value={selectedV1.fadeOut}
+                              onChange={(e) =>
+                                patchV1Clip(selectedV1.id, {
+                                  fadeOut: Number(e.target.value),
+                                })
+                              }
+                              className="range-input"
+                            />
+                          </label>
+                        </div>
+                      </section>
+
+                      <section className="inspector-section">
+                        <h2 className="inspector-title">Color Adjustments</h2>
+                        <label className="control-row">
+                          <span className="control-label-row">
+                            <span>Brightness</span>
+                            <span className="mono">{selectedV1.brightness}%</span>
+                          </span>
+                          <input
+                            id="cut-clip-brightness"
+                            type="range"
+                            min={50}
+                            max={150}
+                            value={selectedV1.brightness}
+                            onChange={(e) =>
+                              patchV1Clip(selectedV1.id, {
+                                brightness: Number(e.target.value),
+                              })
+                            }
+                            className="range-input"
+                          />
+                        </label>
+
+                        <label className="control-row">
+                          <span className="control-label-row">
+                            <span>Contrast</span>
+                            <span className="mono">{selectedV1.contrast}%</span>
+                          </span>
+                          <input
+                            id="cut-clip-contrast"
+                            type="range"
+                            min={50}
+                            max={150}
+                            value={selectedV1.contrast}
+                            onChange={(e) =>
+                              patchV1Clip(selectedV1.id, {
+                                contrast: Number(e.target.value),
+                              })
+                            }
+                            className="range-input"
+                          />
+                        </label>
+
+                        <label className="control-row">
+                          <span className="control-label-row">
+                            <span>Saturation</span>
+                            <span className="mono">{selectedV1.saturate}%</span>
+                          </span>
+                          <input
+                            id="cut-clip-saturation"
+                            type="range"
+                            min={0}
+                            max={200}
+                            value={selectedV1.saturate}
+                            onChange={(e) =>
+                              patchV1Clip(selectedV1.id, {
+                                saturate: Number(e.target.value),
+                              })
+                            }
+                            className="range-input"
+                          />
+                        </label>
+                      </section>
+                    </>
+                  ) : selectedA1 ? (
+                    <section className="inspector-section">
+                      <h2 className="inspector-title">A1 · {selectedA1.name}</h2>
+
+                      <label className="control-row">
+                        <span className="control-label-row">
+                          <span>Speed</span>
+                          <span className="mono">{selectedA1.speed.toFixed(2)}x</span>
+                        </span>
+                        <input
+                          type="range"
+                          min={0.5}
+                          max={2}
+                          step={0.05}
+                          value={selectedA1.speed}
+                          onChange={(e) =>
+                            patchA1Clip(selectedA1.id, {
+                              speed: Number(e.target.value),
+                            })
+                          }
+                          className="range-input"
+                        />
+                      </label>
+
+                      <label className="control-row">
+                        <span className="control-label-row">
+                          <span>Volume</span>
+                          <span className="mono">
+                            {Math.round(selectedA1.volume * 100)}%
+                          </span>
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={2}
+                          step={0.05}
+                          value={selectedA1.volume}
+                          onChange={(e) =>
+                            patchA1Clip(selectedA1.id, {
+                              volume: Number(e.target.value),
+                            })
+                          }
+                          className="range-input"
+                        />
+                      </label>
+
+                      <div className="segmented-grid">
+                        <label className="control-row">
+                          <span className="control-label-row">
+                            <span>Fade In</span>
+                            <span className="mono">{selectedA1.fadeIn.toFixed(1)}s</span>
+                          </span>
+                          <input
+                            type="range"
+                            min={0}
+                            max={Math.min(3, selectedA1.duration / 2)}
+                            step={0.1}
+                            value={selectedA1.fadeIn}
+                            onChange={(e) =>
+                              patchA1Clip(selectedA1.id, {
+                                fadeIn: Number(e.target.value),
+                              })
+                            }
+                            className="range-input"
+                          />
+                        </label>
+                        <label className="control-row">
+                          <span className="control-label-row">
+                            <span>Fade Out</span>
+                            <span className="mono">{selectedA1.fadeOut.toFixed(1)}s</span>
+                          </span>
+                          <input
+                            type="range"
+                            min={0}
+                            max={Math.min(3, selectedA1.duration / 2)}
+                            step={0.1}
+                            value={selectedA1.fadeOut}
+                            onChange={(e) =>
+                              patchA1Clip(selectedA1.id, {
+                                fadeOut: Number(e.target.value),
+                              })
+                            }
+                            className="range-input"
+                          />
+                        </label>
+                      </div>
+                    </section>
+                  ) : selectedT1 ? (
+                    <section className="inspector-section">
+                      <h2 className="inspector-title">T1 Text Overlay</h2>
+                      <label className="control-row">
+                        <span className="control-label-row">Caption Text</span>
+                        <input
+                          id="cut-t1-text-input"
+                          type="text"
+                          className="text-input"
+                          value={selectedT1.text}
+                          onChange={(e) =>
+                            patchT1Clip(selectedT1.id, { text: e.target.value })
+                          }
+                        />
+                      </label>
+
+                      <div
+                        className="segmented-grid"
+                        style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}
+                      >
+                        {(['top', 'center', 'bottom'] as OverlayPosition[]).map((pos) => (
+                          <button
+                            key={pos}
+                            type="button"
+                            className={`btn btn-sm ${selectedT1.position === pos ? 'btn-active' : ''}`}
+                            onClick={() =>
+                              patchT1Clip(selectedT1.id, { position: pos }, true)
+                            }
+                          >
+                            {pos[0].toUpperCase() + pos.slice(1)}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.75rem' }}>
+                          <span>Text</span>
+                          <input
+                            type="color"
+                            value={selectedT1.color}
+                            onChange={(e) =>
+                              patchT1Clip(selectedT1.id, { color: e.target.value })
+                            }
+                          />
+                        </label>
+                        <label className="control-row" style={{ flex: 1 }}>
+                          <span className="control-label-row">
+                            <span>Size</span>
+                            <span className="mono">{selectedT1.fontSize}px</span>
+                          </span>
+                          <input
+                            type="range"
+                            min={16}
+                            max={52}
+                            value={selectedT1.fontSize}
+                            onChange={(e) =>
+                              patchT1Clip(selectedT1.id, {
+                                fontSize: Number(e.target.value),
+                              })
+                            }
+                            className="range-input"
+                          />
+                        </label>
+                      </div>
+
+                      <label className="control-row">
+                        <span className="control-label-row">
+                          <span>Opacity</span>
+                          <span className="mono">
+                            {Math.round(selectedT1.opacity * 100)}%
+                          </span>
+                        </span>
+                        <input
+                          type="range"
+                          min={0.1}
+                          max={1}
+                          step={0.05}
+                          value={selectedT1.opacity}
+                          onChange={(e) =>
+                            patchT1Clip(selectedT1.id, {
+                              opacity: Number(e.target.value),
+                            })
+                          }
+                          className="range-input"
+                        />
+                      </label>
+
+                      <div className="segmented-grid">
+                        <label className="control-row">
+                          <span className="control-label-row">
+                            <span>Fade In</span>
+                            <span className="mono">{selectedT1.fadeIn.toFixed(1)}s</span>
+                          </span>
+                          <input
+                            type="range"
+                            min={0}
+                            max={2}
+                            step={0.1}
+                            value={selectedT1.fadeIn}
+                            onChange={(e) =>
+                              patchT1Clip(selectedT1.id, {
+                                fadeIn: Number(e.target.value),
+                              })
+                            }
+                            className="range-input"
+                          />
+                        </label>
+                        <label className="control-row">
+                          <span className="control-label-row">
+                            <span>Fade Out</span>
+                            <span className="mono">{selectedT1.fadeOut.toFixed(1)}s</span>
+                          </span>
+                          <input
+                            type="range"
+                            min={0}
+                            max={2}
+                            step={0.1}
+                            value={selectedT1.fadeOut}
+                            onChange={(e) =>
+                              patchT1Clip(selectedT1.id, {
+                                fadeOut: Number(e.target.value),
+                              })
+                            }
+                            className="range-input"
+                          />
+                        </label>
+                      </div>
+                    </section>
+                  ) : (
+                    <div
+                      style={{
+                        padding: '18px 4px',
+                        fontSize: '0.78rem',
+                        color: '#64748b',
+                        lineHeight: 1.55,
+                      }}
+                    >
+                      Select any clip on <strong>V1</strong>, <strong>A1</strong>,
+                      or <strong>T1</strong> to adjust speed, volume, opacity,
+                      fades, color grading, or overlay text.
+                    </div>
+                  )}
+                </>
+              ) : (
+                <section className="inspector-section">
+                  <h2 className="inspector-title">Multi-Clip MP4 Export</h2>
+
+                  <div style={{ fontSize: '0.75rem', color: '#475569' }}>
+                    Sequence: <strong>{v1Clips.length} V1</strong> ·{' '}
+                    <strong>{a1Clips.length} A1</strong> ·{' '}
+                    <strong>{t1Clips.length} T1</strong> (
+                    <span className="mono">{fmtTimecode(totalDuration)}</span>)
+                  </div>
+
+                  <select
+                    id="cut-export-mode"
+                    className="select-input"
+                    value={exportMode}
+                    onChange={(e) =>
+                      patchPersisted({ exportMode: e.target.value as ExportMode })
+                    }
+                  >
+                    <option value="sequence-mp4">
+                      Multi-Clip Sequence MP4 (H.264 + FX)
+                    </option>
+                    <option value="single-copy">
+                      Fast Single-Clip Stream Copy
+                    </option>
+                  </select>
+
+                  {exportMode === 'sequence-mp4' && (
+                    <label
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        fontSize: '0.78rem',
+                        color: '#334155',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <input
+                        id="cut-burn-text-checkbox"
+                        type="checkbox"
+                        checked={burnTextOverlays}
+                        onChange={(e) =>
+                          patchPersisted({ burnTextOverlays: e.target.checked })
+                        }
+                      />
+                      <span>Burn in T1 text overlays</span>
+                    </label>
+                  )}
+
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button
+                      id="cut-preload-ffmpeg-btn"
+                      type="button"
+                      className="btn btn-sm"
+                      style={{ flex: 1 }}
+                      onClick={() =>
+                        void ensureFfmpegLoaded().catch((err) => {
+                          setFfmpegStatus('error');
+                          setStatusMessage(
+                            err instanceof Error ? err.message : 'Load failed',
+                          );
+                        })
+                      }
+                      disabled={isBusy || ffmpegStatus === 'ready'}
+                    >
+                      {ffmpegStatus === 'loading' ? (
+                        <Loader2 size={13} className="spin" />
+                      ) : (
+                        <Cpu size={13} />
+                      )}
+                      {ffmpegStatus === 'ready' ? 'Core Ready' : 'Preload Core'}
+                    </button>
+
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-accent"
+                      style={{ flex: 1 }}
+                      onClick={() => void handleExport()}
+                      disabled={v1Clips.length === 0 || isBusy}
+                    >
+                      <Download size={13} /> Export MP4
+                    </button>
+                  </div>
+
+                  {(isBusy || progress > 0) && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                      <div className="control-label-row">
+                        <span>Progress</span>
+                        <span className="mono">{progress}%</span>
+                      </div>
+                      <div className="progress-track">
+                        <div className="progress-fill" style={{ width: `${progress}%` }} />
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="coep-callout">
+                    {isolated ? (
+                      <ShieldCheck
+                        size={15}
+                        color="#059669"
+                        style={{ flexShrink: 0, marginTop: 2 }}
+                      />
+                    ) : (
+                      <ShieldAlert
+                        size={15}
+                        color="#b45309"
+                        style={{ flexShrink: 0, marginTop: 2 }}
+                      />
+                    )}
+                    <div>{statusMessage}</div>
+                  </div>
+
+                  {lastLog && (
+                    <div
+                      className="mono"
+                      style={{
+                        fontSize: '0.66rem',
+                        color: '#64748b',
+                        background: 'rgba(15, 23, 42, 0.04)',
+                        padding: '6px 8px',
+                        borderRadius: 8,
+                        wordBreak: 'break-word',
+                      }}
+                    >
+                      {lastLog}
+                    </div>
+                  )}
+
+                  {outputUrl && (
+                    <div
+                      className="coep-callout"
+                      style={{
+                        background: 'var(--success-bg)',
+                        borderColor: 'var(--success-border)',
+                        color: 'var(--success-ink)',
+                        flexDirection: 'column',
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          fontWeight: 700,
+                        }}
+                      >
+                        <CheckCircle2 size={14} /> Export ready
+                      </div>
+                      <a
+                        href={outputUrl}
+                        download={outputName}
+                        className="btn btn-sm btn-primary"
+                        style={{ width: '100%' }}
+                      >
+                        <Download size={13} /> Download {outputName}
+                      </a>
+                    </div>
+                  )}
+                </section>
+              )}
+            </div>
+          </aside>
+        </div>
+
+        {/* 4. BOTTOM FULL-WIDTH RICH MULTI-TRACK TIMELINE */}
+        <div className="cut-timeline-dock">
+          <div className="cut-timeline-toolbar">
+            <div className="cut-timeline-group">
+              <button
+                id="cut-split-btn"
+                type="button"
+                className="btn btn-sm"
+                title="Split clip(s) at playhead (S)"
+                onClick={handleSplitAtPlayhead}
+                disabled={v1Clips.length === 0 && a1Clips.length === 0 && t1Clips.length === 0}
+              >
+                <Scissors size={13} /> Split (S)
+              </button>
+              <button
+                id="cut-duplicate-btn"
+                type="button"
+                className="btn btn-sm"
+                title="Duplicate selected clip"
+                onClick={handleDuplicateSelected}
+                disabled={selectedKeys.length !== 1}
+              >
+                <Copy size={13} /> Duplicate
+              </button>
+              <button
+                id="cut-delete-btn"
+                type="button"
+                className="btn btn-sm"
+                title="Delete selected clip(s) (Del)"
+                onClick={handleDeleteSelected}
+                disabled={selectedKeys.length === 0}
+              >
+                <Trash2 size={13} /> Delete
+                {selectedKeys.length > 1 ? ` (${selectedKeys.length})` : ''}
+              </button>
+              <button
+                id="cut-snap-btn"
+                type="button"
+                className={`btn btn-sm ${snapEnabled ? 'btn-active' : ''}`}
+                title="Toggle magnetic edge snapping"
+                onClick={() => patchPersisted({ snapEnabled: !snapEnabled })}
+              >
+                <Magnet size={13} /> Snap
+              </button>
+              <button
+                id="cut-add-text-btn"
+                type="button"
+                className="btn btn-sm"
+                onClick={() => handleAddTextPreset(TEXT_PRESETS[0].template)}
+              >
+                <Type size={13} /> + Text
+              </button>
+            </div>
+
+            <div className="cut-timeline-group">
+              <span style={{ fontSize: '0.7rem', color: '#64748b' }}>
+                Shift+Click multi-select · Drag edges to trim
+              </span>
+              <button
+                id="cut-zoom-out-btn"
+                type="button"
+                className="btn btn-icon btn-sm"
+                title="Zoom out"
+                onClick={() =>
+                  patchPersisted({ zoom: Math.max(40, zoom - 20) })
+                }
+              >
+                <ZoomOut size={13} />
+              </button>
+              <input
+                id="cut-zoom-slider"
+                type="range"
+                min={40}
+                max={200}
+                step={5}
+                value={zoom}
+                onChange={(e) =>
+                  patchPersisted({ zoom: Number(e.target.value) })
+                }
+                className="range-input"
+                style={{ width: 88 }}
+                aria-label="Timeline zoom"
+              />
+              <button
+                id="cut-zoom-in-btn"
+                type="button"
+                className="btn btn-icon btn-sm"
+                title="Zoom in"
+                onClick={() =>
+                  patchPersisted({ zoom: Math.min(200, zoom + 20) })
+                }
+              >
+                <ZoomIn size={13} />
+              </button>
+              <span className="mono" style={{ fontSize: '0.68rem', color: '#64748b' }}>
+                {Math.round((zoom / 95) * 100)}%
+              </span>
+            </div>
+          </div>
+
+          <div className="cut-timeline-viewport">
+            <div className="cut-track-headers">
+              <div className="cut-ruler-corner">
+                <span>Timeline</span>
+                <span className="mono">3</span>
+              </div>
+
+              <div className="cut-track-header v1">
+                <div className="cut-track-name">
+                  <span className="cut-track-code">V1 · Video</span>
+                  <span className="cut-track-sub">{v1Clips.length} clips</span>
+                </div>
                 <button
-                  id="cut-zoom-out-btn"
+                  id="cut-mute-v1-btn"
                   type="button"
-                  className="btn btn-icon btn-sm"
-                  title="Zoom out timeline"
-                  onClick={() =>
-                    patchPersisted({ zoom: Math.max(35, zoom - 20) })
-                  }
+                  className={`cut-track-action ${v1Muted ? 'muted' : ''}`}
+                  title={v1Muted ? 'Unmute V1 audio' : 'Mute V1 audio'}
+                  onClick={() => patchPersisted({ v1Muted: !v1Muted })}
                 >
-                  <ZoomOut size={13} />
+                  {v1Muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
                 </button>
-                <input
-                  id="cut-zoom-slider"
-                  type="range"
-                  min={35}
-                  max={180}
-                  step={5}
-                  value={zoom}
-                  onChange={(e) =>
-                    patchPersisted({ zoom: Number(e.target.value) })
-                  }
-                  className="range-input"
-                  style={{ width: 84 }}
-                  aria-label="Timeline zoom"
-                />
+              </div>
+
+              <div className="cut-track-header a1">
+                <div className="cut-track-name">
+                  <span className="cut-track-code">A1 · Audio</span>
+                  <span className="cut-track-sub">{a1Clips.length} clips</span>
+                </div>
                 <button
-                  id="cut-zoom-in-btn"
+                  id="cut-mute-a1-btn"
                   type="button"
-                  className="btn btn-icon btn-sm"
-                  title="Zoom in timeline"
-                  onClick={() =>
-                    patchPersisted({ zoom: Math.min(180, zoom + 20) })
-                  }
+                  className={`cut-track-action ${a1Muted ? 'muted' : ''}`}
+                  title={a1Muted ? 'Unmute A1 track' : 'Mute A1 track'}
+                  onClick={() => patchPersisted({ a1Muted: !a1Muted })}
                 >
-                  <ZoomIn size={13} />
+                  {a1Muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
                 </button>
-                <span className="mono" style={{ fontSize: '0.7rem', color: '#64748b' }}>
-                  {Math.round((zoom / 90) * 100)}%
-                </span>
+              </div>
+
+              <div className="cut-track-header t1">
+                <div className="cut-track-name">
+                  <span className="cut-track-code">T1 · Text</span>
+                  <span className="cut-track-sub">{t1Clips.length} overlays</span>
+                </div>
+                <button
+                  id="cut-toggle-t1-btn"
+                  type="button"
+                  className={`cut-track-action ${!t1Visible ? 'muted' : ''}`}
+                  title={t1Visible ? 'Hide T1 overlays' : 'Show T1 overlays'}
+                  onClick={() => patchPersisted({ t1Visible: !t1Visible })}
+                >
+                  {t1Visible ? <Eye size={14} /> : <EyeOff size={14} />}
+                </button>
               </div>
             </div>
 
-            <div className="cut-timeline-viewport">
-              {/* Fixed Track Headers */}
-              <div className="cut-track-headers">
-                <div className="cut-ruler-corner">
-                  <span>Tracks</span>
-                  <span className="mono">3</span>
-                </div>
-
-                <div className="cut-track-header">
-                  <div className="cut-track-name">
-                    <span className="cut-track-code">V1 · Video</span>
-                    <span className="cut-track-sub">{videoClips.length} clips</span>
-                  </div>
-                  <button
-                    id="cut-mute-v1-btn"
-                    type="button"
-                    className={`cut-track-action ${v1Muted ? 'muted' : ''}`}
-                    title={v1Muted ? 'Unmute V1 audio' : 'Mute V1 audio'}
-                    onClick={() => patchPersisted({ v1Muted: !v1Muted })}
-                  >
-                    {v1Muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
-                  </button>
-                </div>
-
-                <div className="cut-track-header">
-                  <div className="cut-track-name">
-                    <span className="cut-track-code">A1 · Audio</span>
-                    <span className="cut-track-sub">{audioClips.length} clips</span>
-                  </div>
-                  <button
-                    id="cut-mute-a1-btn"
-                    type="button"
-                    className={`cut-track-action ${a1Muted ? 'muted' : ''}`}
-                    title={a1Muted ? 'Unmute A1 track' : 'Mute A1 track'}
-                    onClick={() => patchPersisted({ a1Muted: !a1Muted })}
-                  >
-                    {a1Muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
-                  </button>
-                </div>
-
-                <div className="cut-track-header">
-                  <div className="cut-track-name">
-                    <span className="cut-track-code">T1 · Text</span>
-                    <span className="cut-track-sub">{textClips.length} overlays</span>
-                  </div>
-                  <button
-                    id="cut-toggle-t1-btn"
-                    type="button"
-                    className={`cut-track-action ${!t1Visible ? 'muted' : ''}`}
-                    title={t1Visible ? 'Hide T1 overlays' : 'Show T1 overlays'}
-                    onClick={() => patchPersisted({ t1Visible: !t1Visible })}
-                  >
-                    {t1Visible ? <Eye size={14} /> : <EyeOff size={14} />}
-                  </button>
-                </div>
-              </div>
-
-              {/* Scrollable Ruler + Multi-Track Lanes + Playhead */}
-              <div className="cut-tracks-scroll">
+            <div className="cut-tracks-scroll">
+              <div
+                ref={tracksCanvasRef}
+                className="cut-tracks-canvas"
+                style={{ width: `${timelineWidthPx}px` }}
+                onPointerMove={handleClipPointerMove}
+                onPointerUp={handleClipPointerUp}
+              >
+                {/* Scrubbable Time Ruler */}
                 <div
-                  ref={tracksCanvasRef}
-                  className="cut-tracks-canvas"
-                  style={{ width: `${timelineWidthPx}px` }}
+                  id="cut-time-ruler"
+                  className="cut-ruler"
+                  onPointerDown={(e) => {
+                    scrubbingRef.current = true;
+                    setIsPlaying(false);
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    scrubToClientX(e.clientX);
+                  }}
+                  onPointerMove={(e) => {
+                    if (scrubbingRef.current) scrubToClientX(e.clientX);
+                  }}
+                  onPointerUp={() => {
+                    scrubbingRef.current = false;
+                  }}
                 >
-                  {/* Scrubbable Time Ruler */}
-                  <div
-                    id="cut-time-ruler"
-                    className="cut-ruler"
-                    onPointerDown={handleRulerPointerDown}
-                    onPointerMove={handleRulerPointerMove}
-                    onPointerUp={handleRulerPointerUp}
-                  >
-                    {rulerTicks.map((sec) => (
+                  {rulerTicks.map((sec) => (
+                    <div
+                      key={sec}
+                      className="cut-ruler-tick"
+                      style={{ left: `${sec * zoom}px` }}
+                    >
+                      {sec}s
+                    </div>
+                  ))}
+                </div>
+
+                {/* V1 Video / Image Lane with Real Filmstrip Thumbnails */}
+                <div
+                  className={`cut-lane v1 ${v1Muted ? 'muted-lane' : ''}`}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => handleLaneDrop(e, 'V1')}
+                  onPointerDown={(e) => {
+                    if (e.target === e.currentTarget) {
+                      setIsPlaying(false);
+                      setSelectedKeys([]);
+                      scrubToClientX(e.clientX);
+                    }
+                  }}
+                >
+                  {v1Clips.map((clip) => {
+                    const key = clipKey('V1', clip.id);
+                    const isSel = selectedKeys.includes(key);
+                    const asset = mediaBinById.get(clip.mediaId);
+                    const thumbs = asset?.thumbnails ?? [];
+                    const clipWidth = Math.max(40, clip.duration * zoom - 2);
+                    const tileCount = Math.max(1, Math.min(12, Math.ceil(clipWidth / 68)));
+
+                    return (
                       <div
-                        key={sec}
-                        className="cut-ruler-tick"
-                        style={{ left: `${sec * zoom}px` }}
+                        key={clip.id}
+                        className={`cut-clip cut-clip-video ${isSel ? 'selected' : ''}`}
+                        style={{
+                          left: `${clip.start * zoom}px`,
+                          width: `${clipWidth}px`,
+                        }}
+                        onPointerDown={(e) =>
+                          handleClipPointerDown(e, 'V1', clip.id, 'move')
+                        }
                       >
-                        {sec}s
+                        {thumbs.length > 0 && (
+                          <div className="cut-clip-filmstrip">
+                            {Array.from({ length: tileCount }, (_, idx) => {
+                              const thumbIdx = Math.min(
+                                thumbs.length - 1,
+                                Math.floor((idx / tileCount) * thumbs.length),
+                              );
+                              return (
+                                <img
+                                  key={idx}
+                                  src={thumbs[thumbIdx]}
+                                  alt=""
+                                  draggable={false}
+                                />
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        <div className="cut-clip-badge-bar">
+                          <span className="cut-clip-label">{clip.name}</span>
+                          <span className="cut-clip-dur">
+                            {clip.speed !== 1 ? `${clip.speed}x · ` : ''}
+                            {clip.duration.toFixed(1)}s
+                          </span>
+                        </div>
+
+                        <span
+                          className="cut-trim-handle left"
+                          title="Drag to trim start"
+                          onPointerDown={(e) =>
+                            handleClipPointerDown(e, 'V1', clip.id, 'trim-left')
+                          }
+                        />
+                        <span
+                          className="cut-trim-handle right"
+                          title="Drag to trim end"
+                          onPointerDown={(e) =>
+                            handleClipPointerDown(e, 'V1', clip.id, 'trim-right')
+                          }
+                        />
                       </div>
-                    ))}
-                  </div>
+                    );
+                  })}
+                </div>
 
-                  {/* V1 Video Lane */}
-                  <div
-                    className={`cut-lane ${v1Muted ? 'muted-lane' : ''}`}
-                    onPointerDown={(e) => {
-                      if (e.target === e.currentTarget) {
-                        setIsPlaying(false);
-                        scrubToClientX(e.clientX);
-                      }
-                    }}
-                  >
-                    {placedV1.map((item) => {
-                      const isSel =
-                        selected?.track === 'V1' && selected.id === item.clip.id;
-                      return (
-                        <div
-                          key={item.clip.id}
-                          className={`cut-clip cut-clip-video ${isSel ? 'selected' : ''}`}
-                          style={{
-                            left: `${item.timelineStart * zoom}px`,
-                            width: `${Math.max(36, item.duration * zoom - 2)}px`,
-                          }}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSelected({ track: 'V1', id: item.clip.id });
-                          }}
-                        >
-                          <span className="cut-clip-label">{item.clip.name}</span>
+                {/* A1 Audio Lane with Real Web Audio Waveforms */}
+                <div
+                  className={`cut-lane a1 ${a1Muted ? 'muted-lane' : ''}`}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => handleLaneDrop(e, 'A1')}
+                  onPointerDown={(e) => {
+                    if (e.target === e.currentTarget) {
+                      setIsPlaying(false);
+                      setSelectedKeys([]);
+                      scrubToClientX(e.clientX);
+                    }
+                  }}
+                >
+                  {a1Clips.map((clip) => {
+                    const key = clipKey('A1', clip.id);
+                    const isSel = selectedKeys.includes(key);
+                    const asset = mediaBinById.get(clip.mediaId);
+                    const peaks = asset?.waveform ?? [];
+                    const clipWidth = Math.max(40, clip.duration * zoom - 2);
+
+                    return (
+                      <div
+                        key={clip.id}
+                        className={`cut-clip cut-clip-audio ${isSel ? 'selected' : ''}`}
+                        style={{
+                          left: `${clip.start * zoom}px`,
+                          width: `${clipWidth}px`,
+                        }}
+                        onPointerDown={(e) =>
+                          handleClipPointerDown(e, 'A1', clip.id, 'move')
+                        }
+                      >
+                        {peaks.length > 0 && (
+                          <div className="cut-clip-waveform">
+                            {peaks.slice(0, Math.min(peaks.length, Math.max(16, Math.floor(clipWidth / 4)))).map((pk, idx) => (
+                              <span
+                                key={idx}
+                                className="cut-wave-bar"
+                                style={{
+                                  height: `${Math.max(14, Math.round(pk * 100))}%`,
+                                }}
+                              />
+                            ))}
+                          </div>
+                        )}
+
+                        <div className="cut-clip-badge-bar">
+                          <span className="cut-clip-label">{clip.name}</span>
                           <span className="cut-clip-dur">
-                            {item.duration.toFixed(1)}s
+                            {clip.duration.toFixed(1)}s
                           </span>
                         </div>
-                      );
-                    })}
-                  </div>
 
-                  {/* A1 Audio Lane */}
-                  <div
-                    className={`cut-lane ${a1Muted ? 'muted-lane' : ''}`}
-                    onPointerDown={(e) => {
-                      if (e.target === e.currentTarget) {
-                        setIsPlaying(false);
-                        scrubToClientX(e.clientX);
-                      }
-                    }}
-                  >
-                    {placedA1.map((item) => {
-                      const isSel =
-                        selected?.track === 'A1' && selected.id === item.clip.id;
-                      return (
-                        <div
-                          key={item.clip.id}
-                          className={`cut-clip cut-clip-audio ${isSel ? 'selected' : ''}`}
-                          style={{
-                            left: `${item.timelineStart * zoom}px`,
-                            width: `${Math.max(36, item.duration * zoom - 2)}px`,
-                          }}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSelected({ track: 'A1', id: item.clip.id });
-                          }}
-                        >
-                          <span className="cut-clip-label">{item.clip.name}</span>
-                          <span className="cut-clip-dur">
-                            {item.duration.toFixed(1)}s
+                        <span
+                          className="cut-trim-handle left"
+                          title="Drag to trim start"
+                          onPointerDown={(e) =>
+                            handleClipPointerDown(e, 'A1', clip.id, 'trim-left')
+                          }
+                        />
+                        <span
+                          className="cut-trim-handle right"
+                          title="Drag to trim end"
+                          onPointerDown={(e) =>
+                            handleClipPointerDown(e, 'A1', clip.id, 'trim-right')
+                          }
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* T1 Text Overlay Lane */}
+                <div
+                  className={`cut-lane t1 ${!t1Visible ? 'muted-lane' : ''}`}
+                  onPointerDown={(e) => {
+                    if (e.target === e.currentTarget) {
+                      setIsPlaying(false);
+                      setSelectedKeys([]);
+                      scrubToClientX(e.clientX);
+                    }
+                  }}
+                >
+                  {t1Clips.map((tClip) => {
+                    const key = clipKey('T1', tClip.id);
+                    const isSel = selectedKeys.includes(key);
+                    return (
+                      <div
+                        key={tClip.id}
+                        className={`cut-clip cut-clip-text ${isSel ? 'selected' : ''}`}
+                        style={{
+                          left: `${tClip.start * zoom}px`,
+                          width: `${Math.max(44, tClip.duration * zoom - 2)}px`,
+                        }}
+                        onPointerDown={(e) =>
+                          handleClipPointerDown(e, 'T1', tClip.id, 'move')
+                        }
+                      >
+                        <div className="cut-clip-badge-bar">
+                          <span className="cut-clip-label">
+                            {tClip.text || 'Text'}
                           </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {/* T1 Text Overlay Lane */}
-                  <div
-                    className={`cut-lane ${!t1Visible ? 'muted-lane' : ''}`}
-                    onPointerDown={(e) => {
-                      if (e.target === e.currentTarget) {
-                        setIsPlaying(false);
-                        scrubToClientX(e.clientX);
-                      }
-                    }}
-                  >
-                    {textClips.map((tClip) => {
-                      const isSel =
-                        selected?.track === 'T1' && selected.id === tClip.id;
-                      return (
-                        <div
-                          key={tClip.id}
-                          className={`cut-clip cut-clip-text ${isSel ? 'selected' : ''}`}
-                          style={{
-                            left: `${tClip.start * zoom}px`,
-                            width: `${Math.max(44, tClip.duration * zoom - 2)}px`,
-                          }}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSelected({ track: 'T1', id: tClip.id });
-                          }}
-                        >
-                          <span className="cut-clip-label">{tClip.text || 'Text'}</span>
                           <span className="cut-clip-dur">
                             {tClip.duration.toFixed(1)}s
                           </span>
                         </div>
-                      );
-                    })}
-                  </div>
 
-                  {/* Vertical Playhead Line */}
+                        <span
+                          className="cut-trim-handle left"
+                          title="Drag to trim start"
+                          onPointerDown={(e) =>
+                            handleClipPointerDown(e, 'T1', tClip.id, 'trim-left')
+                          }
+                        />
+                        <span
+                          className="cut-trim-handle right"
+                          title="Drag to trim end"
+                          onPointerDown={(e) =>
+                            handleClipPointerDown(e, 'T1', tClip.id, 'trim-right')
+                          }
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Magnetic Snap Guide */}
+                {snapGuideTime !== null && (
                   <div
-                    className="cut-playhead"
-                    style={{ left: `${playhead * zoom}px` }}
-                  >
-                    <div className="cut-playhead-handle" />
-                  </div>
+                    className="cut-snap-guide"
+                    style={{ left: `${snapGuideTime * zoom}px` }}
+                  />
+                )}
+
+                {/* Vertical Playhead Needle */}
+                <div
+                  className="cut-playhead"
+                  style={{ left: `${playhead * zoom}px` }}
+                >
+                  <div className="cut-playhead-handle" />
                 </div>
               </div>
             </div>
           </div>
         </div>
-
-        {/* Right Inspector: Selected Clip Properties + FFmpeg.wasm Export */}
-        <aside className="inspector-panel" aria-label="Cut timeline inspector">
-          {selectedV1Clip && (
-            <section className="inspector-section">
-              <h2 className="inspector-title">V1 Clip Trim · {selectedV1Clip.name}</h2>
-              <label className="control-row">
-                <span className="control-label-row">
-                  <span>Source In</span>
-                  <span className="mono">{fmtTimecode(selectedV1Clip.sourceStart)}</span>
-                </span>
-                <input
-                  type="range"
-                  min={0}
-                  max={Math.max(0.2, selectedV1Clip.sourceEnd - 0.2)}
-                  step={0.1}
-                  value={selectedV1Clip.sourceStart}
-                  onChange={(e) =>
-                    updateSelectedMediaClip('V1', selectedV1Clip.id, {
-                      sourceStart: Number(e.target.value),
-                    })
-                  }
-                  className="range-input"
-                />
-              </label>
-              <label className="control-row">
-                <span className="control-label-row">
-                  <span>Source Out</span>
-                  <span className="mono">{fmtTimecode(selectedV1Clip.sourceEnd)}</span>
-                </span>
-                <input
-                  type="range"
-                  min={Math.min(
-                    selectedV1Clip.sourceDuration,
-                    selectedV1Clip.sourceStart + 0.2,
-                  )}
-                  max={selectedV1Clip.sourceDuration}
-                  step={0.1}
-                  value={selectedV1Clip.sourceEnd}
-                  onChange={(e) =>
-                    updateSelectedMediaClip('V1', selectedV1Clip.id, {
-                      sourceEnd: Number(e.target.value),
-                    })
-                  }
-                  className="range-input"
-                />
-              </label>
-            </section>
-          )}
-
-          {selectedA1Clip && (
-            <section className="inspector-section">
-              <h2 className="inspector-title">A1 Audio Clip · {selectedA1Clip.name}</h2>
-              <label className="control-row">
-                <span className="control-label-row">
-                  <span>Source In</span>
-                  <span className="mono">{fmtTimecode(selectedA1Clip.sourceStart)}</span>
-                </span>
-                <input
-                  type="range"
-                  min={0}
-                  max={Math.max(0.2, selectedA1Clip.sourceEnd - 0.2)}
-                  step={0.1}
-                  value={selectedA1Clip.sourceStart}
-                  onChange={(e) =>
-                    updateSelectedMediaClip('A1', selectedA1Clip.id, {
-                      sourceStart: Number(e.target.value),
-                    })
-                  }
-                  className="range-input"
-                />
-              </label>
-              <label className="control-row">
-                <span className="control-label-row">
-                  <span>Source Out</span>
-                  <span className="mono">{fmtTimecode(selectedA1Clip.sourceEnd)}</span>
-                </span>
-                <input
-                  type="range"
-                  min={Math.min(
-                    selectedA1Clip.sourceDuration,
-                    selectedA1Clip.sourceStart + 0.2,
-                  )}
-                  max={selectedA1Clip.sourceDuration}
-                  step={0.1}
-                  value={selectedA1Clip.sourceEnd}
-                  onChange={(e) =>
-                    updateSelectedMediaClip('A1', selectedA1Clip.id, {
-                      sourceEnd: Number(e.target.value),
-                    })
-                  }
-                  className="range-input"
-                />
-              </label>
-            </section>
-          )}
-
-          {selectedT1Clip && (
-            <section className="inspector-section">
-              <h2 className="inspector-title">T1 Text Overlay</h2>
-              <label className="control-row">
-                <span className="control-label-row">Caption Text</span>
-                <input
-                  id="cut-t1-text-input"
-                  type="text"
-                  className="text-input"
-                  value={selectedT1Clip.text}
-                  onChange={(e) =>
-                    updateSelectedTextClip(selectedT1Clip.id, {
-                      text: e.target.value,
-                    })
-                  }
-                />
-              </label>
-
-              <div className="segmented-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
-                {(['top', 'center', 'bottom'] as OverlayPosition[]).map((pos) => (
-                  <button
-                    key={pos}
-                    type="button"
-                    className={`btn btn-sm ${selectedT1Clip.position === pos ? 'btn-active' : ''}`}
-                    onClick={() =>
-                      updateSelectedTextClip(selectedT1Clip.id, { position: pos })
-                    }
-                  >
-                    {pos[0].toUpperCase() + pos.slice(1)}
-                  </button>
-                ))}
-              </div>
-
-              <label className="control-row">
-                <span className="control-label-row">
-                  <span>Start Time</span>
-                  <span className="mono">{fmtTimecode(selectedT1Clip.start)}</span>
-                </span>
-                <input
-                  type="range"
-                  min={0}
-                  max={Math.max(totalDuration, 10)}
-                  step={0.1}
-                  value={selectedT1Clip.start}
-                  onChange={(e) =>
-                    updateSelectedTextClip(selectedT1Clip.id, {
-                      start: Number(e.target.value),
-                    })
-                  }
-                  className="range-input"
-                />
-              </label>
-
-              <label className="control-row">
-                <span className="control-label-row">
-                  <span>Duration</span>
-                  <span className="mono">{selectedT1Clip.duration.toFixed(1)}s</span>
-                </span>
-                <input
-                  type="range"
-                  min={0.4}
-                  max={12}
-                  step={0.1}
-                  value={selectedT1Clip.duration}
-                  onChange={(e) =>
-                    updateSelectedTextClip(selectedT1Clip.id, {
-                      duration: Number(e.target.value),
-                    })
-                  }
-                  className="range-input"
-                />
-              </label>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.76rem' }}>
-                  <span>Text</span>
-                  <input
-                    type="color"
-                    value={selectedT1Clip.color}
-                    onChange={(e) =>
-                      updateSelectedTextClip(selectedT1Clip.id, {
-                        color: e.target.value,
-                      })
-                    }
-                  />
-                </label>
-                <label className="control-row" style={{ flex: 1 }}>
-                  <span className="control-label-row">
-                    <span>Size</span>
-                    <span className="mono">{selectedT1Clip.fontSize}px</span>
-                  </span>
-                  <input
-                    type="range"
-                    min={16}
-                    max={52}
-                    value={selectedT1Clip.fontSize}
-                    onChange={(e) =>
-                      updateSelectedTextClip(selectedT1Clip.id, {
-                        fontSize: Number(e.target.value),
-                      })
-                    }
-                    className="range-input"
-                  />
-                </label>
-              </div>
-            </section>
-          )}
-
-          <section className="inspector-section">
-            <h2 className="inspector-title">FFmpeg.wasm Export</h2>
-
-            {exportTargetClip && (
-              <div style={{ fontSize: '0.75rem', color: '#475569' }}>
-                Target: <strong>{exportTargetClip.name}</strong>{' '}
-                <span className="mono">
-                  ({fmtTimecode(exportTargetClip.sourceStart)} →{' '}
-                  {fmtTimecode(exportTargetClip.sourceEnd)})
-                </span>
-              </div>
-            )}
-
-            <select
-              id="cut-export-mode"
-              className="select-input"
-              value={exportMode}
-              onChange={(e) =>
-                patchPersisted({ exportMode: e.target.value as ExportMode })
-              }
-            >
-              <option value="copy">Fast Stream Copy (Lossless)</option>
-              <option value="mp4-reencode">MP4 · H.264 Re-encode</option>
-              <option value="audio-wav">Extract Audio Track (.wav)</option>
-            </select>
-
-            <button
-              id="cut-preload-ffmpeg-btn"
-              type="button"
-              className="btn btn-sm"
-              onClick={() =>
-                void ensureFfmpegLoaded().catch((err) => {
-                  setFfmpegStatus('error');
-                  setStatusMessage(
-                    err instanceof Error ? err.message : 'Load failed',
-                  );
-                })
-              }
-              disabled={isBusy || ffmpegStatus === 'ready'}
-            >
-              {ffmpegStatus === 'loading' ? (
-                <Loader2 size={13} className="spin" />
-              ) : (
-                <Cpu size={13} />
-              )}
-              {ffmpegStatus === 'ready'
-                ? 'FFmpeg Core Loaded'
-                : 'Preload FFmpeg Core'}
-            </button>
-
-            {(isBusy || progress > 0) && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                <div className="control-label-row">
-                  <span>Progress</span>
-                  <span className="mono">{progress}%</span>
-                </div>
-                <div className="progress-track">
-                  <div className="progress-fill" style={{ width: `${progress}%` }} />
-                </div>
-              </div>
-            )}
-
-            <div className="coep-callout">
-              {isolated ? (
-                <ShieldCheck
-                  size={16}
-                  color="#059669"
-                  style={{ flexShrink: 0, marginTop: 2 }}
-                />
-              ) : (
-                <ShieldAlert
-                  size={16}
-                  color="#b45309"
-                  style={{ flexShrink: 0, marginTop: 2 }}
-                />
-              )}
-              <div>{statusMessage}</div>
-            </div>
-
-            {lastLog && (
-              <div
-                className="mono"
-                style={{
-                  fontSize: '0.68rem',
-                  color: '#64748b',
-                  background: 'rgba(15, 23, 42, 0.04)',
-                  padding: '6px 8px',
-                  borderRadius: 8,
-                  wordBreak: 'break-word',
-                }}
-              >
-                {lastLog}
-              </div>
-            )}
-
-            {outputUrl && (
-              <div
-                className="coep-callout"
-                style={{
-                  background: 'var(--success-bg)',
-                  borderColor: 'var(--success-border)',
-                  color: 'var(--success-ink)',
-                  flexDirection: 'column',
-                }}
-              >
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    fontWeight: 700,
-                  }}
-                >
-                  <CheckCircle2 size={15} /> Trimmed clip ready
-                </div>
-                <a
-                  href={outputUrl}
-                  download={outputName}
-                  className="btn btn-sm btn-primary"
-                  style={{ width: '100%' }}
-                >
-                  <Download size={13} /> Download {outputName}
-                </a>
-              </div>
-            )}
-          </section>
-        </aside>
       </div>
     </div>
   );
