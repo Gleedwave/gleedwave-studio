@@ -25,7 +25,7 @@ Lightweight, static-first React + Vite creative suite built for **Cloudflare Pag
     Cross-Origin-Opener-Policy: same-origin
     Cross-Origin-Embedder-Policy: require-corp
   ```
-- **SPA Routing:** `public/_redirects` (`/* /index.html 200`) is copied to `dist/_redirects`.
+- **SPA Routing:** Do not use a `/* /index.html 200` rule in `_redirects` (Cloudflare Workers Static Assets flags it as an infinite loop, code `100324`). Configure `"not_found_handling": "single-page-application"` in your Workers Static Assets / `wrangler.jsonc` settings (Cloudflare Pages also falls back to `index.html` automatically when no `404.html` is present).
 - **COEP Asset Safety:** Fonts/icons use system typography + bundled `lucide-react`, and Excalidraw font assets are copied locally to `dist/excalidraw-assets/fonts` during the build so zero third-party CDN assets are requested.
 
 ## Local Development
