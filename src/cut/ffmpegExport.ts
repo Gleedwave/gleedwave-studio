@@ -602,7 +602,8 @@ export async function runDeliverExport({
     } else if (
       isChannelAudible('V1', channels) &&
       sortedV1.length === 1 &&
-      sortedV1[0].kind === 'video'
+      sortedV1[0].kind === 'video' &&
+      !sortedV1[0].audioDetached
     ) {
       mapAudioArgs = ['-map', '0:a?', '-c:a', 'aac', '-b:a', '192k'];
     } else {

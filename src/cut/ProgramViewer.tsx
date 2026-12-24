@@ -8,6 +8,10 @@ import {
   ChevronRight,
   Frame,
   Film,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
 } from 'lucide-react';
 import {
   DEFAULT_COLOR_GRADE,
@@ -33,6 +37,12 @@ interface ProgramViewerProps {
   shuttleRate: number; // 0 = paused, +1/+2/+4 forward, -1/-2/-4 reverse
   safeGuides: boolean;
   aspect9x16?: boolean;
+  showPanelToggles?: boolean;
+  leftCollapsed?: boolean;
+  rightCollapsed?: boolean;
+  onToggleLeftPanel?: () => void;
+  onToggleRightPanel?: () => void;
+  onMediaFrameReady?: () => void;
   onTogglePlay: () => void;
   onShuttle: (dir: -1 | 0 | 1) => void;
   onStepFrame: (deltaFrames: number) => void;
@@ -55,6 +65,12 @@ export function ProgramViewer({
   shuttleRate,
   safeGuides,
   aspect9x16 = false,
+  showPanelToggles = false,
+  leftCollapsed = false,
+  rightCollapsed = false,
+  onToggleLeftPanel,
+  onToggleRightPanel,
+  onMediaFrameReady,
   onTogglePlay,
   onShuttle,
   onStepFrame,
@@ -145,6 +161,7 @@ export function ProgramViewer({
                   <video
                     ref={videoRef}
                     style={{ display: 'none' }}
+                    preload="auto"
                     playsInline
                     muted={v1Muted}
                   />
@@ -154,15 +171,20 @@ export function ProgramViewer({
                     alt={activeV1Clip.name}
                     className="cut-preview-image"
                     style={mediaStyle}
+                    onLoad={onMediaFrameReady}
                   />
                 </>
               ) : (
                 <video
                   ref={videoRef}
+                  src={activeV1Asset.url}
+                  preload="auto"
                   className="cut-preview-video"
                   playsInline
                   muted={v1Muted}
                   style={mediaStyle}
+                  onLoadedData={onMediaFrameReady}
+                  onSeeked={onMediaFrameReady}
                 />
               )
             ) : (
@@ -170,6 +192,7 @@ export function ProgramViewer({
                 <video
                   ref={videoRef}
                   style={{ display: 'none' }}
+                  preload="auto"
                   playsInline
                   muted={v1Muted}
                 />
@@ -374,7 +397,18 @@ export function ProgramViewer({
           <span style={{ opacity: 0.45 }}>/ {fmtTimecode(totalDuration)}</span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          {showPanelToggles && onToggleLeftPanel && (
+            <button
+              id="cut-toggle-left-panel-btn"
+              type="button"
+              className={`cut-dark-btn ${leftCollapsed ? 'primary' : ''}`}
+              title={leftCollapsed ? 'Show Media/Effects panel' : 'Collapse Media/Effects panel'}
+              onClick={onToggleLeftPanel}
+            >
+              {leftCollapsed ? <PanelLeftOpen size={13} /> : <PanelLeftClose size={13} />}
+            </button>
+          )}
           <button
             id="cut-safe-guides-btn"
             type="button"
@@ -384,9 +418,20 @@ export function ProgramViewer({
           >
             <Frame size={12} /> Safe
           </button>
-          <span className="mono" style={{ fontSize: '0.68rem', color: '#94a3b8' }}>
+          <span className="mono" style={{ fontSize: '0.68rem', color: '#94a3b8', padding: '0 2px' }}>
             {aspect9x16 ? '9:16' : '16:9'}
           </span>
+          {showPanelToggles && onToggleRightPanel && (
+            <button
+              id="cut-toggle-right-panel-btn"
+              type="button"
+              className={`cut-dark-btn ${rightCollapsed ? 'primary' : ''}`}
+              title={rightCollapsed ? 'Show Inspector panel' : 'Collapse Inspector panel'}
+              onClick={onToggleRightPanel}
+            >
+              {rightCollapsed ? <PanelRightOpen size={13} /> : <PanelRightClose size={13} />}
+            </button>
+          )}
         </div>
       </div>
     </section>

@@ -30,6 +30,12 @@ import {
   RotateCcw,
   Loader2,
   Activity,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
+  Unlink2,
+  Link2,
 } from 'lucide-react';
 import { EditorToolbar } from '../components/EditorToolbar';
 import { useStudioProject } from '../utils/projectStore';
@@ -50,6 +56,7 @@ import {
   type DeliverQueueItem,
   type DeliverSettings,
   type MediaAsset,
+  type SampleClipId,
   type ScopeMode,
   type TextClip,
   type TimelineMarker,
@@ -66,9 +73,9 @@ import {
   normalizeCutPersistedState,
 } from '../cut/types';
 import {
+  SAMPLE_CLIP_CATALOG,
   createMediaAssetFromBlob,
-  generateSampleAudioBlob,
-  generateSampleVideoBlob,
+  generateSampleClipBundle,
 } from '../cut/mediaUtils';
 import { renderVideoScope } from '../cut/colorUtils';
 import { loadSelfHostedFfmpeg, runDeliverExport } from '../cut/ffmpegExport';
@@ -288,7 +295,6 @@ export default function CutPage() {
   const mediaInputRef = useRef<HTMLInputElement | null>(null);
   const ffmpegRef = useRef<FFmpeg | null>(null);
   const mediaBinMapRef = useRef<Map<string, MediaAsset>>(new Map());
-  const sampleVideoCountRef = useRef(0);
   const activeVideoUrlRef = useRef<string | null>(null);
   const activeA1UrlRef = useRef<string | null>(null);
   const activeA2UrlRef = useRef<string | null>(null);
@@ -321,12 +327,15 @@ export default function CutPage() {
   const [scopeMode, setScopeMode] = useState<ScopeMode>('parade');
   const [timelineTool, setTimelineTool] = useState<TimelineTool>('select');
 
-  // Resizable splitter sizes
-  const [leftWidth, setLeftWidth] = useState(258);
-  const [rightWidth, setRightWidth] = useState(286);
-  const [timelineHeight, setTimelineHeight] = useState(236);
+  // Resizable splitter sizes — compact side panels & timeline so Edit viewer gets maximum space
+  const [leftWidth, setLeftWidth] = useState(216);
+  const [rightWidth, setRightWidth] = useState(228);
+  const [timelineHeight, setTimelineHeight] = useState(184);
+  const [leftCollapsed, setLeftCollapsed] = useState(false);
+  const [rightCollapsed, setRightCollapsed] = useState(false);
 
   const [mediaBin, setMediaBin] = useState<MediaAsset[]>([]);
+  const [pairedAudioAssets, setPairedAudioAssets] = useState<MediaAsset[]>([]);
   const [v1Clips, setV1Clips] = useState<VideoClip[]>([]);
   const [a1Clips, setA1Clips] = useState<AudioClip[]>([]);
   const [a2Clips, setA2Clips] = useState<AudioClip[]>([]);
@@ -339,13 +348,15 @@ export default function CutPage() {
 
   const [playhead, setPlayhead] = useState(0);
   const [shuttleRate, setShuttleRate] = useState(0); // 0 paused, +-1/2/4
+  const [scopeRedrawTick, setScopeRedrawTick] = useState(0);
 
   const [meterLevels, setMeterLevels] = useState<
     Record<'V1' | 'A1' | 'A2' | 'MASTER', number>
   >({ V1: 0, A1: 0, A2: 0, MASTER: 0 });
 
   const [importingMedia, setImportingMedia] = useState(false);
-  const [generatingSample, setGeneratingSample] = useState(false);
+  const [generatingSampleId, setGeneratingSampleId] =
+    useState<SampleClipId | null>(null);
 
   const [queue, setQueue] = useState<DeliverQueueItem[]>([]);
   const [ffmpegStatus, setFfmpegStatus] = useState<
@@ -399,8 +410,14 @@ export default function CutPage() {
   }, []);
 
   const mediaBinById = useMemo(
-    () => new Map((mediaBin ?? []).map((asset) => [asset.id, asset])),
-    [mediaBin],
+    () =>
+      new Map(
+        [...(mediaBin ?? []), ...(pairedAudioAssets ?? [])].map((asset) => [
+          asset.id,
+          asset,
+        ]),
+      ),
+    [mediaBin, pairedAudioAssets],
   );
 
   const currentSnapshot = useCallback(
@@ -586,63 +603,96 @@ export default function CutPage() {
     }
   }, [channels]);
 
-  // Sync <video>, A1 <audio>, and A2 <audio> to playhead, shuttleRate, speed, reverse, and Fairlight mixer
+  // Sync <video>, A1 <audio>, and A2 <audio> to playhead, shuttleRate, speed, reverse, activePage, and Fairlight mixer
   useEffect(() => {
     const isPlaying = shuttleRate !== 0;
     const isForwardNormal = shuttleRate > 0;
+    let cleanupLoadedListener: (() => void) | null = null;
 
-    // V1 video sync
+    const viewerClip =
+      activePage === 'color' ? (activeV1Clip ?? gradingTargetV1) : activeV1Clip;
+    const viewerAsset = viewerClip
+      ? (mediaBinById.get(viewerClip.mediaId) ?? null)
+      : null;
+
+    // V1 video sync (runs across Edit <-> Color tab mounts reliably!)
     const video = videoRef.current;
     if (video) {
-      const v1Audible = isTrackAudible('V1', channels);
+      const v1Audible =
+        isTrackAudible('V1', channels) && !viewerClip?.audioDetached;
       video.muted = !v1Audible || shuttleRate < 0;
-      if (activeV1Clip && activeV1Clip.kind === 'video' && activeV1Asset) {
-        if (activeVideoUrlRef.current !== activeV1Asset.url) {
-          activeVideoUrlRef.current = activeV1Asset.url;
-          video.src = activeV1Asset.url;
+      if (viewerClip && viewerClip.kind === 'video' && viewerAsset) {
+        const currentDomSrc = video.getAttribute('src');
+        if (
+          currentDomSrc !== viewerAsset.url ||
+          activeVideoUrlRef.current !== viewerAsset.url
+        ) {
+          activeVideoUrlRef.current = viewerAsset.url;
+          video.src = viewerAsset.url;
+          video.load();
         }
-        const localTime = Math.max(0, playhead - activeV1Clip.start);
+        const localTime = Math.max(0, playhead - viewerClip.start);
         const fade = computeFadeMultiplier(
           localTime,
-          activeV1Clip.duration,
-          activeV1Clip.fadeIn,
-          activeV1Clip.fadeOut,
+          viewerClip.duration,
+          viewerClip.fadeIn,
+          viewerClip.fadeOut,
         );
         const chGain = dbToGain(channels.V1.gainDb);
-        video.volume = Math.max(0, Math.min(1, activeV1Clip.volume * chGain * fade));
+        video.volume = Math.max(0, Math.min(1, viewerClip.volume * chGain * fade));
 
-        const srcSpan = activeV1Clip.duration * activeV1Clip.speed;
-        const targetSrc = activeV1Clip.reverse
+        const srcSpan = viewerClip.duration * viewerClip.speed;
+        const rawTargetSrc = viewerClip.reverse
           ? Math.max(
-              activeV1Clip.sourceStart,
-              activeV1Clip.sourceStart + srcSpan - localTime * activeV1Clip.speed,
+              viewerClip.sourceStart,
+              viewerClip.sourceStart + srcSpan - localTime * viewerClip.speed,
             )
           : Math.min(
-              activeV1Clip.sourceDuration,
-              activeV1Clip.sourceStart + localTime * activeV1Clip.speed,
+              viewerClip.sourceDuration,
+              viewerClip.sourceStart + localTime * viewerClip.speed,
+            );
+        // Nudge frame 0 slightly forward (0.04s) when paused so Chromium/WebKit paints an immediate decoded frame
+        const targetSrc = isForwardNormal
+          ? rawTargetSrc
+          : Math.min(
+              Math.max(0, viewerClip.sourceDuration - 0.04),
+              Math.max(0.04, rawTargetSrc),
             );
 
-        if (isForwardNormal && !activeV1Clip.reverse) {
+        const seekNow = () => {
+          try {
+            if (Math.abs(video.currentTime - targetSrc) > 0.03) {
+              video.currentTime = targetSrc;
+            }
+          } catch {
+            // Wait for metadata.
+          }
+        };
+
+        if (isForwardNormal && !viewerClip.reverse && activeV1Clip) {
           video.playbackRate = Math.max(
             0.25,
-            Math.min(4, activeV1Clip.speed * shuttleRate),
+            Math.min(4, viewerClip.speed * shuttleRate),
           );
           if (Math.abs(video.currentTime - targetSrc) > 0.2) {
-            try {
-              video.currentTime = targetSrc;
-            } catch {
-              // Wait for metadata.
-            }
+            seekNow();
           }
           if (video.paused) void video.play().catch(() => {});
         } else {
           if (!video.paused) video.pause();
-          if (Math.abs(video.currentTime - targetSrc) > 0.04) {
-            try {
-              video.currentTime = targetSrc;
-            } catch {
-              // Wait for metadata.
-            }
+          if (video.readyState >= 1) {
+            seekNow();
+          } else {
+            const onReady = () => {
+              seekNow();
+              setScopeRedrawTick((n) => n + 1);
+            };
+            video.addEventListener('loadedmetadata', onReady, { once: true });
+            video.addEventListener('loadeddata', onReady, { once: true });
+            cleanupLoadedListener = () => {
+              video.removeEventListener('loadedmetadata', onReady);
+              video.removeEventListener('loadeddata', onReady);
+            };
           }
         }
       } else if (!video.paused) {
@@ -701,9 +751,15 @@ export default function CutPage() {
 
     syncAudioTrack('A1', audioA1Ref.current, activeA1Clip, activeA1UrlRef);
     syncAudioTrack('A2', audioA2Ref.current, activeA2Clip, activeA2UrlRef);
+
+    return () => {
+      cleanupLoadedListener?.();
+    };
   }, [
+    activePage,
     activeV1Clip,
     activeV1Asset,
+    gradingTargetV1,
     activeA1Clip,
     activeA2Clip,
     playhead,
@@ -760,12 +816,20 @@ export default function CutPage() {
 
     draw();
     // Redraw once more after short delay for seeked video frames
-    const settleTimer = window.setTimeout(draw, 140);
+    const settleTimer = window.setTimeout(draw, 160);
     return () => {
       cancelAnimationFrame(rafId);
       window.clearTimeout(settleTimer);
     };
-  }, [activePage, scopeMode, gradingTargetV1, activeV1Clip, playhead, shuttleRate]);
+  }, [
+    activePage,
+    scopeMode,
+    gradingTargetV1,
+    activeV1Clip,
+    playhead,
+    shuttleRate,
+    scopeRedrawTick,
+  ]);
 
   // Fairlight Peak Meter polling loop (Web Audio AnalyserNode + waveform fallback)
   useEffect(() => {
@@ -799,7 +863,11 @@ export default function CutPage() {
       const a1Lvl = sampleWavePeak(activeA1Clip, 'A1');
       const a2Lvl = sampleWavePeak(activeA2Clip, 'A2');
       const v1Lvl =
-        isPlaying && activeV1Clip && activeV1Clip.kind === 'video' && isTrackAudible('V1', channels)
+        isPlaying &&
+        activeV1Clip &&
+        activeV1Clip.kind === 'video' &&
+        !activeV1Clip.audioDetached &&
+        isTrackAudible('V1', channels)
           ? Math.min(1, (0.28 + 0.16 * Math.abs(Math.sin(playhead * 9))) * activeV1Clip.volume * dbToGain(channels.V1.gainDb))
           : 0;
       const masterLvl = Math.min(1, Math.max(v1Lvl, a1Lvl, a2Lvl) * 1.05);
@@ -809,7 +877,7 @@ export default function CutPage() {
     return () => window.clearInterval(interval);
   }, [activePage, shuttleRate, activeV1Clip, activeA1Clip, activeA2Clip, playhead, channels, mediaBinById]);
 
-  // Add MediaAsset to timeline
+  // Add MediaAsset to timeline (auto-separates video with audio into linked V1 + A1 clips!)
   const addAssetToTimeline = useCallback(
     (
       asset: MediaAsset,
@@ -858,6 +926,11 @@ export default function CutPage() {
         explicitStart !== undefined
           ? Number(Math.max(0, explicitStart).toFixed(2))
           : Number(endOfV1.toFixed(2));
+      const shouldSeparateAudio =
+        asset.kind === 'video' &&
+        (Boolean(asset.hasAudio) || Boolean(asset.linkedAudioAssetId));
+      const linkedGroupId = shouldSeparateAudio ? makeId('grp') : undefined;
+
       const clip: VideoClip = {
         id: makeId('v1'),
         track: 'V1',
@@ -878,13 +951,46 @@ export default function CutPage() {
         transitionDuration: 0.5,
         transform: { ...DEFAULT_TRANSFORM },
         color: structuredClone(DEFAULT_COLOR_GRADE),
+        linkedGroupId,
+        audioDetached: shouldSeparateAudio,
       };
-      setV1Clips((prev) => {
-        const next = [...prev, clip];
-        return magneticRipple ? packMagneticV1(next) : next;
-      });
+
+      const nextV1 = magneticRipple
+        ? packMagneticV1([...(v1Clips ?? []), clip])
+        : [...(v1Clips ?? []), clip];
+      const placedV1 = nextV1.find((c) => c.id === clip.id) ?? clip;
+      setV1Clips(nextV1);
+
+      if (shouldSeparateAudio && linkedGroupId) {
+        const audioMediaId = asset.linkedAudioAssetId ?? asset.id;
+        const audioAsset = mediaBinMapRef.current.get(audioMediaId) ?? asset;
+        const a1Clip: AudioClip = {
+          id: makeId('a1'),
+          track: 'A1',
+          mediaId: audioMediaId,
+          name: `${asset.name.replace(/\.[^.]+$/, '')} · Audio`,
+          start: placedV1.start,
+          duration: placedV1.duration,
+          sourceStart: 0,
+          sourceDuration: audioAsset.duration || placedV1.duration,
+          speed: 1,
+          volume: 1,
+          fadeIn: 0,
+          fadeOut: 0,
+          linkedGroupId,
+        };
+        setA1Clips((prev) => [...(prev ?? []), a1Clip]);
+        setStatusMessage(
+          `Added "${asset.name}" → separated into linked V1 + A1 tracks.`,
+        );
+      } else {
+        setStatusMessage(`Added "${asset.name}" to V1.`);
+      }
+
       setSelectedKeys([clipKey('V1', clip.id)]);
-      setStatusMessage(`Added "${asset.name}" to V1.`);
+      if ((v1Clips ?? []).length === 0) {
+        setPlayhead(0);
+      }
     },
     [a1Clips, a2Clips, v1Clips, magneticRipple, currentSnapshot, pushHistory],
   );
@@ -895,7 +1001,7 @@ export default function CutPage() {
       setImportingMedia(true);
       try {
         for (const file of files) {
-          setStatusMessage(`Analyzing ${file.name}…`);
+          setStatusMessage(`Analyzing ${file.name} (thumbnails + audio waveform)…`);
           const asset = await createMediaAssetFromBlob(file, file.name);
           mediaBinMapRef.current.set(asset.id, asset);
           setMediaBin((prev) => [asset, ...prev]);
@@ -914,47 +1020,36 @@ export default function CutPage() {
     e.target.value = '';
   };
 
-  const handleGenerateSampleVideo = async () => {
-    try {
-      setGeneratingSample(true);
-      sampleVideoCountRef.current += 1;
-      const idx = sampleVideoCountRef.current;
-      setStatusMessage(`Generating 4s cinema sample clip #${idx}…`);
-      const blob = await generateSampleVideoBlob(idx);
-      const asset = await createMediaAssetFromBlob(
-        blob,
-        `cinema-clip-${idx}.webm`,
-        'video',
-      );
-      mediaBinMapRef.current.set(asset.id, asset);
-      setMediaBin((prev) => [asset, ...prev]);
-      addAssetToTimeline(asset);
-    } catch (err) {
-      setStatusMessage(
-        err instanceof Error ? err.message : 'Unable to generate sample video.',
-      );
-    } finally {
-      setGeneratingSample(false);
-    }
-  };
-
-  const handleGenerateSampleAudio = async () => {
-    try {
-      setGeneratingSample(true);
-      setStatusMessage('Synthesizing 5s stereo audio bed & waveform…');
-      const blob = generateSampleAudioBlob();
-      const asset = await createMediaAssetFromBlob(
-        blob,
-        'fairlight-synth-bed.wav',
-        'audio',
-      );
-      mediaBinMapRef.current.set(asset.id, asset);
-      setMediaBin((prev) => [asset, ...prev]);
-      addAssetToTimeline(asset, 'A1');
-    } finally {
-      setGeneratingSample(false);
-    }
-  };
+  const handleGenerateSample = useCallback(
+    async (sampleId: SampleClipId, autoAdd = true) => {
+      try {
+        setGeneratingSampleId(sampleId);
+        const meta =
+          SAMPLE_CLIP_CATALOG.find((s) => s.id === sampleId) ??
+          SAMPLE_CLIP_CATALOG[0];
+        setStatusMessage(`Generating "${meta.label}" (${meta.duration}s)…`);
+        const { primary, pairedAudio } = await generateSampleClipBundle(sampleId);
+        if (pairedAudio) {
+          mediaBinMapRef.current.set(pairedAudio.id, pairedAudio);
+          setPairedAudioAssets((prev) => [pairedAudio, ...prev]);
+        }
+        mediaBinMapRef.current.set(primary.id, primary);
+        setMediaBin((prev) => [primary, ...prev]);
+        if (autoAdd) {
+          addAssetToTimeline(primary);
+        } else {
+          setStatusMessage(`Added "${meta.label}" to Media Pool.`);
+        }
+      } catch (err) {
+        setStatusMessage(
+          err instanceof Error ? err.message : 'Unable to generate sample clip.',
+        );
+      } finally {
+        setGeneratingSampleId(null);
+      }
+    },
+    [addAssetToTimeline],
+  );
 
   const handleAddTitlePreset = useCallback(
     (preset: Omit<TextClip, 'id' | 'track' | 'start'>) => {
@@ -972,7 +1067,7 @@ export default function CutPage() {
     [playhead, t1Clips, currentSnapshot, pushHistory, patchPersisted],
   );
 
-  // Split at time (Blade tool click OR S / B shortcut)
+  // Split at time (Blade tool click OR S / B shortcut) — splits linked A1 alongside V1
   const handleSplitAtTime = useCallback(
     (splitTime: number, specific?: { track: TrackId; id: string }) => {
       const minSlice = 0.2;
@@ -981,6 +1076,9 @@ export default function CutPage() {
         : new Set(selectedKeys);
       const hasSel = targets.size > 0;
       let didSplit = false;
+
+      // Track newly split linked groups so linked A1 splits cleanly with V1
+      const splitLinkedRightGroups = new Map<string, string>();
 
       const splitV1 = (clips: VideoClip[]): VideoClip[] => {
         const out: VideoClip[] = [];
@@ -993,6 +1091,10 @@ export default function CutPage() {
             didSplit = true;
             const leftDur = Number(off.toFixed(2));
             const rightDur = Number((c.duration - leftDur).toFixed(2));
+            const rightGroupId = c.linkedGroupId ? makeId('grp') : undefined;
+            if (c.linkedGroupId && rightGroupId) {
+              splitLinkedRightGroups.set(c.linkedGroupId, rightGroupId);
+            }
             out.push({ ...c, duration: leftDur });
             out.push({
               ...c,
@@ -1001,6 +1103,7 @@ export default function CutPage() {
               start: Number(splitTime.toFixed(2)),
               duration: rightDur,
               transitionIn: 'none',
+              linkedGroupId: rightGroupId,
               sourceStart:
                 c.kind === 'video'
                   ? Number((c.sourceStart + leftDur * c.speed).toFixed(2))
@@ -1018,14 +1121,22 @@ export default function CutPage() {
       const splitAudio = (clips: AudioClip[], track: 'A1' | 'A2'): AudioClip[] => {
         const out: AudioClip[] = [];
         for (const c of clips) {
-          const ok = hasSel
-            ? targets.has(clipKey(track, c.id))
-            : splitTime > c.start + minSlice && splitTime < c.start + c.duration - minSlice;
+          const linkedPartnerSplit =
+            Boolean(c.linkedGroupId) && splitLinkedRightGroups.has(c.linkedGroupId!);
+          const ok = linkedPartnerSplit
+            ? true
+            : hasSel
+              ? targets.has(clipKey(track, c.id))
+              : splitTime > c.start + minSlice && splitTime < c.start + c.duration - minSlice;
           const off = splitTime - c.start;
           if (ok && off > minSlice && off < c.duration - minSlice) {
             didSplit = true;
             const leftDur = Number(off.toFixed(2));
             const rightDur = Number((c.duration - leftDur).toFixed(2));
+            const rightGroupId =
+              c.linkedGroupId && splitLinkedRightGroups.has(c.linkedGroupId)
+                ? splitLinkedRightGroups.get(c.linkedGroupId)
+                : undefined;
             out.push({ ...c, duration: leftDur });
             out.push({
               ...c,
@@ -1033,6 +1144,7 @@ export default function CutPage() {
               name: `${c.name} (2)`,
               start: Number(splitTime.toFixed(2)),
               duration: rightDur,
+              linkedGroupId: rightGroupId,
               sourceStart: Number((c.sourceStart + leftDur * c.speed).toFixed(2)),
             });
           } else {
@@ -1095,22 +1207,100 @@ export default function CutPage() {
     ],
   );
 
+  // Unlink selected V1 / A1 clips so video and audio move and trim completely independently
+  const handleUnlinkSelected = useCallback(() => {
+    const groupsToClear = new Set<string>();
+    for (const c of v1Clips) {
+      if (c.linkedGroupId && selectedKeys.includes(clipKey('V1', c.id))) {
+        groupsToClear.add(c.linkedGroupId);
+      }
+    }
+    for (const c of a1Clips) {
+      if (c.linkedGroupId && selectedKeys.includes(clipKey('A1', c.id))) {
+        groupsToClear.add(c.linkedGroupId);
+      }
+    }
+    if (groupsToClear.size === 0) return;
+    pushHistory(currentSnapshot());
+    setV1Clips((prev) =>
+      prev.map((c) =>
+        c.linkedGroupId && groupsToClear.has(c.linkedGroupId)
+          ? { ...c, linkedGroupId: undefined }
+          : c,
+      ),
+    );
+    setA1Clips((prev) =>
+      prev.map((c) =>
+        c.linkedGroupId && groupsToClear.has(c.linkedGroupId)
+          ? { ...c, linkedGroupId: undefined }
+          : c,
+      ),
+    );
+    setStatusMessage('Unlinked V1 video and A1 audio clips.');
+  }, [v1Clips, a1Clips, selectedKeys, currentSnapshot, pushHistory]);
+
+  const canUnlinkSelected = useMemo(() => {
+    return (
+      v1Clips.some(
+        (c) => Boolean(c.linkedGroupId) && selectedKeys.includes(clipKey('V1', c.id)),
+      ) ||
+      a1Clips.some(
+        (c) => Boolean(c.linkedGroupId) && selectedKeys.includes(clipKey('A1', c.id)),
+      )
+    );
+  }, [v1Clips, a1Clips, selectedKeys]);
+
   const handleDeleteSelected = useCallback(() => {
     if (selectedKeys.length === 0) return;
     const toRemove = new Set(selectedKeys);
+    const brokenGroups = new Set<string>();
+    for (const c of v1Clips) {
+      if (c.linkedGroupId && toRemove.has(clipKey('V1', c.id))) {
+        brokenGroups.add(c.linkedGroupId);
+      }
+    }
+    for (const c of a1Clips) {
+      if (c.linkedGroupId && toRemove.has(clipKey('A1', c.id))) {
+        brokenGroups.add(c.linkedGroupId);
+      }
+    }
+
     pushHistory(currentSnapshot());
     setV1Clips((prev) => {
-      const remaining = prev.filter((c) => !toRemove.has(clipKey('V1', c.id)));
+      const remaining = prev
+        .filter((c) => !toRemove.has(clipKey('V1', c.id)))
+        .map((c) =>
+          c.linkedGroupId && brokenGroups.has(c.linkedGroupId)
+            ? { ...c, linkedGroupId: undefined }
+            : c,
+        );
       return magneticRipple ? packMagneticV1(remaining) : remaining;
     });
-    setA1Clips((prev) => prev.filter((c) => !toRemove.has(clipKey('A1', c.id))));
+    setA1Clips((prev) =>
+      prev
+        .filter((c) => !toRemove.has(clipKey('A1', c.id)))
+        .map((c) =>
+          c.linkedGroupId && brokenGroups.has(c.linkedGroupId)
+            ? { ...c, linkedGroupId: undefined }
+            : c,
+        ),
+    );
     setA2Clips((prev) => prev.filter((c) => !toRemove.has(clipKey('A2', c.id))));
     patchPersisted({
       t1Clips: t1Clips.filter((c) => !toRemove.has(clipKey('T1', c.id))),
     });
     setSelectedKeys([]);
     setStatusMessage(`Deleted ${toRemove.size} clip(s).`);
-  }, [selectedKeys, magneticRipple, t1Clips, currentSnapshot, pushHistory, patchPersisted]);
+  }, [
+    selectedKeys,
+    v1Clips,
+    a1Clips,
+    magneticRipple,
+    t1Clips,
+    currentSnapshot,
+    pushHistory,
+    patchPersisted,
+  ]);
 
   const handleDuplicateSelected = useCallback(() => {
     if (selectedKeys.length !== 1) return;
@@ -1597,6 +1787,27 @@ export default function CutPage() {
   const showTimeline =
     activePage === 'edit' || activePage === 'color' || activePage === 'audio';
 
+  // Ensure Color tab immediately displays an active V1 frame & live scopes
+  const handleSwitchPage = useCallback(
+    (nextPage: CutPageTab) => {
+      if (nextPage === 'color' && !activeV1Clip && gradingTargetV1) {
+        setShuttleRate(0);
+        setPlayhead(Number((gradingTargetV1.start + 0.05).toFixed(2)));
+      }
+      setActivePage(nextPage);
+      if (nextPage === 'color') {
+        setScopeRedrawTick((n) => n + 1);
+      }
+    },
+    [activeV1Clip, gradingTargetV1],
+  );
+
+  // For Color tab, fall back to gradingTargetV1 if playhead sits over a gap so the viewer is never empty
+  const colorDisplayClip = activeV1Clip ?? gradingTargetV1;
+  const colorDisplayAsset = colorDisplayClip
+    ? (mediaBinById.get(colorDisplayClip.mediaId) ?? null)
+    : null;
+
   return (
     <div className={`workspace-page cut-pro-shell ${darkMode ? 'cut-dark' : 'cut-light'}`}>
       {/* Hidden file input & A1/A2 audio engines */}
@@ -1635,6 +1846,30 @@ export default function CutPage() {
         }
         actions={
           <>
+            {activePage === 'edit' && (
+              <>
+                <button
+                  id="cut-toolbar-toggle-left"
+                  type="button"
+                  className={`btn btn-sm ${!leftCollapsed ? 'btn-active' : ''}`}
+                  title={leftCollapsed ? 'Show Media/Effects panel' : 'Collapse Media/Effects panel'}
+                  onClick={() => setLeftCollapsed((v) => !v)}
+                >
+                  {leftCollapsed ? <PanelLeftOpen size={13} /> : <PanelLeftClose size={13} />}
+                  Bin
+                </button>
+                <button
+                  id="cut-toolbar-toggle-right"
+                  type="button"
+                  className={`btn btn-sm ${!rightCollapsed ? 'btn-active' : ''}`}
+                  title={rightCollapsed ? 'Show Inspector panel' : 'Collapse Inspector panel'}
+                  onClick={() => setRightCollapsed((v) => !v)}
+                >
+                  {rightCollapsed ? <PanelRightOpen size={13} /> : <PanelRightClose size={13} />}
+                  Inspector
+                </button>
+              </>
+            )}
             <button
               id="cut-dark-mode-toggle"
               type="button"
@@ -1643,7 +1878,7 @@ export default function CutPage() {
               onClick={() => patchPersisted({ darkMode: !darkMode })}
             >
               {darkMode ? <Moon size={13} /> : <Sun size={13} />}
-              {darkMode ? 'Grading Dark' : 'Light Glass'}
+              {darkMode ? 'Dark' : 'Light'}
             </button>
             <button
               id="cut-undo-btn"
@@ -1673,7 +1908,7 @@ export default function CutPage() {
           if (activePage === 'deliver') {
             void executeDeliverJob(deliver);
           } else {
-            setActivePage('deliver');
+            handleSwitchPage('deliver');
           }
         }}
         exportDisabled={isBusy}
@@ -1685,14 +1920,13 @@ export default function CutPage() {
           <MediaPoolView
             mediaBin={mediaBin}
             importing={importingMedia}
-            generating={generatingSample}
+            generatingSampleId={generatingSampleId}
             onTriggerImport={() => mediaInputRef.current?.click()}
             onDropFiles={(files) => void registerFilesToBin(files, false)}
-            onGenerateSampleVideo={() => void handleGenerateSampleVideo()}
-            onGenerateSampleAudio={() => void handleGenerateSampleAudio()}
+            onGenerateSample={(sampleId) => void handleGenerateSample(sampleId, false)}
             onAddToTimeline={(asset) => {
               addAssetToTimeline(asset);
-              setActivePage('edit');
+              handleSwitchPage('edit');
             }}
             onDeleteAsset={(assetId) => {
               const target = mediaBinMapRef.current.get(assetId);
@@ -1707,149 +1941,166 @@ export default function CutPage() {
 
         {activePage === 'edit' && (
           <div className="cut-upper-flex">
-            {/* Left Resizable Browser: Media / Titles / Transitions / Effects */}
-            <aside
-              className="cut-bin-panel"
-              style={{ width: leftWidth }}
-              aria-label="Edit Media, Titles, Transitions, and Effects Browser"
-            >
-              <div className="cut-panel-tabs four" role="tablist">
-                {(
-                  [
-                    ['media', 'Media', FolderOpen],
-                    ['titles', 'Titles', Type],
-                    ['transitions', 'Trans', Wand2],
-                    ['effects', 'Looks', Palette],
-                  ] as const
-                ).map(([id, label, Icon]) => (
-                  <button
-                    key={id}
-                    id={`edit-bin-${id}`}
-                    type="button"
-                    role="tab"
-                    aria-selected={editBinTab === id}
-                    className={`cut-panel-tab ${editBinTab === id ? 'active' : ''}`}
-                    onClick={() => setEditBinTab(id)}
-                  >
-                    <Icon size={12} /> {label}
-                  </button>
-                ))}
-              </div>
+            {/* Left Resizable & Collapsible Browser: Media / Titles / Transitions / Effects */}
+            {!leftCollapsed && (
+              <>
+                <aside
+                  className="cut-bin-panel"
+                  style={{ width: leftWidth }}
+                  aria-label="Edit Media, Titles, Transitions, and Effects Browser"
+                >
+                  <div className="cut-panel-tabs four" role="tablist">
+                    {(
+                      [
+                        ['media', 'Media', FolderOpen],
+                        ['titles', 'Titles', Type],
+                        ['transitions', 'Trans', Wand2],
+                        ['effects', 'Looks', Palette],
+                      ] as const
+                    ).map(([id, label, Icon]) => (
+                      <button
+                        key={id}
+                        id={`edit-bin-${id}`}
+                        type="button"
+                        role="tab"
+                        aria-selected={editBinTab === id}
+                        className={`cut-panel-tab ${editBinTab === id ? 'active' : ''}`}
+                        onClick={() => setEditBinTab(id)}
+                      >
+                        <Icon size={12} /> {label}
+                      </button>
+                    ))}
+                  </div>
 
-              <div className="cut-bin-body">
-                {editBinTab === 'media' && (
-                  <>
-                    <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-                      <button
-                        id="cut-import-btn"
-                        type="button"
-                        className="cut-nle-btn primary"
-                        style={{ flex: 1 }}
-                        onClick={() => mediaInputRef.current?.click()}
-                        disabled={importingMedia}
-                      >
-                        {importingMedia ? (
-                          <Loader2 size={12} className="spin" />
-                        ) : (
-                          <Upload size={12} />
-                        )}
-                        Import
-                      </button>
-                      <button
-                        id="cut-sample-btn"
-                        type="button"
-                        className="cut-nle-btn"
-                        style={{ flex: 1 }}
-                        onClick={() => void handleGenerateSampleVideo()}
-                        disabled={generatingSample}
-                      >
-                        {generatingSample ? (
-                          <Loader2 size={12} className="spin" />
-                        ) : (
-                          <Sparkles size={12} />
-                        )}
-                        Sample Vid
-                      </button>
-                      <button
-                        id="cut-sample-audio-btn"
-                        type="button"
-                        className="cut-nle-btn"
-                        style={{ width: '100%' }}
-                        onClick={() => void handleGenerateSampleAudio()}
-                        disabled={generatingSample}
-                      >
-                        <Music size={12} /> + 5s Synth Audio Bed (A1)
-                      </button>
-                    </div>
-
-                    {mediaBin.length === 0 ? (
-                      <div className="cut-bin-empty">
-                        Drag clips from disk or click <strong>Sample Vid</strong> to
-                        populate V1 with real filmstrip thumbnails.
-                      </div>
-                    ) : (
-                      <div className="cut-bin-grid">
-                        {mediaBin.map((asset) => (
-                          <div
-                            key={asset.id}
-                            className="cut-bin-card"
-                            draggable
-                            onDragStart={(e) =>
-                              e.dataTransfer.setData(
-                                'text/gleedwave-asset-id',
-                                asset.id,
-                              )
-                            }
-                            title="Drag onto timeline or click + to insert"
+                  <div className="cut-bin-body">
+                    {editBinTab === 'media' && (
+                      <>
+                        <div style={{ display: 'flex', gap: 5 }}>
+                          <button
+                            id="cut-import-btn"
+                            type="button"
+                            className="cut-nle-btn primary"
+                            style={{ flex: 1 }}
+                            onClick={() => mediaInputRef.current?.click()}
+                            disabled={importingMedia}
                           >
-                            <div className="cut-bin-thumb">
-                              {asset.kind === 'audio' ? (
-                                <div className="cut-media-wave-preview">
-                                  {asset.waveform.slice(0, 26).map((pk, idx) => (
-                                    <span
-                                      key={idx}
-                                      style={{
-                                        flex: 1,
-                                        height: `${Math.max(14, Math.round(pk * 100))}%`,
-                                        background: '#2dd4bf',
-                                        borderRadius: 2,
-                                      }}
-                                    />
-                                  ))}
-                                </div>
-                              ) : asset.thumbnails[0] ? (
-                                <img src={asset.thumbnails[0]} alt={asset.name} />
-                              ) : (
-                                <Film size={18} color="#64748b" />
-                              )}
-                              <button
-                                type="button"
-                                className="cut-bin-add"
-                                onClick={() => addAssetToTimeline(asset)}
-                                aria-label={`Add ${asset.name}`}
-                              >
-                                <Plus size={12} />
-                              </button>
-                              <span className="cut-bin-dur">
-                                {fmtShortTime(asset.duration)}
-                              </span>
-                            </div>
-                            <div className="cut-bin-meta">
-                              {asset.kind === 'video' ? (
-                                <Film size={11} color="#3b82f6" />
-                              ) : asset.kind === 'image' ? (
-                                <ImageIcon size={11} color="#14b8a6" />
-                              ) : (
-                                <Music size={11} color="#2dd4bf" />
-                              )}
-                              <span className="cut-bin-name">{asset.name}</span>
-                            </div>
+                            {importingMedia ? (
+                              <Loader2 size={12} className="spin" />
+                            ) : (
+                              <Upload size={12} />
+                            )}
+                            Import File
+                          </button>
+                        </div>
+
+                        <div className="cut-sample-drawer">
+                          <div className="cut-sample-drawer-title">
+                            Built-In Sample Clips
                           </div>
-                        ))}
-                      </div>
+                          <div className="cut-sample-list compact">
+                            {SAMPLE_CLIP_CATALOG.map((sample) => (
+                              <button
+                                key={sample.id}
+                                id={`cut-sample-${sample.id}`}
+                                type="button"
+                                className="cut-sample-item compact"
+                                onClick={() => void handleGenerateSample(sample.id, true)}
+                                disabled={generatingSampleId !== null}
+                                title={sample.tagline}
+                              >
+                                <span
+                                  className="cut-sample-swatch"
+                                  style={{ background: sample.swatch }}
+                                >
+                                  {generatingSampleId === sample.id ? (
+                                    <Loader2 size={11} className="spin" color="#ffffff" />
+                                  ) : sample.kind === 'audio' ? (
+                                    <Music size={10} color="#ffffff" />
+                                  ) : (
+                                    <Sparkles size={10} color="#ffffff" />
+                                  )}
+                                </span>
+                                <span className="cut-sample-copy">
+                                  <span className="cut-sample-title">{sample.label}</span>
+                                  <span className="cut-sample-sub">
+                                    {sample.kind === 'video' ? 'V1 + A1 · 4s' : 'A1 Stereo · 5s'}
+                                  </span>
+                                </span>
+                                <Plus size={11} style={{ opacity: 0.7, flexShrink: 0 }} />
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        {mediaBin.length === 0 ? (
+                          <div className="cut-bin-empty">
+                            Click any sample above or import a video file — clips with
+                            audio auto-separate into linked <strong>V1 + A1</strong> tracks.
+                          </div>
+                        ) : (
+                          <div className="cut-bin-grid">
+                            {mediaBin.map((asset) => (
+                              <div
+                                key={asset.id}
+                                className="cut-bin-card"
+                                draggable
+                                onDragStart={(e) =>
+                                  e.dataTransfer.setData(
+                                    'text/gleedwave-asset-id',
+                                    asset.id,
+                                  )
+                                }
+                                title="Drag onto timeline or click + to insert"
+                              >
+                                <div className="cut-bin-thumb">
+                                  {asset.kind === 'audio' ? (
+                                    <div className="cut-media-wave-preview">
+                                      {(asset.waveform ?? []).slice(0, 26).map((pk, idx) => (
+                                        <span
+                                          key={idx}
+                                          style={{
+                                            flex: 1,
+                                            height: `${Math.max(14, Math.round(pk * 100))}%`,
+                                            background: '#2dd4bf',
+                                            borderRadius: 2,
+                                          }}
+                                        />
+                                      ))}
+                                    </div>
+                                  ) : (asset.thumbnails ?? [])[0] ? (
+                                    <img src={(asset.thumbnails ?? [])[0]} alt={asset.name} />
+                                  ) : (
+                                    <Film size={18} color="#64748b" />
+                                  )}
+                                  <button
+                                    type="button"
+                                    className="cut-bin-add"
+                                    onClick={() => addAssetToTimeline(asset)}
+                                    aria-label={`Add ${asset.name}`}
+                                  >
+                                    <Plus size={12} />
+                                  </button>
+                                  <span className="cut-bin-dur">
+                                    {asset.kind === 'video' && asset.hasAudio ? 'V+A · ' : ''}
+                                    {fmtShortTime(asset.duration)}
+                                  </span>
+                                </div>
+                                <div className="cut-bin-meta">
+                                  {asset.kind === 'video' ? (
+                                    <Film size={11} color="#3b82f6" />
+                                  ) : asset.kind === 'image' ? (
+                                    <ImageIcon size={11} color="#14b8a6" />
+                                  ) : (
+                                    <Music size={11} color="#2dd4bf" />
+                                  )}
+                                  <span className="cut-bin-name">{asset.name}</span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </>
                     )}
-                  </>
-                )}
 
                 {editBinTab === 'titles' &&
                   TITLE_PRESETS.map((tpl) => (
@@ -1944,14 +2195,16 @@ export default function CutPage() {
                     ))}
                   </>
                 )}
-              </div>
-            </aside>
+                  </div>
+                </aside>
 
-            <div
-              className="cut-splitter-v"
-              onPointerDown={(e) => startSplitterDrag(e, 'left')}
-              title="Drag to resize left browser"
-            />
+                <div
+                  className="cut-splitter-v"
+                  onPointerDown={(e) => startSplitterDrag(e, 'left')}
+                  title="Drag to resize left browser"
+                />
+              </>
+            )}
 
             {/* Center Program Viewer */}
             <ProgramViewer
@@ -1961,12 +2214,18 @@ export default function CutPage() {
               activeV1Asset={activeV1Asset}
               activeT1Clips={activeT1Clips}
               v1ClipsCount={v1Clips.length}
-              v1Muted={!isTrackAudible('V1', channels)}
+              v1Muted={!isTrackAudible('V1', channels) || Boolean(activeV1Clip?.audioDetached)}
               playhead={playhead}
               totalDuration={totalDuration}
               shuttleRate={shuttleRate}
               safeGuides={safeGuides}
               aspect9x16={deliver.presetId === 'shorts-9x16'}
+              showPanelToggles
+              leftCollapsed={leftCollapsed}
+              rightCollapsed={rightCollapsed}
+              onToggleLeftPanel={() => setLeftCollapsed((v) => !v)}
+              onToggleRightPanel={() => setRightCollapsed((v) => !v)}
+              onMediaFrameReady={() => setScopeRedrawTick((n) => n + 1)}
               onTogglePlay={handleTogglePlay}
               onShuttle={handleShuttle}
               onStepFrame={handleStepFrame}
@@ -1983,49 +2242,78 @@ export default function CutPage() {
               }
             />
 
-            <div
-              className="cut-splitter-v"
-              onPointerDown={(e) => startSplitterDrag(e, 'right')}
-              title="Drag to resize inspector"
-            />
+            {!rightCollapsed && (
+              <>
+                <div
+                  className="cut-splitter-v"
+                  onPointerDown={(e) => startSplitterDrag(e, 'right')}
+                  title="Drag to resize inspector"
+                />
 
-            {/* Right Contextual Inspector (Transform, Speed/Reverse, Opacity, Fades, Crop, Titles) */}
-            <aside
-              className="cut-inspector-panel"
-              style={{ width: rightWidth }}
-              aria-label="Clip Inspector"
-            >
-              <div className="cut-inspector-head">
-                <span>Inspector</span>
-                {selectedV1 && (
-                  <button
-                    type="button"
-                    className="cut-micro-btn"
-                    title="Reset transform & speed"
-                    onClick={() =>
-                      patchV1Clip(
-                        selectedV1.id,
-                        {
-                          speed: 1,
-                          reverse: false,
-                          opacity: 1,
-                          volume: 1,
-                          fadeIn: 0,
-                          fadeOut: 0,
-                          transform: { ...DEFAULT_TRANSFORM },
-                        },
-                        true,
-                      )
-                    }
-                  >
-                    <RotateCcw size={11} />
-                  </button>
-                )}
-              </div>
+                {/* Right Contextual Inspector (Transform, Speed/Reverse, Opacity, Fades, Crop, Titles) */}
+                <aside
+                  className="cut-inspector-panel"
+                  style={{ width: rightWidth }}
+                  aria-label="Clip Inspector"
+                >
+                  <div className="cut-inspector-head">
+                    <span>Inspector</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                      {canUnlinkSelected && (
+                        <button
+                          id="insp-unlink-btn"
+                          type="button"
+                          className="cut-micro-btn"
+                          title="Unlink V1 video & A1 audio"
+                          onClick={handleUnlinkSelected}
+                        >
+                          <Unlink2 size={11} /> Unlink
+                        </button>
+                      )}
+                      {selectedV1 && (
+                        <button
+                          type="button"
+                          className="cut-micro-btn"
+                          title="Reset transform & speed"
+                          onClick={() =>
+                            patchV1Clip(
+                              selectedV1.id,
+                              {
+                                speed: 1,
+                                reverse: false,
+                                opacity: 1,
+                                volume: 1,
+                                fadeIn: 0,
+                                fadeOut: 0,
+                                transform: { ...DEFAULT_TRANSFORM },
+                              },
+                              true,
+                            )
+                          }
+                        >
+                          <RotateCcw size={11} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
 
-              <div className="cut-inspector-body">
-                {selectedV1 ? (
-                  <>
+                  <div className="cut-inspector-body">
+                    {selectedV1 ? (
+                      <>
+                        {selectedV1.linkedGroupId && (
+                          <div className="cut-link-banner">
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                              <Link2 size={12} color="#2dd4bf" /> Linked to A1 Audio
+                            </span>
+                            <button
+                              type="button"
+                              className="cut-micro-btn"
+                              onClick={handleUnlinkSelected}
+                            >
+                              Unlink
+                            </button>
+                          </div>
+                        )}
                     <section className="inspector-section">
                       <h2 className="inspector-title">Transform &amp; Composite</h2>
                       <label className="control-row">
@@ -2268,6 +2556,20 @@ export default function CutPage() {
                         <h2 className="inspector-title">
                           {trk} Audio · {clip.name}
                         </h2>
+                        {clip.linkedGroupId && (
+                          <div className="cut-link-banner">
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                              <Link2 size={12} color="#2dd4bf" /> Linked to V1 Video
+                            </span>
+                            <button
+                              type="button"
+                              className="cut-micro-btn"
+                              onClick={handleUnlinkSelected}
+                            >
+                              Unlink
+                            </button>
+                          </div>
+                        )}
                         <label className="control-row">
                           <span className="control-label-row">
                             <span>Clip Volume</span>
@@ -2415,8 +2717,10 @@ export default function CutPage() {
                     Crop, Speed, Reverse, Transitions, or Title styling.
                   </div>
                 )}
-              </div>
-            </aside>
+                  </div>
+                </aside>
+              </>
+            )}
           </div>
         )}
 
@@ -2427,16 +2731,17 @@ export default function CutPage() {
               <ProgramViewer
                 videoRef={videoRef}
                 imageRef={imageRef}
-                activeV1Clip={activeV1Clip}
-                activeV1Asset={activeV1Asset}
+                activeV1Clip={colorDisplayClip}
+                activeV1Asset={colorDisplayAsset}
                 activeT1Clips={activeT1Clips}
                 v1ClipsCount={v1Clips.length}
-                v1Muted={!isTrackAudible('V1', channels)}
+                v1Muted={!isTrackAudible('V1', channels) || Boolean(colorDisplayClip?.audioDetached)}
                 playhead={playhead}
                 totalDuration={totalDuration}
                 shuttleRate={shuttleRate}
                 safeGuides={safeGuides}
                 aspect9x16={deliver.presetId === 'shorts-9x16'}
+                onMediaFrameReady={() => setScopeRedrawTick((n) => n + 1)}
                 onTogglePlay={handleTogglePlay}
                 onShuttle={handleShuttle}
                 onStepFrame={handleStepFrame}
@@ -2663,6 +2968,8 @@ export default function CutPage() {
               magneticRipple={magneticRipple}
               t1Visible={t1Visible}
               channels={channels}
+              canUnlinkSelected={canUnlinkSelected}
+              onUnlinkSelected={handleUnlinkSelected}
               onSelectTool={setTimelineTool}
               onSetPlayhead={(t) => {
                 setShuttleRate(0);
@@ -2674,7 +2981,23 @@ export default function CutPage() {
               onToggleMagnetic={() => {
                 const next = !magneticRipple;
                 patchPersisted({ magneticRipple: next });
-                if (next) setV1Clips((prev) => packMagneticV1(prev));
+                if (next) {
+                  const packed = packMagneticV1(v1Clips);
+                  setV1Clips(packed);
+                  const startByGroup = new Map<string, number>();
+                  for (const vc of packed) {
+                    if (vc.linkedGroupId) startByGroup.set(vc.linkedGroupId, vc.start);
+                  }
+                  if (startByGroup.size > 0) {
+                    setA1Clips((prev) =>
+                      prev.map((ac) =>
+                        ac.linkedGroupId && startByGroup.has(ac.linkedGroupId)
+                          ? { ...ac, start: startByGroup.get(ac.linkedGroupId)! }
+                          : ac,
+                      ),
+                    );
+                  }
+                }
               }}
               onToggleT1Visible={() => patchPersisted({ t1Visible: !t1Visible })}
               onToggleMuteTrack={(track) =>
@@ -2698,9 +3021,18 @@ export default function CutPage() {
               }}
               onUpdateClipTiming={(track, clipId, patch) => {
                 if (track === 'V1') {
+                  const targetV1 = v1Clips.find((c) => c.id === clipId);
                   setV1Clips((prev) =>
                     prev.map((c) => (c.id === clipId ? { ...c, ...patch } : c)),
                   );
+                  if (targetV1?.linkedGroupId) {
+                    const grp = targetV1.linkedGroupId;
+                    setA1Clips((prev) =>
+                      prev.map((ac) =>
+                        ac.linkedGroupId === grp ? { ...ac, ...patch } : ac,
+                      ),
+                    );
+                  }
                 } else if (track === 'A1') {
                   setA1Clips((prev) =>
                     prev.map((c) => (c.id === clipId ? { ...c, ...patch } : c)),
@@ -2722,7 +3054,21 @@ export default function CutPage() {
                 if (moved && dragSnapshotRef.current) {
                   pushHistory(dragSnapshotRef.current);
                   if (track === 'V1' && magneticRipple) {
-                    setV1Clips((prev) => packMagneticV1(prev));
+                    const packed = packMagneticV1(v1Clips);
+                    setV1Clips(packed);
+                    const startByGroup = new Map<string, number>();
+                    for (const vc of packed) {
+                      if (vc.linkedGroupId) startByGroup.set(vc.linkedGroupId, vc.start);
+                    }
+                    if (startByGroup.size > 0) {
+                      setA1Clips((prev) =>
+                        prev.map((ac) =>
+                          ac.linkedGroupId && startByGroup.has(ac.linkedGroupId)
+                            ? { ...ac, start: startByGroup.get(ac.linkedGroupId)! }
+                            : ac,
+                        ),
+                      );
+                    }
                   }
                 }
                 dragSnapshotRef.current = null;
@@ -2747,7 +3093,7 @@ export default function CutPage() {
               id={`cut-page-tab-${id}`}
               type="button"
               className={`cut-resolve-tab ${activePage === id ? 'active' : ''}`}
-              onClick={() => setActivePage(id)}
+              onClick={() => handleSwitchPage(id)}
             >
               <Icon size={15} />
               <span>{label}</span>

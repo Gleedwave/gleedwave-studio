@@ -1,5 +1,63 @@
-import type { MediaAsset, MediaKind } from './types';
+import type { MediaAsset, MediaKind, SampleClipId } from './types';
 import { makeId } from './types';
+
+export interface SampleClipMeta {
+  id: SampleClipId;
+  label: string;
+  kind: 'video' | 'audio';
+  duration: number;
+  tagline: string;
+  swatch: string;
+  fileName: string;
+}
+
+export const SAMPLE_CLIP_CATALOG: SampleClipMeta[] = [
+  {
+    id: 'windy-horizon',
+    label: 'Windy Horizon',
+    kind: 'video',
+    duration: 4,
+    tagline: 'Ocean waves, sky sweep + breeze audio',
+    swatch: 'linear-gradient(135deg, #0ea5e9, #1e3a8a)',
+    fileName: 'windy-horizon.webm',
+  },
+  {
+    id: 'neon-city-grid',
+    label: 'Neon City Grid',
+    kind: 'video',
+    duration: 4,
+    tagline: 'Cyber perspective grid + synth arp',
+    swatch: 'linear-gradient(135deg, #ec4899, #4f46e5)',
+    fileName: 'neon-city-grid.webm',
+  },
+  {
+    id: 'warm-sunset',
+    label: 'Warm Sunset',
+    kind: 'video',
+    duration: 4,
+    tagline: 'Amber dusk bokeh + warm pad',
+    swatch: 'linear-gradient(135deg, #f97316, #be123c)',
+    fileName: 'warm-sunset.webm',
+  },
+  {
+    id: 'minimal-title-card',
+    label: 'Minimal Title Card',
+    kind: 'video',
+    duration: 4,
+    tagline: 'Editorial kinetic card + chime swell',
+    swatch: 'linear-gradient(135deg, #334155, #0f172a)',
+    fileName: 'minimal-title-card.webm',
+  },
+  {
+    id: 'stereo-synth-loop',
+    label: 'Stereo Synth Loop',
+    kind: 'audio',
+    duration: 5,
+    tagline: '5s stereo PCM synth bed for A1/A2',
+    swatch: 'linear-gradient(135deg, #14b8a6, #0f766e)',
+    fileName: 'stereo-synth-loop.wav',
+  },
+];
 
 function inferCodecLabel(mime: string, name: string, kind: MediaKind): string {
   const lower = `${mime} ${name}`.toLowerCase();
@@ -24,23 +82,37 @@ function inferCodecLabel(mime: string, name: string, kind: MediaKind): string {
 
 function probeVideoMetadata(
   url: string,
-): Promise<{ duration: number; width: number; height: number }> {
+): Promise<{ duration: number; width: number; height: number; hintedAudio: boolean }> {
   return new Promise((resolve) => {
     const video = document.createElement('video');
     video.preload = 'metadata';
     video.muted = true;
-    const finish = (duration: number, width: number, height: number) => {
+    const finish = (
+      duration: number,
+      width: number,
+      height: number,
+      hintedAudio: boolean,
+    ) => {
       video.removeAttribute('src');
       video.load();
       resolve({
         duration: Number.isFinite(duration) && duration > 0.1 ? duration : 4,
         width: width || 1280,
         height: height || 720,
+        hintedAudio,
       });
     };
-    video.onloadedmetadata = () =>
-      finish(video.duration, video.videoWidth, video.videoHeight);
-    video.onerror = () => finish(4, 1280, 720);
+    video.onloadedmetadata = () => {
+      const v = video as HTMLVideoElement & {
+        mozHasAudio?: boolean;
+        audioTracks?: { length: number };
+      };
+      const hinted =
+        Boolean(v.mozHasAudio) ||
+        Boolean(v.audioTracks && v.audioTracks.length > 0);
+      finish(video.duration, video.videoWidth, video.videoHeight, hinted);
+    };
+    video.onerror = () => finish(4, 1280, 720, false);
     video.src = url;
   });
 }
@@ -135,6 +207,26 @@ export async function extractVideoThumbnails(
   });
 }
 
+function decodePeaksFromBuffer(decoded: AudioBuffer, barCount: number): number[] {
+  const channelData = decoded.getChannelData(0);
+  const blockSize = Math.max(1, Math.floor(channelData.length / barCount));
+  const peaks: number[] = [];
+  let maxPeak = 0.0001;
+
+  for (let i = 0; i < barCount; i += 1) {
+    const start = i * blockSize;
+    let peak = 0;
+    for (let j = 0; j < blockSize && start + j < channelData.length; j += 4) {
+      const v = Math.abs(channelData[start + j]);
+      if (v > peak) peak = v;
+    }
+    peaks.push(peak);
+    if (peak > maxPeak) maxPeak = peak;
+  }
+
+  return peaks.map((p) => Math.max(0.08, p / maxPeak));
+}
+
 export async function extractAudioWaveform(
   blob: Blob,
   barCount = 84,
@@ -147,23 +239,7 @@ export async function extractAudioWaveform(
         .webkitAudioContext;
     const ctx = new AudioCtx();
     const decoded = await ctx.decodeAudioData(arrayBuffer.slice(0));
-    const channelData = decoded.getChannelData(0);
-    const blockSize = Math.max(1, Math.floor(channelData.length / barCount));
-    const peaks: number[] = [];
-    let maxPeak = 0.001;
-
-    for (let i = 0; i < barCount; i += 1) {
-      const start = i * blockSize;
-      let peak = 0;
-      for (let j = 0; j < blockSize && start + j < channelData.length; j += 4) {
-        const v = Math.abs(channelData[start + j]);
-        if (v > peak) peak = v;
-      }
-      peaks.push(peak);
-      if (peak > maxPeak) maxPeak = peak;
-    }
-
-    const normalized = peaks.map((p) => Math.max(0.08, p / maxPeak));
+    const normalized = decodePeaksFromBuffer(decoded, barCount);
     const dur = decoded.duration;
     await ctx.close().catch(() => {});
     return {
@@ -178,6 +254,32 @@ export async function extractAudioWaveform(
         (_, i) => 0.25 + 0.55 * Math.abs(Math.sin(i * 0.35)),
       ),
     };
+  }
+}
+
+/**
+ * Attempts to decode an embedded audio stream from a video Blob via Web Audio.
+ * Returns { hasAudio: true, peaks } when real audio samples are present.
+ */
+export async function tryExtractVideoAudioWaveform(
+  blob: Blob,
+  barCount = 84,
+): Promise<{ hasAudio: boolean; peaks: number[] }> {
+  try {
+    const arrayBuffer = await blob.arrayBuffer();
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtx) return { hasAudio: false, peaks: [] };
+    const ctx = new AudioCtx();
+    const decoded = await ctx.decodeAudioData(arrayBuffer.slice(0));
+    const hasChannels = decoded.numberOfChannels > 0 && decoded.length > 0;
+    const peaks = hasChannels ? decodePeaksFromBuffer(decoded, barCount) : [];
+    await ctx.close().catch(() => {});
+    return { hasAudio: hasChannels, peaks };
+  } catch {
+    return { hasAudio: false, peaks: [] };
   }
 }
 
@@ -221,6 +323,7 @@ export async function createMediaAssetFromBlob(
   blob: Blob,
   name: string,
   kindOverride?: MediaKind,
+  extra?: { hasAudio?: boolean; linkedAudioAssetId?: string; waveform?: number[] },
 ): Promise<MediaAsset> {
   const mime = blob.type.toLowerCase();
   const kind: MediaKind =
@@ -237,6 +340,24 @@ export async function createMediaAssetFromBlob(
   if (kind === 'video') {
     const meta = await probeVideoMetadata(url);
     const thumbnails = await extractVideoThumbnails(url, meta.duration, 6);
+
+    let hasAudio = Boolean(extra?.hasAudio);
+    let waveform = extra?.waveform ?? [];
+
+    if (!extra?.linkedAudioAssetId && waveform.length === 0) {
+      const probedAudio = await tryExtractVideoAudioWaveform(blob, 84);
+      if (probedAudio.hasAudio) {
+        hasAudio = true;
+        waveform = probedAudio.peaks;
+      } else if (meta.hintedAudio) {
+        hasAudio = true;
+        waveform = Array.from(
+          { length: 84 },
+          (_, i) => 0.22 + 0.55 * Math.abs(Math.sin(i * 0.28 + 0.7)),
+        );
+      }
+    }
+
     return {
       id: makeId('vid'),
       name,
@@ -250,7 +371,9 @@ export async function createMediaAssetFromBlob(
       codec,
       sizeBytes: blob.size,
       thumbnails,
-      waveform: [],
+      waveform,
+      hasAudio,
+      linkedAudioAssetId: extra?.linkedAudioAssetId,
     };
   }
 
@@ -270,6 +393,7 @@ export async function createMediaAssetFromBlob(
       sizeBytes: blob.size,
       thumbnails: [],
       waveform: peaks,
+      hasAudio: true,
     };
   }
 
@@ -288,10 +412,402 @@ export async function createMediaAssetFromBlob(
     sizeBytes: blob.size,
     thumbnails: [imgMeta.thumbnail],
     waveform: [],
+    hasAudio: false,
   };
 }
 
-export async function generateSampleVideoBlob(clipIndex: number): Promise<Blob> {
+/**
+ * Generates a tailored stereo 16-bit PCM WAV Blob for each procedural sample clip
+ * so Fairlight mixing, Web Audio waveforms, and FFmpeg exports all work reliably.
+ */
+export function generateSampleAudioBlob(
+  profile: SampleClipId = 'stereo-synth-loop',
+  durationOverride?: number,
+): Blob {
+  const sampleRate = 44100;
+  const duration =
+    durationOverride ?? (profile === 'stereo-synth-loop' ? 5 : 4);
+  const frameCount = Math.floor(sampleRate * duration);
+  const numChannels = 2;
+  const blockAlign = numChannels * 2;
+  const dataSize = frameCount * blockAlign;
+  const buffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buffer);
+
+  const writeStr = (offset: number, s: string) => {
+    for (let i = 0; i < s.length; i += 1) view.setUint8(offset + i, s.charCodeAt(i));
+  };
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataSize, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, numChannels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * blockAlign, true);
+  view.setUint16(32, blockAlign, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, dataSize, true);
+
+  let offset = 44;
+  let noiseState = 1234567;
+  const nextNoise = () => {
+    noiseState = (noiseState * 16807) % 2147483647;
+    return (noiseState / 1073741823.5) - 1;
+  };
+
+  for (let i = 0; i < frameCount; i += 1) {
+    const t = i / sampleRate;
+    const envFade =
+      Math.min(1, t / 0.12) * Math.min(1, (duration - t) / 0.18);
+    let left = 0;
+    let right = 0;
+
+    if (profile === 'windy-horizon') {
+      // Soft coastal ocean breeze swell + airy major-9 chord
+      const swell = 0.45 + 0.45 * Math.sin(2 * Math.PI * 0.35 * t);
+      const breeze = nextNoise() * 0.12 * swell;
+      const chordL =
+        0.3 * Math.sin(2 * Math.PI * 196 * t) +
+        0.22 * Math.sin(2 * Math.PI * 246.94 * t) +
+        0.16 * Math.sin(2 * Math.PI * 293.66 * t);
+      const chordR =
+        0.3 * Math.sin(2 * Math.PI * 197.2 * t) +
+        0.22 * Math.sin(2 * Math.PI * 329.63 * t) +
+        0.14 * Math.sin(2 * Math.PI * 392 * t);
+      left = (chordL * (0.6 + 0.4 * swell) + breeze) * envFade;
+      right = (chordR * (0.6 + 0.4 * swell) - breeze * 0.8) * envFade;
+    } else if (profile === 'neon-city-grid') {
+      // Punchy synthwave 16th-note arpeggio + sub bass
+      const arp = [146.83, 220, 293.66, 349.23, 440, 349.23, 293.66, 220];
+      const stepIdx = Math.floor(t * 6) % arp.length;
+      const stepLocal = (t * 6) % 1;
+      const pluck = Math.exp(-stepLocal * 4.2);
+      const f = arp[stepIdx];
+      const saw =
+        0.4 * Math.sin(2 * Math.PI * f * t) +
+        0.2 * Math.sin(2 * Math.PI * f * 2 * t) +
+        0.1 * Math.sin(2 * Math.PI * f * 3 * t);
+      const bass = 0.35 * Math.sin(2 * Math.PI * 73.42 * t);
+      left = (saw * pluck * 0.9 + bass) * envFade;
+      right = (saw * pluck * 0.75 * Math.sin(t * 3 + 1) + bass) * envFade;
+    } else if (profile === 'warm-sunset') {
+      // Golden dusk lush warm pad + gentle shimmer
+      const mod = 0.7 + 0.3 * Math.sin(2 * Math.PI * 0.5 * t);
+      const padL =
+        0.34 * Math.sin(2 * Math.PI * 174.61 * t) +
+        0.25 * Math.sin(2 * Math.PI * 220 * t) +
+        0.18 * Math.sin(2 * Math.PI * 261.63 * t);
+      const padR =
+        0.34 * Math.sin(2 * Math.PI * 175.4 * t) +
+        0.25 * Math.sin(2 * Math.PI * 261.63 * t) +
+        0.18 * Math.sin(2 * Math.PI * 329.63 * t);
+      left = padL * mod * envFade;
+      right = padR * mod * envFade;
+    } else if (profile === 'minimal-title-card') {
+      // Crisp editorial bell chime hit + clean sub swell
+      const hit1 = Math.exp(-t * 2.1);
+      const hit2 = t > 1.4 ? Math.exp(-(t - 1.4) * 2.5) : 0;
+      const bellL =
+        0.5 * Math.sin(2 * Math.PI * 523.25 * t) * hit1 +
+        0.42 * Math.sin(2 * Math.PI * 659.25 * t) * hit2;
+      const bellR =
+        0.45 * Math.sin(2 * Math.PI * 524.5 * t) * hit1 +
+        0.48 * Math.sin(2 * Math.PI * 783.99 * t) * hit2;
+      const sub = 0.24 * Math.sin(2 * Math.PI * 130.81 * t) * Math.sin((t / duration) * Math.PI);
+      left = (bellL + sub) * envFade;
+      right = (bellR + sub) * envFade;
+    } else {
+      // Stereo Synth Loop (5s rhythmic chord progression)
+      const chords = [220, 277.18, 329.63, 440, 329.63];
+      const step = Math.min(chords.length - 1, Math.floor(t));
+      const localT = t - step;
+      const freq = chords[step];
+      const pulse =
+        Math.sin(Math.min(1, localT / 0.08) * (Math.PI / 2)) *
+        Math.exp(-localT * 1.8);
+      const beat = 0.5 + 0.5 * Math.sin(2 * Math.PI * 2 * t);
+      left =
+        (0.45 * Math.sin(2 * Math.PI * freq * t) +
+          0.2 * Math.sin(2 * Math.PI * freq * 1.5 * t)) *
+        pulse *
+        (0.65 + 0.35 * beat);
+      right =
+        (0.45 * Math.sin(2 * Math.PI * freq * 1.004 * t) +
+          0.2 * Math.sin(2 * Math.PI * (freq / 2) * t)) *
+        pulse *
+        (0.65 + 0.35 * beat);
+    }
+
+    for (const sample of [left, right]) {
+      const clamped = Math.max(-1, Math.min(1, sample * 0.65));
+      view.setInt16(
+        offset,
+        clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff,
+        true,
+      );
+      offset += 2;
+    }
+  }
+
+  return new Blob([buffer], { type: 'audio/wav' });
+}
+
+function drawSampleFrame(
+  ctx: CanvasRenderingContext2D,
+  sampleId: Exclude<SampleClipId, 'stereo-synth-loop'>,
+  t: number,
+  elapsedSec: number,
+) {
+  const W = 640;
+  const H = 360;
+
+  if (sampleId === 'windy-horizon') {
+    // Coastal sky + horizon + animated rolling sea waves + clouds + sun
+    const sky = ctx.createLinearGradient(0, 0, 0, H * 0.62);
+    sky.addColorStop(0, '#0c4a6e');
+    sky.addColorStop(0.55, '#0284c7');
+    sky.addColorStop(1, '#7dd3fc');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, W, H * 0.62);
+
+    // Warm sun gliding slightly
+    const sunX = 460 + t * 50;
+    const sun = ctx.createRadialGradient(sunX, 118, 12, sunX, 118, 115);
+    sun.addColorStop(0, '#fef08a');
+    sun.addColorStop(0.4, 'rgba(253, 224, 71, 0.45)');
+    sun.addColorStop(1, 'rgba(253, 224, 71, 0)');
+    ctx.fillStyle = sun;
+    ctx.beginPath();
+    ctx.arc(sunX, 118, 115, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Drifting clouds
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
+    for (let c = 0; c < 4; c += 1) {
+      const cx = ((c * 195 + t * 180) % (W + 160)) - 80;
+      const cy = 54 + c * 24;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, 74, 18, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Ocean body
+    const sea = ctx.createLinearGradient(0, H * 0.56, 0, H);
+    sea.addColorStop(0, '#0369a1');
+    sea.addColorStop(1, '#082f49');
+    ctx.fillStyle = sea;
+    ctx.fillRect(0, H * 0.56, W, H * 0.44);
+
+    // 4 layered windy wave ribbons
+    for (let layer = 0; layer < 4; layer += 1) {
+      ctx.beginPath();
+      const baseY = 216 + layer * 32;
+      ctx.moveTo(0, H);
+      for (let x = 0; x <= W; x += 10) {
+        const y =
+          baseY +
+          Math.sin(x * 0.018 + t * Math.PI * (4 + layer * 1.4) + layer) *
+            (10 + layer * 3);
+        ctx.lineTo(x, y);
+      }
+      ctx.lineTo(W, H);
+      ctx.closePath();
+      ctx.fillStyle = `rgba(56, 189, 248, ${0.18 + layer * 0.09})`;
+      ctx.fill();
+    }
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 26px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillText('Windy Horizon', 34, 54);
+    ctx.fillStyle = 'rgba(224, 242, 254, 0.88)';
+    ctx.font = '600 14px ui-monospace, monospace';
+    ctx.fillText(`30fps · TC ${elapsedSec.toFixed(2)}s / 4.00s`, 34, 80);
+    return;
+  }
+
+  if (sampleId === 'neon-city-grid') {
+    // Deep cyber night sky
+    const bg = ctx.createLinearGradient(0, 0, 0, H);
+    bg.addColorStop(0, '#090319');
+    bg.addColorStop(0.54, '#2e1065');
+    bg.addColorStop(1, '#020617');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // Retro synthwave sun behind skyline
+    const sunGrad = ctx.createLinearGradient(0, 52, 0, 210);
+    sunGrad.addColorStop(0, '#fde047');
+    sunGrad.addColorStop(0.5, '#f43f5e');
+    sunGrad.addColorStop(1, '#a855f7');
+    ctx.fillStyle = sunGrad;
+    ctx.beginPath();
+    ctx.arc(W / 2, 160, 74, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Horizontal scan cutouts on synth sun
+    ctx.fillStyle = '#240b52';
+    for (let s = 0; s < 5; s += 1) {
+      ctx.fillRect(W / 2 - 80, 156 + s * 13, 160, 3 + s * 0.8);
+    }
+
+    // Skyline silhouettes with pulsing cyan/magenta windows
+    const heights = [62, 110, 84, 134, 72, 122, 95, 140, 82, 108, 68, 96];
+    const bw = W / heights.length;
+    heights.forEach((bh, idx) => {
+      const bx = idx * bw;
+      const by = 212 - bh;
+      ctx.fillStyle = '#0f0728';
+      ctx.fillRect(bx + 2, by, bw - 4, bh);
+      ctx.strokeStyle = idx % 2 === 0 ? '#22d3ee' : '#ec4899';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(bx + 2, by, bw - 4, bh);
+    });
+
+    // Scrolling perspective neon grid
+    ctx.fillStyle = '#09041c';
+    ctx.fillRect(0, 212, W, H - 212);
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.72)';
+    ctx.lineWidth = 1.6;
+    for (let i = -8; i <= 8; i += 1) {
+      ctx.beginPath();
+      ctx.moveTo(W / 2 + i * 24, 212);
+      ctx.lineTo(W / 2 + i * 118, H);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(236, 72, 153, 0.75)';
+    for (let row = 0; row < 9; row += 1) {
+      const prog = ((row + (t * 8) % 1) / 9);
+      const y = 212 + prog * prog * (H - 212);
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(W, y);
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '700 26px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillText('Neon City Grid', 32, 48);
+    ctx.fillStyle = '#67e8f9';
+    ctx.font = '600 14px ui-monospace, monospace';
+    ctx.fillText(`SYNTH 30fps · ${elapsedSec.toFixed(2)}s`, 32, 72);
+    return;
+  }
+
+  if (sampleId === 'warm-sunset') {
+    // Rich golden/amber/crimson dusk for color grading & vectorscope testing
+    const grad = ctx.createLinearGradient(0, 0, W, H);
+    grad.addColorStop(0, '#450a0a');
+    grad.addColorStop(0.42, '#c2410c');
+    grad.addColorStop(0.76, '#f59e0b');
+    grad.addColorStop(1, '#fef3c7');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+
+    // Drifting lens flare bokeh spheres
+    const bokeh = [
+      { x: 110 + t * 220, y: 120 + Math.sin(t * 5) * 18, r: 78, c: 'rgba(254, 240, 138, 0.48)' },
+      { x: 520 - t * 210, y: 175 + Math.cos(t * 4) * 22, r: 96, c: 'rgba(251, 113, 133, 0.42)' },
+      { x: 310 + Math.sin(t * 6) * 90, y: 240, r: 62, c: 'rgba(253, 186, 116, 0.45)' },
+    ];
+    for (const b of bokeh) {
+      const rg = ctx.createRadialGradient(b.x, b.y, 8, b.x, b.y, b.r);
+      rg.addColorStop(0, b.c);
+      rg.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = rg;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Layered rolling dusk hills
+    ctx.fillStyle = 'rgba(67, 20, 7, 0.65)';
+    ctx.beginPath();
+    ctx.moveTo(0, H);
+    for (let x = 0; x <= W; x += 16) {
+      const y = 266 + Math.sin(x * 0.011 + 0.8) * 24 - Math.cos(x * 0.005) * 14;
+      ctx.lineTo(x, y);
+    }
+    ctx.lineTo(W, H);
+    ctx.closePath();
+    ctx.fill();
+
+    // Color checker ramp bottom left for grading calibration
+    const swatches = ['#ef4444', '#f59e0b', '#eab308', '#22c55e', '#06b6d4', '#3b82f6', '#ffffff', '#0f172a'];
+    swatches.forEach((hex, idx) => {
+      ctx.fillStyle = hex;
+      ctx.fillRect(32 + idx * 24, 314, 22, 16);
+    });
+
+    ctx.fillStyle = '#fffbeb';
+    ctx.font = '700 28px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillText('Warm Sunset', 32, 56);
+    ctx.fillStyle = 'rgba(255, 251, 235, 0.85)';
+    ctx.font = '600 14px ui-monospace, monospace';
+    ctx.fillText(`GOLDEN HOUR · ${elapsedSec.toFixed(2)}s / 4.00s`, 32, 82);
+    return;
+  }
+
+  // minimal-title-card
+  const bg = ctx.createLinearGradient(0, 0, W, H);
+  bg.addColorStop(0, '#020617');
+  bg.addColorStop(0.55, '#0f172a');
+  bg.addColorStop(1, '#1e293b');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle architectural grid
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.1)';
+  ctx.lineWidth = 1;
+  for (let gx = 40; gx < W; gx += 40) {
+    ctx.beginPath();
+    ctx.moveTo(gx, 0);
+    ctx.lineTo(gx, H);
+    ctx.stroke();
+  }
+  for (let gy = 40; gy < H; gy += 40) {
+    ctx.beginPath();
+    ctx.moveTo(0, gy);
+    ctx.lineTo(W, gy);
+    ctx.stroke();
+  }
+
+  // Diagonal sweeping light sheen
+  const sheenX = -160 + t * (W + 320);
+  const sheen = ctx.createLinearGradient(sheenX - 90, 0, sheenX + 90, H);
+  sheen.addColorStop(0, 'rgba(56, 189, 248, 0)');
+  sheen.addColorStop(0.5, 'rgba(56, 189, 248, 0.22)');
+  sheen.addColorStop(1, 'rgba(56, 189, 248, 0)');
+  ctx.fillStyle = sheen;
+  ctx.fillRect(0, 0, W, H);
+
+  // Clean broadcast frame accents
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(36, 32, W - 72, H - 64);
+
+  // Animated progress rule
+  ctx.fillStyle = '#38bdf8';
+  ctx.fillRect(140, 206, Math.round((W - 280) * Math.min(1, t * 1.15)), 3);
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = '800 36px -apple-system, BlinkMacSystemFont, sans-serif';
+  ctx.fillText('GLEEDWAVE STUDIO', W / 2, 162);
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '600 15px ui-monospace, monospace';
+  ctx.fillText('MINIMAL TITLE CARD · PRO EDIT REEL', W / 2, 192);
+  ctx.fillStyle = '#38bdf8';
+  ctx.fillText(`TC 00:00:0${Math.floor(elapsedSec)}:${String(Math.floor((elapsedSec % 1) * 30)).padStart(2, '0')}`, W / 2, 236);
+  ctx.textAlign = 'left';
+}
+
+export async function generateSampleVideoBlob(
+  sampleId: Exclude<SampleClipId, 'stereo-synth-loop'> = 'windy-horizon',
+): Promise<Blob> {
   const canvas = document.createElement('canvas');
   canvas.width = 640;
   canvas.height = 360;
@@ -322,14 +838,6 @@ export async function generateSampleVideoBlob(clipIndex: number): Promise<Blob> 
     };
   });
 
-  const themes: [string, string, string, string, string][] = [
-    ['#0f172a', '#1d4ed8', '#38bdf8', '#f59e0b', 'Golden Coast'],
-    ['#0f172a', '#0f766e', '#2dd4bf', '#fb7185', 'Emerald Dusk'],
-    ['#1e1b4b', '#4f46e5', '#a5b4fc', '#34d399', 'Studio Prism'],
-  ];
-  const [bgA, bgB, accentA, accentB, title] =
-    themes[(clipIndex - 1) % themes.length];
-
   recorder.start(100);
   const totalMs = 4000;
   const startMs = performance.now();
@@ -338,57 +846,7 @@ export async function generateSampleVideoBlob(clipIndex: number): Promise<Blob> 
     const drawFrame = () => {
       const elapsed = performance.now() - startMs;
       const t = Math.min(1, elapsed / totalMs);
-
-      const grad = ctx.createLinearGradient(0, 0, 640, 360);
-      grad.addColorStop(0, bgA);
-      grad.addColorStop(1, bgB);
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, 640, 360);
-
-      // Rich dual chromatic orbs so RGB Parade & Vectorscope display lively color distribution
-      const orb1X = 110 + t * 420;
-      const orb1 = ctx.createRadialGradient(orb1X, 140, 12, orb1X, 140, 130);
-      orb1.addColorStop(0, `${accentA}cc`);
-      orb1.addColorStop(1, `${accentA}00`);
-      ctx.fillStyle = orb1;
-      ctx.beginPath();
-      ctx.arc(orb1X, 140, 130, 0, Math.PI * 2);
-      ctx.fill();
-
-      const orb2X = 520 - t * 380;
-      const orb2 = ctx.createRadialGradient(orb2X, 240, 10, orb2X, 240, 120);
-      orb2.addColorStop(0, `${accentB}bb`);
-      orb2.addColorStop(1, `${accentB}00`);
-      ctx.fillStyle = orb2;
-      ctx.beginPath();
-      ctx.arc(orb2X, 240, 120, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Subtle luma ramp bar at bottom-right for grading inspection
-      for (let step = 0; step < 8; step += 1) {
-        const lum = Math.round((step / 7) * 235) + 10;
-        ctx.fillStyle = `rgb(${lum},${lum},${lum})`;
-        ctx.fillRect(42 + step * 24, 302, 22, 16);
-      }
-
-      ctx.beginPath();
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 3;
-      for (let x = 0; x <= 640; x += 8) {
-        const y = 215 + Math.sin(x * 0.02 + t * Math.PI * 6 + clipIndex) * 28;
-        if (x === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.stroke();
-
-      ctx.fillStyle = '#ffffff';
-      ctx.font = '700 30px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.fillText(`${title} · Clip #${clipIndex}`, 42, 74);
-
-      ctx.fillStyle = '#e2e8f0';
-      ctx.font = '600 17px ui-monospace, monospace';
-      ctx.fillText(`30fps · TC ${(elapsed / 1000).toFixed(2)}s / 4.00s`, 42, 108);
-
+      drawSampleFrame(ctx, sampleId, t, elapsed / 1000);
       if (elapsed < totalMs) {
         requestAnimationFrame(drawFrame);
       } else {
@@ -403,65 +861,40 @@ export async function generateSampleVideoBlob(clipIndex: number): Promise<Blob> 
   return stopped;
 }
 
-export function generateSampleAudioBlob(): Blob {
-  const sampleRate = 44100;
-  const duration = 5;
-  const frameCount = sampleRate * duration;
-  const numChannels = 2;
-  const blockAlign = numChannels * 2;
-  const dataSize = frameCount * blockAlign;
-  const buffer = new ArrayBuffer(44 + dataSize);
-  const view = new DataView(buffer);
+/**
+ * Generates a complete procedural sample clip (and paired stereo WAV audio asset
+ * for video samples so adding it automatically populates linked V1 + A1 tracks!).
+ */
+export async function generateSampleClipBundle(
+  sampleId: SampleClipId,
+): Promise<{ primary: MediaAsset; pairedAudio?: MediaAsset }> {
+  const meta =
+    SAMPLE_CLIP_CATALOG.find((item) => item.id === sampleId) ??
+    SAMPLE_CLIP_CATALOG[0];
 
-  const writeStr = (offset: number, s: string) => {
-    for (let i = 0; i < s.length; i += 1) view.setUint8(offset + i, s.charCodeAt(i));
-  };
-  writeStr(0, 'RIFF');
-  view.setUint32(4, 36 + dataSize, true);
-  writeStr(8, 'WAVE');
-  writeStr(12, 'fmt ');
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, numChannels, true);
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * blockAlign, true);
-  view.setUint16(32, blockAlign, true);
-  view.setUint16(34, 16, true);
-  writeStr(36, 'data');
-  view.setUint32(40, dataSize, true);
-
-  const chords = [220, 277.18, 329.63, 440, 329.63];
-  let offset = 44;
-  for (let i = 0; i < frameCount; i += 1) {
-    const t = i / sampleRate;
-    const step = Math.min(chords.length - 1, Math.floor(t));
-    const localT = t - step;
-    const freq = chords[step];
-    const pulse =
-      Math.sin(Math.min(1, localT / 0.08) * (Math.PI / 2)) *
-      Math.exp(-localT * 1.8);
-    const beat = 0.5 + 0.5 * Math.sin(2 * Math.PI * 2 * t);
-    const left =
-      (0.45 * Math.sin(2 * Math.PI * freq * t) +
-        0.2 * Math.sin(2 * Math.PI * freq * 1.5 * t)) *
-      pulse *
-      (0.65 + 0.35 * beat);
-    const right =
-      (0.45 * Math.sin(2 * Math.PI * freq * 1.004 * t) +
-        0.2 * Math.sin(2 * Math.PI * (freq / 2) * t)) *
-      pulse *
-      (0.65 + 0.35 * beat);
-
-    for (const sample of [left, right]) {
-      const clamped = Math.max(-1, Math.min(1, sample * 0.65));
-      view.setInt16(
-        offset,
-        clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff,
-        true,
-      );
-      offset += 2;
-    }
+  if (meta.kind === 'audio' || sampleId === 'stereo-synth-loop') {
+    const blob = generateSampleAudioBlob('stereo-synth-loop', 5);
+    const primary = await createMediaAssetFromBlob(blob, meta.fileName, 'audio');
+    return { primary };
   }
 
-  return new Blob([buffer], { type: 'audio/wav' });
+  const videoBlob = await generateSampleVideoBlob(sampleId);
+  const audioBlob = generateSampleAudioBlob(sampleId, 4);
+  const pairedAudio = await createMediaAssetFromBlob(
+    audioBlob,
+    `${meta.label} (Audio).wav`,
+    'audio',
+  );
+  const primary = await createMediaAssetFromBlob(
+    videoBlob,
+    meta.fileName,
+    'video',
+    {
+      hasAudio: true,
+      linkedAudioAssetId: pairedAudio.id,
+      waveform: pairedAudio.waveform,
+    },
+  );
+  return { primary, pairedAudio };
 }
+

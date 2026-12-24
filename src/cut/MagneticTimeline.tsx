@@ -22,6 +22,7 @@ import {
   EyeOff,
   Type,
   Link2,
+  Unlink2,
 } from 'lucide-react';
 import {
   type AudioChannelState,
@@ -67,6 +68,8 @@ interface MagneticTimelineProps {
   magneticRipple: boolean;
   t1Visible: boolean;
   channels: Record<'V1' | 'A1' | 'A2', AudioChannelState>;
+  canUnlinkSelected?: boolean;
+  onUnlinkSelected?: () => void;
   onSelectTool: (tool: TimelineTool) => void;
   onSetPlayhead: (time: number) => void;
   onSetZoom: (zoom: number) => void;
@@ -108,6 +111,8 @@ export function MagneticTimeline({
   magneticRipple,
   t1Visible,
   channels,
+  canUnlinkSelected = false,
+  onUnlinkSelected,
   onSelectTool,
   onSetPlayhead,
   onSetZoom,
@@ -385,7 +390,10 @@ export function MagneticTimeline({
               </div>
             )}
             <div className="cut-clip-badge-bar">
-              <span className="cut-clip-label">{clip.name}</span>
+              <span className="cut-clip-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                {clip.linkedGroupId && <Link2 size={10} style={{ flexShrink: 0, opacity: 0.9 }} />}
+                {clip.name}
+              </span>
               <span className="cut-clip-dur">{clip.duration.toFixed(1)}s</span>
             </div>
             <span
@@ -468,6 +476,18 @@ export function MagneticTimeline({
           >
             <Type size={12} /> + Title
           </button>
+          {onUnlinkSelected && (
+            <button
+              id="cut-unlink-btn"
+              type="button"
+              className="cut-nle-btn"
+              title="Unlink selected V1 / A1 clips"
+              onClick={onUnlinkSelected}
+              disabled={!canUnlinkSelected}
+            >
+              <Unlink2 size={12} /> Unlink
+            </button>
+          )}
           <button
             id="cut-duplicate-btn"
             type="button"
@@ -742,7 +762,10 @@ export function MagneticTimeline({
                     )}
 
                     <div className="cut-clip-badge-bar">
-                      <span className="cut-clip-label">{clip.name}</span>
+                      <span className="cut-clip-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        {clip.linkedGroupId && <Link2 size={10} style={{ flexShrink: 0, opacity: 0.9 }} />}
+                        {clip.name}
+                      </span>
                       <span className="cut-clip-dur">
                         {clip.speed !== 1 ? `${clip.speed}x · ` : ''}
                         {clip.reverse ? 'REV · ' : ''}

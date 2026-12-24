@@ -44,6 +44,13 @@ export interface ClipTransform {
   cropRight: number; // 0 .. 45 (%)
 }
 
+export type SampleClipId =
+  | 'windy-horizon'
+  | 'neon-city-grid'
+  | 'warm-sunset'
+  | 'minimal-title-card'
+  | 'stereo-synth-loop';
+
 export interface MediaAsset {
   id: string;
   name: string;
@@ -58,6 +65,8 @@ export interface MediaAsset {
   sizeBytes: number;
   thumbnails: string[];
   waveform: number[];
+  hasAudio?: boolean;
+  linkedAudioAssetId?: string;
 }
 
 export interface VideoClip {
@@ -80,6 +89,8 @@ export interface VideoClip {
   transitionDuration: number;
   transform: ClipTransform;
   color: ClipColorGrade;
+  linkedGroupId?: string;
+  audioDetached?: boolean;
 }
 
 export interface AudioClip {
@@ -95,6 +106,7 @@ export interface AudioClip {
   volume: number;
   fadeIn: number;
   fadeOut: number;
+  linkedGroupId?: string;
 }
 
 export interface TextClip {

@@ -12,18 +12,23 @@ import {
   Loader2,
   Trash2,
 } from 'lucide-react';
-import { type MediaAsset, fmtBytes, fmtShortTime } from './types';
+import {
+  type MediaAsset,
+  type SampleClipId,
+  fmtBytes,
+  fmtShortTime,
+} from './types';
+import { SAMPLE_CLIP_CATALOG } from './mediaUtils';
 
 type SmartBin = 'all' | 'video' | 'audio' | 'image';
 
 interface MediaPoolViewProps {
   mediaBin: MediaAsset[];
   importing: boolean;
-  generating: boolean;
+  generatingSampleId: SampleClipId | null;
   onTriggerImport: () => void;
   onDropFiles: (files: File[]) => void;
-  onGenerateSampleVideo: () => void;
-  onGenerateSampleAudio: () => void;
+  onGenerateSample: (sampleId: SampleClipId) => void;
   onAddToTimeline: (asset: MediaAsset) => void;
   onDeleteAsset: (assetId: string) => void;
 }
@@ -31,11 +36,10 @@ interface MediaPoolViewProps {
 export function MediaPoolView({
   mediaBin = [],
   importing,
-  generating,
+  generatingSampleId,
   onTriggerImport,
   onDropFiles,
-  onGenerateSampleVideo,
-  onGenerateSampleAudio,
+  onGenerateSample,
   onAddToTimeline,
   onDeleteAsset,
 }: MediaPoolViewProps) {
@@ -62,6 +66,8 @@ export function MediaPoolView({
     const files = Array.from(e.dataTransfer.files ?? []);
     if (files.length > 0) onDropFiles(files);
   };
+
+  const isGenerating = generatingSampleId !== null;
 
   return (
     <div className="cut-media-page">
@@ -90,27 +96,38 @@ export function MediaPoolView({
         ))}
 
         <div className="cut-section-cap" style={{ marginTop: 14 }}>
-          Quick Generators
+          Built-In Sample Clips
         </div>
-        <button
-          id="media-gen-video-btn"
-          type="button"
-          className="cut-nle-btn"
-          onClick={onGenerateSampleVideo}
-          disabled={generating}
-        >
-          {generating ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />}
-          4s Grading Sample
-        </button>
-        <button
-          id="media-gen-audio-btn"
-          type="button"
-          className="cut-nle-btn"
-          onClick={onGenerateSampleAudio}
-          disabled={generating}
-        >
-          <Music size={13} /> 5s Synth Audio Bed
-        </button>
+        <div className="cut-sample-list">
+          {SAMPLE_CLIP_CATALOG.map((sample) => (
+            <button
+              key={sample.id}
+              id={`media-sample-${sample.id}`}
+              type="button"
+              className="cut-sample-item"
+              onClick={() => onGenerateSample(sample.id)}
+              disabled={isGenerating}
+              title={sample.tagline}
+            >
+              <span
+                className="cut-sample-swatch"
+                style={{ background: sample.swatch }}
+              >
+                {generatingSampleId === sample.id ? (
+                  <Loader2 size={12} className="spin" color="#ffffff" />
+                ) : sample.kind === 'audio' ? (
+                  <Music size={11} color="#ffffff" />
+                ) : (
+                  <Sparkles size={11} color="#ffffff" />
+                )}
+              </span>
+              <span className="cut-sample-copy">
+                <span className="cut-sample-title">{sample.label}</span>
+                <span className="cut-sample-sub">{sample.tagline}</span>
+              </span>
+            </button>
+          ))}
+        </div>
       </aside>
 
       {/* Main Media Pool Workspace */}
@@ -185,10 +202,10 @@ export function MediaPoolView({
                 <button
                   type="button"
                   className="cut-nle-btn"
-                  onClick={onGenerateSampleVideo}
-                  disabled={generating}
+                  onClick={() => onGenerateSample('windy-horizon')}
+                  disabled={isGenerating}
                 >
-                  <Sparkles size={13} /> Generate 4s Sample
+                  <Sparkles size={13} /> Load Windy Horizon
                 </button>
               </div>
             </div>
