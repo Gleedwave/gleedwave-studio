@@ -1,0 +1,84 @@
+import { lazy, Suspense } from 'react';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { StudioLayout } from './components/StudioLayout';
+import { RouteLoading } from './components/RouteLoading';
+import StudioHome from './pages/StudioHome';
+
+const CutPage = lazy(() => import('./pages/CutPage'));
+const StagePage = lazy(() => import('./pages/StagePage'));
+const CanvasPage = lazy(() => import('./pages/CanvasPage'));
+const BoardPage = lazy(() => import('./pages/BoardPage'));
+const PhotoPage = lazy(() => import('./pages/PhotoPage'));
+const AudioPage = lazy(() => import('./pages/AudioPage'));
+const CodePage = lazy(() => import('./pages/CodePage'));
+
+export function App() {
+  return (
+    <BrowserRouter>
+      <Routes>
+        <Route element={<StudioLayout />}>
+          <Route index element={<StudioHome />} />
+          <Route
+            path="cut"
+            element={
+              <Suspense fallback={<RouteLoading />}>
+                <CutPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="stage"
+            element={
+              <Suspense fallback={<RouteLoading />}>
+                <StagePage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="canvas"
+            element={
+              <Suspense fallback={<RouteLoading />}>
+                <CanvasPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="board"
+            element={
+              <Suspense fallback={<RouteLoading />}>
+                <BoardPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="photo"
+            element={
+              <Suspense fallback={<RouteLoading />}>
+                <PhotoPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="audio"
+            element={
+              <Suspense fallback={<RouteLoading />}>
+                <AudioPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="code"
+            element={
+              <Suspense fallback={<RouteLoading />}>
+                <CodePage />
+              </Suspense>
+            }
+          />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Route>
+      </Routes>
+    </BrowserRouter>
+  );
+}
+
+export default App;

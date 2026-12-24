@@ -1,0 +1,129 @@
+export type ToolStatus = 'live' | 'shell';
+
+export interface StudioTool {
+  id: string;
+  path: string;
+  name: string;
+  shortName: string;
+  category: string;
+  tagline: string;
+  description: string;
+  engine: string;
+  status: ToolStatus;
+  accent: string;
+  coiBenefit: string;
+}
+
+export interface EcosystemLink {
+  label: string;
+  href: string;
+  domain: string;
+}
+
+export const STUDIO_TOOLS: StudioTool[] = [
+  {
+    id: 'cut',
+    path: '/cut',
+    name: 'Gleedwave Cut',
+    shortName: 'Cut',
+    category: 'Video',
+    tagline: 'Client-side timeline trimming & export',
+    description:
+      'Multi-track video timeline shell structured for OpenCut and ffmpeg.wasm client-side trimming, frame scrubbing, and local encoding.',
+    engine: 'OpenCut · ffmpeg.wasm',
+    status: 'shell',
+    accent: '#0284c7',
+    coiBenefit: 'Unlocks multi-threaded ffmpeg.wasm via SharedArrayBuffer',
+  },
+  {
+    id: 'stage',
+    path: '/stage',
+    name: 'Gleedwave Stage',
+    shortName: 'Stage',
+    category: '3D',
+    tagline: 'Interactive WebGL viewport & lighting',
+    description:
+      'Real-time Three.js WebGL scene viewport with interactive orbit framing, studio lighting presets, material controls, and live telemetry.',
+    engine: 'Three.js · WebGL',
+    status: 'live',
+    accent: '#2563eb',
+    coiBenefit: 'Supports off-thread geometry & physics workers',
+  },
+  {
+    id: 'canvas',
+    path: '/canvas',
+    name: 'Gleedwave Canvas',
+    shortName: 'Canvas',
+    category: 'Design',
+    tagline: 'Poster, slide & social layout studio',
+    description:
+      'Vector-friendly layout artboard editor prepared for OpenDesign integration with preset frames, editable layers, and local SVG/JSON export.',
+    engine: 'OpenDesign Ready · SVG',
+    status: 'shell',
+    accent: '#0f766e',
+    coiBenefit: 'Prepares WASM font shaping & OpenDesign parsers',
+  },
+  {
+    id: 'board',
+    path: '/board',
+    name: 'Gleedwave Board',
+    shortName: 'Board',
+    category: 'Whiteboard',
+    tagline: 'Infinite diagramming & sketching canvas',
+    description:
+      'Self-hosted infinite whiteboard powered by Excalidraw with zero third-party CDN dependencies and full COEP compatibility.',
+    engine: 'Excalidraw · Local Assets',
+    status: 'live',
+    accent: '#4f46e5',
+    coiBenefit: '100% self-hosted fonts & scene export under COEP',
+  },
+  {
+    id: 'photo',
+    path: '/photo',
+    name: 'Gleedwave Photo',
+    shortName: 'Photo',
+    category: 'Image',
+    tagline: 'Self-hosted layers, crop & filters',
+    description:
+      'Client-side Canvas 2D image workspace with real-time tone adjustments, aspect-ratio cropping, transforms, and COEP-safe local export.',
+    engine: 'Canvas 2D · COEP-Safe',
+    status: 'shell',
+    accent: '#0369a1',
+    coiBenefit: 'Self-hosted to avoid COEP iframe blocks (e.g. Photopea)',
+  },
+  {
+    id: 'audio',
+    path: '/audio',
+    name: 'Gleedwave Audio',
+    shortName: 'Audio',
+    category: 'Sound',
+    tagline: 'Waveform player, trimmer & WAV export',
+    description:
+      'Interactive audio waveform studio powered by WaveSurfer.js and Web Audio API. Load local audio files, select trim regions, and export WAV slices.',
+    engine: 'WaveSurfer.js · Web Audio',
+    status: 'live',
+    accent: '#0d9488',
+    coiBenefit: 'Ready for AudioWorklet & WASM DSP processors',
+  },
+  {
+    id: 'code',
+    path: '/code',
+    name: 'Gleedwave Code',
+    shortName: 'Code',
+    category: 'Sandbox',
+    tagline: 'Live HTML/CSS/JS split-screen sandbox',
+    description:
+      'Instant client-side web sandbox with sandboxed iframe preview, console capture, templates, and architecture ready for Pyodide Python.',
+    engine: 'Sandboxed iframe · Pyodide Ready',
+    status: 'live',
+    accent: '#1d4ed8',
+    coiBenefit: 'Ready for SharedArrayBuffer-backed Pyodide workers',
+  },
+];
+
+export const ECOSYSTEM_LINKS: EcosystemLink[] = [
+  { label: 'Main Site', href: 'https://gleedwave.ai', domain: 'gleedwave.ai' },
+  { label: 'Drive', href: 'https://drive.gleedwave.ai', domain: 'drive.gleedwave.ai' },
+  { label: 'Dev', href: 'https://dev.gleedwave.ai', domain: 'dev.gleedwave.ai' },
+  { label: 'Chat', href: 'https://chat.gleedwave.ai', domain: 'chat.gleedwave.ai' },
+];
