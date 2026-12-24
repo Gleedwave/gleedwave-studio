@@ -1777,3 +1777,287 @@ a {
   transition: width 160ms ease;
 }
 
+/* ============================================================
+   OpenCut-Classic Multi-Track Video Timeline (/cut)
+   ============================================================ */
+
+.cut-preview-frame {
+  position: relative;
+  width: min(100%, 720px);
+  aspect-ratio: 16 / 9;
+  border-radius: 16px;
+  overflow: hidden;
+  background: #0f172a;
+  box-shadow: 0 24px 52px -24px rgba(15, 23, 42, 0.42);
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cut-preview-video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  background: #0f172a;
+}
+
+.cut-preview-overlay-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  padding: 20px 26px;
+}
+
+.cut-overlay-pill {
+  max-width: 88%;
+  margin: 0 auto;
+  padding: 6px 16px;
+  border-radius: 10px;
+  font-weight: 700;
+  line-height: 1.25;
+  text-align: center;
+  letter-spacing: -0.015em;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+  word-break: break-word;
+}
+
+.cut-timeline-dock {
+  border-top: 1px solid var(--glass-border);
+  background: var(--glass-bg-strong);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+
+.cut-timeline-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--glass-border);
+}
+
+.cut-timeline-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cut-timeline-viewport {
+  display: flex;
+  min-height: 174px;
+  max-height: 220px;
+  overflow: hidden;
+}
+
+.cut-track-headers {
+  width: 142px;
+  flex-shrink: 0;
+  border-right: 1px solid var(--glass-border);
+  background: rgba(248, 250, 252, 0.92);
+  display: flex;
+  flex-direction: column;
+}
+
+.cut-ruler-corner {
+  height: 28px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ink-faint);
+  border-bottom: 1px solid var(--glass-border);
+}
+
+.cut-track-header {
+  height: 46px;
+  padding: 0 8px 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.06);
+}
+
+.cut-track-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.cut-track-code {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--ink-primary);
+  line-height: 1.15;
+}
+
+.cut-track-sub {
+  font-size: 0.66rem;
+  color: var(--ink-muted);
+}
+
+.cut-track-action {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-secondary);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.cut-track-action:hover {
+  background: rgba(15, 23, 42, 0.06);
+  color: var(--ink-primary);
+}
+
+.cut-track-action.muted {
+  background: rgba(239, 68, 68, 0.1);
+  border-color: rgba(239, 68, 68, 0.25);
+  color: #dc2626;
+}
+
+.cut-tracks-scroll {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  position: relative;
+  background: rgba(248, 250, 252, 0.62);
+}
+
+.cut-tracks-canvas {
+  position: relative;
+  min-width: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.cut-ruler {
+  height: 28px;
+  position: relative;
+  border-bottom: 1px solid var(--glass-border);
+  background: rgba(255, 255, 255, 0.85);
+  cursor: ew-resize;
+  user-select: none;
+  touch-action: none;
+}
+
+.cut-ruler-tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 1px solid rgba(15, 23, 42, 0.14);
+  padding-left: 4px;
+  font-size: 0.65rem;
+  font-family: var(--font-mono);
+  color: var(--ink-muted);
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+
+.cut-lane {
+  height: 46px;
+  position: relative;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.06);
+  background: rgba(241, 245, 249, 0.45);
+}
+
+.cut-lane.muted-lane {
+  opacity: 0.45;
+}
+
+.cut-clip {
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  border-radius: 8px;
+  padding: 0 9px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  overflow: hidden;
+  white-space: nowrap;
+  user-select: none;
+  transition: box-shadow 120ms ease, border-color 120ms ease, transform 100ms ease;
+}
+
+.cut-clip-video {
+  background: linear-gradient(135deg, rgba(37, 99, 235, 0.16), rgba(14, 165, 233, 0.22));
+  border: 1px solid rgba(37, 99, 235, 0.34);
+  color: #1e3a8a;
+}
+
+.cut-clip-audio {
+  background: linear-gradient(135deg, rgba(13, 148, 136, 0.16), rgba(45, 212, 191, 0.22));
+  border: 1px solid rgba(13, 148, 136, 0.36);
+  color: #115e59;
+}
+
+.cut-clip-text {
+  background: linear-gradient(135deg, rgba(79, 70, 229, 0.14), rgba(129, 140, 248, 0.22));
+  border: 1px solid rgba(79, 70, 229, 0.34);
+  color: #3730a3;
+}
+
+.cut-clip.selected {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.28);
+  z-index: 3;
+}
+
+.cut-clip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cut-clip-dur {
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  opacity: 0.75;
+  flex-shrink: 0;
+}
+
+.cut-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: #2563eb;
+  pointer-events: none;
+  z-index: 10;
+}
+
+.cut-playhead-handle {
+  position: absolute;
+  top: 0;
+  left: -5px;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px 3px 6px 6px;
+  background: #2563eb;
+  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.45);
+}
+
+
