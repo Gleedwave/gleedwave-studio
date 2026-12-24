@@ -1,6 +1,27 @@
 import type { MediaAsset, MediaKind } from './types';
 import { makeId } from './types';
 
+function inferCodecLabel(mime: string, name: string, kind: MediaKind): string {
+  const lower = `${mime} ${name}`.toLowerCase();
+  if (kind === 'image') {
+    if (lower.includes('png')) return 'PNG';
+    if (lower.includes('webp')) return 'WebP';
+    if (lower.includes('jpg') || lower.includes('jpeg')) return 'JPEG';
+    return 'Image';
+  }
+  if (kind === 'audio') {
+    if (lower.includes('wav')) return 'PCM WAV';
+    if (lower.includes('mp3') || lower.includes('mpeg')) return 'MP3';
+    if (lower.includes('ogg') || lower.includes('opus')) return 'Opus/OGG';
+    if (lower.includes('aac') || lower.includes('m4a')) return 'AAC';
+    return 'Audio';
+  }
+  if (lower.includes('webm')) return 'VP8/WebM';
+  if (lower.includes('mov') || lower.includes('quicktime')) return 'QuickTime';
+  if (lower.includes('mp4')) return 'H.264/MP4';
+  return 'Video';
+}
+
 function probeVideoMetadata(
   url: string,
 ): Promise<{ duration: number; width: number; height: number }> {
@@ -24,9 +45,6 @@ function probeVideoMetadata(
   });
 }
 
-/**
- * Extracts evenly spaced JPEG filmstrip thumbnails from a local video blob URL.
- */
 export async function extractVideoThumbnails(
   url: string,
   duration: number,
@@ -84,7 +102,7 @@ export async function extractVideoThumbnails(
         );
         thumbs.push(canvas.toDataURL('image/jpeg', 0.62));
       } catch {
-        // Ignore single frame capture error.
+        // Ignore single frame failure.
       }
       index += 1;
       if (index < timestamps.length) {
@@ -117,16 +135,16 @@ export async function extractVideoThumbnails(
   });
 }
 
-/**
- * Decodes local audio via Web Audio API and computes normalized waveform peaks.
- */
 export async function extractAudioWaveform(
   blob: Blob,
-  barCount = 80,
+  barCount = 84,
 ): Promise<{ duration: number; peaks: number[] }> {
   try {
     const arrayBuffer = await blob.arrayBuffer();
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext })
+        .webkitAudioContext;
     const ctx = new AudioCtx();
     const decoded = await ctx.decodeAudioData(arrayBuffer.slice(0));
     const channelData = decoded.getChannelData(0);
@@ -155,8 +173,9 @@ export async function extractAudioWaveform(
   } catch {
     return {
       duration: 4,
-      peaks: Array.from({ length: barCount }, (_, i) =>
-        0.25 + 0.55 * Math.abs(Math.sin(i * 0.35)),
+      peaks: Array.from(
+        { length: barCount },
+        (_, i) => 0.25 + 0.55 * Math.abs(Math.sin(i * 0.35)),
       ),
     };
   }
@@ -193,8 +212,7 @@ async function extractImageAsset(
         height: img.naturalHeight || 720,
       });
     };
-    img.onerror = () =>
-      resolve({ thumbnail: url, width: 1280, height: 720 });
+    img.onerror = () => resolve({ thumbnail: url, width: 1280, height: 720 });
     img.src = url;
   });
 }
@@ -214,6 +232,7 @@ export async function createMediaAssetFromBlob(
         : 'video');
 
   const url = URL.createObjectURL(blob);
+  const codec = inferCodecLabel(mime, name, kind);
 
   if (kind === 'video') {
     const meta = await probeVideoMetadata(url);
@@ -227,6 +246,9 @@ export async function createMediaAssetFromBlob(
       duration: Number(meta.duration.toFixed(2)),
       width: meta.width,
       height: meta.height,
+      fps: 30,
+      codec,
+      sizeBytes: blob.size,
       thumbnails,
       waveform: [],
     };
@@ -241,6 +263,11 @@ export async function createMediaAssetFromBlob(
       blob,
       url,
       duration: Number(duration.toFixed(2)),
+      width: 0,
+      height: 0,
+      fps: 0,
+      codec,
+      sizeBytes: blob.size,
       thumbnails: [],
       waveform: peaks,
     };
@@ -256,14 +283,14 @@ export async function createMediaAssetFromBlob(
     duration: 4,
     width: imgMeta.width,
     height: imgMeta.height,
+    fps: 0,
+    codec,
+    sizeBytes: blob.size,
     thumbnails: [imgMeta.thumbnail],
     waveform: [],
   };
 }
 
-/**
- * Generates a real 4-second procedural WebM clip in-browser via Canvas + MediaRecorder.
- */
 export async function generateSampleVideoBlob(clipIndex: number): Promise<Blob> {
   const canvas = document.createElement('canvas');
   canvas.width = 640;
@@ -295,12 +322,13 @@ export async function generateSampleVideoBlob(clipIndex: number): Promise<Blob> 
     };
   });
 
-  const themes: [string, string, string, string][] = [
-    ['#0f172a', '#1d4ed8', '#38bdf8', 'Studio Horizon'],
-    ['#0f172a', '#0f766e', '#2dd4bf', 'Emerald Pulse'],
-    ['#1e1b4b', '#4f46e5', '#a5b4fc', 'Indigo Wave'],
+  const themes: [string, string, string, string, string][] = [
+    ['#0f172a', '#1d4ed8', '#38bdf8', '#f59e0b', 'Golden Coast'],
+    ['#0f172a', '#0f766e', '#2dd4bf', '#fb7185', 'Emerald Dusk'],
+    ['#1e1b4b', '#4f46e5', '#a5b4fc', '#34d399', 'Studio Prism'],
   ];
-  const [bgA, bgB, accent, title] = themes[(clipIndex - 1) % themes.length];
+  const [bgA, bgB, accentA, accentB, title] =
+    themes[(clipIndex - 1) % themes.length];
 
   recorder.start(100);
   const totalMs = 4000;
@@ -317,23 +345,37 @@ export async function generateSampleVideoBlob(clipIndex: number): Promise<Blob> 
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, 640, 360);
 
-      // Moving ambient orb
-      const orbX = 110 + t * 420;
-      const orbY = 170 + Math.sin(t * Math.PI * 2) * 35;
-      const orb = ctx.createRadialGradient(orbX, orbY, 10, orbX, orbY, 130);
-      orb.addColorStop(0, `${accent}aa`);
-      orb.addColorStop(1, `${accent}00`);
-      ctx.fillStyle = orb;
+      // Rich dual chromatic orbs so RGB Parade & Vectorscope display lively color distribution
+      const orb1X = 110 + t * 420;
+      const orb1 = ctx.createRadialGradient(orb1X, 140, 12, orb1X, 140, 130);
+      orb1.addColorStop(0, `${accentA}cc`);
+      orb1.addColorStop(1, `${accentA}00`);
+      ctx.fillStyle = orb1;
       ctx.beginPath();
-      ctx.arc(orbX, orbY, 130, 0, Math.PI * 2);
+      ctx.arc(orb1X, 140, 130, 0, Math.PI * 2);
       ctx.fill();
 
-      // Animated wave lines
+      const orb2X = 520 - t * 380;
+      const orb2 = ctx.createRadialGradient(orb2X, 240, 10, orb2X, 240, 120);
+      orb2.addColorStop(0, `${accentB}bb`);
+      orb2.addColorStop(1, `${accentB}00`);
+      ctx.fillStyle = orb2;
       ctx.beginPath();
-      ctx.strokeStyle = accent;
-      ctx.lineWidth = 3.5;
+      ctx.arc(orb2X, 240, 120, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Subtle luma ramp bar at bottom-right for grading inspection
+      for (let step = 0; step < 8; step += 1) {
+        const lum = Math.round((step / 7) * 235) + 10;
+        ctx.fillStyle = `rgb(${lum},${lum},${lum})`;
+        ctx.fillRect(42 + step * 24, 302, 22, 16);
+      }
+
+      ctx.beginPath();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 3;
       for (let x = 0; x <= 640; x += 8) {
-        const y = 235 + Math.sin(x * 0.02 + t * Math.PI * 6 + clipIndex) * 32;
+        const y = 215 + Math.sin(x * 0.02 + t * Math.PI * 6 + clipIndex) * 28;
         if (x === 0) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       }
@@ -341,11 +383,11 @@ export async function generateSampleVideoBlob(clipIndex: number): Promise<Blob> 
 
       ctx.fillStyle = '#ffffff';
       ctx.font = '700 30px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.fillText(`${title} · #${clipIndex}`, 42, 76);
+      ctx.fillText(`${title} · Clip #${clipIndex}`, 42, 74);
 
-      ctx.fillStyle = '#cbd5e1';
-      ctx.font = '600 18px ui-monospace, monospace';
-      ctx.fillText(`TC ${(elapsed / 1000).toFixed(2)}s / 4.00s`, 42, 112);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.font = '600 17px ui-monospace, monospace';
+      ctx.fillText(`30fps · TC ${(elapsed / 1000).toFixed(2)}s / 4.00s`, 42, 108);
 
       if (elapsed < totalMs) {
         requestAnimationFrame(drawFrame);
@@ -361,9 +403,6 @@ export async function generateSampleVideoBlob(clipIndex: number): Promise<Blob> 
   return stopped;
 }
 
-/**
- * Generates a warm 5-second stereo PCM WAV audio bed locally via Web Audio API.
- */
 export function generateSampleAudioBlob(): Blob {
   const sampleRate = 44100;
   const duration = 5;
@@ -398,7 +437,9 @@ export function generateSampleAudioBlob(): Blob {
     const step = Math.min(chords.length - 1, Math.floor(t));
     const localT = t - step;
     const freq = chords[step];
-    const pulse = Math.sin(Math.min(1, localT / 0.08) * (Math.PI / 2)) * Math.exp(-localT * 1.8);
+    const pulse =
+      Math.sin(Math.min(1, localT / 0.08) * (Math.PI / 2)) *
+      Math.exp(-localT * 1.8);
     const beat = 0.5 + 0.5 * Math.sin(2 * Math.PI * 2 * t);
     const left =
       (0.45 * Math.sin(2 * Math.PI * freq * t) +

@@ -1,6 +1,14 @@
 import { FFmpeg } from '@ffmpeg/ffmpeg';
 import { fetchFile } from '@ffmpeg/util';
-import type { AudioClip, MediaAsset, TextClip, VideoClip } from './types';
+import {
+  type AudioChannelState,
+  type AudioClip,
+  type DeliverSettings,
+  type MediaAsset,
+  type TextClip,
+  type VideoClip,
+  dbToGain,
+} from './types';
 
 interface FfmpegManifest {
   coreUrl: string;
@@ -8,16 +16,17 @@ interface FfmpegManifest {
   totalBytes: number;
 }
 
-export interface SequenceExportOptions {
+export interface DeliverExportOptions {
   ffmpeg: FFmpeg;
   mediaBin: Map<string, MediaAsset>;
   v1Clips: VideoClip[];
   a1Clips: AudioClip[];
+  a2Clips: AudioClip[];
   t1Clips: TextClip[];
-  v1Muted: boolean;
-  a1Muted: boolean;
   t1Visible: boolean;
-  burnTextOverlays: boolean;
+  channels: Record<'V1' | 'A1' | 'A2', AudioChannelState>;
+  settings: DeliverSettings;
+  selectedV1Clip: VideoClip | null;
   onStatus: (msg: string) => void;
   onProgress: (pct: number) => void;
 }
@@ -27,9 +36,38 @@ function getFileExtension(name: string): string {
   return match ? match[1].toLowerCase() : 'mp4';
 }
 
+function isChannelAudible(
+  track: 'V1' | 'A1' | 'A2',
+  channels: Record<'V1' | 'A1' | 'A2', AudioChannelState>,
+): boolean {
+  const anySolo =
+    channels.V1.solo || channels.A1.solo || channels.A2.solo;
+  const ch = channels[track];
+  if (ch.muted) return false;
+  if (anySolo && !ch.solo) return false;
+  return true;
+}
+
+function buildAtempoChain(speed: number): string[] {
+  const clamped = Math.max(0.25, Math.min(4, speed));
+  if (Math.abs(clamped - 1) < 0.01) return [];
+  const filters: string[] = [];
+  let remaining = clamped;
+  while (remaining > 2) {
+    filters.push('atempo=2.0');
+    remaining /= 2;
+  }
+  while (remaining < 0.5) {
+    filters.push('atempo=0.5');
+    remaining *= 2;
+  }
+  filters.push(`atempo=${remaining.toFixed(3)}`);
+  return filters;
+}
+
 /**
  * Loads the self-hosted chunked ffmpeg.wasm core from /ffmpeg-core/manifest.json
- * (100% same-origin, COEP-safe, < 25 MiB per file for Cloudflare Workers Static Assets).
+ * (100% same-origin, COEP-safe, every file strictly under Cloudflare's 25 MiB limit).
  */
 export async function loadSelfHostedFfmpeg(
   onStatus: (msg: string) => void,
@@ -98,49 +136,74 @@ export async function loadSelfHostedFfmpeg(
 }
 
 /**
- * Renders a T1 text overlay into a transparent 1280x720 PNG so ffmpeg.wasm can
- * burn overlays cleanly via the built-in `overlay` filter without external .ttf files.
+ * Renders a T1 title / lower-third to a crisp transparent PNG matching the exact
+ * Deliver output dimensions so FFmpeg's built-in `overlay` filter composites it
+ * reliably with zero external font files required.
  */
-async function renderTextOverlayPng(clip: TextClip): Promise<Uint8Array> {
+async function renderTextOverlayPng(
+  clip: TextClip,
+  width: number,
+  height: number,
+): Promise<Uint8Array> {
   const canvas = document.createElement('canvas');
-  canvas.width = 1280;
-  canvas.height = 720;
+  canvas.width = width;
+  canvas.height = height;
   const ctx = canvas.getContext('2d');
   if (!ctx) return new Uint8Array();
 
-  ctx.clearRect(0, 0, 1280, 720);
+  ctx.clearRect(0, 0, width, height);
   ctx.save();
   ctx.globalAlpha = clip.opacity;
 
-  // Scale font proportionally from 720px preview width to 1280px export width
-  const fontSize = Math.round(clip.fontSize * 1.78);
-  ctx.font = `700 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
+  const scaleFactor = width / 720;
+  const fontSize = Math.max(20, Math.round(clip.fontSize * scaleFactor));
+  const subSize = Math.max(14, Math.round(fontSize * 0.56));
+  const text = clip.text.trim() || 'Title';
+  const sub = clip.subtitle?.trim() || '';
 
-  const text = clip.text.trim() || 'Text';
-  const metrics = ctx.measureText(text);
-  const padX = 34;
-  const padY = 18;
-  const boxW = Math.min(1160, Math.ceil(metrics.width) + padX * 2);
-  const boxH = Math.ceil(fontSize * 1.35) + padY * 2;
-  const cx = 640;
-  const cy =
-    clip.position === 'top'
-      ? 48 + boxH / 2
-      : clip.position === 'center'
-        ? 360
-        : 720 - 48 - boxH / 2;
+  ctx.font = `700 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+  const mainWidth = ctx.measureText(text).width;
+  ctx.font = `500 ${subSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+  const subWidth = sub ? ctx.measureText(sub).width : 0;
+
+  const padX = Math.round(28 * scaleFactor);
+  const padY = Math.round(14 * scaleFactor);
+  const boxW = Math.min(width * 0.9, Math.max(mainWidth, subWidth) + padX * 2);
+  const boxH = Math.ceil(fontSize * 1.25 + (sub ? subSize * 1.4 : 0) + padY * 2);
+
+  const cx = (clip.posX / 100) * width;
+  const cy = (clip.posY / 100) * height;
+  const bx = Math.max(12, Math.min(width - boxW - 12, cx - boxW / 2));
+  const by = Math.max(12, Math.min(height - boxH - 12, cy - boxH / 2));
 
   ctx.fillStyle = clip.bgColor;
   ctx.beginPath();
-  ctx.roundRect(cx - boxW / 2, cy - boxH / 2, boxW, boxH, 18);
+  ctx.roundRect(bx, by, boxW, boxH, Math.round(14 * scaleFactor));
   ctx.fill();
 
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
   ctx.fillStyle = clip.color;
   ctx.shadowColor = 'rgba(0,0,0,0.35)';
-  ctx.shadowBlur = 12;
-  ctx.fillText(text, cx, cy, 1100);
+  ctx.shadowBlur = 10;
+  ctx.font = `700 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+  ctx.fillText(
+    text,
+    bx + boxW / 2,
+    sub ? by + padY + fontSize * 0.62 : by + boxH / 2,
+    boxW - padX,
+  );
+
+  if (sub) {
+    ctx.globalAlpha = clip.opacity * 0.85;
+    ctx.font = `500 ${subSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+    ctx.fillText(
+      sub,
+      bx + boxW / 2,
+      by + boxH - padY - subSize * 0.55,
+      boxW - padX,
+    );
+  }
   ctx.restore();
 
   const blob = await new Promise<Blob | null>((resolve) =>
@@ -151,110 +214,199 @@ async function renderTextOverlayPng(clip: TextClip): Promise<Uint8Array> {
 }
 
 /**
- * Fast lossless stream-copy trim for a single selected V1 video clip.
+ * Executes a Deliver render job via self-hosted ffmpeg.wasm for any of the 5 presets:
+ * YouTube 1080p, Shorts 9:16, ProRes-style HQ, Fast Stream Copy, or WAV Audio Only.
  */
-export async function exportSingleClipStreamCopy(
-  ffmpeg: FFmpeg,
-  clip: VideoClip,
-  asset: MediaAsset,
-  v1Muted: boolean,
-  onStatus: (msg: string) => void,
-): Promise<{ blob: Blob; ext: string }> {
-  const ext = getFileExtension(asset.name);
-  const outExt = ext === 'webm' ? 'webm' : 'mp4';
-  const inputFile = `single_in.${ext}`;
-  const outputFile = `single_out.${outExt}`;
-  const sourceDur = Math.max(0.2, clip.duration * clip.speed);
-
-  onStatus(`Writing "${clip.name}" into FFmpeg memory…`);
-  await ffmpeg.writeFile(inputFile, await fetchFile(asset.blob));
-
-  const args = [
-    '-ss',
-    clip.sourceStart.toFixed(2),
-    '-i',
-    inputFile,
-    '-t',
-    sourceDur.toFixed(2),
-    ...(v1Muted ? ['-an'] : []),
-    '-c',
-    'copy',
-    outputFile,
-  ];
-
-  onStatus(`Stream-copy trimming "${clip.name}"…`);
-  const code = await ffmpeg.exec(args);
-  if (code !== 0) {
-    await ffmpeg.deleteFile(inputFile).catch(() => {});
-    throw new Error(
-      `Stream-copy exited with code ${code}. Switch to Multi-Clip Sequence MP4.`,
-    );
-  }
-
-  const raw = await ffmpeg.readFile(outputFile);
-  const bytes =
-    raw instanceof Uint8Array
-      ? new Uint8Array(raw)
-      : new TextEncoder().encode(raw);
-
-  await ffmpeg.deleteFile(inputFile).catch(() => {});
-  await ffmpeg.deleteFile(outputFile).catch(() => {});
-
-  return {
-    blob: new Blob([bytes], {
-      type: outExt === 'webm' ? 'video/webm' : 'video/mp4',
-    }),
-    ext: outExt,
-  };
-}
-
-/**
- * True multi-clip sequence export: concatenates all V1 clips (video & images)
- * with trims, speed, fades, color grading, optional A1 audio mix, and optional
- * burned-in T1 text overlays into a single H.264/AAC MP4.
- */
-export async function exportTimelineSequenceMp4({
+export async function runDeliverExport({
   ffmpeg,
   mediaBin,
   v1Clips,
   a1Clips,
+  a2Clips,
   t1Clips,
-  v1Muted,
-  a1Muted,
   t1Visible,
-  burnTextOverlays,
+  channels,
+  settings,
+  selectedV1Clip,
   onStatus,
   onProgress,
-}: SequenceExportOptions): Promise<Blob> {
-  const sortedV1 = [...v1Clips].sort((a, b) => a.start - b.start);
-  if (sortedV1.length === 0) {
-    throw new Error('Add at least one clip to V1 before exporting.');
-  }
-
+}: DeliverExportOptions): Promise<{ blob: Blob; ext: string }> {
   const cleanupFiles: string[] = [];
   const writtenAssets = new Map<string, string>();
-  const inputArgs: string[] = [];
-  const filterSteps: string[] = [];
+
+  const stageAsset = async (asset: MediaAsset): Promise<string> => {
+    const existing = writtenAssets.get(asset.id);
+    if (existing) return existing;
+    const ext = getFileExtension(asset.name);
+    const fsName = `src_${writtenAssets.size}.${ext}`;
+    await ffmpeg.writeFile(fsName, await fetchFile(asset.blob));
+    writtenAssets.set(asset.id, fsName);
+    cleanupFiles.push(fsName);
+    return fsName;
+  };
 
   try {
-    onProgress(6);
-    onStatus('Staging timeline media into FFmpeg memory…');
-
-    // Stage unique source media files once into virtual FS
-    const stageAsset = async (asset: MediaAsset): Promise<string> => {
-      const existing = writtenAssets.get(asset.id);
-      if (existing) return existing;
+    // 1. Fast Stream Copy preset
+    if (settings.presetId === 'fast-copy') {
+      const target = selectedV1Clip ?? v1Clips[0] ?? null;
+      if (!target || target.kind === 'image') {
+        throw new Error(
+          'Fast Stream Copy requires a video clip on V1. Use YouTube 1080p for images or multi-clip edits.',
+        );
+      }
+      const asset = mediaBin.get(target.mediaId);
+      if (!asset) throw new Error('Source video asset missing from Media Pool.');
       const ext = getFileExtension(asset.name);
-      const fsName = `src_${writtenAssets.size}.${ext}`;
-      await ffmpeg.writeFile(fsName, await fetchFile(asset.blob));
-      writtenAssets.set(asset.id, fsName);
-      cleanupFiles.push(fsName);
-      return fsName;
-    };
+      const outExt = ext === 'webm' ? 'webm' : 'mp4';
+      const inName = await stageAsset(asset);
+      const outName = `deliver_copy.${outExt}`;
+      cleanupFiles.push(outName);
+      const srcDur = Math.max(0.2, target.duration * target.speed);
+      const v1Audible = isChannelAudible('V1', channels);
 
+      onStatus(`Lossless stream copy of "${target.name}"…`);
+      const code = await ffmpeg.exec([
+        '-ss',
+        target.sourceStart.toFixed(2),
+        '-i',
+        inName,
+        '-t',
+        srcDur.toFixed(2),
+        ...(v1Audible ? [] : ['-an']),
+        '-c',
+        'copy',
+        outName,
+      ]);
+      if (code !== 0) {
+        throw new Error(`Stream copy failed (exit ${code}). Switch to YouTube 1080p.`);
+      }
+      const raw = await ffmpeg.readFile(outName);
+      const bytes =
+        raw instanceof Uint8Array
+          ? new Uint8Array(raw)
+          : new TextEncoder().encode(raw);
+      return {
+        blob: new Blob([bytes], {
+          type: outExt === 'webm' ? 'video/webm' : 'video/mp4',
+        }),
+        ext: outExt,
+      };
+    }
+
+    // 2. WAV Audio Only preset (mixes A1 + A2 audio tracks, or extracts V1 audio)
+    if (settings.presetId === 'wav-audio') {
+      const activeAudioClips: { clip: AudioClip; channel: AudioChannelState }[] = [];
+      if (isChannelAudible('A1', channels)) {
+        for (const c of a1Clips) activeAudioClips.push({ clip: c, channel: channels.A1 });
+      }
+      if (isChannelAudible('A2', channels)) {
+        for (const c of a2Clips) activeAudioClips.push({ clip: c, channel: channels.A2 });
+      }
+
+      const outName = 'deliver_mixdown.wav';
+      cleanupFiles.push(outName);
+
+      if (activeAudioClips.length > 0) {
+        const inArgs: string[] = [];
+        const filters: string[] = [];
+        const labels: string[] = [];
+        for (let i = 0; i < activeAudioClips.length; i += 1) {
+          const { clip, channel } = activeAudioClips[i];
+          const asset = mediaBin.get(clip.mediaId);
+          if (!asset) continue;
+          const fsName = await stageAsset(asset);
+          const srcDur = Math.max(0.2, clip.duration * clip.speed);
+          inArgs.push('-ss', clip.sourceStart.toFixed(2), '-t', srcDur.toFixed(2), '-i', fsName);
+
+          const gain = clip.volume * dbToGain(channel.gainDb);
+          const chain: string[] = [
+            ...buildAtempoChain(clip.speed),
+            `volume=${gain.toFixed(3)}`,
+          ];
+          if (clip.fadeIn > 0.05) chain.push(`afade=t=in:st=0:d=${clip.fadeIn.toFixed(2)}`);
+          if (clip.fadeOut > 0.05) {
+            chain.push(
+              `afade=t=out:st=${Math.max(0, clip.duration - clip.fadeOut).toFixed(2)}:d=${clip.fadeOut.toFixed(2)}`,
+            );
+          }
+          const delayMs = Math.max(0, Math.round(clip.start * 1000));
+          if (delayMs > 0) chain.push(`adelay=${delayMs}|${delayMs}`);
+          filters.push(`[${i}:a]${chain.join(',')}[a${i}]`);
+          labels.push(`[a${i}]`);
+        }
+
+        let mapTarget = labels[0];
+        if (labels.length > 1) {
+          filters.push(`${labels.join('')}amix=inputs=${labels.length}:duration=longest[amix]`);
+          mapTarget = '[amix]';
+        }
+        onStatus('Mixing audio tracks to 48kHz PCM WAV…');
+        const code = await ffmpeg.exec([
+          ...inArgs,
+          '-filter_complex',
+          filters.join(';'),
+          '-map',
+          mapTarget,
+          '-ar',
+          '48000',
+          '-c:a',
+          'pcm_s16le',
+          outName,
+        ]);
+        if (code !== 0) throw new Error(`WAV export failed (exit ${code}).`);
+      } else if (v1Clips.length > 0 && v1Clips[0].kind === 'video') {
+        const asset = mediaBin.get(v1Clips[0].mediaId);
+        if (!asset) throw new Error('No audio or video clips found to export WAV.');
+        const fsName = await stageAsset(asset);
+        onStatus('Extracting V1 audio to WAV…');
+        const code = await ffmpeg.exec([
+          '-ss',
+          v1Clips[0].sourceStart.toFixed(2),
+          '-t',
+          (v1Clips[0].duration * v1Clips[0].speed).toFixed(2),
+          '-i',
+          fsName,
+          '-vn',
+          '-ar',
+          '48000',
+          '-c:a',
+          'pcm_s16le',
+          outName,
+        ]);
+        if (code !== 0) {
+          throw new Error('Selected V1 clip has no audio stream. Add an A1/A2 audio clip to export WAV.');
+        }
+      } else {
+        throw new Error('Add an audio clip on A1/A2 to export WAV.');
+      }
+
+      const raw = await ffmpeg.readFile(outName);
+      const bytes =
+        raw instanceof Uint8Array
+          ? new Uint8Array(raw)
+          : new TextEncoder().encode(raw);
+      return { blob: new Blob([bytes], { type: 'audio/wav' }), ext: 'wav' };
+    }
+
+    // 3. Full Multi-Clip Sequence MP4 (YouTube 1080p, Shorts 9:16, ProRes-style HQ)
+    const sortedV1 = [...v1Clips].sort((a, b) => a.start - b.start);
+    if (sortedV1.length === 0) {
+      throw new Error('Add at least one video or image clip to V1 before delivering.');
+    }
+
+    const outW = settings.width || 1920;
+    const outH = settings.height || 1080;
+    const outFps = settings.fps || 30;
+    const crf = settings.presetId === 'prores-hq' ? '16' : '23';
+
+    const inputArgs: string[] = [];
+    const filterSteps: string[] = [];
     const concatInputs: string[] = [];
     let inputIndex = 0;
-    let totalExportDur = 0;
+    let totalDur = 0;
+
+    onProgress(6);
+    onStatus('Staging multi-clip sequence into FFmpeg memory…');
 
     for (let i = 0; i < sortedV1.length; i += 1) {
       const clip = sortedV1[i];
@@ -263,7 +415,7 @@ export async function exportTimelineSequenceMp4({
       const fsName = await stageAsset(asset);
       const segDur = Math.max(0.2, clip.duration);
       const srcDur = Math.max(0.2, segDur * clip.speed);
-      totalExportDur += segDur;
+      totalDur += segDur;
 
       const idx = inputIndex;
       inputIndex += 1;
@@ -281,46 +433,75 @@ export async function exportTimelineSequenceMp4({
         );
       }
 
-      // Per-clip visual chain: speed, scale+pad 1280x720, color eq, fade in/out
-      const bright = ((clip.brightness - 100) / 100) * 0.5;
-      const contrast = clip.contrast / 100;
-      const sat = clip.saturate / 100;
-      const vFilters: string[] = [
-        clip.kind === 'video' && Math.abs(clip.speed - 1) > 0.01
-          ? `setpts=PTS/${clip.speed.toFixed(2)}`
-          : 'setpts=PTS-STARTPTS',
-        'scale=1280:720:force_original_aspect_ratio=decrease',
-        'pad=1280:720:(ow-iw)/2:(oh-ih)/2:color=#0f172a',
-        'fps=30',
-        'setsar=1',
-        `eq=brightness=${bright.toFixed(3)}:contrast=${contrast.toFixed(2)}:saturation=${sat.toFixed(2)}`,
-      ];
+      const g = clip.color;
+      const wheelLuma = g.lift.y * 0.16 + g.gamma.y * 0.22 + g.gain.y * 0.24;
+      const eqBright = Math.max(
+        -0.65,
+        Math.min(
+          0.65,
+          g.exposure * 0.18 + wheelLuma + (g.shadows + g.highlights) * 0.0008,
+        ),
+      );
+      const eqContrast = Math.max(0.3, Math.min(2.2, g.contrast / 100));
+      const eqSat = Math.max(0, Math.min(2.5, g.saturation / 100));
+      const hueShift = Math.round(
+        g.tint * 0.35 + (g.gamma.b - g.gamma.r) * 18 + (g.gain.b - g.gain.r) * 14,
+      );
 
+      const vChain: string[] = [];
+      if (clip.kind === 'video' && Math.abs(clip.speed - 1) > 0.01) {
+        vChain.push(`setpts=PTS/${clip.speed.toFixed(3)}`);
+      } else {
+        vChain.push('setpts=PTS-STARTPTS');
+      }
+      if (clip.kind === 'video' && clip.reverse) {
+        vChain.push('reverse');
+      }
+
+      // Fit into target frame (letterbox or vertical 9:16 fill cleanly)
+      vChain.push(
+        `scale=${outW}:${outH}:force_original_aspect_ratio=decrease`,
+        `pad=${outW}:${outH}:(ow-iw)/2:(oh-ih)/2:color=#020617`,
+        `fps=${outFps}`,
+        'setsar=1',
+        `eq=brightness=${eqBright.toFixed(3)}:contrast=${eqContrast.toFixed(2)}:saturation=${eqSat.toFixed(2)}`,
+      );
+
+      if (Math.abs(hueShift) > 1) {
+        vChain.push(`hue=h=${hueShift}`);
+      }
+      if (g.vignette > 5) {
+        const angle = (0.35 + (g.vignette / 100) * 0.85).toFixed(2);
+        vChain.push(`vignette=a=${angle}`);
+      }
       if (clip.opacity < 0.99) {
         const op = Math.max(0.05, Math.min(1, clip.opacity)).toFixed(2);
-        vFilters.push(`lutrgb=r='val*${op}':g='val*${op}':b='val*${op}'`);
+        vChain.push(`lutrgb=r='val*${op}':g='val*${op}':b='val*${op}'`);
       }
 
-      if (clip.fadeIn > 0.05) {
-        vFilters.push(`fade=t=in:st=0:d=${Math.min(clip.fadeIn, segDur / 2).toFixed(2)}`);
-      }
-      if (clip.fadeOut > 0.05) {
-        const st = Math.max(0, segDur - Math.min(clip.fadeOut, segDur / 2));
-        vFilters.push(
-          `fade=t=out:st=${st.toFixed(2)}:d=${Math.min(clip.fadeOut, segDur / 2).toFixed(2)}`,
+      const effectiveFadeIn = Math.max(
+        clip.fadeIn,
+        clip.transitionIn === 'cross-dissolve' || clip.transitionIn === 'dip-to-black'
+          ? clip.transitionDuration
+          : 0,
+      );
+      if (effectiveFadeIn > 0.05) {
+        vChain.push(
+          `fade=t=in:st=0:d=${Math.min(effectiveFadeIn, segDur / 2).toFixed(2)}`,
         );
       }
-      vFilters.push('format=yuv420p');
+      if (clip.fadeOut > 0.05) {
+        const fd = Math.min(clip.fadeOut, segDur / 2);
+        vChain.push(
+          `fade=t=out:st=${Math.max(0, segDur - fd).toFixed(2)}:d=${fd.toFixed(2)}`,
+        );
+      }
+      vChain.push('format=yuv420p');
 
-      filterSteps.push(`[${idx}:v]${vFilters.join(',')}[v${i}]`);
+      filterSteps.push(`[${idx}:v]${vChain.join(',')}[v${i}]`);
       concatInputs.push(`[v${i}]`);
     }
 
-    if (concatInputs.length === 0) {
-      throw new Error('No playable V1 media assets found in memory.');
-    }
-
-    // Concatenate all V1 segments into [vbase]
     if (concatInputs.length === 1) {
       filterSteps.push(`${concatInputs[0]}copy[vbase]`);
     } else {
@@ -331,18 +512,18 @@ export async function exportTimelineSequenceMp4({
 
     let currentVideoLabel = '[vbase]';
 
-    // Optional burned-in T1 text overlays (rendered to crisp transparent PNGs)
+    // Burn in T1 titles / lower-thirds via transparent PNG overlays
     const activeOverlays =
-      burnTextOverlays && t1Visible
+      settings.burnTextOverlays && t1Visible
         ? t1Clips.filter((t) => t.text.trim().length > 0)
         : [];
 
     for (let i = 0; i < activeOverlays.length; i += 1) {
       const tClip = activeOverlays[i];
-      onStatus(`Rendering T1 overlay ${i + 1}/${activeOverlays.length}…`);
-      const pngBytes = await renderTextOverlayPng(tClip);
+      onStatus(`Rendering T1 title ${i + 1}/${activeOverlays.length}…`);
+      const pngBytes = await renderTextOverlayPng(tClip, outW, outH);
       if (pngBytes.byteLength === 0) continue;
-      const ovName = `t1_${i}.png`;
+      const ovName = `t1_ov_${i}.png`;
       await ffmpeg.writeFile(ovName, pngBytes);
       cleanupFiles.push(ovName);
 
@@ -359,71 +540,82 @@ export async function exportTimelineSequenceMp4({
       currentVideoLabel = outLabel;
     }
 
-    // Optional A1 audio mix (when A1 clips exist and A1 is not muted)
-    const sortedA1 = !a1Muted ? [...a1Clips].sort((a, b) => a.start - b.start) : [];
-    const audioLabels: string[] = [];
+    // Mix A1 + A2 audio tracks respecting Fairlight Mute / Solo / dB Gain
+    const audioQueue: { clip: AudioClip; channel: AudioChannelState }[] = [];
+    if (isChannelAudible('A1', channels)) {
+      for (const c of a1Clips) audioQueue.push({ clip: c, channel: channels.A1 });
+    }
+    if (isChannelAudible('A2', channels)) {
+      for (const c of a2Clips) audioQueue.push({ clip: c, channel: channels.A2 });
+    }
 
-    for (let i = 0; i < sortedA1.length; i += 1) {
-      const aClip = sortedA1[i];
-      const asset = mediaBin.get(aClip.mediaId);
+    const audioLabels: string[] = [];
+    for (let i = 0; i < audioQueue.length; i += 1) {
+      const { clip, channel } = audioQueue[i];
+      const asset = mediaBin.get(clip.mediaId);
       if (!asset) continue;
       const fsName = await stageAsset(asset);
-      const segDur = Math.max(0.2, aClip.duration);
-      const srcDur = Math.max(0.2, segDur * aClip.speed);
+      const srcDur = Math.max(0.2, clip.duration * clip.speed);
       const aIdx = inputIndex;
       inputIndex += 1;
 
-      inputArgs.push(
-        '-ss',
-        aClip.sourceStart.toFixed(2),
-        '-t',
-        srcDur.toFixed(2),
-        '-i',
-        fsName,
-      );
+      inputArgs.push('-ss', clip.sourceStart.toFixed(2), '-t', srcDur.toFixed(2), '-i', fsName);
 
-      const delayMs = Math.max(0, Math.round(aClip.start * 1000));
-      const aFilters: string[] = [];
-      if (Math.abs(aClip.speed - 1) > 0.01) {
-        aFilters.push(`atempo=${Math.min(2, Math.max(0.5, aClip.speed)).toFixed(2)}`);
+      const gain = clip.volume * dbToGain(channel.gainDb);
+      const aFilters: string[] = [
+        ...buildAtempoChain(clip.speed),
+        `volume=${gain.toFixed(3)}`,
+      ];
+      if (clip.fadeIn > 0.05) {
+        aFilters.push(`afade=t=in:st=0:d=${Math.min(clip.fadeIn, clip.duration / 2).toFixed(2)}`);
       }
-      aFilters.push(`volume=${aClip.volume.toFixed(2)}`);
-      if (aClip.fadeIn > 0.05) {
-        aFilters.push(`afade=t=in:st=0:d=${Math.min(aClip.fadeIn, segDur / 2).toFixed(2)}`);
-      }
-      if (aClip.fadeOut > 0.05) {
-        const st = Math.max(0, segDur - Math.min(aClip.fadeOut, segDur / 2));
+      if (clip.fadeOut > 0.05) {
+        const fd = Math.min(clip.fadeOut, clip.duration / 2);
         aFilters.push(
-          `afade=t=out:st=${st.toFixed(2)}:d=${Math.min(aClip.fadeOut, segDur / 2).toFixed(2)}`,
+          `afade=t=out:st=${Math.max(0, clip.duration - fd).toFixed(2)}:d=${fd.toFixed(2)}`,
         );
       }
-      if (delayMs > 0) {
-        aFilters.push(`adelay=${delayMs}|${delayMs}`);
-      }
+      const delayMs = Math.max(0, Math.round(clip.start * 1000));
+      if (delayMs > 0) aFilters.push(`adelay=${delayMs}|${delayMs}`);
+
       filterSteps.push(`[${aIdx}:a]${aFilters.join(',')}[aud${i}]`);
       audioLabels.push(`[aud${i}]`);
     }
 
-    // If A1 has no clips and single V1 video isn't muted, try keeping V1 audio when present
-    let mapAudioArgs: string[] = [];
+    let mapAudioArgs: string[];
     if (audioLabels.length === 1) {
-      mapAudioArgs = ['-map', audioLabels[0], '-c:a', 'aac', '-b:a', '128k', '-shortest'];
+      mapAudioArgs = ['-map', audioLabels[0], '-c:a', 'aac', '-b:a', '192k', '-shortest'];
     } else if (audioLabels.length > 1) {
       filterSteps.push(
         `${audioLabels.join('')}amix=inputs=${audioLabels.length}:duration=longest:dropout_transition=0[amixout]`,
       );
-      mapAudioArgs = ['-map', '[amixout]', '-c:a', 'aac', '-b:a', '128k', '-t', totalExportDur.toFixed(2)];
-    } else if (!v1Muted && sortedV1.length === 1 && sortedV1[0].kind === 'video') {
-      // Optional passthrough of single V1 clip's audio stream if it exists (`0:a?`)
-      mapAudioArgs = ['-map', '0:a?', '-c:a', 'aac', '-b:a', '128k'];
+      mapAudioArgs = [
+        '-map',
+        '[amixout]',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '192k',
+        '-t',
+        totalDur.toFixed(2),
+      ];
+    } else if (
+      isChannelAudible('V1', channels) &&
+      sortedV1.length === 1 &&
+      sortedV1[0].kind === 'video'
+    ) {
+      mapAudioArgs = ['-map', '0:a?', '-c:a', 'aac', '-b:a', '192k'];
     } else {
       mapAudioArgs = ['-an'];
     }
 
-    const outputFile = 'sequence_export.mp4';
-    cleanupFiles.push(outputFile);
+    const outName = 'deliver_sequence.mp4';
+    cleanupFiles.push(outName);
 
-    const args = [
+    onStatus(
+      `Delivering ${outW}×${outH} @ ${outFps}fps (${sortedV1.length} V1 clip${sortedV1.length === 1 ? '' : 's'})…`,
+    );
+    const code = await ffmpeg.exec([
       ...inputArgs,
       '-filter_complex',
       filterSteps.join(';'),
@@ -435,28 +627,24 @@ export async function exportTimelineSequenceMp4({
       '-preset',
       'ultrafast',
       '-crf',
-      '24',
+      crf,
       '-pix_fmt',
       'yuv420p',
       '-movflags',
       '+faststart',
-      outputFile,
-    ];
+      outName,
+    ]);
 
-    onStatus(
-      `Encoding ${sortedV1.length} V1 clip${sortedV1.length === 1 ? '' : 's'}${activeOverlays.length > 0 ? ` + ${activeOverlays.length} T1 overlay(s)` : ''} to MP4…`,
-    );
-    const code = await ffmpeg.exec(args);
     if (code !== 0) {
-      throw new Error(`FFmpeg sequence export failed (exit code ${code}).`);
+      throw new Error(`FFmpeg deliver render failed (exit code ${code}).`);
     }
 
-    const raw = await ffmpeg.readFile(outputFile);
+    const raw = await ffmpeg.readFile(outName);
     const bytes =
       raw instanceof Uint8Array
         ? new Uint8Array(raw)
         : new TextEncoder().encode(raw);
-    return new Blob([bytes], { type: 'video/mp4' });
+    return { blob: new Blob([bytes], { type: 'video/mp4' }), ext: 'mp4' };
   } finally {
     for (const file of cleanupFiles) {
       await ffmpeg.deleteFile(file).catch(() => {});
