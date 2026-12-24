@@ -11,10 +11,36 @@ import {
   Camera,
   Layers,
 } from 'lucide-react';
+import { EditorToolbar } from '../components/EditorToolbar';
+import { useStudioProject } from '../utils/projectStore';
 
 type ShapeKind = 'torusKnot' | 'icosahedron' | 'monolith' | 'sphere';
 type LightingPreset = 'daylight' | 'rim' | 'dramatic';
 type CameraPreset = 'perspective' | 'front' | 'top' | 'iso';
+
+interface StageProjectState {
+  shape: ShapeKind;
+  lighting: LightingPreset;
+  lightsEnabled: boolean;
+  wireframe: boolean;
+  showGrid: boolean;
+  autoRotate: boolean;
+  color: string;
+  roughness: number;
+  metalness: number;
+}
+
+const DEFAULT_STAGE_STATE: StageProjectState = {
+  shape: 'torusKnot',
+  lighting: 'daylight',
+  lightsEnabled: true,
+  wireframe: false,
+  showGrid: true,
+  autoRotate: true,
+  color: '#2563eb',
+  roughness: 0.24,
+  metalness: 0.35,
+};
 
 const CAMERA_PRESETS: Record<
   CameraPreset,
@@ -49,6 +75,7 @@ function buildGeometry(kind: ShapeKind): THREE.BufferGeometry {
 
 export default function StagePage() {
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
   const meshRef = useRef<THREE.Mesh | null>(null);
@@ -63,17 +90,37 @@ export default function StagePage() {
   const sceneRef = useRef<THREE.Scene | null>(null);
   const autoRotateRef = useRef(true);
 
-  const [shape, setShape] = useState<ShapeKind>('torusKnot');
-  const [lighting, setLighting] = useState<LightingPreset>('daylight');
-  const [lightsEnabled, setLightsEnabled] = useState(true);
-  const [wireframe, setWireframe] = useState(false);
-  const [showGrid, setShowGrid] = useState(true);
-  const [autoRotate, setAutoRotate] = useState(true);
-  const [color, setColor] = useState('#2563eb');
-  const [roughness, setRoughness] = useState(0.24);
-  const [metalness, setMetalness] = useState(0.35);
+  const {
+    projectName,
+    setProjectName,
+    data: stageState,
+    setData: setStageState,
+    saveStatus,
+  } = useStudioProject<StageProjectState>({
+    toolId: 'stage',
+    defaultName: 'Studio 3D Scene',
+    initialData: DEFAULT_STAGE_STATE,
+    getSummary: (s) => `${s.shape} · ${s.lighting}`,
+  });
+
   const [fps, setFps] = useState(60);
   const [camCoords, setCamCoords] = useState('3.6, 2.3, 4.4');
+
+  const {
+    shape,
+    lighting,
+    lightsEnabled,
+    wireframe,
+    showGrid,
+    autoRotate,
+    color,
+    roughness,
+    metalness,
+  } = stageState;
+
+  const patchState = (partial: Partial<StageProjectState>) => {
+    setStageState((prev) => ({ ...prev, ...partial }));
+  };
 
   useEffect(() => {
     autoRotateRef.current = autoRotate;
@@ -96,6 +143,7 @@ export default function StagePage() {
 
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
+      preserveDrawingBuffer: true,
       powerPreference: 'high-performance',
     });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -106,6 +154,7 @@ export default function StagePage() {
     renderer.toneMappingExposure = 1.05;
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
+    rendererRef.current = renderer;
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
@@ -115,7 +164,6 @@ export default function StagePage() {
     controls.maxDistance = 16;
     controlsRef.current = controls;
 
-    // Studio lighting rig
     const ambient = new THREE.AmbientLight('#ffffff', 0.6);
     const fill = new THREE.HemisphereLight('#e0f2fe', '#cbd5e1', 0.85);
     const key = new THREE.DirectionalLight('#ffffff', 1.6);
@@ -131,7 +179,6 @@ export default function StagePage() {
     scene.add(ambient, fill, key, rim);
     lightsRef.current = { ambient, key, rim, fill };
 
-    // Shadow-catching studio floor
     const floorGeo = new THREE.PlaneGeometry(24, 24);
     const floorMat = new THREE.ShadowMaterial({ opacity: 0.14 });
     const floor = new THREE.Mesh(floorGeo, floorMat);
@@ -145,7 +192,6 @@ export default function StagePage() {
     scene.add(grid);
     gridRef.current = grid;
 
-    // Main hero mesh
     const material = new THREE.MeshStandardMaterial({
       color: new THREE.Color('#2563eb'),
       roughness: 0.24,
@@ -206,10 +252,10 @@ export default function StagePage() {
       floorGeo.dispose();
       floorMat.dispose();
       renderer.dispose();
+      rendererRef.current = null;
     };
   }, []);
 
-  // Update geometry
   useEffect(() => {
     const mesh = meshRef.current;
     if (!mesh) return;
@@ -218,7 +264,6 @@ export default function StagePage() {
     prev.dispose();
   }, [shape]);
 
-  // Update material
   useEffect(() => {
     const mat = materialRef.current;
     if (!mat) return;
@@ -229,14 +274,12 @@ export default function StagePage() {
     mat.needsUpdate = true;
   }, [color, roughness, metalness, wireframe]);
 
-  // Update grid visibility
   useEffect(() => {
     if (gridRef.current) {
       gridRef.current.visible = showGrid;
     }
   }, [showGrid]);
 
-  // Update lighting rig
   useEffect(() => {
     const lights = lightsRef.current;
     const scene = sceneRef.current;
@@ -288,54 +331,72 @@ export default function StagePage() {
     controls.update();
   };
 
+  const handleExportRender = () => {
+    const renderer = rendererRef.current;
+    const scene = sceneRef.current;
+    const camera = cameraRef.current;
+    if (!renderer || !scene || !camera) return;
+    renderer.render(scene, camera);
+    const dataUrl = renderer.domElement.toDataURL('image/png');
+    const slug = (projectName.trim() || 'stage-render')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-');
+    const link = document.createElement('a');
+    link.download = `${slug}.png`;
+    link.href = dataUrl;
+    link.click();
+  };
+
   return (
     <div className="workspace-page">
-      <div className="glass-toolbar">
-        <div className="toolbar-left">
-          <div className="page-title-group">
-            <h1 className="page-h1">Gleedwave Stage</h1>
-            <span className="page-subtitle">WebGL 3D Viewport</span>
-          </div>
-          <span className="chip chip-live">Three.js · Local GPU</span>
-        </div>
-
-        <div className="toolbar-right">
-          <button
-            id="stage-toggle-lights"
-            type="button"
-            className={`btn btn-sm ${lightsEnabled ? 'btn-active' : ''}`}
-            onClick={() => setLightsEnabled((v) => !v)}
-          >
-            {lightsEnabled ? <Sun size={14} /> : <Moon size={14} />}
-            {lightsEnabled ? 'Studio Lights On' : 'Low Ambient'}
-          </button>
-          <button
-            id="stage-toggle-rotate"
-            type="button"
-            className={`btn btn-sm ${autoRotate ? 'btn-active' : ''}`}
-            onClick={() => setAutoRotate((v) => !v)}
-          >
-            {autoRotate ? <Pause size={14} /> : <Play size={14} />}
-            Turntable
-          </button>
-          <button
-            id="stage-toggle-grid"
-            type="button"
-            className={`btn btn-sm ${showGrid ? 'btn-active' : ''}`}
-            onClick={() => setShowGrid((v) => !v)}
-          >
-            <Grid3x3 size={14} /> Floor Grid
-          </button>
-          <button
-            id="stage-reset-camera"
-            type="button"
-            className="btn btn-sm"
-            onClick={() => applyCameraPreset('perspective')}
-          >
-            <RotateCcw size={14} /> Reset Camera
-          </button>
-        </div>
-      </div>
+      <EditorToolbar
+        toolId="stage"
+        toolLabel="Stage"
+        projectName={projectName}
+        onProjectNameChange={setProjectName}
+        saveStatus={saveStatus}
+        actions={
+          <>
+            <button
+              id="stage-toggle-lights"
+              type="button"
+              className={`btn btn-sm ${lightsEnabled ? 'btn-active' : ''}`}
+              onClick={() => patchState({ lightsEnabled: !lightsEnabled })}
+            >
+              {lightsEnabled ? <Sun size={14} /> : <Moon size={14} />}
+              Lights
+            </button>
+            <button
+              id="stage-toggle-rotate"
+              type="button"
+              className={`btn btn-sm ${autoRotate ? 'btn-active' : ''}`}
+              onClick={() => patchState({ autoRotate: !autoRotate })}
+            >
+              {autoRotate ? <Pause size={14} /> : <Play size={14} />}
+              Turntable
+            </button>
+            <button
+              id="stage-toggle-grid"
+              type="button"
+              className={`btn btn-sm ${showGrid ? 'btn-active' : ''}`}
+              onClick={() => patchState({ showGrid: !showGrid })}
+            >
+              <Grid3x3 size={14} /> Grid
+            </button>
+            <button
+              id="stage-reset-camera"
+              type="button"
+              className="btn btn-sm"
+              onClick={() => applyCameraPreset('perspective')}
+            >
+              <RotateCcw size={14} /> Reset
+            </button>
+          </>
+        }
+        exportId="stage-export-btn"
+        exportLabel="Export PNG"
+        onExport={handleExportRender}
+      />
 
       <div className="workspace-body">
         <div className="stage-viewport-wrap">
@@ -392,7 +453,7 @@ export default function StagePage() {
                   id={`stage-shape-${id}`}
                   type="button"
                   className={`btn btn-sm ${shape === id ? 'btn-active' : ''}`}
-                  onClick={() => setShape(id)}
+                  onClick={() => patchState({ shape: id })}
                 >
                   {label}
                 </button>
@@ -414,10 +475,7 @@ export default function StagePage() {
                   key={id}
                   type="button"
                   className={`btn btn-sm ${lighting === id ? 'btn-active' : ''}`}
-                  onClick={() => {
-                    setLightsEnabled(true);
-                    setLighting(id);
-                  }}
+                  onClick={() => patchState({ lightsEnabled: true, lighting: id })}
                 >
                   {label}
                 </button>
@@ -435,7 +493,7 @@ export default function StagePage() {
                   type="button"
                   title={swatch.name}
                   aria-label={`Color ${swatch.name}`}
-                  onClick={() => setColor(swatch.hex)}
+                  onClick={() => patchState({ color: swatch.hex })}
                   style={{
                     width: 26,
                     height: 26,
@@ -462,7 +520,7 @@ export default function StagePage() {
                 max={1}
                 step={0.01}
                 value={roughness}
-                onChange={(e) => setRoughness(Number(e.target.value))}
+                onChange={(e) => patchState({ roughness: Number(e.target.value) })}
                 className="range-input"
               />
             </label>
@@ -478,7 +536,7 @@ export default function StagePage() {
                 max={1}
                 step={0.01}
                 value={metalness}
-                onChange={(e) => setMetalness(Number(e.target.value))}
+                onChange={(e) => patchState({ metalness: Number(e.target.value) })}
                 className="range-input"
               />
             </label>
@@ -487,7 +545,7 @@ export default function StagePage() {
               id="stage-wireframe-btn"
               type="button"
               className={`btn btn-sm ${wireframe ? 'btn-active' : ''}`}
-              onClick={() => setWireframe((v) => !v)}
+              onClick={() => patchState({ wireframe: !wireframe })}
             >
               {wireframe ? 'Wireframe: On' : 'Wireframe: Off'}
             </button>

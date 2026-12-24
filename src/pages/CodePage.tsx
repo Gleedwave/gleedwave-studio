@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Play, RotateCcw, Terminal, Trash2, Cpu } from 'lucide-react';
+import { EditorToolbar } from '../components/EditorToolbar';
+import { useStudioProject } from '../utils/projectStore';
 
 type EditorTab = 'html' | 'css' | 'js';
 type RuntimeMode = 'web' | 'pyodide';
@@ -10,12 +12,15 @@ interface ConsoleEntry {
   message: string;
 }
 
-interface SandboxTemplate {
-  id: string;
-  label: string;
+interface CodeProjectState {
   html: string;
   css: string;
   js: string;
+}
+
+interface SandboxTemplate extends CodeProjectState {
+  id: string;
+  label: string;
 }
 
 const TEMPLATES: SandboxTemplate[] = [
@@ -180,20 +185,32 @@ ${safeJs}
 }
 
 export default function CodePage() {
+  const {
+    projectName,
+    setProjectName,
+    data: codeState,
+    setData: setCodeState,
+    saveStatus,
+  } = useStudioProject<CodeProjectState>({
+    toolId: 'code',
+    defaultName: 'Glass Card Sandbox',
+    initialData: {
+      html: TEMPLATES[0].html,
+      css: TEMPLATES[0].css,
+      js: TEMPLATES[0].js,
+    },
+    getSummary: (c) => `${c.html.length + c.css.length + c.js.length} chars`,
+  });
+
   const [runtime, setRuntime] = useState<RuntimeMode>('web');
   const [activeTab, setActiveTab] = useState<EditorTab>('html');
-  const [html, setHtml] = useState(TEMPLATES[0].html);
-  const [css, setCss] = useState(TEMPLATES[0].css);
-  const [js, setJs] = useState(TEMPLATES[0].js);
   const [autoRun, setAutoRun] = useState(true);
   const [runNonce, setRunNonce] = useState(0);
-  const [appliedCode, setAppliedCode] = useState({
-    html: TEMPLATES[0].html,
-    css: TEMPLATES[0].css,
-    js: TEMPLATES[0].js,
-  });
+  const [appliedCode, setAppliedCode] = useState<CodeProjectState>(codeState);
   const [logs, setLogs] = useState<ConsoleEntry[]>([]);
   const didMountRef = useRef(false);
+
+  const { html, css, js } = codeState;
 
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
@@ -239,37 +256,49 @@ export default function CodePage() {
   };
 
   const applyTemplate = (tpl: SandboxTemplate) => {
-    setHtml(tpl.html);
-    setCss(tpl.css);
-    setJs(tpl.js);
+    const next = { html: tpl.html, css: tpl.css, js: tpl.js };
+    setCodeState(next);
     setLogs([]);
-    setAppliedCode({ html: tpl.html, css: tpl.css, js: tpl.js });
+    setAppliedCode(next);
     setRunNonce((n) => n + 1);
+  };
+
+  const handleExportHtml = () => {
+    const doc = `<!doctype html>\n<html lang="en">\n<head>\n<meta charset="UTF-8" />\n<meta name="viewport" content="width=device-width, initial-scale=1.0" />\n<title>${projectName}</title>\n<style>\n${css}\n</style>\n</head>\n<body>\n${html}\n<script>\n${js}\n</script>\n</body>\n</html>\n`;
+    const slug = (projectName.trim() || 'gleedwave-sandbox')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-');
+    const blob = new Blob([doc], { type: 'text/html' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${slug}.html`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const editorValue = activeTab === 'html' ? html : activeTab === 'css' ? css : js;
   const setEditorValue = (next: string) => {
-    if (activeTab === 'html') setHtml(next);
-    else if (activeTab === 'css') setCss(next);
-    else setJs(next);
+    setCodeState((prev) => ({ ...prev, [activeTab]: next }));
   };
 
   return (
     <div className="workspace-page">
-      <div className="glass-toolbar">
-        <div className="toolbar-left">
-          <div className="page-title-group">
-            <h1 className="page-h1">Gleedwave Code</h1>
-            <span className="page-subtitle">Live Sandbox</span>
-          </div>
-          <div style={{ display: 'flex', gap: 4 }}>
+      <EditorToolbar
+        toolId="code"
+        toolLabel="Code"
+        projectName={projectName}
+        onProjectNameChange={setProjectName}
+        saveStatus={saveStatus}
+        actions={
+          <>
             <button
               id="code-runtime-web"
               type="button"
               className={`btn btn-sm ${runtime === 'web' ? 'btn-active' : ''}`}
               onClick={() => setRuntime('web')}
             >
-              HTML / CSS / JS
+              Web
             </button>
             <button
               id="code-runtime-pyodide"
@@ -277,48 +306,48 @@ export default function CodePage() {
               className={`btn btn-sm ${runtime === 'pyodide' ? 'btn-active' : ''}`}
               onClick={() => setRuntime('pyodide')}
             >
-              <Cpu size={13} /> Python (Pyodide)
+              <Cpu size={13} /> Pyodide
             </button>
-          </div>
-        </div>
-
-        <div className="toolbar-right">
-          {TEMPLATES.map((tpl) => (
+            {TEMPLATES.map((tpl) => (
+              <button
+                key={tpl.id}
+                type="button"
+                className="btn btn-sm"
+                onClick={() => applyTemplate(tpl)}
+              >
+                {tpl.label}
+              </button>
+            ))}
             <button
-              key={tpl.id}
+              id="code-autorun-btn"
+              type="button"
+              className={`btn btn-sm ${autoRun ? 'btn-active' : ''}`}
+              onClick={() => setAutoRun((v) => !v)}
+            >
+              Auto: {autoRun ? 'On' : 'Off'}
+            </button>
+            <button
+              id="code-run-btn"
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={handleManualRun}
+            >
+              <Play size={13} /> Run
+            </button>
+            <button
+              id="code-reset-btn"
               type="button"
               className="btn btn-sm"
-              onClick={() => applyTemplate(tpl)}
+              onClick={() => applyTemplate(TEMPLATES[0])}
             >
-              {tpl.label}
+              <RotateCcw size={13} />
             </button>
-          ))}
-          <button
-            id="code-autorun-btn"
-            type="button"
-            className={`btn btn-sm ${autoRun ? 'btn-active' : ''}`}
-            onClick={() => setAutoRun((v) => !v)}
-          >
-            Auto-Run: {autoRun ? 'On' : 'Off'}
-          </button>
-          <button
-            id="code-run-btn"
-            type="button"
-            className="btn btn-sm btn-accent"
-            onClick={handleManualRun}
-          >
-            <Play size={13} /> Run
-          </button>
-          <button
-            id="code-reset-btn"
-            type="button"
-            className="btn btn-sm"
-            onClick={() => applyTemplate(TEMPLATES[0])}
-          >
-            <RotateCcw size={13} /> Reset
-          </button>
-        </div>
-      </div>
+          </>
+        }
+        exportId="code-export-btn"
+        exportLabel="Export HTML"
+        onExport={handleExportHtml}
+      />
 
       {runtime === 'pyodide' ? (
         <div className="workspace-body-padded">
@@ -330,20 +359,11 @@ export default function CodePage() {
               </h2>
             </div>
             <p style={{ margin: '0 0 14px', color: '#475569', lineHeight: 1.6, fontSize: '0.9rem' }}>
-              This workspace is already served with <code>COOP: same-origin</code>{' '}
-              and <code>COEP: require-corp</code>, so Pyodide can run in a
-              dedicated Web Worker with <code>SharedArrayBuffer</code> support
-              without blocking the UI thread.
+              This workspace is served with <code>COOP: same-origin</code> and{' '}
+              <code>COEP: require-corp</code>, so Pyodide can run in a dedicated
+              Web Worker with <code>SharedArrayBuffer</code> support without
+              blocking the UI thread.
             </p>
-            <div className="coep-callout" style={{ marginBottom: 16 }}>
-              <div>
-                <strong>Integration plan:</strong> Bundle or self-host the
-                Pyodide wheel &amp; WASM artifacts under <code>public/pyodide/</code>{' '}
-                (or a CORP-enabled R2 bucket) so <code>COEP: require-corp</code>{' '}
-                permits loading every <code>.wasm</code> and <code>.data</code>{' '}
-                bundle cleanly.
-              </div>
-            </div>
             <button
               type="button"
               className="btn btn-primary"

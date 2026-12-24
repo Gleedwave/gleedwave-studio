@@ -6,12 +6,31 @@ import {
   Pause,
   Upload,
   Scissors,
-  Download,
   Volume2,
   Repeat,
   Sparkles,
   RotateCcw,
 } from 'lucide-react';
+import { EditorToolbar } from '../components/EditorToolbar';
+import { useStudioProject } from '../utils/projectStore';
+
+interface AudioProjectState {
+  trackName: string;
+  trimStart: number;
+  trimEnd: number;
+  volume: number;
+  playbackRate: number;
+  loopRegion: boolean;
+}
+
+const DEFAULT_AUDIO_STATE: AudioProjectState = {
+  trackName: 'studio-demo-synth.wav',
+  trimStart: 0.8,
+  trimEnd: 4.2,
+  volume: 0.85,
+  playbackRate: 1,
+  loopRegion: false,
+};
 
 function formatTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '00:00.0';
@@ -21,10 +40,6 @@ function formatTime(seconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${tenths}`;
 }
 
-/**
- * Encodes an AudioBuffer slice [startSec, endSec] into a 16-bit PCM WAV Blob
- * completely client-side with zero server compute.
- */
 function encodeWavSlice(
   buffer: AudioBuffer,
   startSec: number,
@@ -52,7 +67,7 @@ function encodeWavSlice(
   writeStr(8, 'WAVE');
   writeStr(12, 'fmt ');
   view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true); // PCM
+  view.setUint16(20, 1, true);
   view.setUint16(22, numChannels, true);
   view.setUint32(24, sampleRate, true);
   view.setUint32(28, sampleRate * blockAlign, true);
@@ -82,10 +97,6 @@ function encodeWavSlice(
   return new Blob([arrayBuffer], { type: 'audio/wav' });
 }
 
-/**
- * Generates a warm harmonic synth demo clip using the Web Audio API so users
- * can test waveform scrubbing, region trimming, and WAV export right away.
- */
 function createDemoAudioBlob(): Blob {
   const sampleRate = 44100;
   const duration = 6;
@@ -101,7 +112,9 @@ function createDemoAudioBlob(): Blob {
       const step = Math.min(notes.length - 1, Math.floor(t));
       const localT = t - step;
       const freq = notes[step];
-      const env = Math.sin(Math.min(1, localT / 0.06) * (Math.PI / 2)) * Math.exp(-localT * 2.4);
+      const env =
+        Math.sin(Math.min(1, localT / 0.06) * (Math.PI / 2)) *
+        Math.exp(-localT * 2.4);
       const detune = ch === 0 ? 1 : 1.003;
       const tone =
         0.55 * Math.sin(2 * Math.PI * freq * detune * t) +
@@ -124,36 +137,57 @@ export default function AudioPage() {
   const objectUrlRef = useRef<string | null>(null);
   const loopRef = useRef(false);
 
-  const [trackName, setTrackName] = useState('studio-demo-synth.wav');
+  const {
+    projectName,
+    setProjectName,
+    data: audioState,
+    setData: setAudioState,
+    saveStatus,
+  } = useStudioProject<AudioProjectState>({
+    toolId: 'audio',
+    defaultName: 'Synth Trim Mix',
+    initialData: DEFAULT_AUDIO_STATE,
+    getSummary: (s) => `${s.trackName} (${formatTime(Math.max(0, s.trimEnd - s.trimStart))})`,
+  });
+
   const [isReady, setIsReady] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [duration, setDuration] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
-  const [trimStart, setTrimStart] = useState(0.8);
-  const [trimEnd, setTrimEnd] = useState(4.2);
-  const [volume, setVolume] = useState(0.85);
-  const [playbackRate, setPlaybackRate] = useState(1);
-  const [loopRegion, setLoopRegion] = useState(false);
   const [statusNote, setStatusNote] = useState('Ready · Drag region handles to trim');
+
+  const { trackName, trimStart, trimEnd, volume, playbackRate, loopRegion } = audioState;
+
+  const patchAudio = useCallback(
+    (partial: Partial<AudioProjectState>) => {
+      setAudioState((prev) => ({ ...prev, ...partial }));
+    },
+    [setAudioState],
+  );
 
   useEffect(() => {
     loopRef.current = loopRegion;
   }, [loopRegion]);
 
-  const loadAudioBlob = useCallback((blob: Blob, label: string) => {
-    const ws = wsRef.current;
-    if (!ws) return;
-    if (objectUrlRef.current) {
-      URL.revokeObjectURL(objectUrlRef.current);
-    }
-    const url = URL.createObjectURL(blob);
-    objectUrlRef.current = url;
-    setTrackName(label);
-    setIsReady(false);
-    setIsPlaying(false);
-    setStatusNote(`Decoding ${label}…`);
-    void ws.load(url);
-  }, []);
+  const loadAudioBlob = useCallback(
+    (blob: Blob, label: string, markProject = false) => {
+      const ws = wsRef.current;
+      if (!ws) return;
+      if (objectUrlRef.current) {
+        URL.revokeObjectURL(objectUrlRef.current);
+      }
+      const url = URL.createObjectURL(blob);
+      objectUrlRef.current = url;
+      if (markProject) {
+        patchAudio({ trackName: label });
+      }
+      setIsReady(false);
+      setIsPlaying(false);
+      setStatusNote(`Decoding ${label}…`);
+      void ws.load(url);
+    },
+    [patchAudio],
+  );
 
   useEffect(() => {
     const container = waveformRef.current;
@@ -184,8 +218,6 @@ export default function AudioPage() {
       regions.clearRegions();
       const start = Number((dur * 0.14).toFixed(2));
       const end = Number((dur * 0.72).toFixed(2));
-      setTrimStart(start);
-      setTrimEnd(end);
       const reg = regions.addRegion({
         start,
         end,
@@ -211,13 +243,14 @@ export default function AudioPage() {
 
     regions.on('region-updated', (reg) => {
       activeRegionRef.current = reg;
-      setTrimStart(Number(reg.start.toFixed(2)));
-      setTrimEnd(Number(reg.end.toFixed(2)));
+      patchAudio({
+        trimStart: Number(reg.start.toFixed(2)),
+        trimEnd: Number(reg.end.toFixed(2)),
+      });
     });
 
-    // Load a local Web Audio synthesized clip so the studio is immediately interactive
     const demoBlob = createDemoAudioBlob();
-    loadAudioBlob(demoBlob, 'studio-demo-synth.wav');
+    loadAudioBlob(demoBlob, 'studio-demo-synth.wav', false);
 
     return () => {
       ws.destroy();
@@ -225,7 +258,7 @@ export default function AudioPage() {
         URL.revokeObjectURL(objectUrlRef.current);
       }
     };
-  }, [loadAudioBlob]);
+  }, [loadAudioBlob, patchAudio]);
 
   useEffect(() => {
     if (wsRef.current) {
@@ -242,7 +275,7 @@ export default function AudioPage() {
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
-    loadAudioBlob(file, file.name);
+    loadAudioBlob(file, file.name, true);
   };
 
   const handlePlayPause = () => {
@@ -263,11 +296,11 @@ export default function AudioPage() {
     const clamped = Math.max(0, Math.min(duration, value));
     if (which === 'start') {
       const nextStart = Math.min(clamped, Math.max(0, trimEnd - 0.1));
-      setTrimStart(nextStart);
+      patchAudio({ trimStart: nextStart });
       reg.setOptions({ start: nextStart, end: trimEnd });
     } else {
       const nextEnd = Math.max(clamped, Math.min(duration, trimStart + 0.1));
-      setTrimEnd(nextEnd);
+      patchAudio({ trimEnd: nextEnd });
       reg.setOptions({ start: trimStart, end: nextEnd });
     }
   };
@@ -283,9 +316,11 @@ export default function AudioPage() {
     const wavBlob = encodeWavSlice(decoded, trimStart, trimEnd);
     const url = URL.createObjectURL(wavBlob);
     const a = document.createElement('a');
-    const base = trackName.replace(/\.[^.]+$/, '');
+    const slug = (projectName.trim() || trackName.replace(/\.[^.]+$/, ''))
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-');
     a.href = url;
-    a.download = `${base}-trimmed.wav`;
+    a.download = `${slug}-trimmed.wav`;
     a.click();
     URL.revokeObjectURL(url);
     setStatusNote(
@@ -295,56 +330,50 @@ export default function AudioPage() {
 
   const handleRegenerateDemo = () => {
     const demoBlob = createDemoAudioBlob();
-    loadAudioBlob(demoBlob, 'studio-demo-synth.wav');
+    loadAudioBlob(demoBlob, 'studio-demo-synth.wav', true);
   };
 
   return (
     <div className="workspace-page">
-      <div className="glass-toolbar">
-        <div className="toolbar-left">
-          <div className="page-title-group">
-            <h1 className="page-h1">Gleedwave Audio</h1>
-            <span className="page-subtitle">Waveform Trimmer &amp; Player</span>
-          </div>
-          <span className="chip chip-live">WaveSurfer.js · Web Audio API</span>
-        </div>
-
-        <div className="toolbar-right">
-          <input
-            ref={fileInputRef}
-            id="audio-file-input"
-            type="file"
-            accept="audio/*"
-            onChange={handleFileChange}
-            style={{ display: 'none' }}
-          />
-          <button
-            id="audio-upload-btn"
-            type="button"
-            className="btn btn-sm"
-            onClick={() => fileInputRef.current?.click()}
-          >
-            <Upload size={14} /> Load Audio File
-          </button>
-          <button
-            id="audio-demo-btn"
-            type="button"
-            className="btn btn-sm"
-            onClick={handleRegenerateDemo}
-          >
-            <Sparkles size={14} /> Load Synth Demo
-          </button>
-          <button
-            id="audio-export-wav-btn"
-            type="button"
-            className="btn btn-sm btn-accent"
-            onClick={handleExportTrimWav}
-            disabled={!isReady}
-          >
-            <Download size={14} /> Export Trim (.wav)
-          </button>
-        </div>
-      </div>
+      <EditorToolbar
+        toolId="audio"
+        toolLabel="Audio"
+        projectName={projectName}
+        onProjectNameChange={setProjectName}
+        saveStatus={saveStatus}
+        actions={
+          <>
+            <input
+              ref={fileInputRef}
+              id="audio-file-input"
+              type="file"
+              accept="audio/*"
+              onChange={handleFileChange}
+              style={{ display: 'none' }}
+            />
+            <button
+              id="audio-upload-btn"
+              type="button"
+              className="btn btn-sm"
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Upload size={14} /> Load Audio
+            </button>
+            <button
+              id="audio-demo-btn"
+              type="button"
+              className="btn btn-sm"
+              onClick={handleRegenerateDemo}
+            >
+              <Sparkles size={14} /> Synth Demo
+            </button>
+          </>
+        }
+        exportId="audio-export-wav-btn"
+        exportLabel="Export WAV"
+        onExport={handleExportTrimWav}
+        exportDisabled={!isReady}
+      />
 
       <div className="workspace-body-padded">
         <div className="glass-panel audio-stage">
@@ -399,7 +428,7 @@ export default function AudioPage() {
                 id="audio-loop-btn"
                 type="button"
                 className={`btn ${loopRegion ? 'btn-active' : ''}`}
-                onClick={() => setLoopRegion((v) => !v)}
+                onClick={() => patchAudio({ loopRegion: !loopRegion })}
                 disabled={!isReady}
               >
                 <Repeat size={15} /> Loop Trim
@@ -432,7 +461,7 @@ export default function AudioPage() {
                   max={1}
                   step={0.05}
                   value={volume}
-                  onChange={(e) => setVolume(Number(e.target.value))}
+                  onChange={(e) => patchAudio({ volume: Number(e.target.value) })}
                   className="range-input"
                   style={{ width: 92 }}
                 />
@@ -452,7 +481,9 @@ export default function AudioPage() {
                   className="select-input mono"
                   style={{ width: 78, padding: '5px 8px' }}
                   value={playbackRate}
-                  onChange={(e) => setPlaybackRate(Number(e.target.value))}
+                  onChange={(e) =>
+                    patchAudio({ playbackRate: Number(e.target.value) })
+                  }
                 >
                   <option value={0.5}>0.5x</option>
                   <option value={0.75}>0.75x</option>

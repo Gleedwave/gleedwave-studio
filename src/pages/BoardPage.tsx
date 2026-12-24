@@ -1,8 +1,10 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { Excalidraw } from '@excalidraw/excalidraw';
 import '@excalidraw/excalidraw/index.css';
 import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types';
-import { Download, RotateCcw, ShieldCheck } from 'lucide-react';
+import { RotateCcw, Plus } from 'lucide-react';
+import { EditorToolbar } from '../components/EditorToolbar';
+import { useStudioProject } from '../utils/projectStore';
 
 declare global {
   interface Window {
@@ -14,14 +16,56 @@ if (typeof window !== 'undefined') {
   window.EXCALIDRAW_ASSET_PATH = '/excalidraw-assets/';
 }
 
+interface BoardProjectState {
+  elements: readonly Record<string, unknown>[];
+  viewBackgroundColor: string;
+}
+
+const DEFAULT_BOARD_STATE: BoardProjectState = {
+  elements: [],
+  viewBackgroundColor: '#ffffff',
+};
+
 export default function BoardPage() {
   const [excalidrawAPI, setExcalidrawAPI] =
     useState<ExcalidrawImperativeAPI | null>(null);
   const [elementCount, setElementCount] = useState(0);
+  const loadedProjectIdRef = useRef<string | null>(null);
+
+  const {
+    projectId,
+    projectName,
+    setProjectName,
+    data,
+    setData,
+    hydrated,
+    saveStatus,
+    createNewProject,
+  } = useStudioProject<BoardProjectState>({
+    toolId: 'board',
+    defaultName: 'Untitled Board',
+    initialData: DEFAULT_BOARD_STATE,
+    getSummary: (d) => `${d.elements.length} elements`,
+  });
 
   useEffect(() => {
     window.EXCALIDRAW_ASSET_PATH = '/excalidraw-assets/';
   }, []);
+
+  // Push hydrated scene elements into Excalidraw once per project switch
+  useEffect(() => {
+    if (!excalidrawAPI || !hydrated) return;
+    if (loadedProjectIdRef.current === projectId) return;
+    loadedProjectIdRef.current = projectId;
+    excalidrawAPI.updateScene({
+      elements: data.elements as unknown as Parameters<
+        ExcalidrawImperativeAPI['updateScene']
+      >[0]['elements'],
+      appState: {
+        viewBackgroundColor: data.viewBackgroundColor || '#ffffff',
+      },
+    });
+  }, [excalidrawAPI, hydrated, projectId, data]);
 
   const handleExportScene = useCallback(() => {
     if (!excalidrawAPI) return;
@@ -37,66 +81,83 @@ export default function BoardPage() {
         gridSize: appState.gridSize,
       },
     };
+    const slug = (projectName.trim() || 'gleedwave-board')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-');
     const blob = new Blob([JSON.stringify(payload, null, 2)], {
       type: 'application/json',
     });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'gleedwave-board.excalidraw';
+    link.download = `${slug}.excalidraw`;
     link.click();
     URL.revokeObjectURL(url);
-  }, [excalidrawAPI]);
+  }, [excalidrawAPI, projectName]);
 
   const handleReset = useCallback(() => {
     if (!excalidrawAPI) return;
     excalidrawAPI.resetScene();
     setElementCount(0);
-  }, [excalidrawAPI]);
+    setData(DEFAULT_BOARD_STATE);
+  }, [excalidrawAPI, setData]);
+
+  const handleNewBoard = useCallback(() => {
+    loadedProjectIdRef.current = null;
+    createNewProject(DEFAULT_BOARD_STATE, 'Untitled Board');
+    excalidrawAPI?.resetScene();
+    setElementCount(0);
+  }, [createNewProject, excalidrawAPI]);
 
   return (
     <div className="workspace-page">
-      <div className="glass-toolbar">
-        <div className="toolbar-left">
-          <div className="page-title-group">
-            <h1 className="page-h1">Gleedwave Board</h1>
-            <span className="page-subtitle">Infinite Whiteboard</span>
-          </div>
-          <span className="chip chip-live">
-            <ShieldCheck size={12} /> Self-hosted assets
-          </span>
-          <span className="chip mono">{elementCount} elements</span>
-        </div>
-
-        <div className="toolbar-right">
-          <button
-            id="board-reset-btn"
-            type="button"
-            className="btn btn-sm"
-            onClick={handleReset}
-            disabled={!excalidrawAPI}
-          >
-            <RotateCcw size={14} /> Clear
-          </button>
-          <button
-            id="board-export-btn"
-            type="button"
-            className="btn btn-sm btn-primary"
-            onClick={handleExportScene}
-            disabled={!excalidrawAPI}
-          >
-            <Download size={14} /> Save .excalidraw
-          </button>
-        </div>
-      </div>
+      <EditorToolbar
+        toolId="board"
+        toolLabel="Board"
+        projectName={projectName}
+        onProjectNameChange={setProjectName}
+        saveStatus={saveStatus}
+        badge={<span className="chip mono">{elementCount} elements</span>}
+        actions={
+          <>
+            <button
+              id="board-new-btn"
+              type="button"
+              className="btn btn-sm"
+              onClick={handleNewBoard}
+            >
+              <Plus size={14} /> New
+            </button>
+            <button
+              id="board-reset-btn"
+              type="button"
+              className="btn btn-sm"
+              onClick={handleReset}
+              disabled={!excalidrawAPI}
+            >
+              <RotateCcw size={14} /> Clear
+            </button>
+          </>
+        }
+        exportId="board-export-btn"
+        exportLabel="Export .excalidraw"
+        onExport={handleExportScene}
+        exportDisabled={!excalidrawAPI}
+      />
 
       <div className="board-container">
         <Excalidraw
           excalidrawAPI={(api) => setExcalidrawAPI(api)}
           theme="light"
-          onChange={(elements) => {
-            const visible = elements.filter((el) => !el.isDeleted).length;
-            setElementCount(visible);
+          onChange={(elements, appState) => {
+            const visible = elements.filter((el) => !el.isDeleted);
+            setElementCount(visible.length);
+            if (loadedProjectIdRef.current === projectId && visible.length > 0) {
+              setData({
+                elements: visible as unknown as readonly Record<string, unknown>[],
+                viewBackgroundColor: appState.viewBackgroundColor || '#ffffff',
+              });
+            }
           }}
           UIOptions={{
             canvasActions: {

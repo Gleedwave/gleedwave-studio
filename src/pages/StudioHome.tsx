@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight,
@@ -6,18 +6,39 @@ import {
   ShieldCheck,
   ShieldAlert,
   Cpu,
-  Layers,
+  Clock,
+  Trash2,
+  FolderOpen,
 } from 'lucide-react';
 import { STUDIO_TOOLS } from '../data/studioTools';
 import { ToolIcon } from '../components/ToolIcon';
 import { ExportDriveModal } from '../components/ExportDriveModal';
+import {
+  listRecentProjects,
+  subscribeRecentProjects,
+  deleteProject,
+  formatRelativeTime,
+  type StudioProjectSummary,
+} from '../utils/projectStore';
 
 export default function StudioHome() {
   const [exportOpen, setExportOpen] = useState(false);
+  const [recentProjects, setRecentProjects] = useState<StudioProjectSummary[]>(
+    () => listRecentProjects(),
+  );
+
+  useEffect(() => {
+    return subscribeRecentProjects(() => {
+      setRecentProjects(listRecentProjects());
+    });
+  }, []);
+
   const isolated =
     typeof window !== 'undefined' && Boolean(window.crossOriginIsolated);
 
-  const liveCount = STUDIO_TOOLS.filter((t) => t.status === 'live').length;
+  const handleDeleteRecent = (id: string) => {
+    void deleteProject(id);
+  };
 
   return (
     <div className="home-page">
@@ -27,10 +48,10 @@ export default function StudioHome() {
             Gleedwave Studio
           </h1>
           <p className="home-hero-desc">
-            A lightweight, local-first creative workspace running entirely in
-            your browser. Video timelines, WebGL 3D framing, infinite
-            whiteboarding, waveform trimming, and live sandboxes — deployed
-            statically with zero server compute.
+            A local-first creative suite running entirely in your browser.
+            FFmpeg.wasm video trimming, Three.js WebGL framing, drag-and-drop
+            design layouts, Excalidraw whiteboarding, photo editing, waveform
+            audio, and live sandboxes — zero backend required.
           </p>
         </div>
 
@@ -43,8 +64,8 @@ export default function StudioHome() {
           >
             <CloudUpload size={15} /> Export to Drive
           </button>
-          <Link id="home-launch-board-btn" to="/board" className="btn btn-primary">
-            Open Board <ArrowRight size={15} />
+          <Link id="home-launch-canvas-btn" to="/canvas" className="btn btn-primary">
+            New Design <ArrowRight size={15} />
           </Link>
         </div>
       </section>
@@ -67,46 +88,119 @@ export default function StudioHome() {
           <span className="metric-sub">
             {isolated
               ? 'COOP/COEP active · SharedArrayBuffer ready for WASM'
-              : 'Serve via Cloudflare Pages _headers or Vite dev/preview'}
+              : 'Serve via Cloudflare _headers or Vite dev/preview'}
           </span>
         </div>
 
         <div className="glass-panel metric-card">
-          <span className="metric-label">Execution Model</span>
+          <span className="metric-label">Local Storage</span>
           <div
             className="metric-value"
             style={{ display: 'flex', alignItems: 'center', gap: 7 }}
           >
-            <Cpu size={17} color="#2563eb" />
-            Static Edge · Zero Server Compute
+            <Clock size={17} color="#2563eb" />
+            {recentProjects.length === 0
+              ? 'Auto-Save Ready'
+              : `${recentProjects.length} Saved ${recentProjects.length === 1 ? 'Project' : 'Projects'}`}
           </div>
           <span className="metric-sub">
-            All files stay on your device; self-hosted icons &amp; Excalidraw fonts.
+            Edits auto-save locally via IndexedDB + localStorage.
           </span>
         </div>
 
         <div className="glass-panel metric-card">
-          <span className="metric-label">Creative Suite</span>
+          <span className="metric-label">Quick Navigation</span>
           <div
             className="metric-value"
             style={{ display: 'flex', alignItems: 'center', gap: 7 }}
           >
-            <Layers size={17} color="#0d9488" />
-            {STUDIO_TOOLS.length} Studio Apps ({liveCount} Interactive)
+            <Cpu size={17} color="#0d9488" />
+            Press ⌘K / Ctrl+K Anywhere
           </div>
           <span className="metric-sub">
-            Board, Stage, Audio &amp; Code ready now; Cut, Canvas &amp; Photo shells wired.
+            Jump across all 7 studio tools, recent projects, or Gleedwave apps.
           </span>
         </div>
+      </section>
+
+      <section aria-labelledby="recent-projects-heading">
+        <div className="tools-grid-header" style={{ marginBottom: 14 }}>
+          <h2 id="recent-projects-heading" className="section-heading">
+            Recent Projects
+          </h2>
+          <span style={{ fontSize: '0.8rem', color: '#64748b' }}>
+            Auto-saved locally on this device
+          </span>
+        </div>
+
+        {recentProjects.length === 0 ? (
+          <div className="glass-panel recent-empty">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <FolderOpen size={18} color="#2563eb" />
+              <span>
+                No saved projects yet — edit or rename any workspace below and it
+                will appear here automatically.
+              </span>
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <Link to="/canvas" className="btn btn-sm">
+                Start in Canvas
+              </Link>
+              <Link to="/photo" className="btn btn-sm">
+                Start in Photo
+              </Link>
+            </div>
+          </div>
+        ) : (
+          <div className="recent-grid">
+            {recentProjects.slice(0, 8).map((project) => {
+              const tool = STUDIO_TOOLS.find((t) => t.id === project.toolId);
+              const href = `${tool?.path ?? '/'}?project=${encodeURIComponent(project.id)}`;
+              return (
+                <div key={project.id} className="glass-panel recent-card">
+                  <Link to={href} className="recent-card-link">
+                    <div
+                      className="tool-icon-box"
+                      style={{ width: 38, height: 38, borderRadius: 11, flexShrink: 0 }}
+                    >
+                      <ToolIcon
+                        toolId={project.toolId}
+                        size={17}
+                        color={tool?.accent ?? '#2563eb'}
+                      />
+                    </div>
+                    <div className="recent-card-meta">
+                      <span className="recent-card-name">{project.name}</span>
+                      <span className="recent-card-sub">
+                        {tool?.shortName ?? project.toolId}
+                        {project.summary ? ` · ${project.summary}` : ''} ·{' '}
+                        {formatRelativeTime(project.updatedAt)}
+                      </span>
+                    </div>
+                  </Link>
+                  <button
+                    type="button"
+                    className="btn btn-icon btn-sm"
+                    aria-label={`Delete ${project.name}`}
+                    title="Remove from recent projects"
+                    onClick={() => handleDeleteRecent(project.id)}
+                  >
+                    <Trash2 size={13} color="#64748b" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       <section aria-labelledby="tools-section-heading">
         <div className="tools-grid-header" style={{ marginBottom: 14 }}>
           <h2 id="tools-section-heading" className="section-heading">
-            Launch a Workspace
+            Creative Suite
           </h2>
           <span style={{ fontSize: '0.8rem', color: '#64748b' }}>
-            Select any tool to start working locally
+            All 7 workspaces run 100% client-side
           </span>
         </div>
 
@@ -128,11 +222,7 @@ export default function StudioHome() {
                     <div className="tool-card-category">{tool.category}</div>
                   </div>
                 </div>
-                <span
-                  className={`chip ${tool.status === 'live' ? 'chip-live' : 'chip-shell'}`}
-                >
-                  {tool.status === 'live' ? 'Working' : 'Shell'}
-                </span>
+                <span className="chip chip-live">Ready</span>
               </div>
 
               <p className="tool-card-desc">{tool.description}</p>
