@@ -67,6 +67,7 @@ import { LeftAssetRail, type LeftRailTab } from '../components/canvas/LeftAssetR
 import { TopPropertyBar, type AlignEdge } from '../components/canvas/TopPropertyBar';
 import { ArtboardStage } from '../components/canvas/ArtboardStage';
 import { ExportModal } from '../components/canvas/ExportModal';
+import { preloadGoogleFonts } from '../lib/googleFonts';
 import '../components/canvas/canvas.css';
 
 const MAX_HISTORY = 50;
@@ -150,6 +151,19 @@ export default function CanvasPage() {
   useEffect(() => {
     docRef.current = doc;
   }, [doc]);
+
+  // Preload any Google Fonts used on Canvas pages or the active Brand Kit (COEP-safe CORS)
+  useEffect(() => {
+    const families: string[] = [activeKit.fonts.heading, activeKit.fonts.body];
+    for (const p of doc.pages) {
+      for (const layer of p.layers) {
+        if (layer.kind === 'text' && layer.fontFamily) {
+          families.push(layer.fontFamily);
+        }
+      }
+    }
+    preloadGoogleFonts(families);
+  }, [doc.pages, activeKit.fonts.heading, activeKit.fonts.body]);
 
   const showToast = useCallback((msg: string) => {
     setQuickToast(msg);
@@ -1510,6 +1524,7 @@ export default function CanvasPage() {
           <TopPropertyBar
             selectedLayers={selectedLayers}
             background={activePage.background}
+            brandFonts={activeKit.fonts}
             showCheckerboard={showCheckerboard}
             onToggleCheckerboard={() => setShowCheckerboard((v) => !v)}
             onUpdateBackground={handleUpdateBackground}

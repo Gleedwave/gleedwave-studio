@@ -1253,6 +1253,7 @@ export default function PhotoPage() {
           <ToolOptionsBar
             activeTool={activeTool}
             selectedLayer={selectedLayer}
+            brandFonts={activeKit.fonts}
             cropRect={cropRect}
             onCropAspectChange={(aspect) =>
               setCropRect((prev) =>

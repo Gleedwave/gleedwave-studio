@@ -1,11 +1,34 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
-import { Excalidraw } from '@excalidraw/excalidraw';
+import {
+  Excalidraw,
+  convertToExcalidrawElements,
+  exportToBlob,
+  exportToSvg,
+} from '@excalidraw/excalidraw';
 import '@excalidraw/excalidraw/index.css';
 import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types';
-import { RotateCcw, Plus } from 'lucide-react';
-import { useLocation } from 'react-router-dom';
+import {
+  RotateCcw,
+  Plus,
+  LayoutGrid,
+  ChevronDown,
+  FileCode2,
+  FileJson,
+  Send,
+  LayoutTemplate,
+  Image as ImageIcon,
+  Film,
+  HardDrive,
+} from 'lucide-react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { EditorToolbar } from '../components/EditorToolbar';
 import { useStudioProject } from '../utils/projectStore';
+import { useStudioPrefs } from '../utils/studioTheme';
+import { useBrainStore } from '../utils/brainStore';
+import {
+  createStudioHandoff,
+  saveBlobToGleedwaveDrive,
+} from '../lib/studioHandoff';
 import type { StudioHandoffState } from '../utils/studioRouter';
 
 declare global {
@@ -28,11 +51,357 @@ const DEFAULT_BOARD_STATE: BoardProjectState = {
   viewBackgroundColor: '#ffffff',
 };
 
+const BOARD_UI_OPTIONS = {
+  canvasActions: {
+    loadScene: true,
+    export: { saveFileToDisk: true },
+    saveAsImage: true,
+    changeViewBackgroundColor: true,
+    clearCanvas: true,
+  },
+};
+
+type BoardTemplateId = 'architecture' | 'userflow' | 'mindmap' | 'wireframe';
+
+function buildBoardTemplateSkeletons(
+  templateId: BoardTemplateId,
+  primary: string,
+  accent: string,
+  secondary: string,
+  brandName: string,
+) {
+  const stroke = primary || '#2563eb';
+  const strokeAlt = secondary || '#0f172a';
+  const accentStroke = accent || '#0ea5e9';
+  const softFill = '#eff6ff';
+  const softAccent = '#f0f9ff';
+  const softNeutral = '#f8fafc';
+
+  if (templateId === 'architecture') {
+    return [
+      {
+        type: 'rectangle',
+        x: 60,
+        y: 120,
+        width: 190,
+        height: 92,
+        strokeColor: stroke,
+        backgroundColor: softFill,
+        fillStyle: 'solid',
+        roundness: { type: 3 },
+        label: { text: `${brandName}\nWeb Client` },
+      },
+      {
+        type: 'arrow',
+        x: 258,
+        y: 166,
+        width: 96,
+        height: 0,
+        strokeColor: strokeAlt,
+      },
+      {
+        type: 'rectangle',
+        x: 364,
+        y: 120,
+        width: 200,
+        height: 92,
+        strokeColor: accentStroke,
+        backgroundColor: softAccent,
+        fillStyle: 'solid',
+        roundness: { type: 3 },
+        label: { text: 'Edge Worker\n& COEP Headers' },
+      },
+      {
+        type: 'arrow',
+        x: 572,
+        y: 145,
+        width: 96,
+        height: -40,
+        strokeColor: strokeAlt,
+      },
+      {
+        type: 'arrow',
+        x: 572,
+        y: 188,
+        width: 96,
+        height: 45,
+        strokeColor: strokeAlt,
+      },
+      {
+        type: 'rectangle',
+        x: 678,
+        y: 65,
+        width: 200,
+        height: 82,
+        strokeColor: stroke,
+        backgroundColor: softNeutral,
+        fillStyle: 'solid',
+        roundness: { type: 3 },
+        label: { text: 'Local WASM Engine\n(FFmpeg / WebGL)' },
+      },
+      {
+        type: 'rectangle',
+        x: 678,
+        y: 190,
+        width: 200,
+        height: 82,
+        strokeColor: strokeAlt,
+        backgroundColor: softNeutral,
+        fillStyle: 'solid',
+        roundness: { type: 3 },
+        label: { text: 'IndexedDB & R2\nDrive Sync' },
+      },
+    ];
+  }
+
+  if (templateId === 'userflow') {
+    return [
+      {
+        type: 'ellipse',
+        x: 60,
+        y: 150,
+        width: 150,
+        height: 76,
+        strokeColor: stroke,
+        backgroundColor: softFill,
+        fillStyle: 'solid',
+        label: { text: 'Start Flow' },
+      },
+      {
+        type: 'arrow',
+        x: 218,
+        y: 188,
+        width: 82,
+        height: 0,
+        strokeColor: strokeAlt,
+      },
+      {
+        type: 'rectangle',
+        x: 308,
+        y: 148,
+        width: 175,
+        height: 80,
+        strokeColor: strokeAlt,
+        backgroundColor: softNeutral,
+        fillStyle: 'solid',
+        roundness: { type: 3 },
+        label: { text: 'Choose Asset\nor Template' },
+      },
+      {
+        type: 'arrow',
+        x: 492,
+        y: 188,
+        width: 80,
+        height: 0,
+        strokeColor: strokeAlt,
+      },
+      {
+        type: 'diamond',
+        x: 580,
+        y: 128,
+        width: 150,
+        height: 120,
+        strokeColor: accentStroke,
+        backgroundColor: softAccent,
+        fillStyle: 'solid',
+        label: { text: 'Ready to\nPublish?' },
+      },
+      {
+        type: 'arrow',
+        x: 738,
+        y: 188,
+        width: 84,
+        height: 0,
+        strokeColor: stroke,
+      },
+      {
+        type: 'rectangle',
+        x: 830,
+        y: 148,
+        width: 170,
+        height: 80,
+        strokeColor: stroke,
+        backgroundColor: softFill,
+        fillStyle: 'solid',
+        roundness: { type: 3 },
+        label: { text: 'Export / Send\nto Studio App' },
+      },
+    ];
+  }
+
+  if (templateId === 'mindmap') {
+    return [
+      {
+        type: 'ellipse',
+        x: 340,
+        y: 200,
+        width: 210,
+        height: 100,
+        strokeColor: stroke,
+        backgroundColor: softFill,
+        fillStyle: 'solid',
+        label: { text: `${brandName}\nCampaign Hub` },
+      },
+      {
+        type: 'rectangle',
+        x: 70,
+        y: 70,
+        width: 180,
+        height: 70,
+        strokeColor: accentStroke,
+        backgroundColor: softAccent,
+        fillStyle: 'solid',
+        roundness: { type: 3 },
+        label: { text: 'Video Cut\n9:16 Reels' },
+      },
+      {
+        type: 'rectangle',
+        x: 640,
+        y: 70,
+        width: 180,
+        height: 70,
+        strokeColor: stroke,
+        backgroundColor: softNeutral,
+        fillStyle: 'solid',
+        roundness: { type: 3 },
+        label: { text: 'Canvas Posters\n& Thumbnails' },
+      },
+      {
+        type: 'rectangle',
+        x: 70,
+        y: 350,
+        width: 180,
+        height: 70,
+        strokeColor: strokeAlt,
+        backgroundColor: softNeutral,
+        fillStyle: 'solid',
+        roundness: { type: 3 },
+        label: { text: '3D Stage\nHero Renders' },
+      },
+      {
+        type: 'rectangle',
+        x: 640,
+        y: 350,
+        width: 180,
+        height: 70,
+        strokeColor: accentStroke,
+        backgroundColor: softAccent,
+        fillStyle: 'solid',
+        roundness: { type: 3 },
+        label: { text: 'Voiceover &\nSRT Captions' },
+      },
+      { type: 'arrow', x: 355, y: 212, width: -102, height: -72, strokeColor: strokeAlt },
+      { type: 'arrow', x: 535, y: 212, width: 102, height: -72, strokeColor: strokeAlt },
+      { type: 'arrow', x: 355, y: 288, width: -102, height: 68, strokeColor: strokeAlt },
+      { type: 'arrow', x: 535, y: 288, width: 102, height: 68, strokeColor: strokeAlt },
+    ];
+  }
+
+  // Wireframe layout
+  return [
+    {
+      type: 'rectangle',
+      x: 80,
+      y: 40,
+      width: 720,
+      height: 460,
+      strokeColor: strokeAlt,
+      backgroundColor: '#ffffff',
+      fillStyle: 'solid',
+      roundness: { type: 3 },
+    },
+    {
+      type: 'rectangle',
+      x: 104,
+      y: 62,
+      width: 672,
+      height: 48,
+      strokeColor: stroke,
+      backgroundColor: softFill,
+      fillStyle: 'solid',
+      roundness: { type: 3 },
+      label: { text: `${brandName}  ·  Navigation Header` },
+    },
+    {
+      type: 'rectangle',
+      x: 104,
+      y: 128,
+      width: 672,
+      height: 150,
+      strokeColor: accentStroke,
+      backgroundColor: softAccent,
+      fillStyle: 'solid',
+      roundness: { type: 3 },
+      label: { text: 'Hero Headline + Interactive Visual' },
+    },
+    {
+      type: 'rectangle',
+      x: 104,
+      y: 298,
+      width: 212,
+      height: 175,
+      strokeColor: strokeAlt,
+      backgroundColor: softNeutral,
+      fillStyle: 'solid',
+      roundness: { type: 3 },
+      label: { text: 'Feature Card 01' },
+    },
+    {
+      type: 'rectangle',
+      x: 334,
+      y: 298,
+      width: 212,
+      height: 175,
+      strokeColor: strokeAlt,
+      backgroundColor: softNeutral,
+      fillStyle: 'solid',
+      roundness: { type: 3 },
+      label: { text: 'Feature Card 02' },
+    },
+    {
+      type: 'rectangle',
+      x: 564,
+      y: 298,
+      width: 212,
+      height: 175,
+      strokeColor: strokeAlt,
+      backgroundColor: softNeutral,
+      fillStyle: 'solid',
+      roundness: { type: 3 },
+      label: { text: 'Feature Card 03' },
+    },
+  ];
+}
+
 export default function BoardPage() {
+  const navigate = useNavigate();
+  const { prefs } = useStudioPrefs();
+  const { activeKit } = useBrainStore();
+
   const [excalidrawAPI, setExcalidrawAPI] =
     useState<ExcalidrawImperativeAPI | null>(null);
   const [elementCount, setElementCount] = useState(0);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [handoffMenuOpen, setHandoffMenuOpen] = useState(false);
+  const [handoffBusy, setHandoffBusy] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
   const loadedProjectIdRef = useRef<string | null>(null);
+  const lastSceneSigRef = useRef<string>('');
+  const lastCountRef = useRef<number>(0);
+  const saveTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    };
+  }, []);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => {
+      setToast((prev) => (prev === msg ? null : prev));
+    }, 3200);
+  }, []);
 
   const {
     projectId,
@@ -47,7 +416,7 @@ export default function BoardPage() {
     toolId: 'board',
     defaultName: 'Untitled Board',
     initialData: DEFAULT_BOARD_STATE,
-    getSummary: (d) => `${d.elements.length} elements`,
+    getSummary: (d) => `${(d.elements ?? []).length} elements`,
   });
 
   const boardLocation = useLocation();
@@ -69,17 +438,98 @@ export default function BoardPage() {
     if (!excalidrawAPI || !hydrated) return;
     if (loadedProjectIdRef.current === projectId) return;
     loadedProjectIdRef.current = projectId;
+    const safeElements = Array.isArray(data.elements) ? data.elements : [];
+    const bgColor =
+      data.viewBackgroundColor ||
+      (prefs.theme === 'dark' ? '#121212' : '#ffffff');
+    lastCountRef.current = safeElements.length;
+    lastSceneSigRef.current = `${safeElements.length}:${bgColor}`;
     excalidrawAPI.updateScene({
-      elements: data.elements as unknown as Parameters<
+      elements: safeElements as unknown as Parameters<
         ExcalidrawImperativeAPI['updateScene']
       >[0]['elements'],
       appState: {
-        viewBackgroundColor: data.viewBackgroundColor || '#ffffff',
+        viewBackgroundColor: bgColor,
       },
     });
-  }, [excalidrawAPI, hydrated, projectId, data]);
+  }, [excalidrawAPI, hydrated, projectId, data, prefs.theme]);
 
-  const handleExportScene = useCallback(() => {
+  const buildPngBlob = useCallback(async (): Promise<Blob | null> => {
+    if (!excalidrawAPI) return null;
+    const elements = excalidrawAPI
+      .getSceneElements()
+      .filter((el) => !el.isDeleted);
+    if (elements.length === 0) {
+      showToast('Draw or insert a diagram template before exporting.');
+      return null;
+    }
+    const appState = excalidrawAPI.getAppState();
+    const files = excalidrawAPI.getFiles();
+    return exportToBlob({
+      elements,
+      appState: {
+        ...appState,
+        exportBackground: true,
+        exportWithDarkMode: prefs.theme === 'dark',
+      },
+      files,
+      mimeType: 'image/png',
+      exportPadding: 24,
+    });
+  }, [excalidrawAPI, prefs.theme, showToast]);
+
+  const handleExportPng = useCallback(async () => {
+    const blob = await buildPngBlob();
+    if (!blob) return;
+    const slug = (projectName.trim() || 'gleedwave-board')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-');
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${slug}.png`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    showToast(`Exported ${slug}.png.`);
+  }, [buildPngBlob, projectName, showToast]);
+
+  const handleExportSvg = useCallback(async () => {
+    if (!excalidrawAPI) return;
+    const elements = excalidrawAPI
+      .getSceneElements()
+      .filter((el) => !el.isDeleted);
+    if (elements.length === 0) {
+      showToast('Draw or insert a diagram template before exporting SVG.');
+      return;
+    }
+    const appState = excalidrawAPI.getAppState();
+    const files = excalidrawAPI.getFiles();
+    const svgEl = await exportToSvg({
+      elements,
+      appState: {
+        ...appState,
+        exportBackground: true,
+        exportWithDarkMode: prefs.theme === 'dark',
+      },
+      files,
+      exportPadding: 24,
+    });
+    const serializer = new XMLSerializer();
+    const svgStr = serializer.serializeToString(svgEl);
+    const blob = new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' });
+    const slug = (projectName.trim() || 'gleedwave-board')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-');
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${slug}.svg`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    showToast(`Exported ${slug}.svg.`);
+  }, [excalidrawAPI, prefs.theme, projectName, showToast]);
+
+  const handleExportSceneJson = useCallback(() => {
     if (!excalidrawAPI) return;
     const elements = excalidrawAPI.getSceneElements();
     const appState = excalidrawAPI.getAppState();
@@ -104,11 +554,103 @@ export default function BoardPage() {
     link.href = url;
     link.download = `${slug}.excalidraw`;
     link.click();
-    URL.revokeObjectURL(url);
-  }, [excalidrawAPI, projectName]);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    showToast(`Saved ${slug}.excalidraw scene file.`);
+  }, [excalidrawAPI, projectName, showToast]);
+
+  const handleInsertTemplate = useCallback(
+    (templateId: BoardTemplateId, label: string) => {
+      setTemplatesOpen(false);
+      if (!excalidrawAPI) return;
+      const skeletons = buildBoardTemplateSkeletons(
+        templateId,
+        activeKit.primaryColor,
+        activeKit.accentColor,
+        activeKit.secondaryColor,
+        activeKit.name,
+      );
+      const converted = convertToExcalidrawElements(
+        skeletons as Parameters<typeof convertToExcalidrawElements>[0],
+      );
+      const bg = excalidrawAPI.getAppState().viewBackgroundColor || '#ffffff';
+      const sig =
+        converted.map((e) => `${e.id}:${e.version}:${e.versionNonce}`).join('|') +
+        `|${bg}`;
+      lastSceneSigRef.current = sig;
+      lastCountRef.current = converted.length;
+
+      excalidrawAPI.updateScene({
+        elements: converted,
+      });
+      excalidrawAPI.scrollToContent(converted, { fitToContent: true });
+      setElementCount(converted.length);
+      setData({
+        elements: converted as unknown as readonly Record<string, unknown>[],
+        viewBackgroundColor: bg,
+      });
+      setProjectName(`${label} Diagram`);
+      showToast(`Inserted "${label}" template styled with ${activeKit.name}.`);
+    },
+    [excalidrawAPI, activeKit, setData, setProjectName, showToast],
+  );
+
+  const handleHandoff = useCallback(
+    async (target: 'canvas' | 'photo' | 'cut' | 'drive') => {
+      setHandoffMenuOpen(false);
+      setHandoffBusy(true);
+      try {
+        const blob = await buildPngBlob();
+        if (!blob) return;
+        const slug = (projectName.trim() || 'gleedwave-board')
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-');
+
+        if (target === 'drive') {
+          const res = await saveBlobToGleedwaveDrive(blob, `${slug}.png`);
+          showToast(res.message);
+          return;
+        }
+        if (target === 'canvas') {
+          const id = await createStudioHandoff({
+            sourceTool: 'board',
+            targetTool: 'canvas',
+            mode: 'layer',
+            name: `${slug}.png`,
+            blob,
+          });
+          navigate(`/canvas/edit?handoff=${encodeURIComponent(id)}`);
+          return;
+        }
+        if (target === 'photo') {
+          const id = await createStudioHandoff({
+            sourceTool: 'board',
+            targetTool: 'photo',
+            mode: 'replace',
+            name: `${slug}.png`,
+            blob,
+          });
+          navigate(`/photo?handoff=${encodeURIComponent(id)}`);
+          return;
+        }
+        const id = await createStudioHandoff({
+          sourceTool: 'board',
+          targetTool: 'cut',
+          mode: 'media',
+          name: `${slug}.png`,
+          blob,
+        });
+        navigate(`/cut?handoff=${encodeURIComponent(id)}`);
+      } finally {
+        setHandoffBusy(false);
+      }
+    },
+    [buildPngBlob, navigate, projectName, showToast],
+  );
 
   const handleReset = useCallback(() => {
     if (!excalidrawAPI) return;
+    lastSceneSigRef.current = '';
+    lastCountRef.current = 0;
     excalidrawAPI.resetScene();
     setElementCount(0);
     setData(DEFAULT_BOARD_STATE);
@@ -116,10 +658,42 @@ export default function BoardPage() {
 
   const handleNewBoard = useCallback(() => {
     loadedProjectIdRef.current = null;
+    lastSceneSigRef.current = '';
+    lastCountRef.current = 0;
     createNewProject(DEFAULT_BOARD_STATE, 'Untitled Board');
     excalidrawAPI?.resetScene();
     setElementCount(0);
   }, [createNewProject, excalidrawAPI]);
+
+  const handleExcalidrawChange = useCallback(
+    (
+      elements: readonly { id: string; version: number; versionNonce: number; isDeleted?: boolean }[],
+      appState: { viewBackgroundColor?: string },
+    ) => {
+      const visible = elements.filter((el) => !el.isDeleted);
+      if (visible.length !== lastCountRef.current) {
+        lastCountRef.current = visible.length;
+        setElementCount(visible.length);
+      }
+      if (loadedProjectIdRef.current !== projectId) return;
+      const bg = appState.viewBackgroundColor || '#ffffff';
+      const sig =
+        visible.map((e) => `${e.id}:${e.version}:${e.versionNonce}`).join('|') +
+        `|${bg}`;
+      if (sig === lastSceneSigRef.current) return;
+      lastSceneSigRef.current = sig;
+
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      const snapshot = visible.slice();
+      saveTimerRef.current = window.setTimeout(() => {
+        setData({
+          elements: snapshot as unknown as readonly Record<string, unknown>[],
+          viewBackgroundColor: bg,
+        });
+      }, 280);
+    },
+    [projectId, setData],
+  );
 
   return (
     <div className="workspace-page">
@@ -132,6 +706,71 @@ export default function BoardPage() {
         badge={<span className="chip mono">{elementCount} elements</span>}
         actions={
           <>
+            <div className="studio-handoff-anchor">
+              <button
+                id="board-templates-btn"
+                type="button"
+                className="btn btn-sm"
+                disabled={!excalidrawAPI}
+                onClick={() => {
+                  setTemplatesOpen((v) => !v);
+                  setHandoffMenuOpen(false);
+                }}
+                aria-expanded={templatesOpen}
+              >
+                <LayoutGrid size={14} /> Templates <ChevronDown size={12} />
+              </button>
+              {templatesOpen && (
+                <div className="studio-handoff-menu align-left" role="menu">
+                  <div className="studio-handoff-head">
+                    Starter Diagrams ({activeKit.name})
+                  </div>
+                  {(
+                    [
+                      ['architecture', 'System Architecture', 'Client → Edge → Local WASM + R2'],
+                      ['userflow', 'User Flow', 'Start → Action → Decision → Export'],
+                      ['mindmap', 'Campaign Mindmap', 'Central hub + 4 Studio channels'],
+                      ['wireframe', 'UI Wireframe', 'Nav, Hero & 3-column card grid'],
+                    ] as const
+                  ).map(([id, label, desc]) => (
+                    <button
+                      key={id}
+                      id={`board-tpl-${id}`}
+                      type="button"
+                      className="studio-handoff-item"
+                      onClick={() => handleInsertTemplate(id, label)}
+                    >
+                      <LayoutGrid size={14} />
+                      <span>
+                        <strong>{label}</strong>
+                        <small>{desc}</small>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <button
+              id="board-export-svg-btn"
+              type="button"
+              className="btn btn-sm"
+              onClick={() => void handleExportSvg()}
+              disabled={!excalidrawAPI}
+              title="Export crisp vector SVG"
+            >
+              <FileCode2 size={14} /> SVG
+            </button>
+            <button
+              id="board-export-json-btn"
+              type="button"
+              className="btn btn-sm"
+              onClick={handleExportSceneJson}
+              disabled={!excalidrawAPI}
+              title="Save .excalidraw scene JSON"
+            >
+              <FileJson size={14} /> .excalidraw
+            </button>
             <button
               id="board-new-btn"
               type="button"
@@ -149,39 +788,98 @@ export default function BoardPage() {
             >
               <RotateCcw size={14} /> Clear
             </button>
+
+            <div className="studio-handoff-anchor">
+              <button
+                id="board-handoff-menu-btn"
+                type="button"
+                className="btn btn-sm"
+                disabled={!excalidrawAPI || handoffBusy}
+                onClick={() => {
+                  setHandoffMenuOpen((v) => !v);
+                  setTemplatesOpen(false);
+                }}
+                aria-expanded={handoffMenuOpen}
+              >
+                <Send size={13} /> Send to <ChevronDown size={12} />
+              </button>
+              {handoffMenuOpen && (
+                <div className="studio-handoff-menu" role="menu">
+                  <div className="studio-handoff-head">Cross-App Handoff</div>
+                  <button
+                    id="board-send-canvas-btn"
+                    type="button"
+                    className="studio-handoff-item"
+                    onClick={() => void handleHandoff('canvas')}
+                  >
+                    <LayoutTemplate size={14} />
+                    <span>
+                      <strong>Send PNG to Canvas</strong>
+                      <small>Drop diagram into a slide or poster</small>
+                    </span>
+                  </button>
+                  <button
+                    id="board-send-photo-btn"
+                    type="button"
+                    className="studio-handoff-item"
+                    onClick={() => void handleHandoff('photo')}
+                  >
+                    <ImageIcon size={14} />
+                    <span>
+                      <strong>Touch Up in Photo</strong>
+                      <small>Add filters, vignette or brand watermark</small>
+                    </span>
+                  </button>
+                  <button
+                    id="board-send-cut-btn"
+                    type="button"
+                    className="studio-handoff-item"
+                    onClick={() => void handleHandoff('cut')}
+                  >
+                    <Film size={14} />
+                    <span>
+                      <strong>Send to Cut</strong>
+                      <small>Use diagram as a video explainer slide</small>
+                    </span>
+                  </button>
+                  <div className="studio-handoff-sep" />
+                  <button
+                    id="board-save-drive-btn"
+                    type="button"
+                    className="studio-handoff-item"
+                    onClick={() => void handleHandoff('drive')}
+                  >
+                    <HardDrive size={14} />
+                    <span>
+                      <strong>Save to Drive</strong>
+                      <small>Upload PNG to drive.gleedwave.ai</small>
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
           </>
         }
         exportId="board-export-btn"
-        exportLabel="Export .excalidraw"
-        onExport={handleExportScene}
+        exportLabel="Export PNG"
+        onExport={() => void handleExportPng()}
         exportDisabled={!excalidrawAPI}
       />
 
       <div className="board-container">
         <Excalidraw
-          excalidrawAPI={(api) => setExcalidrawAPI(api)}
-          theme="light"
-          onChange={(elements, appState) => {
-            const visible = elements.filter((el) => !el.isDeleted);
-            setElementCount(visible.length);
-            if (loadedProjectIdRef.current === projectId && visible.length > 0) {
-              setData({
-                elements: visible as unknown as readonly Record<string, unknown>[],
-                viewBackgroundColor: appState.viewBackgroundColor || '#ffffff',
-              });
-            }
-          }}
-          UIOptions={{
-            canvasActions: {
-              loadScene: true,
-              export: { saveFileToDisk: true },
-              saveAsImage: true,
-              changeViewBackgroundColor: true,
-              clearCanvas: true,
-            },
-          }}
+          excalidrawAPI={setExcalidrawAPI}
+          theme={prefs.theme === 'dark' ? 'dark' : 'light'}
+          onChange={handleExcalidrawChange}
+          UIOptions={BOARD_UI_OPTIONS}
         />
       </div>
+
+      {toast && (
+        <div className="studio-handoff-toast" role="status">
+          {toast}
+        </div>
+      )}
     </div>
   );
 }

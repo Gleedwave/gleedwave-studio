@@ -1,11 +1,15 @@
 import { FFmpeg } from '@ffmpeg/ffmpeg';
 import { fetchFile } from '@ffmpeg/util';
 import { getColorPresetById } from '../lib/colorPresets';
+import { loadGoogleFontCoepSafe } from '../lib/googleFonts';
 import {
   type AudioChannelState,
   type AudioClip,
+  type CaptionCue,
+  type CaptionStyle,
   type DeliverSettings,
   type MediaAsset,
+  type ReframeMode,
   type TextClip,
   type VideoClip,
   dbToGain,
@@ -25,6 +29,13 @@ export interface DeliverExportOptions {
   a2Clips: AudioClip[];
   t1Clips: TextClip[];
   t1Visible: boolean;
+  captionCues?: CaptionCue[];
+  captionStyle?: CaptionStyle;
+  captionsVisible?: boolean;
+  brandAccentColor?: string;
+  reframeMode?: ReframeMode;
+  reframeFocusX?: number;
+  reframeFocusY?: number;
   channels: Record<'V1' | 'A1' | 'A2', AudioChannelState>;
   settings: DeliverSettings;
   selectedV1Clip: VideoClip | null;
@@ -146,6 +157,11 @@ async function renderTextOverlayPng(
   width: number,
   height: number,
 ): Promise<Uint8Array> {
+  const fontStack =
+    clip.fontFamily || '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  if (clip.fontFamily) {
+    await loadGoogleFontCoepSafe(clip.fontFamily);
+  }
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -162,9 +178,9 @@ async function renderTextOverlayPng(
   const text = clip.text.trim() || 'Title';
   const sub = clip.subtitle?.trim() || '';
 
-  ctx.font = `700 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+  ctx.font = `700 ${fontSize}px ${fontStack}`;
   const mainWidth = ctx.measureText(text).width;
-  ctx.font = `500 ${subSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+  ctx.font = `500 ${subSize}px ${fontStack}`;
   const subWidth = sub ? ctx.measureText(sub).width : 0;
 
   const padX = Math.round(28 * scaleFactor);
@@ -194,7 +210,7 @@ async function renderTextOverlayPng(
     ctx.shadowColor = 'transparent';
     ctx.shadowBlur = 0;
   }
-  ctx.font = `700 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+  ctx.font = `700 ${fontSize}px ${fontStack}`;
   ctx.fillText(
     text,
     bx + boxW / 2,
@@ -204,13 +220,106 @@ async function renderTextOverlayPng(
 
   if (sub) {
     ctx.globalAlpha = clip.opacity * 0.85;
-    ctx.font = `500 ${subSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+    ctx.font = `500 ${subSize}px ${fontStack}`;
     ctx.fillText(
       sub,
       bx + boxW / 2,
       by + boxH - padY - subSize * 0.55,
       boxW - padX,
     );
+  }
+  ctx.restore();
+
+  const blob = await new Promise<Blob | null>((resolve) =>
+    canvas.toBlob((b) => resolve(b), 'image/png'),
+  );
+  if (!blob) return new Uint8Array();
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
+/**
+ * Renders a single SRT caption cue to a crisp transparent PNG matching output dimensions
+ * so ffmpeg.wasm composites captions with zero external font files required.
+ */
+async function renderCaptionOverlayPng(
+  cue: CaptionCue,
+  style: CaptionStyle,
+  width: number,
+  height: number,
+  brandAccentColor?: string,
+): Promise<Uint8Array> {
+  const fontStack =
+    style.fontFamily || '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  if (style.fontFamily) {
+    await loadGoogleFontCoepSafe(style.fontFamily);
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return new Uint8Array();
+
+  ctx.clearRect(0, 0, width, height);
+  const scaleFactor = Math.min(width, height) / 720;
+  const fontSize = Math.max(20, Math.round(style.fontSize * scaleFactor * 1.15));
+  const lineHeight = Math.round(fontSize * 1.32);
+  ctx.font = `700 ${fontSize}px ${fontStack}`;
+
+  const maxLineW = Math.round(width * 0.84);
+  const rawLines = cue.text.trim().split('\n');
+  const wrappedLines: string[] = [];
+  for (const rawLine of rawLines) {
+    const words = rawLine.trim().split(/\s+/);
+    let current = '';
+    for (const word of words) {
+      const next = current ? `${current} ${word}` : word;
+      if (ctx.measureText(next).width > maxLineW && current) {
+        wrappedLines.push(current);
+        current = word;
+      } else {
+        current = next;
+      }
+    }
+    if (current) wrappedLines.push(current);
+  }
+  if (wrappedLines.length === 0) return new Uint8Array();
+
+  const widest = Math.max(...wrappedLines.map((l) => ctx.measureText(l).width));
+  const padX = Math.round(24 * scaleFactor);
+  const padY = Math.round(12 * scaleFactor);
+  const boxW = Math.min(width * 0.92, widest + padX * 2);
+  const boxH = wrappedLines.length * lineHeight + padY * 2;
+  const bx = Math.round((width - boxW) / 2);
+  const by =
+    style.position === 'top'
+      ? Math.round(height * 0.1)
+      : style.position === 'middle'
+        ? Math.round((height - boxH) / 2)
+        : Math.round(height * 0.84 - boxH);
+
+  ctx.save();
+  if (style.pillBg) {
+    ctx.fillStyle = style.bgColor || 'rgba(2, 6, 23, 0.78)';
+    ctx.beginPath();
+    ctx.roundRect(bx, by, boxW, boxH, Math.round(12 * scaleFactor));
+    ctx.fill();
+  }
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const fillCol =
+    style.useBrandColor && brandAccentColor ? brandAccentColor : style.color || '#ffffff';
+
+  for (let i = 0; i < wrappedLines.length; i += 1) {
+    const lineY = by + padY + lineHeight * (i + 0.5);
+    if (style.outline) {
+      ctx.lineWidth = Math.max(3, Math.round(fontSize * 0.12));
+      ctx.strokeStyle = 'rgba(2, 6, 23, 0.92)';
+      ctx.lineJoin = 'round';
+      ctx.strokeText(wrappedLines[i], width / 2, lineY, boxW - padX);
+    }
+    ctx.fillStyle = fillCol;
+    ctx.fillText(wrappedLines[i], width / 2, lineY, boxW - padX);
   }
   ctx.restore();
 
@@ -233,6 +342,13 @@ export async function runDeliverExport({
   a2Clips,
   t1Clips,
   t1Visible,
+  captionCues = [],
+  captionStyle,
+  captionsVisible = true,
+  brandAccentColor,
+  reframeMode = 'fit',
+  reframeFocusX = 50,
+  reframeFocusY = 50,
   channels,
   settings,
   selectedV1Clip,
@@ -466,10 +582,21 @@ export async function runDeliverExport({
         vChain.push('reverse');
       }
 
-      // Fit into target frame (letterbox or vertical 9:16 fill cleanly)
+      // Apply Auto-Reframe: Fill (crop around X/Y focal point) vs Fit (letterbox/pillarbox)
+      if (reframeMode === 'fill') {
+        const fx = Math.max(0, Math.min(1, reframeFocusX / 100)).toFixed(3);
+        const fy = Math.max(0, Math.min(1, reframeFocusY / 100)).toFixed(3);
+        vChain.push(
+          `scale=${outW}:${outH}:force_original_aspect_ratio=increase`,
+          `crop=${outW}:${outH}:floor((iw-${outW})*${fx}):floor((ih-${outH})*${fy})`,
+        );
+      } else {
+        vChain.push(
+          `scale=${outW}:${outH}:force_original_aspect_ratio=decrease`,
+          `pad=${outW}:${outH}:(ow-iw)/2:(oh-ih)/2:color=#020617`,
+        );
+      }
       vChain.push(
-        `scale=${outW}:${outH}:force_original_aspect_ratio=decrease`,
-        `pad=${outW}:${outH}:(ow-iw)/2:(oh-ih)/2:color=#020617`,
         `fps=${outFps}`,
         'setsar=1',
         `eq=brightness=${eqBright.toFixed(3)}:contrast=${eqContrast.toFixed(2)}:saturation=${eqSat.toFixed(2)}`,
@@ -558,6 +685,49 @@ export async function runDeliverExport({
       const tEnd = Math.max(tClip.start + 0.1, tClip.start + tClip.duration).toFixed(2);
       filterSteps.push(
         `${currentVideoLabel}[${ovIdx}:v]overlay=0:0:enable='between(t,${tStart},${tEnd})'${outLabel}`,
+      );
+      currentVideoLabel = outLabel;
+    }
+
+    // Burn in SRT Captions via transparent PNG overlays (when enabled)
+    const activeCaptionOverlays =
+      settings.burnCaptions && captionsVisible
+        ? (captionCues ?? []).filter((c) => c.text.trim().length > 0)
+        : [];
+    const effCapStyle: CaptionStyle = captionStyle ?? {
+      fontSize: 22,
+      color: '#ffffff',
+      useBrandColor: false,
+      pillBg: true,
+      bgColor: 'rgba(2, 6, 23, 0.78)',
+      outline: true,
+      position: 'bottom',
+    };
+
+    for (let i = 0; i < activeCaptionOverlays.length; i += 1) {
+      const cue = activeCaptionOverlays[i];
+      onStatus(`Rendering SRT caption ${i + 1}/${activeCaptionOverlays.length}…`);
+      const pngBytes = await renderCaptionOverlayPng(
+        cue,
+        effCapStyle,
+        outW,
+        outH,
+        brandAccentColor,
+      );
+      if (pngBytes.byteLength === 0) continue;
+      const capName = `srt_ov_${i}.png`;
+      await ffmpeg.writeFile(capName, pngBytes);
+      cleanupFiles.push(capName);
+
+      const capIdx = inputIndex;
+      inputIndex += 1;
+      inputArgs.push('-i', capName);
+
+      const outLabel = `[vcap${i}]`;
+      const cStart = Math.max(0, cue.start).toFixed(2);
+      const cEnd = Math.max(cue.start + 0.15, cue.end).toFixed(2);
+      filterSteps.push(
+        `${currentVideoLabel}[${capIdx}:v]overlay=0:0:enable='between(t,${cStart},${cEnd})'${outLabel}`,
       );
       currentVideoLabel = outLabel;
     }

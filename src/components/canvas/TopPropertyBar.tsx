@@ -38,12 +38,14 @@ import {
   type ImageFit,
   type PageBackground,
 } from './types';
+import { FontPicker } from '../FontPicker';
 
 export type AlignEdge = 'left' | 'centerX' | 'right' | 'top' | 'centerY' | 'bottom';
 
 interface TopPropertyBarProps {
   selectedLayers: CanvasLayer[];
   background: PageBackground;
+  brandFonts?: { heading?: string; body?: string };
   showCheckerboard: boolean;
   onToggleCheckerboard: () => void;
   onUpdateBackground: (patch: Partial<PageBackground>) => void;
@@ -64,6 +66,7 @@ type OpenPopover = null | 'text-fx' | 'spacing' | 'shape-fx' | 'img-filters' | '
 export function TopPropertyBar({
   selectedLayers,
   background,
+  brandFonts,
   showCheckerboard,
   onToggleCheckerboard,
   onUpdateBackground,
@@ -187,19 +190,13 @@ export function TopPropertyBar({
         {/* TEXT SELECTED */}
         {single && single.kind === 'text' && (
           <>
-            <select
+            <FontPicker
               id="canvas-font-family-select"
-              className="cnv-prop-select"
-              aria-label="Font family"
               value={single.fontFamily ?? FONT_OPTIONS[0].family}
-              onChange={(e) => onUpdateSelected({ fontFamily: e.target.value })}
-            >
-              {FONT_OPTIONS.map((f) => (
-                <option key={f.id} value={f.family}>
-                  {f.label}
-                </option>
-              ))}
-            </select>
+              brandFonts={brandFonts}
+              ariaLabel="Canvas font family"
+              onChange={(cssFamily) => onUpdateSelected({ fontFamily: cssFamily })}
+            />
 
             <div className="cnv-stepper">
               <button

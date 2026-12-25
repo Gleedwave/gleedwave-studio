@@ -57,6 +57,7 @@ import { VOICE_EFFECT_PRESETS, getVoiceEffectPreset } from './voiceEffects';
 import type { TitlePresetItem } from './VnMediaLibrary';
 import type { SharedColorPreset } from '../lib/colorPresets';
 import type { BrandKit } from '../utils/brainStore';
+import { FontPicker } from '../components/FontPicker';
 
 export interface ColorLookPreset {
   name: string;
@@ -1127,6 +1128,24 @@ export function VnInspectorPanel({
                         }
                       />
                     </label>
+
+                    <div className="control-row">
+                      <span className="control-label-row">Font Family</span>
+                      <FontPicker
+                        id="cut-t1-font-picker"
+                        compact
+                        align="right"
+                        value={
+                          selectedT1.fontFamily ||
+                          'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
+                        }
+                        brandFonts={activeBrandKit.fonts}
+                        ariaLabel="Title font family"
+                        onChange={(cssFamily) =>
+                          onPatchT1(selectedT1.id, { fontFamily: cssFamily })
+                        }
+                      />
+                    </div>
 
                     <div className="cut-title-style-grid">
                       {titlePresets.map((preset) => (

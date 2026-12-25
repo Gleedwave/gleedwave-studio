@@ -1,0 +1,346 @@
+import { useRef, useState } from 'react';
+import {
+  Download,
+  Eye,
+  EyeOff,
+  Palette,
+  Plus,
+  Sparkles,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import {
+  type CaptionCue,
+  type CaptionStyle,
+  type CaptionVerticalPosition,
+  formatCompactCueTime,
+  parseCueTime,
+  parseSrtOrVtt,
+} from './srtUtils';
+import type { BrandKit } from '../utils/brainStore';
+import { FontPicker } from '../components/FontPicker';
+
+interface CaptionsPanelProps {
+  cues: CaptionCue[];
+  style: CaptionStyle;
+  visible: boolean;
+  playhead: number;
+  activeBrandKit: BrandKit;
+  onToggleVisible: () => void;
+  onReplaceCues: (cues: CaptionCue[]) => void;
+  onAddCue: () => void;
+  onUpdateCue: (id: string, patch: Partial<CaptionCue>) => void;
+  onDeleteCue: (id: string) => void;
+  onUpdateStyle: (patch: Partial<CaptionStyle>) => void;
+  onSeekTo: (time: number) => void;
+  onExportSrt: () => void;
+  onStatus: (msg: string) => void;
+}
+
+export function CaptionsPanel({
+  cues = [],
+  style,
+  visible,
+  playhead,
+  activeBrandKit,
+  onToggleVisible,
+  onReplaceCues,
+  onAddCue,
+  onUpdateCue,
+  onDeleteCue,
+  onUpdateStyle,
+  onSeekTo,
+  onExportSrt,
+  onStatus,
+}: CaptionsPanelProps) {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [whisperNoteOpen, setWhisperNoteOpen] = useState(false);
+
+  const handleImportFile = async (file: File) => {
+    try {
+      const text = await file.text();
+      const parsed = parseSrtOrVtt(text);
+      if (parsed.length === 0) {
+        onStatus(`No valid subtitle cues found in ${file.name}.`);
+        return;
+      }
+      onReplaceCues(parsed);
+      onStatus(`Imported ${parsed.length} caption cues from ${file.name}.`);
+    } catch {
+      onStatus('Unable to read subtitle file.');
+    }
+  };
+
+  return (
+    <div className="vn-captions-panel">
+      {/* Top Import / Export / Add Action Strip */}
+      <input
+        ref={fileInputRef}
+        id="cut-captions-file-input"
+        type="file"
+        accept=".srt,.vtt,text/plain,text/vtt"
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) {
+            void handleImportFile(f);
+            e.target.value = '';
+          }
+        }}
+      />
+
+      <div className="vn-cap-action-row">
+        <button
+          id="cut-captions-import-btn"
+          type="button"
+          className="cut-micro-btn"
+          onClick={() => fileInputRef.current?.click()}
+          title="Import .srt or .vtt subtitle file"
+        >
+          <Upload size={11} /> Import
+        </button>
+        <button
+          id="cut-captions-export-btn"
+          type="button"
+          className="cut-micro-btn"
+          disabled={cues.length === 0}
+          onClick={onExportSrt}
+          title="Export captions as .srt file"
+        >
+          <Download size={11} /> .SRT
+        </button>
+        <button
+          id="cut-captions-add-btn"
+          type="button"
+          className="cut-micro-btn active"
+          onClick={onAddCue}
+          title="Add a new caption cue at playhead"
+        >
+          <Plus size={11} /> Cue
+        </button>
+        <button
+          id="cut-captions-visible-btn"
+          type="button"
+          className={`cut-micro-btn ${visible ? 'active' : ''}`}
+          onClick={onToggleVisible}
+          title={visible ? 'Hide captions in preview' : 'Show captions in preview'}
+          aria-label="Toggle captions visibility"
+        >
+          {visible ? <Eye size={11} /> : <EyeOff size={11} />}
+        </button>
+      </div>
+
+      {/* Non-blocking Local Whisper WASM Auto-Transcribe Placeholder Hook */}
+      <button
+        id="cut-captions-whisper-btn"
+        type="button"
+        className="vn-whisper-hook-btn"
+        onClick={() => {
+          setWhisperNoteOpen((v) => !v);
+          onStatus(
+            'Auto-Transcribe (Local Whisper WASM) hook ready — zero-bloat lazy loader reserved for optional local model pack.',
+          );
+        }}
+      >
+        <Sparkles size={12} />
+        <span>Auto-Transcribe (Local Whisper WASM)</span>
+      </button>
+
+      {whisperNoteOpen && (
+        <div className="vn-whisper-note" role="status">
+          <strong>Client-Side Whisper Hook:</strong> Ready for optional lazy-loaded
+          Whisper WASM weights without bloating the Studio bundle. Import an{' '}
+          <code>.srt</code>/<code>.vtt</code> file or add cues inline below right now.
+        </div>
+      )}
+
+      {/* Style Controls */}
+      <div className="vn-cap-style-card">
+        <div className="vn-cap-style-row">
+          <span className="vn-cap-lbl">Position</span>
+          <div className="vn-cap-pos-group" role="group" aria-label="Caption vertical position">
+            {(
+              [
+                ['top', 'Top'],
+                ['middle', 'Mid'],
+                ['bottom', 'Bottom'],
+              ] as [CaptionVerticalPosition, string][]
+            ).map(([pos, label]) => (
+              <button
+                key={pos}
+                id={`cut-cap-pos-${pos}`}
+                type="button"
+                className={`cut-micro-btn ${style.position === pos ? 'active' : ''}`}
+                onClick={() => onUpdateStyle({ position: pos })}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="vn-cap-slider-row">
+          <span className="vn-cap-lbl">Font</span>
+          <FontPicker
+            id="cut-captions-font-picker"
+            compact
+            value={
+              style.fontFamily ||
+              'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
+            }
+            brandFonts={activeBrandKit.fonts}
+            ariaLabel="Caption font family"
+            onChange={(cssFamily) => onUpdateStyle({ fontFamily: cssFamily })}
+          />
+        </div>
+
+        <label className="vn-cap-slider-row">
+          <span className="vn-cap-lbl">Size</span>
+          <input
+            id="cut-cap-size-slider"
+            type="range"
+            min={14}
+            max={42}
+            step={1}
+            value={style.fontSize}
+            onChange={(e) => onUpdateStyle({ fontSize: Number(e.target.value) })}
+            className="range-input"
+          />
+          <span className="mono" style={{ fontSize: '0.66rem', minWidth: 28 }}>
+            {style.fontSize}px
+          </span>
+        </label>
+
+        <div className="vn-cap-toggles-row">
+          <label className="vn-cap-color-pick" title="Caption text color">
+            <input
+              id="cut-cap-color-input"
+              type="color"
+              value={style.useBrandColor ? activeBrandKit.accentColor : style.color}
+              onChange={(e) =>
+                onUpdateStyle({ color: e.target.value, useBrandColor: false })
+              }
+            />
+            <span>Color</span>
+          </label>
+
+          <button
+            id="cut-cap-brand-color-btn"
+            type="button"
+            className={`cut-micro-btn ${style.useBrandColor ? 'active' : ''}`}
+            onClick={() =>
+              onUpdateStyle({ useBrandColor: !style.useBrandColor })
+            }
+            title={`Use active Brand Kit color (${activeBrandKit.name})`}
+          >
+            <Palette size={10} /> Brand
+          </button>
+
+          <button
+            id="cut-cap-pill-btn"
+            type="button"
+            className={`cut-micro-btn ${style.pillBg ? 'active' : ''}`}
+            onClick={() => onUpdateStyle({ pillBg: !style.pillBg })}
+          >
+            Pill
+          </button>
+
+          <button
+            id="cut-cap-outline-btn"
+            type="button"
+            className={`cut-micro-btn ${style.outline ? 'active' : ''}`}
+            onClick={() => onUpdateStyle({ outline: !style.outline })}
+          >
+            Outline
+          </button>
+        </div>
+      </div>
+
+      {/* Cue List */}
+      <div className="vn-lib-section-label">
+        <span>Subtitle Cues</span>
+        <span className="mono">{cues.length}</span>
+      </div>
+
+      {cues.length === 0 ? (
+        <div className="cut-bin-empty">
+          No captions yet. Click <strong>+ Cue</strong> or <strong>Import</strong> a{' '}
+          <code>.srt</code> / <code>.vtt</code> file.
+        </div>
+      ) : (
+        <div className="vn-cap-list" id="cut-captions-list">
+          {cues.map((cue, idx) => {
+            const isActive = playhead >= cue.start && playhead <= cue.end;
+            return (
+              <div
+                key={cue.id}
+                id={`cut-cap-cue-${idx}`}
+                className={`vn-cap-cue-card ${isActive ? 'active' : ''}`}
+              >
+                <div className="vn-cap-cue-head">
+                  <button
+                    type="button"
+                    className="vn-cap-cue-idx mono"
+                    title="Jump playhead to cue start"
+                    onClick={() => onSeekTo(cue.start)}
+                  >
+                    #{idx + 1}
+                  </button>
+                  <input
+                    aria-label={`Cue ${idx + 1} start time`}
+                    type="text"
+                    className="vn-cap-time-input mono"
+                    defaultValue={formatCompactCueTime(cue.start)}
+                    key={`${cue.id}-s-${cue.start}`}
+                    onBlur={(e) => {
+                      const parsed = parseCueTime(e.target.value);
+                      if (parsed !== null) {
+                        onUpdateCue(cue.id, {
+                          start: Number(parsed.toFixed(2)),
+                          end: Math.max(Number((parsed + 0.2).toFixed(2)), cue.end),
+                        });
+                      }
+                    }}
+                  />
+                  <span style={{ opacity: 0.45, fontSize: '0.62rem' }}>→</span>
+                  <input
+                    aria-label={`Cue ${idx + 1} end time`}
+                    type="text"
+                    className="vn-cap-time-input mono"
+                    defaultValue={formatCompactCueTime(cue.end)}
+                    key={`${cue.id}-e-${cue.end}`}
+                    onBlur={(e) => {
+                      const parsed = parseCueTime(e.target.value);
+                      if (parsed !== null) {
+                        onUpdateCue(cue.id, {
+                          end: Number(Math.max(cue.start + 0.2, parsed).toFixed(2)),
+                        });
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="vn-cap-del-btn"
+                    aria-label={`Delete cue ${idx + 1}`}
+                    onClick={() => onDeleteCue(cue.id)}
+                  >
+                    <Trash2 size={11} />
+                  </button>
+                </div>
+                <textarea
+                  id={`cut-cap-text-${idx}`}
+                  rows={2}
+                  className="vn-cap-textarea"
+                  value={cue.text}
+                  placeholder="Type caption text…"
+                  onChange={(e) => onUpdateCue(cue.id, { text: e.target.value })}
+                  onFocus={() => onSeekTo(cue.start + 0.05)}
+                />
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

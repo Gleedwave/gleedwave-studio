@@ -1,3 +1,9 @@
+import {
+  DEFAULT_CAPTION_STYLE,
+  type CaptionCue,
+  type CaptionStyle,
+} from './srtUtils';
+
 export type MediaKind = 'video' | 'audio' | 'image';
 export type TrackId = 'V1' | 'A1' | 'A2' | 'T1' | 'O1';
 export type OverlayPosition = 'top' | 'center' | 'bottom';
@@ -6,6 +12,18 @@ export type TimelineTool = 'select' | 'blade';
 export type TransitionKind = 'none' | 'cross-dissolve' | 'dip-to-black' | 'slide-left';
 export type ScopeMode = 'waveform' | 'parade' | 'vectorscope';
 export type AspectRatioPreset = '16:9' | '9:16' | '1:1' | '4:5';
+export type ReframeMode = 'fit' | 'fill';
+
+export const ASPECT_RATIO_DIMENSIONS: Record<
+  AspectRatioPreset,
+  { width: number; height: number; label: string }
+> = {
+  '16:9': { width: 1920, height: 1080, label: '16:9 · YouTube / Landscape' },
+  '9:16': { width: 1080, height: 1920, label: '9:16 · Shorts / Reels / TikTok' },
+  '1:1': { width: 1080, height: 1080, label: '1:1 · Square Feed' },
+  '4:5': { width: 1080, height: 1350, label: '4:5 · Portrait Social' },
+};
+
 export type InspectorTabId =
   | 'filters'
   | 'speed'
@@ -160,6 +178,7 @@ export interface TextClip {
   bgColor: string;
   pillBg?: boolean;
   textShadow?: boolean;
+  fontFamily?: string;
   fontSize: number;
   position: OverlayPosition;
   posX: number; // 5 .. 95 (%)
@@ -216,6 +235,7 @@ export interface DeliverSettings {
   fps: number;
   bitrateKbps: number;
   burnTextOverlays: boolean;
+  burnCaptions: boolean;
 }
 
 export interface DeliverQueueItem {
@@ -250,14 +270,22 @@ export interface CutPersistedState {
   magneticRipple: boolean;
   safeGuides: boolean;
   aspectRatio: AspectRatioPreset;
+  reframeMode: ReframeMode;
+  reframeFocusX: number; // 0..100 (%)
+  reframeFocusY: number; // 0..100 (%)
   t1Visible: boolean;
   t1Clips: TextClip[];
   o1Visible: boolean;
   o1Clips: OverlayClip[];
+  captionsVisible: boolean;
+  captionCues: CaptionCue[];
+  captionStyle: CaptionStyle;
   markers: TimelineMarker[];
   channels: Record<'V1' | 'A1' | 'A2', AudioChannelState>;
   deliver: DeliverSettings;
 }
+
+export { DEFAULT_CAPTION_STYLE, type CaptionCue, type CaptionStyle };
 
 export const DEFAULT_COLOR_WHEEL: ColorWheelValue = { r: 0, g: 0, b: 0, y: 0 };
 
@@ -539,6 +567,7 @@ export const DEFAULT_DELIVER_SETTINGS: DeliverSettings = {
   fps: 30,
   bitrateKbps: 8000,
   burnTextOverlays: true,
+  burnCaptions: true,
 };
 
 export const DEFAULT_CUT_PERSISTED_STATE: CutPersistedState = {
@@ -548,10 +577,16 @@ export const DEFAULT_CUT_PERSISTED_STATE: CutPersistedState = {
   magneticRipple: true,
   safeGuides: false,
   aspectRatio: '16:9',
+  reframeMode: 'fit',
+  reframeFocusX: 50,
+  reframeFocusY: 50,
   t1Visible: true,
   t1Clips: DEFAULT_T1_CLIPS,
   o1Visible: true,
   o1Clips: [],
+  captionsVisible: true,
+  captionCues: [],
+  captionStyle: DEFAULT_CAPTION_STYLE,
   markers: [],
   channels: DEFAULT_AUDIO_CHANNELS,
   deliver: DEFAULT_DELIVER_SETTINGS,
@@ -563,6 +598,46 @@ function asFiniteNumber(val: unknown, fallback: number): number {
 
 function asBoolean(val: unknown, fallback: boolean): boolean {
   return typeof val === 'boolean' ? val : fallback;
+}
+
+function normalizeCaptionCue(raw: unknown, idx: number): CaptionCue | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const start = Math.max(0, asFiniteNumber(r.start, idx * 2));
+  const end = Math.max(start + 0.2, asFiniteNumber(r.end, start + 2));
+  return {
+    id: typeof r.id === 'string' && r.id ? r.id : `cap-migrated-${idx}`,
+    start: Number(start.toFixed(2)),
+    end: Number(end.toFixed(2)),
+    text: typeof r.text === 'string' ? r.text : '',
+  };
+}
+
+function normalizeCaptionStyle(raw: unknown): CaptionStyle {
+  if (!raw || typeof raw !== 'object') {
+    return { ...DEFAULT_CAPTION_STYLE };
+  }
+  const r = raw as Record<string, unknown>;
+  const pos =
+    r.position === 'top' || r.position === 'middle' || r.position === 'bottom'
+      ? r.position
+      : DEFAULT_CAPTION_STYLE.position;
+  return {
+    fontSize: Math.max(
+      14,
+      Math.min(42, asFiniteNumber(r.fontSize, DEFAULT_CAPTION_STYLE.fontSize)),
+    ),
+    color:
+      typeof r.color === 'string' && r.color ? r.color : DEFAULT_CAPTION_STYLE.color,
+    useBrandColor: asBoolean(r.useBrandColor, DEFAULT_CAPTION_STYLE.useBrandColor),
+    pillBg: asBoolean(r.pillBg, DEFAULT_CAPTION_STYLE.pillBg),
+    bgColor:
+      typeof r.bgColor === 'string' && r.bgColor
+        ? r.bgColor
+        : DEFAULT_CAPTION_STYLE.bgColor,
+    outline: asBoolean(r.outline, DEFAULT_CAPTION_STYLE.outline),
+    position: pos,
+  };
 }
 
 function normalizeTextClip(raw: unknown, idx: number): TextClip | null {
@@ -693,6 +768,12 @@ export function normalizeCutPersistedState(raw: unknown): CutPersistedState {
         .filter((item): item is OverlayClip => item !== null)
     : [];
 
+  const captionCues: CaptionCue[] = Array.isArray(r.captionCues)
+    ? r.captionCues
+        .map((item, idx) => normalizeCaptionCue(item, idx))
+        .filter((item): item is CaptionCue => item !== null)
+    : [];
+
   const markers: TimelineMarker[] = Array.isArray(r.markers)
     ? r.markers
         .map((item, idx) => normalizeMarker(item, idx))
@@ -734,6 +815,10 @@ export function normalizeCutPersistedState(raw: unknown): CutPersistedState {
       rawDeliver.burnTextOverlays,
       asBoolean(r.burnTextOverlays, DEFAULT_DELIVER_SETTINGS.burnTextOverlays),
     ),
+    burnCaptions: asBoolean(
+      rawDeliver.burnCaptions,
+      DEFAULT_DELIVER_SETTINGS.burnCaptions,
+    ),
   };
 
   const rawAspect = r.aspectRatio;
@@ -747,6 +832,11 @@ export function normalizeCutPersistedState(raw: unknown): CutPersistedState {
         ? '9:16'
         : '16:9';
 
+  const reframeMode: ReframeMode =
+    r.reframeMode === 'fill' || r.reframeMode === 'fit'
+      ? r.reframeMode
+      : DEFAULT_CUT_PERSISTED_STATE.reframeMode;
+
   return {
     darkMode: asBoolean(r.darkMode, DEFAULT_CUT_PERSISTED_STATE.darkMode),
     zoom: Math.max(30, Math.min(220, asFiniteNumber(r.zoom, DEFAULT_CUT_PERSISTED_STATE.zoom))),
@@ -757,10 +847,25 @@ export function normalizeCutPersistedState(raw: unknown): CutPersistedState {
     ),
     safeGuides: asBoolean(r.safeGuides, DEFAULT_CUT_PERSISTED_STATE.safeGuides),
     aspectRatio,
+    reframeMode,
+    reframeFocusX: Math.max(
+      0,
+      Math.min(100, asFiniteNumber(r.reframeFocusX, DEFAULT_CUT_PERSISTED_STATE.reframeFocusX)),
+    ),
+    reframeFocusY: Math.max(
+      0,
+      Math.min(100, asFiniteNumber(r.reframeFocusY, DEFAULT_CUT_PERSISTED_STATE.reframeFocusY)),
+    ),
     t1Visible: asBoolean(r.t1Visible, DEFAULT_CUT_PERSISTED_STATE.t1Visible),
     t1Clips,
     o1Visible: asBoolean(r.o1Visible, DEFAULT_CUT_PERSISTED_STATE.o1Visible),
     o1Clips,
+    captionsVisible: asBoolean(
+      r.captionsVisible,
+      DEFAULT_CUT_PERSISTED_STATE.captionsVisible,
+    ),
+    captionCues,
+    captionStyle: normalizeCaptionStyle(r.captionStyle),
     markers,
     channels,
     deliver,

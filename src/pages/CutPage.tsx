@@ -51,6 +51,7 @@ import {
   saveBlobToGleedwaveDrive,
 } from '../lib/studioHandoff';
 import {
+  ASPECT_RATIO_DIMENSIONS,
   CUT_SCHEMA_VERSION,
   DEFAULT_AUDIO_CHANNELS,
   DEFAULT_COLOR_GRADE,
@@ -62,6 +63,8 @@ import {
   type AspectRatioPreset,
   type AudioChannelState,
   type AudioClip,
+  type CaptionCue,
+  type CaptionStyle,
   type ClipColorGrade,
   type ClipTransform,
   type CutPageTab,
@@ -71,6 +74,7 @@ import {
   type InspectorTabId,
   type MediaAsset,
   type OverlayClip,
+  type ReframeMode,
   type SampleClipId,
   type ScopeMode,
   type TextClip,
@@ -89,6 +93,7 @@ import {
   makeId,
   normalizeCutPersistedState,
 } from '../cut/types';
+import { downloadSrtFile } from '../cut/srtUtils';
 import {
   SAMPLE_CLIP_CATALOG,
   createMediaAssetFromBlob,
@@ -102,6 +107,7 @@ import { MediaPoolView } from '../cut/MediaPoolView';
 import { AudioMixerView } from '../cut/AudioMixerView';
 import { DeliverView } from '../cut/DeliverView';
 import { ProgramViewer } from '../cut/ProgramViewer';
+import { RecorderModal } from '../cut/RecorderModal';
 import { MagneticTimeline, type ClipDragMode } from '../cut/MagneticTimeline';
 import {
   VnMediaLibrary,
@@ -381,6 +387,7 @@ export default function CutPage() {
   const [loopPlayback, setLoopPlayback] = useState(false);
   const [isRecordingVoiceover, setIsRecordingVoiceover] = useState(false);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
+  const [recorderOpen, setRecorderOpen] = useState(false);
 
   const [mediaBin, setMediaBin] = useState<MediaAsset[]>([]);
   const [pairedAudioAssets, setPairedAudioAssets] = useState<MediaAsset[]>([]);
@@ -428,10 +435,16 @@ export default function CutPage() {
     magneticRipple,
     safeGuides,
     aspectRatio,
+    reframeMode,
+    reframeFocusX,
+    reframeFocusY,
     t1Visible,
     t1Clips,
     o1Visible,
     o1Clips,
+    captionsVisible,
+    captionCues,
+    captionStyle,
     markers,
     channels,
     deliver,
@@ -584,6 +597,14 @@ export default function CutPage() {
       (c) => playhead >= c.start && playhead <= c.start + c.duration,
     );
   }, [o1Visible, o1Clips, playhead]);
+
+  const activeCaptions = useMemo(() => {
+    if (!captionsVisible) return [];
+    return (captionCues ?? []).filter(
+      (c) =>
+        c.text.trim().length > 0 && playhead >= c.start && playhead <= c.end,
+    );
+  }, [captionsVisible, captionCues, playhead]);
 
   const activeV1Asset = activeV1Clip
     ? mediaBinById.get(activeV1Clip.mediaId) ?? null
@@ -1201,9 +1222,15 @@ export default function CutPage() {
       if (shouldSeparateAudio && linkedGroupId) {
         const audioMediaId = asset.linkedAudioAssetId ?? asset.id;
         const audioAsset = mediaBinMapRef.current.get(audioMediaId) ?? asset;
-        const a1Clip: AudioClip = {
-          id: makeId('a1'),
-          track: 'A1',
+        const a1Occupied = (a1Clips ?? []).some(
+          (c) =>
+            placedV1.start < c.start + c.duration - 0.05 &&
+            placedV1.start + placedV1.duration > c.start + 0.05,
+        );
+        const audioTrack: 'A1' | 'A2' = a1Occupied ? 'A2' : 'A1';
+        const separatedAudioClip: AudioClip = {
+          id: makeId(audioTrack.toLowerCase()),
+          track: audioTrack,
           mediaId: audioMediaId,
           name: `${asset.name.replace(/\.[^.]+$/, '')} · Audio`,
           start: placedV1.start,
@@ -1217,9 +1244,13 @@ export default function CutPage() {
           linkedGroupId,
           voiceEffect: 'none',
         };
-        setA1Clips((prev) => [...(prev ?? []), a1Clip]);
+        if (audioTrack === 'A2') {
+          setA2Clips((prev) => [...(prev ?? []), separatedAudioClip]);
+        } else {
+          setA1Clips((prev) => [...(prev ?? []), separatedAudioClip]);
+        }
         setStatusMessage(
-          `Added "${asset.name}" → separated into linked V1 + A1 tracks.`,
+          `Added "${asset.name}" → separated into linked V1 + ${audioTrack} tracks.`,
         );
       } else {
         setStatusMessage(`Added "${asset.name}" to V1.`);
@@ -1301,12 +1332,22 @@ export default function CutPage() {
       if (payload) {
         const file = handoffPayloadToFile(payload);
         setActivePage('edit');
-        setLibraryTab('media');
+        setLibraryTab(payload.sourceTool === 'audio' ? 'audio' : 'media');
         setLeftCollapsed(false);
         await registerFilesToBin([file], true);
         if (!isMountedRef.current) return;
-        const sourceLabel = payload.sourceTool === 'photo' ? 'Photo' : 'Canvas';
-        const msg = `Loaded "${payload.name}" from ${sourceLabel} into Media Library & V1.`;
+        const sourceLabels: Record<string, string> = {
+          audio: 'Audio',
+          photo: 'Photo',
+          canvas: 'Canvas',
+          stage: 'Stage 3D',
+          board: 'Board',
+          code: 'Code',
+          cut: 'Cut',
+        };
+        const sourceLabel = sourceLabels[payload.sourceTool] ?? 'Studio';
+        const trackLabel = payload.sourceTool === 'audio' ? 'A1' : 'V1';
+        const msg = `Loaded "${payload.name}" from ${sourceLabel} into Media Library & ${trackLabel}.`;
         setStatusMessage(msg);
         showCutToast(msg);
       }
@@ -2181,8 +2222,134 @@ export default function CutPage() {
   }, [isRecordingVoiceover, playhead, addAssetToTimeline]);
 
   const handleSrtCaptions = useCallback(() => {
-    handleAddTitlePreset(TITLE_PRESETS[0].clip);
-  }, [handleAddTitlePreset]);
+    setActivePage('edit');
+    setLibraryTab('captions');
+    setLeftCollapsed(false);
+    setStatusMessage('Opened SRT Captions editor — import .srt/.vtt or add cues inline.');
+  }, []);
+
+  const handleSaveRecording = useCallback(
+    async (blob: Blob, filename: string): Promise<MediaAsset | null> => {
+      try {
+        const asset = await createMediaAssetFromBlob(blob, filename);
+        mediaBinMapRef.current.set(asset.id, asset);
+        setMediaBin((prev) => [asset, ...prev]);
+        setLibraryTab('media');
+        setLeftCollapsed(false);
+        const msg = `Recorded "${filename}" into Media Library.`;
+        setStatusMessage(msg);
+        showCutToast(msg);
+        return asset;
+      } catch {
+        return null;
+      }
+    },
+    [showCutToast],
+  );
+
+  const handleChangeAspectRatio = useCallback(
+    (nextRatio: AspectRatioPreset) => {
+      const dims = ASPECT_RATIO_DIMENSIONS[nextRatio];
+      const nextDeliver =
+        deliver.presetId === 'wav-audio' || deliver.presetId === 'fast-copy'
+          ? deliver
+          : {
+              ...deliver,
+              presetId:
+                nextRatio === '9:16'
+                  ? ('shorts-9x16' as const)
+                  : deliver.presetId === 'shorts-9x16'
+                    ? ('youtube-1080p' as const)
+                    : deliver.presetId,
+              width: dims.width,
+              height: dims.height,
+            };
+      patchPersisted({
+        aspectRatio: nextRatio,
+        reframeMode: nextRatio === '16:9' ? 'fit' : 'fill',
+        deliver: nextDeliver,
+      });
+      setStatusMessage(
+        `Canvas reframed to ${dims.label} (${dims.width}×${dims.height}).`,
+      );
+    },
+    [deliver, patchPersisted],
+  );
+
+  const handleAddCaptionCue = useCallback(() => {
+    const safeCues = captionCues ?? [];
+    const lastEnd = safeCues.reduce((m, c) => Math.max(m, c.end), 0);
+    const start = Number(
+      (playhead > lastEnd + 0.1 || safeCues.length === 0 ? playhead : lastEnd).toFixed(2),
+    );
+    const end = Number((start + 2.5).toFixed(2));
+    const cue: CaptionCue = {
+      id: makeId('cap'),
+      start,
+      end,
+      text: `Caption line ${safeCues.length + 1}`,
+    };
+    patchPersisted({
+      captionsVisible: true,
+      captionCues: [...safeCues, cue].sort((a, b) => a.start - b.start),
+    });
+    setPlayhead(Number((start + 0.1).toFixed(2)));
+    setStatusMessage(`Added caption cue at ${fmtShortTime(start)}.`);
+  }, [captionCues, playhead, patchPersisted]);
+
+  const handleUpdateCaptionCue = useCallback(
+    (id: string, patch: Partial<CaptionCue>) => {
+      patchPersisted({
+        captionCues: (captionCues ?? [])
+          .map((c) => (c.id === id ? { ...c, ...patch } : c))
+          .sort((a, b) => a.start - b.start),
+      });
+    },
+    [captionCues, patchPersisted],
+  );
+
+  const handleDeleteCaptionCue = useCallback(
+    (id: string) => {
+      patchPersisted({
+        captionCues: (captionCues ?? []).filter((c) => c.id !== id),
+      });
+    },
+    [captionCues, patchPersisted],
+  );
+
+  const handleReplaceCaptionCues = useCallback(
+    (nextCues: CaptionCue[]) => {
+      patchPersisted({
+        captionsVisible: true,
+        captionCues: nextCues,
+      });
+      if (nextCues[0]) {
+        setPlayhead(Number((nextCues[0].start + 0.05).toFixed(2)));
+      }
+      showCutToast(`Loaded ${nextCues.length} caption cues.`);
+    },
+    [patchPersisted, showCutToast],
+  );
+
+  const handleUpdateCaptionStyle = useCallback(
+    (patch: Partial<CaptionStyle>) => {
+      patchPersisted({
+        captionStyle: { ...captionStyle, ...patch },
+      });
+    },
+    [captionStyle, patchPersisted],
+  );
+
+  const handleExportSrt = useCallback(() => {
+    if ((captionCues ?? []).length === 0) {
+      showCutToast('Add or import caption cues before exporting .srt.');
+      return;
+    }
+    downloadSrtFile(captionCues, projectName || 'gleedwave-captions');
+    const msg = `Exported ${captionCues.length} captions to .srt.`;
+    setStatusMessage(msg);
+    showCutToast(msg);
+  }, [captionCues, projectName, showCutToast]);
 
   const handleCycleCutTransition = useCallback(
     (v1ClipId: string) => {
@@ -2602,6 +2769,13 @@ export default function CutPage() {
           a2Clips,
           t1Clips,
           t1Visible,
+          captionCues,
+          captionStyle,
+          captionsVisible,
+          brandAccentColor: activeBrandKit.accentColor,
+          reframeMode,
+          reframeFocusX,
+          reframeFocusY,
           channels,
           settings: jobSettings,
           selectedV1Clip: selectedV1 ?? activeV1Clip ?? v1Clips[0] ?? null,
@@ -2687,6 +2861,13 @@ export default function CutPage() {
       a2Clips,
       t1Clips,
       t1Visible,
+      captionCues,
+      captionStyle,
+      captionsVisible,
+      activeBrandKit.accentColor,
+      reframeMode,
+      reframeFocusX,
+      reframeFocusY,
       channels,
       selectedV1,
       activeV1Clip,
@@ -2722,6 +2903,7 @@ export default function CutPage() {
           fps: job.fps,
           bitrateKbps: job.bitrateKbps,
           burnTextOverlays: deliver.burnTextOverlays,
+          burnCaptions: deliver.burnCaptions,
         },
         job.id,
       );
@@ -2995,6 +3177,25 @@ export default function CutPage() {
                   transitionPresets={TRANSITION_PRESETS}
                   activeTargetV1={gradingTargetV1}
                   activeBrandKit={activeBrandKit}
+                  playhead={playhead}
+                  captionCues={captionCues}
+                  captionStyle={captionStyle}
+                  captionsVisible={captionsVisible}
+                  onToggleCaptionsVisible={() =>
+                    patchPersisted({ captionsVisible: !captionsVisible })
+                  }
+                  onReplaceCaptionCues={handleReplaceCaptionCues}
+                  onAddCaptionCue={handleAddCaptionCue}
+                  onUpdateCaptionCue={handleUpdateCaptionCue}
+                  onDeleteCaptionCue={handleDeleteCaptionCue}
+                  onUpdateCaptionStyle={handleUpdateCaptionStyle}
+                  onSeekTo={(t) => {
+                    setShuttleRate(0);
+                    setPlayhead(t);
+                  }}
+                  onExportSrt={handleExportSrt}
+                  onStatus={setStatusMessage}
+                  onOpenRecorder={() => setRecorderOpen(true)}
                   onTriggerImport={() => mediaInputRef.current?.click()}
                   onGenerateSample={(id) => void handleGenerateSample(id, true)}
                   onAddAssetToTimeline={addAssetToTimeline}
@@ -3029,6 +3230,9 @@ export default function CutPage() {
               outgoingV1Asset={outgoingV1Asset}
               activeT1Clips={activeT1Clips}
               activeO1Clips={activeO1Clips}
+              activeCaptions={activeCaptions}
+              captionStyle={captionStyle}
+              brandAccentColor={activeBrandKit.accentColor}
               selectedT1Id={selectedT1?.id ?? null}
               selectedO1Id={selectedO1?.id ?? null}
               v1ClipsCount={v1Clips.length}
@@ -3041,8 +3245,15 @@ export default function CutPage() {
               shuttleRate={shuttleRate}
               safeGuides={safeGuides}
               aspectRatio={aspectRatio}
-              onChangeAspectRatio={(nextRatio: AspectRatioPreset) =>
-                patchPersisted({ aspectRatio: nextRatio })
+              onChangeAspectRatio={handleChangeAspectRatio}
+              reframeMode={reframeMode}
+              reframeFocusX={reframeFocusX}
+              reframeFocusY={reframeFocusY}
+              onChangeReframeMode={(mode: ReframeMode) =>
+                patchPersisted({ reframeMode: mode })
+              }
+              onChangeReframeFocus={(x, y) =>
+                patchPersisted({ reframeFocusX: x, reframeFocusY: y })
               }
               loopPlayback={loopPlayback}
               onToggleLoop={() => setLoopPlayback((v) => !v)}
@@ -3144,6 +3355,9 @@ export default function CutPage() {
                 outgoingV1Asset={outgoingV1Asset}
                 activeT1Clips={activeT1Clips}
                 activeO1Clips={activeO1Clips}
+                activeCaptions={activeCaptions}
+                captionStyle={captionStyle}
+                brandAccentColor={activeBrandKit.accentColor}
                 selectedT1Id={selectedT1?.id ?? null}
                 selectedO1Id={selectedO1?.id ?? null}
                 v1ClipsCount={v1Clips.length}
@@ -3156,8 +3370,15 @@ export default function CutPage() {
                 shuttleRate={shuttleRate}
                 safeGuides={safeGuides}
                 aspectRatio={aspectRatio}
-                onChangeAspectRatio={(nextRatio: AspectRatioPreset) =>
-                  patchPersisted({ aspectRatio: nextRatio })
+                onChangeAspectRatio={handleChangeAspectRatio}
+                reframeMode={reframeMode}
+                reframeFocusX={reframeFocusX}
+                reframeFocusY={reframeFocusY}
+                onChangeReframeMode={(mode: ReframeMode) =>
+                  patchPersisted({ reframeMode: mode })
+                }
+                onChangeReframeFocus={(x, y) =>
+                  patchPersisted({ reframeFocusX: x, reframeFocusY: y })
                 }
                 loopPlayback={loopPlayback}
                 onToggleLoop={() => setLoopPlayback((v) => !v)}
@@ -3356,11 +3577,14 @@ export default function CutPage() {
           <DeliverView
             projectName={projectName}
             settings={deliver}
+            aspectRatio={aspectRatio}
+            reframeMode={reframeMode}
             totalDuration={totalDuration}
             v1Count={v1Clips.length}
             a1Count={a1Clips.length}
             a2Count={a2Clips.length}
             t1Count={t1Clips.length}
+            captionCount={(captionCues ?? []).length}
             isolated={isolated}
             ffmpegStatus={ffmpegStatus}
             progress={progress}
@@ -3368,6 +3592,7 @@ export default function CutPage() {
             lastLog={lastLog}
             queue={queue}
             onChangeSettings={(next) => patchPersisted({ deliver: next })}
+            onDownloadSrt={handleExportSrt}
             onPreloadCore={() =>
               void ensureFfmpegLoaded().catch((err) => {
                 setFfmpegStatus('error');
@@ -3698,6 +3923,18 @@ export default function CutPage() {
           </div>
         </div>
       )}
+
+      <RecorderModal
+        open={recorderOpen}
+        onClose={() => setRecorderOpen(false)}
+        onSaveRecording={handleSaveRecording}
+        onAddRecordedAssetToTimeline={(asset) => {
+          addAssetToTimeline(asset);
+          setActivePage('edit');
+          setRecorderOpen(false);
+          showCutToast(`Added "${asset.name}" to V1 timeline.`);
+        }}
+      />
 
       {cutToast && (
         <div className="studio-handoff-toast" role="status">

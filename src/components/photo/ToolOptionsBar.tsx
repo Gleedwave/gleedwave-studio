@@ -20,10 +20,12 @@ import type {
   TextLayer,
   TextToolSettings,
 } from './types';
+import { FontPicker } from '../FontPicker';
 
 interface ToolOptionsBarProps {
   activeTool: PhotoTool;
   selectedLayer: PhotoLayer | null;
+  brandFonts?: { heading?: string; body?: string };
   cropRect: CropRect | null;
   onCropAspectChange: (aspect: CropAspectPreset) => void;
   onCropStraightenChange: (deg: number) => void;
@@ -62,6 +64,7 @@ const SHAPE_KINDS: { id: ShapeKind; label: string }[] = [
 export function ToolOptionsBar({
   activeTool,
   selectedLayer,
+  brandFonts,
   cropRect,
   onCropAspectChange,
   onCropStraightenChange,
@@ -274,6 +277,7 @@ export function ToolOptionsBar({
 
   if (activeTool === 'text' || (activeTool === 'select' && selectedLayer?.kind === 'text')) {
     const textLayer = selectedLayer?.kind === 'text' ? (selectedLayer as TextLayer) : null;
+    const fontFamily = textLayer ? textLayer.fontFamily : textSettings.fontFamily;
     const fontSize = textLayer ? textLayer.fontSize : textSettings.fontSize;
     const color = textLayer ? textLayer.color : textSettings.color;
     const align = textLayer ? textLayer.align : textSettings.align;
@@ -298,6 +302,18 @@ export function ToolOptionsBar({
         ) : (
           <span className="photo-opt-hint">Click canvas to place text layer</span>
         )}
+
+        <FontPicker
+          id="photo-text-font-picker"
+          compact
+          value={fontFamily}
+          brandFonts={brandFonts}
+          ariaLabel="Photo text font family"
+          onChange={(cssFamily) => {
+            onTextSettingsChange({ fontFamily: cssFamily });
+            if (textLayer) onUpdateSelectedLayer({ fontFamily: cssFamily });
+          }}
+        />
 
         <label className="photo-opt-slider compact">
           <span>Size</span>

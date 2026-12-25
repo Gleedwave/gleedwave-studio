@@ -1,4 +1,11 @@
-export type HandoffToolId = 'cut' | 'photo' | 'canvas';
+export type HandoffToolId =
+  | 'cut'
+  | 'photo'
+  | 'canvas'
+  | 'audio'
+  | 'stage'
+  | 'board'
+  | 'code';
 export type HandoffInsertMode = 'replace' | 'background' | 'layer' | 'media';
 
 export interface StudioHandoffPayload {
@@ -162,7 +169,17 @@ export function handoffPayloadToFile(payload: StudioHandoffPayload): File {
       ? 'jpg'
       : payload.mime === 'image/webp'
         ? 'webp'
-        : 'png';
+        : payload.mime === 'image/svg+xml'
+          ? 'svg'
+          : payload.mime.startsWith('video/webm')
+            ? 'webm'
+            : payload.mime.startsWith('video/mp4')
+              ? 'mp4'
+              : payload.mime.startsWith('audio/wav')
+                ? 'wav'
+                : payload.mime.startsWith('audio/webm')
+                  ? 'webm'
+                  : 'png';
   const hasExt = /\.[a-z0-9]{2,5}$/i.test(payload.name);
   const fileName = hasExt ? payload.name : `${payload.name}.${safeExt}`;
   return new File([payload.blob], fileName, {

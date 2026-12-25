@@ -13,12 +13,15 @@ import {
   Film,
   HardDriveUpload,
   ExternalLink,
+  Subtitles,
 } from 'lucide-react';
 import {
   DELIVER_PRESETS,
+  type AspectRatioPreset,
   type DeliverPresetId,
   type DeliverQueueItem,
   type DeliverSettings,
+  type ReframeMode,
   fmtBytes,
   fmtShortTime,
 } from './types';
@@ -26,11 +29,14 @@ import {
 interface DeliverViewProps {
   projectName: string;
   settings: DeliverSettings;
+  aspectRatio: AspectRatioPreset;
+  reframeMode: ReframeMode;
   totalDuration: number;
   v1Count: number;
   a1Count: number;
   a2Count: number;
   t1Count: number;
+  captionCount: number;
   isolated: boolean;
   ffmpegStatus: 'idle' | 'loading' | 'ready' | 'processing' | 'error';
   progress: number;
@@ -38,6 +44,7 @@ interface DeliverViewProps {
   lastLog: string;
   queue: DeliverQueueItem[];
   onChangeSettings: (next: DeliverSettings) => void;
+  onDownloadSrt: () => void;
   onPreloadCore: () => void;
   onAddToQueue: () => void;
   onRemoveFromQueue: (id: string) => void;
@@ -56,11 +63,14 @@ const PRESET_IDS: DeliverPresetId[] = [
 export function DeliverView({
   projectName,
   settings,
+  aspectRatio,
+  reframeMode,
   totalDuration,
   v1Count,
   a1Count,
   a2Count,
   t1Count,
+  captionCount,
   isolated,
   ffmpegStatus,
   progress,
@@ -68,6 +78,7 @@ export function DeliverView({
   lastLog,
   queue,
   onChangeSettings,
+  onDownloadSrt,
   onPreloadCore,
   onAddToQueue,
   onRemoveFromQueue,
@@ -164,7 +175,7 @@ export function DeliverView({
         </div>
 
         <div className="cut-section-cap" style={{ marginTop: 10 }}>
-          Output Specification
+          Output Specification ({aspectRatio} · {reframeMode === 'fill' ? 'Fill Crop' : 'Fit'})
         </div>
 
         {settings.presetId !== 'wav-audio' && settings.presetId !== 'fast-copy' && (
@@ -238,29 +249,69 @@ export function DeliverView({
         )}
 
         {settings.presetId !== 'wav-audio' && settings.presetId !== 'fast-copy' && (
-          <label
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              fontSize: '0.78rem',
-              cursor: 'pointer',
-              padding: '4px 0',
-            }}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, padding: '4px 0' }}>
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                fontSize: '0.78rem',
+                cursor: 'pointer',
+              }}
+            >
+              <input
+                id="deliver-burn-titles"
+                type="checkbox"
+                checked={settings.burnTextOverlays}
+                onChange={(e) =>
+                  onChangeSettings({
+                    ...settings,
+                    burnTextOverlays: e.target.checked,
+                  })
+                }
+              />
+              <span>Burn in T1 Titles &amp; Lower-Thirds</span>
+            </label>
+
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                fontSize: '0.78rem',
+                cursor: 'pointer',
+              }}
+            >
+              <input
+                id="deliver-burn-captions"
+                type="checkbox"
+                checked={settings.burnCaptions}
+                onChange={(e) =>
+                  onChangeSettings({
+                    ...settings,
+                    burnCaptions: e.target.checked,
+                  })
+                }
+              />
+              <span>
+                Burn in SRT Captions{' '}
+                <span className="mono" style={{ opacity: 0.65 }}>
+                  ({captionCount} cues)
+                </span>
+              </span>
+            </label>
+          </div>
+        )}
+
+        {captionCount > 0 && (
+          <button
+            id="deliver-download-srt-btn"
+            type="button"
+            className="cut-nle-btn"
+            onClick={onDownloadSrt}
           >
-            <input
-              id="deliver-burn-titles"
-              type="checkbox"
-              checked={settings.burnTextOverlays}
-              onChange={(e) =>
-                onChangeSettings({
-                  ...settings,
-                  burnTextOverlays: e.target.checked,
-                })
-              }
-            />
-            <span>Burn in T1 Titles &amp; Lower-Thirds</span>
-          </label>
+            <Subtitles size={13} /> Download Synced .SRT ({captionCount} cues)
+          </button>
         )}
 
         <div className="cut-deliver-est">

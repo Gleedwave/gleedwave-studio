@@ -20,14 +20,20 @@ import {
   Bell,
   Sparkles,
   ArrowUpRight,
+  Crosshair,
+  RotateCcw,
 } from 'lucide-react';
 import {
+  DEFAULT_CAPTION_STYLE,
   DEFAULT_COLOR_GRADE,
   DEFAULT_TRANSFORM,
   type AspectRatioPreset,
+  type CaptionCue,
+  type CaptionStyle,
   type ClipTransform,
   type MediaAsset,
   type OverlayClip,
+  type ReframeMode,
   type TextClip,
   type VideoClip,
   type ViewerZoomMode,
@@ -46,6 +52,9 @@ interface ProgramViewerProps {
   outgoingV1Asset?: MediaAsset | null;
   activeT1Clips: TextClip[];
   activeO1Clips?: OverlayClip[];
+  activeCaptions?: CaptionCue[];
+  captionStyle?: CaptionStyle;
+  brandAccentColor?: string;
   selectedT1Id?: string | null;
   selectedO1Id?: string | null;
   v1ClipsCount: number;
@@ -56,6 +65,11 @@ interface ProgramViewerProps {
   safeGuides: boolean;
   aspectRatio?: AspectRatioPreset;
   onChangeAspectRatio?: (ratio: AspectRatioPreset) => void;
+  reframeMode?: ReframeMode;
+  reframeFocusX?: number;
+  reframeFocusY?: number;
+  onChangeReframeMode?: (mode: ReframeMode) => void;
+  onChangeReframeFocus?: (x: number, y: number) => void;
   loopPlayback?: boolean;
   onToggleLoop?: () => void;
   hideTransport?: boolean;
@@ -121,6 +135,9 @@ export function ProgramViewer({
   outgoingV1Asset = null,
   activeT1Clips = [],
   activeO1Clips = [],
+  activeCaptions = [],
+  captionStyle = DEFAULT_CAPTION_STYLE,
+  brandAccentColor = '#38bdf8',
   selectedT1Id = null,
   selectedO1Id = null,
   v1ClipsCount,
@@ -131,6 +148,11 @@ export function ProgramViewer({
   safeGuides,
   aspectRatio = '16:9',
   onChangeAspectRatio,
+  reframeMode = 'fit',
+  reframeFocusX = 50,
+  reframeFocusY = 50,
+  onChangeReframeMode,
+  onChangeReframeFocus,
   loopPlayback = false,
   onToggleLoop,
   hideTransport = false,
@@ -159,6 +181,7 @@ export function ProgramViewer({
   const [editingTitleId, setEditingTitleId] = useState<string | null>(null);
   const [editingDraft, setEditingDraft] = useState('');
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [reframePopoverOpen, setReframePopoverOpen] = useState(false);
 
   const isPlaying = shuttleRate !== 0;
 
@@ -288,6 +311,8 @@ export function ProgramViewer({
       filter: gradeCss.filter,
       transform: `translate(${tr.posX + transSlideX}%, ${tr.posY}%) scale(${sx.toFixed(3)}, ${sy.toFixed(3)}) rotate(${tr.rotation}deg)`,
       clipPath,
+      objectFit: reframeMode === 'fill' ? 'cover' : 'contain',
+      objectPosition: `${reframeFocusX}% ${reframeFocusY}%`,
       mixBlendMode:
         activeV1Clip.blendMode && activeV1Clip.blendMode !== 'normal'
           ? activeV1Clip.blendMode
@@ -517,13 +542,36 @@ export function ProgramViewer({
               </div>
             )}
 
-            {/* Action & Title Safe-Area Guides */}
+            {/* Action / Title Safe-Area Guides (UI-only, never exported) */}
             {safeGuides && (
-              <div className="cut-safe-guides" aria-hidden="true">
-                <div className="cut-safe-action" />
-                <div className="cut-safe-title" />
-                <div className="cut-safe-cross-h" />
-                <div className="cut-safe-cross-v" />
+              <div
+                id="cut-safe-guides-overlay"
+                className={`cut-safe-guides ${aspectRatio === '9:16' ? 'social-9x16' : ''}`}
+                aria-hidden="true"
+              >
+                {aspectRatio === '9:16' ? (
+                  <>
+                    <div className="cut-safe-social-top">
+                      <span>TOP UI / STATUS</span>
+                    </div>
+                    <div className="cut-safe-social-right">
+                      <span>LIKE / SHARE</span>
+                    </div>
+                    <div className="cut-safe-social-bottom">
+                      <span>REELS · SHORTS · TIKTOK CAPTIONS &amp; AUDIO</span>
+                    </div>
+                    <div className="cut-safe-social-inner">
+                      <span>9:16 SAFE ZONE</span>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="cut-safe-action" />
+                    <div className="cut-safe-title" />
+                    <div className="cut-safe-cross-h" />
+                    <div className="cut-safe-cross-v" />
+                  </>
+                )}
               </div>
             )}
 
@@ -713,6 +761,7 @@ export function ProgramViewer({
                     textShadow: useShadow
                       ? '0 2px 10px rgba(0, 0, 0, 0.72)'
                       : 'none',
+                    fontFamily: tClip.fontFamily || undefined,
                     fontSize: `${tClip.fontSize}px`,
                     opacity: Math.max(0, Math.min(1, tClip.opacity * fade)),
                   }}
@@ -737,6 +786,7 @@ export function ProgramViewer({
                       className="cut-inline-title-input"
                       style={{
                         color: tClip.color,
+                        fontFamily: tClip.fontFamily || undefined,
                         fontSize: `${tClip.fontSize}px`,
                       }}
                     />
@@ -776,6 +826,34 @@ export function ProgramViewer({
                 </div>
               );
             })}
+
+            {/* Live Playhead-Synced SRT Caption Overlay */}
+            {activeCaptions.length > 0 && (
+              <div
+                id="cut-live-caption-overlay"
+                className={`cut-live-caption pos-${captionStyle.position}`}
+                aria-live="polite"
+              >
+                {activeCaptions.map((cue) => (
+                  <div
+                    key={cue.id}
+                    className={`cut-live-caption-pill ${captionStyle.pillBg ? 'has-pill' : ''} ${captionStyle.outline ? 'has-outline' : ''}`}
+                    style={{
+                      fontFamily: captionStyle.fontFamily || undefined,
+                      fontSize: `${captionStyle.fontSize}px`,
+                      color: captionStyle.useBrandColor
+                        ? brandAccentColor
+                        : captionStyle.color,
+                      background: captionStyle.pillBg
+                        ? captionStyle.bgColor
+                        : 'transparent',
+                    }}
+                  >
+                    {cue.text}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -804,11 +882,91 @@ export function ProgramViewer({
                 onChangeAspectRatio(e.target.value as AspectRatioPreset)
               }
             >
-              <option value="16:9">16:9</option>
-              <option value="9:16">9:16</option>
-              <option value="1:1">1:1</option>
-              <option value="4:5">4:5</option>
+              <option value="16:9">16:9 · Landscape</option>
+              <option value="9:16">9:16 · Shorts/Reels</option>
+              <option value="1:1">1:1 · Square</option>
+              <option value="4:5">4:5 · Portrait</option>
             </select>
+          )}
+
+          {onChangeReframeMode && (
+            <button
+              id="cut-reframe-mode-btn"
+              type="button"
+              className={`vn-reframe-pill ${reframeMode === 'fill' ? 'active' : ''}`}
+              title="Toggle Reframe scaling: Fit (letterbox) vs Fill (crop to frame)"
+              onClick={() =>
+                onChangeReframeMode(reframeMode === 'fill' ? 'fit' : 'fill')
+              }
+            >
+              {reframeMode === 'fill' ? 'Fill' : 'Fit'}
+            </button>
+          )}
+
+          {onChangeReframeFocus && (
+            <div className="vn-reframe-anchor">
+              <button
+                id="cut-reframe-focal-btn"
+                type="button"
+                className={`vn-strip-btn ${reframePopoverOpen ? 'active' : ''}`}
+                title={`Reframe Focal Point (X ${reframeFocusX}%, Y ${reframeFocusY}%)`}
+                onClick={() => setReframePopoverOpen((v) => !v)}
+              >
+                <Crosshair size={12} />
+              </button>
+              {reframePopoverOpen && (
+                <div
+                  id="cut-reframe-popover"
+                  className="vn-reframe-popover"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="vn-reframe-pop-head">
+                    <span>Auto-Reframe Focus</span>
+                    <button
+                      id="cut-reframe-reset-btn"
+                      type="button"
+                      className="cut-micro-btn"
+                      title="Center focal point"
+                      onClick={() => onChangeReframeFocus(50, 50)}
+                    >
+                      <RotateCcw size={10} /> Center
+                    </button>
+                  </div>
+                  <label className="vn-reframe-slider-row">
+                    <span>Focus X</span>
+                    <input
+                      id="cut-reframe-x"
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={1}
+                      value={reframeFocusX}
+                      onChange={(e) =>
+                        onChangeReframeFocus(Number(e.target.value), reframeFocusY)
+                      }
+                      className="range-input"
+                    />
+                    <span className="mono">{reframeFocusX}%</span>
+                  </label>
+                  <label className="vn-reframe-slider-row">
+                    <span>Focus Y</span>
+                    <input
+                      id="cut-reframe-y"
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={1}
+                      value={reframeFocusY}
+                      onChange={(e) =>
+                        onChangeReframeFocus(reframeFocusX, Number(e.target.value))
+                      }
+                      className="range-input"
+                    />
+                    <span className="mono">{reframeFocusY}%</span>
+                  </label>
+                </div>
+              )}
+            </div>
           )}
 
           {onChangeViewerZoom && (
@@ -850,7 +1008,11 @@ export function ProgramViewer({
             id="cut-safe-guides-btn"
             type="button"
             className={`vn-strip-btn ${safeGuides ? 'active' : ''}`}
-            title="Toggle Action & Title Safe Guides"
+            title={
+              aspectRatio === '9:16'
+                ? 'Toggle TikTok / Reels / Shorts Safe-Zone Guides (UI-only)'
+                : 'Toggle Action & Title Safe Guides (UI-only)'
+            }
             onClick={onToggleSafeGuides}
           >
             <Frame size={12} />

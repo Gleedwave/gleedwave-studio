@@ -20,9 +20,13 @@ import {
   ArrowUpRight,
   Stamp,
   Palette,
+  Video,
+  Subtitles,
 } from 'lucide-react';
 import {
   OVERLAY_ELEMENT_PRESETS,
+  type CaptionCue,
+  type CaptionStyle,
   type MediaAsset,
   type OverlayClip,
   type SampleClipId,
@@ -33,8 +37,15 @@ import {
 } from './types';
 import { SAMPLE_CLIP_CATALOG } from './mediaUtils';
 import type { BrandKit } from '../utils/brainStore';
+import { CaptionsPanel } from './CaptionsPanel';
 
-export type VnLibraryTab = 'media' | 'elements' | 'text' | 'audio' | 'transitions';
+export type VnLibraryTab =
+  | 'media'
+  | 'elements'
+  | 'text'
+  | 'captions'
+  | 'audio'
+  | 'transitions';
 type MediaSubFilter = 'default' | 'favorites' | 'stocks';
 type SortMode = 'newest' | 'name' | 'duration';
 type KindFilter = 'all' | 'video' | 'audio' | 'image';
@@ -64,6 +75,20 @@ interface VnMediaLibraryProps {
   transitionPresets: TransitionPresetItem[];
   activeTargetV1: VideoClip | null;
   activeBrandKit: BrandKit;
+  playhead: number;
+  captionCues: CaptionCue[];
+  captionStyle: CaptionStyle;
+  captionsVisible: boolean;
+  onToggleCaptionsVisible: () => void;
+  onReplaceCaptionCues: (cues: CaptionCue[]) => void;
+  onAddCaptionCue: () => void;
+  onUpdateCaptionCue: (id: string, patch: Partial<CaptionCue>) => void;
+  onDeleteCaptionCue: (id: string) => void;
+  onUpdateCaptionStyle: (patch: Partial<CaptionStyle>) => void;
+  onSeekTo: (time: number) => void;
+  onExportSrt: () => void;
+  onStatus: (msg: string) => void;
+  onOpenRecorder: () => void;
   onTriggerImport: () => void;
   onGenerateSample: (sampleId: SampleClipId) => void;
   onAddAssetToTimeline: (asset: MediaAsset, explicitTrack?: 'V1' | 'A1' | 'A2') => void;
@@ -93,6 +118,20 @@ export function VnMediaLibrary({
   transitionPresets,
   activeTargetV1,
   activeBrandKit,
+  playhead,
+  captionCues = [],
+  captionStyle,
+  captionsVisible,
+  onToggleCaptionsVisible,
+  onReplaceCaptionCues,
+  onAddCaptionCue,
+  onUpdateCaptionCue,
+  onDeleteCaptionCue,
+  onUpdateCaptionStyle,
+  onSeekTo,
+  onExportSrt,
+  onStatus,
+  onOpenRecorder,
   onTriggerImport,
   onGenerateSample,
   onAddAssetToTimeline,
@@ -199,13 +238,14 @@ export function VnMediaLibrary({
       style={{ width }}
       aria-label="Media and Asset Library"
     >
-      {/* Top Horizontal Icon Tabs: Media | Elements | Text | Audio | Trans */}
-      <div className="vn-lib-tabs" role="tablist">
+      {/* Top Horizontal Icon Tabs: Media | Elements | Text | Captions | Audio | Trans */}
+      <div className="vn-lib-tabs six-tabs" role="tablist">
         {(
           [
             ['media', 'Media', FolderOpen],
-            ['elements', 'Elements', Shapes],
+            ['elements', 'Elem', Shapes],
             ['text', 'Text', Type],
+            ['captions', 'SRT', Subtitles],
             ['audio', 'Audio', Music],
             ['transitions', 'Trans', Wand2],
           ] as const
@@ -218,8 +258,9 @@ export function VnMediaLibrary({
             aria-selected={activeTab === id}
             className={`vn-lib-tab ${activeTab === id ? 'active' : ''}`}
             onClick={() => onChangeTab(id)}
+            title={id === 'captions' ? 'Captions / SRT Subtitles' : label}
           >
-            <Icon size={14} />
+            <Icon size={13} />
             <span>{label}</span>
           </button>
         ))}
@@ -251,23 +292,38 @@ export function VnMediaLibrary({
         </div>
       )}
 
-      {/* Action row: + Import | Search | Sort | Filter */}
+      {/* Action row: + Import | Record | Search | Sort | Filter */}
       {(activeTab === 'media' || activeTab === 'audio') && (
         <div className="vn-lib-action-row">
-          <button
-            id="cut-import-btn"
-            type="button"
-            className="vn-import-btn"
-            onClick={onTriggerImport}
-            disabled={importingMedia}
-          >
-            {importingMedia ? (
-              <Loader2 size={12} className="spin" />
-            ) : (
-              <Plus size={13} />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+            <button
+              id="cut-import-btn"
+              type="button"
+              className="vn-import-btn"
+              onClick={onTriggerImport}
+              disabled={importingMedia}
+            >
+              {importingMedia ? (
+                <Loader2 size={12} className="spin" />
+              ) : (
+                <Plus size={13} />
+              )}
+              <span>Import</span>
+            </button>
+
+            {activeTab === 'media' && (
+              <button
+                id="cut-record-btn"
+                type="button"
+                className="vn-record-btn"
+                onClick={onOpenRecorder}
+                title="Record Screen or Webcam directly into Media Library"
+              >
+                <Video size={12} />
+                <span>Record</span>
+              </button>
             )}
-            <span>Import</span>
-          </button>
+          </div>
 
           <div className="vn-lib-action-icons">
             <button
@@ -564,6 +620,25 @@ export function VnMediaLibrary({
               ))}
             </div>
           </div>
+        )}
+
+        {activeTab === 'captions' && (
+          <CaptionsPanel
+            cues={captionCues}
+            style={captionStyle}
+            visible={captionsVisible}
+            playhead={playhead}
+            activeBrandKit={activeBrandKit}
+            onToggleVisible={onToggleCaptionsVisible}
+            onReplaceCues={onReplaceCaptionCues}
+            onAddCue={onAddCaptionCue}
+            onUpdateCue={onUpdateCaptionCue}
+            onDeleteCue={onDeleteCaptionCue}
+            onUpdateStyle={onUpdateCaptionStyle}
+            onSeekTo={onSeekTo}
+            onExportSrt={onExportSrt}
+            onStatus={onStatus}
+          />
         )}
 
         {activeTab === 'audio' && (
