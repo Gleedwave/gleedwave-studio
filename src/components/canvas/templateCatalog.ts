@@ -18,10 +18,11 @@ export const TEMPLATES_BASE_URL =
 
 export type TemplateCatalogCategory =
   | 'Social'
-  | 'Posters'
   | 'Thumbnails'
-  | 'Cards'
-  | 'Decks';
+  | 'Posters'
+  | 'Decks'
+  | 'Quotes'
+  | 'Cards';
 
 export interface TemplateCatalogEntry {
   id: string;
@@ -31,6 +32,7 @@ export interface TemplateCatalogEntry {
   height: number;
   source: 'Canvix' | 'OpenTempl' | 'Studio';
   file: string;
+  thumb?: string;
   tags?: string[];
   accent?: string;
   bg?: string;
@@ -39,6 +41,11 @@ export interface TemplateCatalogEntry {
   headline?: string;
   swatches?: string[];
   pageCount?: number;
+}
+
+export function getTemplateThumbUrl(entry: TemplateCatalogEntry): string | null {
+  if (!entry.thumb) return null;
+  return `${TEMPLATES_BASE_URL}/${entry.thumb.replace(/^\//, '')}`;
 }
 
 interface TemplateItemFile {
@@ -55,6 +62,78 @@ let cachedIndex: TemplateCatalogEntry[] | null = null;
 let indexPromise: Promise<TemplateCatalogEntry[]> | null = null;
 const docCache = new Map<string, CanvasDocument>();
 const docInflight = new Map<string, Promise<CanvasDocument | null>>();
+
+const thumbCache = new Map<string, string>();
+const loadedThumbPacks = new Set<string>();
+const thumbPackInflight = new Map<string, Promise<void>>();
+const thumbListeners = new Set<() => void>();
+
+function notifyThumbListeners(): void {
+  for (const listener of thumbListeners) {
+    listener();
+  }
+}
+
+export function subscribeThumbCache(listener: () => void): () => void {
+  thumbListeners.add(listener);
+  return () => {
+    thumbListeners.delete(listener);
+  };
+}
+
+export function getCachedTemplateThumb(entryId: string): string | null {
+  return thumbCache.get(entryId) ?? null;
+}
+
+export async function fetchThumbPack(packName: string): Promise<void> {
+  const key = packName.trim().toLowerCase();
+  if (!key || loadedThumbPacks.has(key)) return;
+  const inflight = thumbPackInflight.get(key);
+  if (inflight) return inflight;
+
+  const req = fetch(`${TEMPLATES_BASE_URL}/thumbs-packs/${encodeURIComponent(key)}.json`)
+    .then(async (res) => {
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as Record<string, string>;
+      let added = false;
+      for (const [id, raw] of Object.entries(data)) {
+        if (typeof raw !== 'string' || !raw) continue;
+        const uri = raw.startsWith('data:')
+          ? raw
+          : `data:image/svg+xml;charset=utf-8,${encodeURIComponent(raw)}`;
+        thumbCache.set(id, uri);
+        added = true;
+      }
+      loadedThumbPacks.add(key);
+      if (added) notifyThumbListeners();
+    })
+    .catch(() => {
+      // Fall back cleanly if pack isn't present
+    })
+    .finally(() => {
+      thumbPackInflight.delete(key);
+    });
+
+  thumbPackInflight.set(key, req);
+  return req;
+}
+
+export async function ensureThumbPacksForEntries(
+  entries: TemplateCatalogEntry[],
+): Promise<void> {
+  const packs = Array.from(
+    new Set(
+      entries
+        .filter((e) => !thumbCache.has(e.id))
+        .map((e) => e.category.toLowerCase()),
+    ),
+  );
+  if (packs.length === 0) return;
+  // Fetch sequentially in small batches (2 at a time) so we never burst connections
+  for (let i = 0; i < packs.length; i += 2) {
+    await Promise.all(packs.slice(i, i + 2).map((p) => fetchThumbPack(p)));
+  }
+}
 
 export async function fetchTemplatesIndex(): Promise<TemplateCatalogEntry[]> {
   if (cachedIndex) return cachedIndex;

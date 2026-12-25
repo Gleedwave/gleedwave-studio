@@ -49,9 +49,13 @@ import {
 } from '../components/canvas/types';
 import { createInitialCanvasDocument } from '../components/canvas/templates';
 import {
+  ensureThumbPacksForEntries,
   fetchTemplateDocument,
   fetchTemplatesIndex,
+  fetchThumbPack,
+  getCachedTemplateThumb,
   instantiateTemplateDocument,
+  subscribeThumbCache,
   type TemplateCatalogCategory,
   type TemplateCatalogEntry,
 } from '../components/canvas/templateCatalog';
@@ -80,7 +84,7 @@ const FEATURED_COLLECTIONS: CollectionDef[] = [
   {
     id: 'social-packs',
     title: 'Social Post Packs',
-    subtitle: 'Instagram & square layouts',
+    subtitle: 'Posts, carousels & stories',
     bg: 'linear-gradient(135deg, #e0f2fe 0%, #bae6fd 100%)',
     ink: '#0c4a6e',
     filterCategory: 'Social',
@@ -95,8 +99,8 @@ const FEATURED_COLLECTIONS: CollectionDef[] = [
   },
   {
     id: 'event-posters',
-    title: 'Event Posters',
-    subtitle: 'Bauhaus, tech & print',
+    title: 'Event Posters & Print',
+    subtitle: 'A4, flyers, menus & zines',
     bg: 'linear-gradient(135deg, #fef3c7 0%, #fde68a 100%)',
     ink: '#78350f',
     filterCategory: 'Posters',
@@ -111,31 +115,33 @@ const FEATURED_COLLECTIONS: CollectionDef[] = [
   },
   {
     id: 'minimal-quotes',
-    title: 'Minimal Quotes & Cards',
-    subtitle: 'Cards, invites & quotes',
+    title: 'Minimal Quotes',
+    subtitle: 'Editorial quotes & statements',
     bg: 'linear-gradient(135deg, #d1fae5 0%, #a7f3d0 100%)',
     ink: '#064e3b',
-    filterCategory: 'Cards',
+    filterCategory: 'Quotes',
   },
   {
-    id: 'story-highlights',
-    title: 'Story & Carousels',
-    subtitle: 'Multi-page social flows',
+    id: 'marketing-cards',
+    title: 'Marketing & Cards',
+    subtitle: 'Promos, invites, banners & docs',
     bg: 'linear-gradient(135deg, #fce7f3 0%, #fbcfe8 100%)',
     ink: '#831843',
-    filterCategory: 'Social',
-    searchHint: 'carousel',
+    filterCategory: 'Cards',
   },
 ];
 
 const GALLERY_CATEGORIES = [
   'All',
   'Social',
-  'Posters',
   'Thumbnails',
-  'Cards',
+  'Posters',
   'Decks',
+  'Quotes',
+  'Cards',
 ] as const;
+
+const GALLERY_PAGE_SIZE = 24;
 
 const AI_SUGGESTIONS = [
   'Tech startup launch social post',
@@ -178,6 +184,8 @@ export default function CanvasHomePage() {
     handoff?.studioStarter === 'social-post' ? 'Social' : 'All',
   );
   const [gallerySearch, setGallerySearch] = useState('');
+  const [galleryLimit, setGalleryLimit] = useState<number>(GALLERY_PAGE_SIZE);
+  const [, setThumbTick] = useState(0);
   const [activeCollectionId, setActiveCollectionId] = useState<string | null>(() =>
     handoff?.studioStarter === 'social-post' ? 'social-packs' : null,
   );
@@ -207,9 +215,17 @@ export default function CanvasHomePage() {
   const recentsSectionRef = useRef<HTMLElement>(null);
   const galleryRef = useRef<HTMLDivElement>(null);
 
-  // Load templates catalog
+  // Subscribe to batched thumbnail pack cache updates
+  useEffect(() => {
+    return subscribeThumbCache(() => {
+      setThumbTick((t) => t + 1);
+    });
+  }, []);
+
+  // Load templates catalog + lightweight featured thumbnail pack (2 requests total)
   useEffect(() => {
     let active = true;
+    void fetchThumbPack('featured');
     void fetchTemplatesIndex().then((entries) => {
       if (!active) return;
       setCatalog(entries);
@@ -261,6 +277,14 @@ export default function CanvasHomePage() {
     return () => window.removeEventListener('pointerdown', close);
   }, [openMenuId]);
 
+  const categoryCounts = useMemo(() => {
+    const counts: Record<string, number> = { All: catalog.length };
+    for (const entry of catalog) {
+      counts[entry.category] = (counts[entry.category] ?? 0) + 1;
+    }
+    return counts;
+  }, [catalog]);
+
   const filteredTemplates = useMemo(() => {
     return catalog.filter((entry) => {
       const catOk = galleryCategory === 'All' || entry.category === galleryCategory;
@@ -274,6 +298,17 @@ export default function CanvasHomePage() {
       return catOk && qOk;
     });
   }, [catalog, galleryCategory, gallerySearch]);
+
+  const visibleTemplates = useMemo(
+    () => filteredTemplates.slice(0, galleryLimit),
+    [filteredTemplates, galleryLimit],
+  );
+
+  // Load category thumbnail packs on demand only when the gallery is expanded
+  useEffect(() => {
+    if (!galleryOpen || visibleTemplates.length === 0) return;
+    void ensureThumbPacksForEntries(visibleTemplates);
+  }, [galleryOpen, visibleTemplates]);
 
   const visibleRecents = useMemo(() => {
     const filtered = recents.filter((proj) => {
@@ -376,6 +411,7 @@ export default function CanvasHomePage() {
     setGalleryOpen(true);
     setGalleryCategory(col.filterCategory);
     setGallerySearch(col.searchHint ?? '');
+    setGalleryLimit(GALLERY_PAGE_SIZE);
     window.setTimeout(() => {
       galleryRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 40);
@@ -415,7 +451,7 @@ export default function CanvasHomePage() {
     await deleteProject(projId);
   };
 
-  const getCollectionSamples = (col: CollectionDef) => {
+  const getCollectionMeta = (col: CollectionDef) => {
     const matches = catalog.filter((entry) => {
       const catOk = col.filterCategory === 'All' || entry.category === col.filterCategory;
       const hintOk =
@@ -424,7 +460,14 @@ export default function CanvasHomePage() {
         (entry.tags ?? []).some((t) => t.toLowerCase().includes(col.searchHint!));
       return catOk && hintOk;
     });
-    return matches.slice(0, 2);
+    // Pick visually distinct pair (preferring one OpenTempl + one Canvix when available)
+    const canvixSample = matches.find((m) => m.source === 'Canvix');
+    const otSample = matches.find((m) => m.source === 'OpenTempl');
+    const samples =
+      canvixSample && otSample
+        ? [canvixSample, otSample]
+        : matches.slice(0, 2);
+    return { count: matches.length, samples };
   };
 
   return (
@@ -508,6 +551,7 @@ export default function CanvasHomePage() {
                 if (heroMode === 'templates') {
                   setGalleryOpen(true);
                   setGallerySearch(e.target.value);
+                  setGalleryLimit(GALLERY_PAGE_SIZE);
                 }
               }}
             />
@@ -716,13 +760,14 @@ export default function CanvasHomePage() {
                 setActiveCollectionId(null);
                 setGalleryCategory('All');
                 setGallerySearch('');
+                setGalleryLimit(GALLERY_PAGE_SIZE);
                 setGalleryOpen((v) => !v);
               }}
             >
               <span>
                 {galleryOpen
                   ? 'Hide template gallery'
-                  : `Browse all ${catalog.length || 28} templates`}
+                  : `Browse all ${catalog.length || 313} templates`}
               </span>
               <ArrowRight size={13} />
             </button>
@@ -730,7 +775,7 @@ export default function CanvasHomePage() {
 
           <div className="cnvh-collections-track">
             {FEATURED_COLLECTIONS.map((col) => {
-              const samples = getCollectionSamples(col);
+              const { count, samples } = getCollectionMeta(col);
               const isSelected = activeCollectionId === col.id && galleryOpen;
               return (
                 <button
@@ -746,25 +791,47 @@ export default function CanvasHomePage() {
                     <span className="cnvh-collection-sub">{col.subtitle}</span>
                   </div>
 
+                  {count > 0 && (
+                    <span className="cnvh-collection-count">{count} templates</span>
+                  )}
+
                   <div className="cnvh-collection-fan" aria-hidden="true">
-                    {samples.map((s, idx) => (
-                      <div
-                        key={s.id}
-                        className={`cnvh-fan-card f${idx}`}
-                        style={{
-                          background: s.bgEnd
-                            ? `linear-gradient(135deg, ${s.bg ?? '#fff'}, ${s.bgEnd})`
-                            : (s.bg ?? '#ffffff'),
-                          color: s.ink ?? '#0f172a',
-                        }}
-                      >
-                        <span
-                          className="cnvh-fan-bar"
-                          style={{ background: s.accent ?? '#2563eb' }}
-                        />
-                        <span className="cnvh-fan-txt">{s.headline || s.title}</span>
-                      </div>
-                    ))}
+                    {samples.map((s, idx) => {
+                      const thumbSrc = getCachedTemplateThumb(s.id);
+                      return (
+                        <div
+                          key={s.id}
+                          className={`cnvh-fan-card f${idx}${thumbSrc ? ' has-img' : ''}`}
+                          style={
+                            thumbSrc
+                              ? undefined
+                              : {
+                                  background: s.bgEnd
+                                    ? `linear-gradient(135deg, ${s.bg ?? '#fff'}, ${s.bgEnd})`
+                                    : (s.bg ?? '#ffffff'),
+                                  color: s.ink ?? '#0f172a',
+                                }
+                          }
+                        >
+                          {thumbSrc ? (
+                            <img
+                              src={thumbSrc}
+                              alt=""
+                              className="cnvh-fan-img"
+                              decoding="async"
+                            />
+                          ) : (
+                            <>
+                              <span
+                                className="cnvh-fan-bar"
+                                style={{ background: s.accent ?? '#2563eb' }}
+                              />
+                              <span className="cnvh-fan-txt">{s.headline || s.title}</span>
+                            </>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 </button>
               );
@@ -785,9 +852,15 @@ export default function CanvasHomePage() {
                       onClick={() => {
                         setGalleryCategory(cat);
                         setActiveCollectionId(null);
+                        setGalleryLimit(GALLERY_PAGE_SIZE);
                       }}
                     >
-                      {cat}
+                      <span>{cat}</span>
+                      {(categoryCounts[cat] ?? 0) > 0 && (
+                        <span className="cnvh-cat-chip-count">
+                          {categoryCounts[cat]}
+                        </span>
+                      )}
                     </button>
                   ))}
                 </div>
@@ -799,7 +872,10 @@ export default function CanvasHomePage() {
                     type="text"
                     placeholder="Filter templates..."
                     value={gallerySearch}
-                    onChange={(e) => setGallerySearch(e.target.value)}
+                    onChange={(e) => {
+                      setGallerySearch(e.target.value);
+                      setGalleryLimit(GALLERY_PAGE_SIZE);
+                    }}
                   />
                 </div>
               </div>
@@ -814,72 +890,102 @@ export default function CanvasHomePage() {
                   <span>No templates match &ldquo;{gallerySearch}&rdquo;.</span>
                 </div>
               ) : (
-                <div className="cnvh-gallery-grid">
-                  {filteredTemplates.map((entry) => {
-                    const sc = Math.min(132 / entry.width, 118 / entry.height);
-                    const fw = Math.max(54, Math.round(entry.width * sc));
-                    const fh = Math.max(44, Math.round(entry.height * sc));
-                    const isBusy = launchingTemplateId === entry.id;
-                    return (
-                      <button
-                        key={entry.id}
-                        id={`canvas-home-tpl-${entry.id}`}
-                        type="button"
-                        className="cnvh-tpl-card"
-                        onClick={() => void handleLaunchTemplate(entry)}
-                      >
-                        <div className="cnvh-tpl-preview">
-                          <div
-                            className="cnvh-tpl-poster"
-                            style={{
-                              width: fw,
-                              height: fh,
-                              background: entry.bgEnd
-                                ? `linear-gradient(135deg, ${entry.bg ?? '#fff'}, ${entry.bgEnd})`
-                                : (entry.bg ?? '#ffffff'),
-                              color: entry.ink ?? '#0f172a',
-                            }}
-                          >
-                            <span
-                              className="cnvh-tpl-poster-bar"
-                              style={{ background: entry.accent ?? '#2563eb' }}
-                            />
-                            <span className="cnvh-tpl-poster-headline">
-                              {entry.headline || entry.title}
-                            </span>
-                            {(entry.swatches?.length ?? 0) > 0 && (
-                              <span className="cnvh-tpl-poster-swatches">
-                                {entry.swatches!.map((c, idx) => (
-                                  <span key={`${c}-${idx}`} style={{ background: c }} />
-                                ))}
+                <>
+                  <div className="cnvh-gallery-grid">
+                    {visibleTemplates.map((entry) => {
+                      const thumbSrc = getCachedTemplateThumb(entry.id);
+                      const sc = Math.min(132 / entry.width, 118 / entry.height);
+                      const fw = Math.max(54, Math.round(entry.width * sc));
+                      const fh = Math.max(44, Math.round(entry.height * sc));
+                      const isBusy = launchingTemplateId === entry.id;
+                      return (
+                        <button
+                          key={entry.id}
+                          id={`canvas-home-tpl-${entry.id}`}
+                          type="button"
+                          className="cnvh-tpl-card"
+                          onClick={() => void handleLaunchTemplate(entry)}
+                        >
+                          <div className="cnvh-tpl-preview">
+                            {thumbSrc ? (
+                              <img
+                                src={thumbSrc}
+                                alt={entry.title}
+                                className="cnvh-tpl-thumb-img"
+                                decoding="async"
+                              />
+                            ) : (
+                              <div
+                                className="cnvh-tpl-poster"
+                                style={{
+                                  width: fw,
+                                  height: fh,
+                                  background: entry.bgEnd
+                                    ? `linear-gradient(135deg, ${entry.bg ?? '#fff'}, ${entry.bgEnd})`
+                                    : (entry.bg ?? '#ffffff'),
+                                  color: entry.ink ?? '#0f172a',
+                                }}
+                              >
+                                <span
+                                  className="cnvh-tpl-poster-bar"
+                                  style={{ background: entry.accent ?? '#2563eb' }}
+                                />
+                                <span className="cnvh-tpl-poster-headline">
+                                  {entry.headline || entry.title}
+                                </span>
+                                {(entry.swatches?.length ?? 0) > 0 && (
+                                  <span className="cnvh-tpl-poster-swatches">
+                                    {entry.swatches!.map((c, idx) => (
+                                      <span key={`${c}-${idx}`} style={{ background: c }} />
+                                    ))}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+
+                            <span className="cnvh-tpl-source">{entry.source}</span>
+                            {entry.pageCount && entry.pageCount > 1 && (
+                              <span className="cnvh-tpl-pages mono">{entry.pageCount}p</span>
+                            )}
+                            {isBusy && (
+                              <span className="cnvh-tpl-loading-overlay">
+                                <Loader2 size={18} className="spin" />
                               </span>
                             )}
                           </div>
 
-                          <span className="cnvh-tpl-source">{entry.source}</span>
-                          {entry.pageCount && entry.pageCount > 1 && (
-                            <span className="cnvh-tpl-pages mono">{entry.pageCount}p</span>
-                          )}
-                          {isBusy && (
-                            <span className="cnvh-tpl-loading-overlay">
-                              <Loader2 size={18} className="spin" />
+                          <div className="cnvh-tpl-meta">
+                            <span className="cnvh-tpl-name">{entry.title}</span>
+                            <span className="cnvh-tpl-sub">
+                              <span>{entry.category}</span>
+                              <span className="mono">
+                                {entry.width}×{entry.height}
+                              </span>
                             </span>
-                          )}
-                        </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
 
-                        <div className="cnvh-tpl-meta">
-                          <span className="cnvh-tpl-name">{entry.title}</span>
-                          <span className="cnvh-tpl-sub">
-                            <span>{entry.category}</span>
-                            <span className="mono">
-                              {entry.width}×{entry.height}
-                            </span>
-                          </span>
-                        </div>
+                  <div className="cnvh-gallery-footer">
+                    <span className="cnvh-gallery-count-note">
+                      Showing {visibleTemplates.length} of {filteredTemplates.length} templates
+                    </span>
+                    {visibleTemplates.length < filteredTemplates.length && (
+                      <button
+                        id="canvas-home-load-more-btn"
+                        type="button"
+                        className="cnvh-load-more-btn"
+                        onClick={() =>
+                          setGalleryLimit((prev) => prev + GALLERY_PAGE_SIZE)
+                        }
+                      >
+                        Load {Math.min(GALLERY_PAGE_SIZE, filteredTemplates.length - visibleTemplates.length)} more
                       </button>
-                    );
-                  })}
-                </div>
+                    )}
+                  </div>
+                </>
               )}
             </div>
           )}

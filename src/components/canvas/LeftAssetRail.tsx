@@ -1,4 +1,4 @@
-import { useRef, useState, type DragEvent } from 'react';
+import { useEffect, useRef, useState, type DragEvent } from 'react';
 import {
   LayoutTemplate,
   Shapes,
@@ -37,7 +37,10 @@ import { PageThumbnail } from './LayerContent';
 import { buildShapeInnerSvg } from './shapeSvg';
 import { formatBytes } from './canvasStorage';
 import {
+  ensureThumbPacksForEntries,
   getCachedTemplateDocument,
+  getCachedTemplateThumb,
+  subscribeThumbCache,
   type TemplateCatalogEntry,
 } from './templateCatalog';
 import type {
@@ -95,11 +98,14 @@ const RAIL_TABS: { id: LeftRailTab; label: string; icon: typeof LayoutTemplate }
 const DESIGN_CATEGORIES = [
   'All',
   'Social',
-  'Posters',
   'Thumbnails',
-  'Cards',
+  'Posters',
   'Decks',
+  'Quotes',
+  'Cards',
 ] as const;
+
+const DRAWER_PAGE_SIZE = 24;
 
 const ELEMENT_CATEGORIES = [
   'All',
@@ -112,20 +118,22 @@ const ELEMENT_CATEGORIES = [
 
 function CatalogTemplateCard({
   entry,
+  thumbSrc,
   isActive,
   isLoading,
   onClick,
 }: {
   entry: TemplateCatalogEntry;
+  thumbSrc: string | null;
   isActive: boolean;
   isLoading: boolean;
   onClick: () => void;
 }) {
-  const cachedDoc = getCachedTemplateDocument(entry.id);
+  const cachedDoc = thumbSrc ? null : getCachedTemplateDocument(entry.id);
   const firstPage = cachedDoc?.pages[0];
 
   const maxW = 112;
-  const maxH = 104;
+  const maxH = 102;
   const scale = Math.min(maxW / entry.width, maxH / entry.height);
   const frameW = Math.max(44, Math.round(entry.width * scale));
   const frameH = Math.max(36, Math.round(entry.height * scale));
@@ -145,8 +153,15 @@ function CatalogTemplateCard({
       title={`${entry.title} (${entry.width}×${entry.height} · ${entry.source})`}
     >
       <div className="cnv-template-preview">
-        {firstPage ? (
-          <PageThumbnail page={firstPage} maxWidth={112} maxHeight={104} />
+        {thumbSrc ? (
+          <img
+            src={thumbSrc}
+            alt={entry.title}
+            className="cnv-tpl-thumb-img"
+            decoding="async"
+          />
+        ) : firstPage ? (
+          <PageThumbnail page={firstPage} maxWidth={112} maxHeight={102} />
         ) : (
           <div
             className="cnv-mini-poster"
@@ -232,11 +247,19 @@ export function LeftAssetRail({
 }: LeftAssetRailProps) {
   const [tplSearch, setTplSearch] = useState('');
   const [tplCategory, setTplCategory] = useState<string>('All');
+  const [tplLimit, setTplLimit] = useState<number>(DRAWER_PAGE_SIZE);
+  const [, setThumbTick] = useState(0);
   const [elCategory, setElCategory] = useState<string>('All');
   const [elSearch, setElSearch] = useState('');
   const [dropActive, setDropActive] = useState(false);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    return subscribeThumbCache(() => {
+      setThumbTick((t) => t + 1);
+    });
+  }, []);
 
   const filteredCatalog = catalogEntries.filter((entry) => {
     const matchesCat = tplCategory === 'All' || entry.category === tplCategory;
@@ -249,6 +272,13 @@ export function LeftAssetRail({
       (entry.tags ?? []).some((tag) => tag.toLowerCase().includes(q));
     return matchesCat && matchesQuery;
   });
+
+  const visibleCatalog = filteredCatalog.slice(0, tplLimit);
+
+  useEffect(() => {
+    if (activeTab !== 'design' || visibleCatalog.length === 0) return;
+    void ensureThumbPacksForEntries(visibleCatalog);
+  }, [activeTab, tplCategory, tplSearch, tplLimit, catalogEntries.length]);
 
   const filteredElements = ELEMENT_CATALOG.filter((el) => {
     const matchesCat = elCategory === 'All' || el.category === elCategory;
@@ -336,7 +366,10 @@ export function LeftAssetRail({
                     type="text"
                     placeholder="Search templates..."
                     value={tplSearch}
-                    onChange={(e) => setTplSearch(e.target.value)}
+                    onChange={(e) => {
+                      setTplSearch(e.target.value);
+                      setTplLimit(DRAWER_PAGE_SIZE);
+                    }}
                   />
                 </div>
 
@@ -347,7 +380,10 @@ export function LeftAssetRail({
                       id={`canvas-cat-${cat.toLowerCase()}`}
                       type="button"
                       className={`cnv-filter-pill ${tplCategory === cat ? 'active' : ''}`}
-                      onClick={() => setTplCategory(cat)}
+                      onClick={() => {
+                        setTplCategory(cat);
+                        setTplLimit(DRAWER_PAGE_SIZE);
+                      }}
                     >
                       {cat}
                     </button>
@@ -360,17 +396,30 @@ export function LeftAssetRail({
                     <div>Loading template catalog…</div>
                   </div>
                 ) : filteredCatalog.length > 0 ? (
-                  <div className="cnv-template-grid">
-                    {filteredCatalog.map((entry) => (
-                      <CatalogTemplateCard
-                        key={entry.id}
-                        entry={entry}
-                        isActive={activeTemplateId === entry.id}
-                        isLoading={loadingTemplateId === entry.id}
-                        onClick={() => onSelectCatalogTemplate(entry)}
-                      />
-                    ))}
-                  </div>
+                  <>
+                    <div className="cnv-template-grid">
+                      {visibleCatalog.map((entry) => (
+                        <CatalogTemplateCard
+                          key={entry.id}
+                          entry={entry}
+                          thumbSrc={getCachedTemplateThumb(entry.id)}
+                          isActive={activeTemplateId === entry.id}
+                          isLoading={loadingTemplateId === entry.id}
+                          onClick={() => onSelectCatalogTemplate(entry)}
+                        />
+                      ))}
+                    </div>
+                    {visibleCatalog.length < filteredCatalog.length && (
+                      <button
+                        id="canvas-drawer-load-more"
+                        type="button"
+                        className="cnv-load-more-btn"
+                        onClick={() => setTplLimit((prev) => prev + DRAWER_PAGE_SIZE)}
+                      >
+                        Show more ({visibleCatalog.length} of {filteredCatalog.length})
+                      </button>
+                    )}
+                  </>
                 ) : catalogEntries.length === 0 ? (
                   <div className="cnv-template-grid">
                     {STARTER_TEMPLATES.map((tpl) => (
