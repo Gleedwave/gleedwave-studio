@@ -1,0 +1,1250 @@
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import {
+  ArrowRight,
+  Crown,
+  Sparkles,
+  FolderOpen,
+  LayoutTemplate,
+  Presentation,
+  Heart,
+  Printer,
+  Play,
+  PenTool,
+  Image as ImageIcon,
+  Film,
+  Table2,
+  FileText,
+  Maximize2,
+  Upload,
+  MoreHorizontal,
+  Search,
+  LayoutGrid,
+  List,
+  MoreHorizontal as DotsIcon,
+  Copy,
+  Pencil,
+  Trash2,
+  X,
+  Loader2,
+  Plus,
+  ArrowUpDown,
+} from 'lucide-react';
+import {
+  createProjectId,
+  deleteProject,
+  formatRelativeTime,
+  listRecentProjects,
+  loadProject,
+  saveProject,
+  subscribeRecentProjects,
+  type StudioProjectSummary,
+} from '../utils/projectStore';
+import {
+  CANVAS_SIZE_PRESETS,
+  normalizeCanvasDocument,
+  type CanvasDocument,
+} from '../components/canvas/types';
+import { createInitialCanvasDocument } from '../components/canvas/templates';
+import {
+  fetchTemplateDocument,
+  fetchTemplatesIndex,
+  instantiateTemplateDocument,
+  type TemplateCatalogCategory,
+  type TemplateCatalogEntry,
+} from '../components/canvas/templateCatalog';
+import { ingestImageFile } from '../components/canvas/canvasStorage';
+import {
+  createBlankCanvasDocument,
+  createDocumentFromPrompt,
+  createDocumentFromUploadedAsset,
+} from '../components/canvas/promptStarter';
+import { PageThumbnail } from '../components/canvas/LayerContent';
+import '../components/canvas/canvasHome.css';
+
+type HeroMode = 'designs' | 'templates' | 'ai';
+
+interface CollectionDef {
+  id: string;
+  title: string;
+  subtitle: string;
+  bg: string;
+  ink: string;
+  filterCategory: 'All' | TemplateCatalogCategory;
+  searchHint?: string;
+}
+
+const FEATURED_COLLECTIONS: CollectionDef[] = [
+  {
+    id: 'social-packs',
+    title: 'Social Post Packs',
+    subtitle: 'Instagram & square layouts',
+    bg: 'linear-gradient(135deg, #e0f2fe 0%, #bae6fd 100%)',
+    ink: '#0c4a6e',
+    filterCategory: 'Social',
+  },
+  {
+    id: 'yt-thumbnails',
+    title: 'YouTube Thumbnails',
+    subtitle: 'High-contrast 1280×720',
+    bg: 'linear-gradient(135deg, #fee2e2 0%, #fecaca 100%)',
+    ink: '#7f1d1d',
+    filterCategory: 'Thumbnails',
+  },
+  {
+    id: 'event-posters',
+    title: 'Event Posters',
+    subtitle: 'Bauhaus, tech & print',
+    bg: 'linear-gradient(135deg, #fef3c7 0%, #fde68a 100%)',
+    ink: '#78350f',
+    filterCategory: 'Posters',
+  },
+  {
+    id: 'investor-decks',
+    title: 'Investor Pitch Decks',
+    subtitle: 'Multi-slide 16:9 decks',
+    bg: 'linear-gradient(135deg, #e0e7ff 0%, #c7d2fe 100%)',
+    ink: '#1e1b4b',
+    filterCategory: 'Decks',
+  },
+  {
+    id: 'minimal-quotes',
+    title: 'Minimal Quotes & Cards',
+    subtitle: 'Cards, invites & quotes',
+    bg: 'linear-gradient(135deg, #d1fae5 0%, #a7f3d0 100%)',
+    ink: '#064e3b',
+    filterCategory: 'Cards',
+  },
+  {
+    id: 'story-highlights',
+    title: 'Story & Carousels',
+    subtitle: 'Multi-page social flows',
+    bg: 'linear-gradient(135deg, #fce7f3 0%, #fbcfe8 100%)',
+    ink: '#831843',
+    filterCategory: 'Social',
+    searchHint: 'carousel',
+  },
+];
+
+const GALLERY_CATEGORIES = [
+  'All',
+  'Social',
+  'Posters',
+  'Thumbnails',
+  'Cards',
+  'Decks',
+] as const;
+
+const AI_SUGGESTIONS = [
+  'Tech startup launch social post',
+  'YouTube AI coding tutorial thumbnail',
+  'Summer jazz festival poster',
+  'Seed investor pitch deck cover',
+];
+
+function summarizeDoc(doc: CanvasDocument): string {
+  const p = doc.pages[0];
+  if (!p) return 'Canvas Design';
+  return `${p.width}×${p.height} · ${doc.pages.length} ${doc.pages.length === 1 ? 'page' : 'pages'}`;
+}
+
+function classifyProjectType(doc?: CanvasDocument): string {
+  const p = doc?.pages[0];
+  if (!p) return 'custom';
+  if (p.width === 1280 && p.height === 720) return 'thumbnail';
+  if (p.width === 1920 && p.height === 1080) return 'deck';
+  if (p.height > p.width * 1.25 && p.width >= 790) return 'poster';
+  if (p.width === 1080) return 'social';
+  return 'custom';
+}
+
+export default function CanvasHomePage() {
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const legacyProjectId = searchParams.get('project');
+
+  const [heroMode, setHeroMode] = useState<HeroMode>('ai');
+  const [promptText, setPromptText] = useState('');
+  const [catalog, setCatalog] = useState<TemplateCatalogEntry[]>([]);
+  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  const [galleryCategory, setGalleryCategory] = useState<string>('All');
+  const [gallerySearch, setGallerySearch] = useState('');
+  const [activeCollectionId, setActiveCollectionId] = useState<string | null>(null);
+  const [launchingTemplateId, setLaunchingTemplateId] = useState<string | null>(null);
+
+  // Recents state
+  const [recents, setRecents] = useState<StudioProjectSummary[]>(() =>
+    listRecentProjects().filter((p) => p.toolId === 'canvas'),
+  );
+  const [recentDocs, setRecentDocs] = useState<Record<string, CanvasDocument>>({});
+  const [ownerFilter, setOwnerFilter] = useState<'all' | 'me'>('all');
+  const [typeFilter, setTypeFilter] = useState<string>('all');
+  const [sortBy, setSortBy] = useState<'updated' | 'name'>('updated');
+  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+
+  // Custom Size & More Presets modals
+  const [customModalOpen, setCustomModalOpen] = useState(false);
+  const [morePresetsOpen, setMorePresetsOpen] = useState(false);
+  const [customW, setCustomW] = useState(1080);
+  const [customH, setCustomH] = useState(1080);
+
+  const promptInputRef = useRef<HTMLInputElement>(null);
+  const uploadInputRef = useRef<HTMLInputElement>(null);
+  const recentsSectionRef = useRef<HTMLElement>(null);
+  const galleryRef = useRef<HTMLDivElement>(null);
+
+  // Load templates catalog
+  useEffect(() => {
+    let active = true;
+    void fetchTemplatesIndex().then((entries) => {
+      if (!active) return;
+      setCatalog(entries);
+      setCatalogLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Subscribe to recent Canvas projects & hydrate thumbnails from IndexedDB
+  useEffect(() => {
+    const refresh = () => {
+      setRecents(listRecentProjects().filter((p) => p.toolId === 'canvas'));
+    };
+    refresh();
+    return subscribeRecentProjects(refresh);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void Promise.all(
+      recents.map(async (proj) => {
+        const rec = await loadProject<unknown>(proj.id);
+        if (!rec?.data) return null;
+        return [
+          proj.id,
+          normalizeCanvasDocument(rec.data, createInitialCanvasDocument()),
+        ] as const;
+      }),
+    ).then((pairs) => {
+      if (!active) return;
+      const map: Record<string, CanvasDocument> = {};
+      for (const pair of pairs) {
+        if (pair) map[pair[0]] = pair[1];
+      }
+      setRecentDocs(map);
+    });
+    return () => {
+      active = false;
+    };
+  }, [recents]);
+
+  // Close card menus on outside click
+  useEffect(() => {
+    if (!openMenuId) return;
+    const close = () => setOpenMenuId(null);
+    window.addEventListener('pointerdown', close);
+    return () => window.removeEventListener('pointerdown', close);
+  }, [openMenuId]);
+
+  const filteredTemplates = useMemo(() => {
+    return catalog.filter((entry) => {
+      const catOk = galleryCategory === 'All' || entry.category === galleryCategory;
+      const q = gallerySearch.trim().toLowerCase();
+      const qOk =
+        !q ||
+        entry.title.toLowerCase().includes(q) ||
+        entry.category.toLowerCase().includes(q) ||
+        entry.source.toLowerCase().includes(q) ||
+        (entry.tags ?? []).some((t) => t.toLowerCase().includes(q));
+      return catOk && qOk;
+    });
+  }, [catalog, galleryCategory, gallerySearch]);
+
+  const visibleRecents = useMemo(() => {
+    const filtered = recents.filter((proj) => {
+      if (ownerFilter === 'me' && !proj.id) return false;
+      if (typeFilter !== 'all') {
+        const kind = classifyProjectType(recentDocs[proj.id]);
+        if (kind !== typeFilter) return false;
+      }
+      return true;
+    });
+    return [...filtered].sort((a, b) =>
+      sortBy === 'name'
+        ? a.name.localeCompare(b.name)
+        : b.updatedAt - a.updatedAt,
+    );
+  }, [recents, recentDocs, ownerFilter, typeFilter, sortBy]);
+
+  // Redirect legacy `/canvas?project=<id>` links directly into `/canvas/edit/:projectId`
+  if (legacyProjectId) {
+    return (
+      <Navigate
+        to={`/canvas/edit/${encodeURIComponent(legacyProjectId)}`}
+        replace
+      />
+    );
+  }
+
+  // ---- Project creation & handoff to Canvas Edit Page ----
+
+  const launchNewProject = async (name: string, document: CanvasDocument) => {
+    const projectId = createProjectId('canvas');
+    await saveProject<CanvasDocument>({
+      id: projectId,
+      toolId: 'canvas',
+      name: name.trim() || 'Untitled Design',
+      updatedAt: Date.now(),
+      schemaVersion: 2,
+      summary: summarizeDoc(document),
+      data: document,
+    });
+    navigate(`/canvas/edit/${encodeURIComponent(projectId)}`);
+  };
+
+  const handleLaunchPreset = async (label: string, width: number, height: number) => {
+    const doc = createBlankCanvasDocument(width, height, label);
+    await launchNewProject(label, doc);
+  };
+
+  const handleLaunchTemplate = async (entry: TemplateCatalogEntry) => {
+    setLaunchingTemplateId(entry.id);
+    try {
+      const loaded = await fetchTemplateDocument(entry);
+      if (!loaded) return;
+      const instantiated = instantiateTemplateDocument(loaded, entry.id);
+      await launchNewProject(entry.title, instantiated);
+    } finally {
+      setLaunchingTemplateId(null);
+    }
+  };
+
+  const handlePromptSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = promptText.trim();
+    if (heroMode === 'templates' && trimmed) {
+      setGalleryOpen(true);
+      setGallerySearch(trimmed);
+      galleryRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+    const { title, document } = createDocumentFromPrompt(
+      trimmed || 'Modern creative design post',
+    );
+    await launchNewProject(title, document);
+  };
+
+  const handleUploadLaunch = async (file: File) => {
+    const asset = await ingestImageFile(file, 'upload');
+    const doc = createDocumentFromUploadedAsset(asset);
+    const baseName = file.name.replace(/\.[^.]+$/, '') || 'Uploaded Design';
+    await launchNewProject(baseName, doc);
+  };
+
+  const handleSelectMode = (mode: HeroMode) => {
+    setHeroMode(mode);
+    if (mode === 'designs') {
+      recentsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else if (mode === 'templates') {
+      setGalleryOpen(true);
+      window.setTimeout(() => {
+        galleryRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 40);
+    } else {
+      promptInputRef.current?.focus();
+    }
+  };
+
+  const handleOpenCollection = (col: CollectionDef) => {
+    setActiveCollectionId(col.id);
+    setGalleryOpen(true);
+    setGalleryCategory(col.filterCategory);
+    setGallerySearch(col.searchHint ?? '');
+    window.setTimeout(() => {
+      galleryRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 40);
+  };
+
+  // ---- Recents Actions (Rename, Duplicate, Delete) ----
+
+  const handleCommitRename = async (proj: StudioProjectSummary) => {
+    const nextName = renameDraft.trim();
+    setRenamingId(null);
+    if (!nextName || nextName === proj.name) return;
+    const full = await loadProject<CanvasDocument>(proj.id);
+    if (!full) return;
+    await saveProject<CanvasDocument>({
+      ...full,
+      name: nextName,
+      updatedAt: Date.now(),
+    });
+  };
+
+  const handleDuplicateRecent = async (proj: StudioProjectSummary) => {
+    setOpenMenuId(null);
+    const full = await loadProject<CanvasDocument>(proj.id);
+    if (!full) return;
+    const copyId = createProjectId('canvas');
+    await saveProject<CanvasDocument>({
+      ...full,
+      id: copyId,
+      name: `${proj.name} Copy`,
+      updatedAt: Date.now(),
+      data: structuredClone(full.data),
+    });
+  };
+
+  const handleDeleteRecent = async (projId: string) => {
+    setOpenMenuId(null);
+    await deleteProject(projId);
+  };
+
+  const getCollectionSamples = (col: CollectionDef) => {
+    const matches = catalog.filter((entry) => {
+      const catOk = col.filterCategory === 'All' || entry.category === col.filterCategory;
+      const hintOk =
+        !col.searchHint ||
+        entry.title.toLowerCase().includes(col.searchHint) ||
+        (entry.tags ?? []).some((t) => t.toLowerCase().includes(col.searchHint!));
+      return catOk && hintOk;
+    });
+    return matches.slice(0, 2);
+  };
+
+  return (
+    <div className="cnvh-scroll-wrap">
+      <div className="cnvh-page">
+        {/* 1. Soft Pastel Gradient Hero Banner */}
+        <section className="cnvh-hero" aria-label="Canvas home hero">
+          <div className="cnvh-hero-top">
+            <span className="cnvh-hero-kicker">
+              <Sparkles size={14} color="#2563eb" />
+              Gleedwave Canvas
+            </span>
+            <Link
+              id="canvas-home-upgrade-btn"
+              to="/pricing"
+              className="cnvh-upgrade-pill"
+            >
+              <Crown size={13} color="#d97706" />
+              <span>Upgrade plan</span>
+            </Link>
+          </div>
+
+          <h1 className="cnvh-hero-title">What will you design today?</h1>
+
+          <div className="cnvh-mode-pills" role="tablist" aria-label="Canvas mode">
+            <button
+              id="canvas-home-mode-designs"
+              type="button"
+              role="tab"
+              aria-selected={heroMode === 'designs'}
+              className={`cnvh-mode-pill ${heroMode === 'designs' ? 'active' : ''}`}
+              onClick={() => handleSelectMode('designs')}
+            >
+              <FolderOpen size={14} />
+              <span>Your designs</span>
+            </button>
+            <button
+              id="canvas-home-mode-templates"
+              type="button"
+              role="tab"
+              aria-selected={heroMode === 'templates'}
+              className={`cnvh-mode-pill ${heroMode === 'templates' ? 'active' : ''}`}
+              onClick={() => handleSelectMode('templates')}
+            >
+              <LayoutTemplate size={14} />
+              <span>Templates</span>
+            </button>
+            <button
+              id="canvas-home-mode-ai"
+              type="button"
+              role="tab"
+              aria-selected={heroMode === 'ai'}
+              className={`cnvh-mode-pill ${heroMode === 'ai' ? 'active' : ''}`}
+              onClick={() => handleSelectMode('ai')}
+            >
+              <Sparkles size={14} />
+              <span>Gleedwave AI</span>
+            </button>
+          </div>
+
+          <form
+            className={`cnvh-prompt-form ${heroMode === 'ai' ? 'ai-highlighted' : ''}`}
+            onSubmit={(e) => {
+              void handlePromptSubmit(e);
+            }}
+          >
+            <Sparkles size={17} className="cnvh-prompt-icon" />
+            <input
+              ref={promptInputRef}
+              id="canvas-home-prompt-input"
+              type="text"
+              className="cnvh-prompt-input"
+              placeholder={
+                heroMode === 'templates'
+                  ? 'Search templates by style, format, or topic...'
+                  : "Describe your idea, and I'll bring it to life"
+              }
+              value={promptText}
+              onChange={(e) => {
+                setPromptText(e.target.value);
+                if (heroMode === 'templates') {
+                  setGalleryOpen(true);
+                  setGallerySearch(e.target.value);
+                }
+              }}
+            />
+            <button
+              id="canvas-home-prompt-submit"
+              type="submit"
+              className="cnvh-prompt-submit"
+              title="Create design"
+              aria-label="Bring idea to life"
+            >
+              <ArrowRight size={17} />
+            </button>
+          </form>
+
+          {heroMode === 'ai' && (
+            <div className="cnvh-ai-chips">
+              {AI_SUGGESTIONS.map((idea) => (
+                <button
+                  key={idea}
+                  type="button"
+                  className="cnvh-ai-chip"
+                  onClick={() => {
+                    const { title, document } = createDocumentFromPrompt(idea);
+                    void launchNewProject(title, document);
+                  }}
+                >
+                  {idea}
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* 2. Horizontal Quick-Create Icon Row */}
+        <section className="cnvh-quick-section" aria-label="Quick create">
+          <input
+            ref={uploadInputRef}
+            id="canvas-home-upload-input"
+            type="file"
+            accept="image/*,.svg"
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) {
+                void handleUploadLaunch(file);
+                e.target.value = '';
+              }
+            }}
+          />
+
+          <div className="cnvh-quick-row">
+            <button
+              id="canvas-quick-presentation"
+              type="button"
+              className="cnvh-quick-tile"
+              onClick={() => void handleLaunchPreset('Presentation (16:9)', 1920, 1080)}
+            >
+              <span className="cnvh-quick-circle" style={{ background: '#f97316' }}>
+                <Presentation size={20} />
+              </span>
+              <span className="cnvh-quick-label">Presentation</span>
+            </button>
+
+            <button
+              id="canvas-quick-social"
+              type="button"
+              className="cnvh-quick-tile"
+              onClick={() => void handleLaunchPreset('Instagram Post', 1080, 1080)}
+            >
+              <span className="cnvh-quick-circle" style={{ background: '#ec4899' }}>
+                <Heart size={20} />
+              </span>
+              <span className="cnvh-quick-label">Social media</span>
+            </button>
+
+            <button
+              id="canvas-quick-printables"
+              type="button"
+              className="cnvh-quick-tile"
+              onClick={() => void handleLaunchPreset('A4 Poster', 1240, 1754)}
+            >
+              <span className="cnvh-quick-circle" style={{ background: '#10b981' }}>
+                <Printer size={20} />
+              </span>
+              <span className="cnvh-quick-label">Printables</span>
+            </button>
+
+            <button
+              id="canvas-quick-thumbnail"
+              type="button"
+              className="cnvh-quick-tile"
+              onClick={() => void handleLaunchPreset('YouTube Thumbnail', 1280, 720)}
+            >
+              <span className="cnvh-quick-circle" style={{ background: '#ef4444' }}>
+                <Play size={20} />
+              </span>
+              <span className="cnvh-quick-label">Thumbnail</span>
+            </button>
+
+            <Link
+              id="canvas-quick-whiteboard"
+              to="/board"
+              className="cnvh-quick-tile"
+            >
+              <span className="cnvh-quick-circle" style={{ background: '#0d9488' }}>
+                <PenTool size={20} />
+              </span>
+              <span className="cnvh-quick-label">Whiteboard</span>
+            </Link>
+
+            <Link
+              id="canvas-quick-photo"
+              to="/photo"
+              className="cnvh-quick-tile"
+            >
+              <span className="cnvh-quick-circle" style={{ background: '#0284c7' }}>
+                <ImageIcon size={20} />
+              </span>
+              <span className="cnvh-quick-label">Photo editor</span>
+            </Link>
+
+            <Link
+              id="canvas-quick-video"
+              to="/cut"
+              className="cnvh-quick-tile"
+            >
+              <span className="cnvh-quick-circle" style={{ background: '#4f46e5' }}>
+                <Film size={20} />
+              </span>
+              <span className="cnvh-quick-label">Video</span>
+            </Link>
+
+            <a
+              id="canvas-quick-sheet"
+              href="https://drive.gleedwave.ai"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="cnvh-quick-tile"
+            >
+              <span className="cnvh-quick-circle" style={{ background: '#16a34a' }}>
+                <Table2 size={20} />
+              </span>
+              <span className="cnvh-quick-label">Sheet</span>
+            </a>
+
+            <a
+              id="canvas-quick-doc"
+              href="https://drive.gleedwave.ai"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="cnvh-quick-tile"
+            >
+              <span className="cnvh-quick-circle" style={{ background: '#2563eb' }}>
+                <FileText size={20} />
+              </span>
+              <span className="cnvh-quick-label">Doc</span>
+            </a>
+
+            <button
+              id="canvas-quick-custom"
+              type="button"
+              className="cnvh-quick-tile"
+              onClick={() => setCustomModalOpen(true)}
+            >
+              <span className="cnvh-quick-circle" style={{ background: '#334155' }}>
+                <Maximize2 size={19} />
+              </span>
+              <span className="cnvh-quick-label">Custom size</span>
+            </button>
+
+            <button
+              id="canvas-quick-upload"
+              type="button"
+              className="cnvh-quick-tile"
+              onClick={() => uploadInputRef.current?.click()}
+            >
+              <span className="cnvh-quick-circle" style={{ background: '#0891b2' }}>
+                <Upload size={19} />
+              </span>
+              <span className="cnvh-quick-label">Upload</span>
+            </button>
+
+            <button
+              id="canvas-quick-more"
+              type="button"
+              className="cnvh-quick-tile"
+              onClick={() => setMorePresetsOpen(true)}
+            >
+              <span className="cnvh-quick-circle" style={{ background: '#64748b' }}>
+                <MoreHorizontal size={20} />
+              </span>
+              <span className="cnvh-quick-label">More</span>
+            </button>
+          </div>
+        </section>
+
+        {/* 3. "See what's new" Featured Template Collections + Searchable Gallery */}
+        <section className="cnvh-section" aria-label="Featured template collections">
+          <div className="cnvh-section-head">
+            <h2 className="cnvh-section-title">See what&apos;s new</h2>
+            <button
+              id="canvas-home-browse-all-btn"
+              type="button"
+              className="cnvh-link-btn"
+              onClick={() => {
+                setActiveCollectionId(null);
+                setGalleryCategory('All');
+                setGallerySearch('');
+                setGalleryOpen((v) => !v);
+              }}
+            >
+              <span>
+                {galleryOpen
+                  ? 'Hide template gallery'
+                  : `Browse all ${catalog.length || 28} templates`}
+              </span>
+              <ArrowRight size={13} />
+            </button>
+          </div>
+
+          <div className="cnvh-collections-track">
+            {FEATURED_COLLECTIONS.map((col) => {
+              const samples = getCollectionSamples(col);
+              const isSelected = activeCollectionId === col.id && galleryOpen;
+              return (
+                <button
+                  key={col.id}
+                  id={`canvas-collection-${col.id}`}
+                  type="button"
+                  className={`cnvh-collection-card ${isSelected ? 'active' : ''}`}
+                  style={{ background: col.bg, color: col.ink }}
+                  onClick={() => handleOpenCollection(col)}
+                >
+                  <div className="cnvh-collection-head">
+                    <span className="cnvh-collection-title">{col.title}</span>
+                    <span className="cnvh-collection-sub">{col.subtitle}</span>
+                  </div>
+
+                  <div className="cnvh-collection-fan" aria-hidden="true">
+                    {samples.map((s, idx) => (
+                      <div
+                        key={s.id}
+                        className={`cnvh-fan-card f${idx}`}
+                        style={{
+                          background: s.bgEnd
+                            ? `linear-gradient(135deg, ${s.bg ?? '#fff'}, ${s.bgEnd})`
+                            : (s.bg ?? '#ffffff'),
+                          color: s.ink ?? '#0f172a',
+                        }}
+                      >
+                        <span
+                          className="cnvh-fan-bar"
+                          style={{ background: s.accent ?? '#2563eb' }}
+                        />
+                        <span className="cnvh-fan-txt">{s.headline || s.title}</span>
+                      </div>
+                    ))}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Searchable Template Gallery (expands when Templates pill, Browse All, or any Collection is clicked) */}
+          {galleryOpen && (
+            <div ref={galleryRef} id="canvas-home-template-gallery" className="cnvh-gallery-panel">
+              <div className="cnvh-gallery-toolbar">
+                <div className="cnvh-gallery-chips">
+                  {GALLERY_CATEGORIES.map((cat) => (
+                    <button
+                      key={cat}
+                      id={`canvas-home-cat-${cat.toLowerCase()}`}
+                      type="button"
+                      className={`cnvh-cat-chip ${galleryCategory === cat ? 'active' : ''}`}
+                      onClick={() => {
+                        setGalleryCategory(cat);
+                        setActiveCollectionId(null);
+                      }}
+                    >
+                      {cat}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="cnvh-gallery-search">
+                  <Search size={13} />
+                  <input
+                    id="canvas-home-gallery-search"
+                    type="text"
+                    placeholder="Filter templates..."
+                    value={gallerySearch}
+                    onChange={(e) => setGallerySearch(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              {catalogLoading ? (
+                <div className="cnvh-empty-recents">
+                  <Loader2 size={18} className="spin" />
+                  <span>Loading templates…</span>
+                </div>
+              ) : filteredTemplates.length === 0 ? (
+                <div className="cnvh-empty-recents">
+                  <span>No templates match &ldquo;{gallerySearch}&rdquo;.</span>
+                </div>
+              ) : (
+                <div className="cnvh-gallery-grid">
+                  {filteredTemplates.map((entry) => {
+                    const sc = Math.min(132 / entry.width, 118 / entry.height);
+                    const fw = Math.max(54, Math.round(entry.width * sc));
+                    const fh = Math.max(44, Math.round(entry.height * sc));
+                    const isBusy = launchingTemplateId === entry.id;
+                    return (
+                      <button
+                        key={entry.id}
+                        id={`canvas-home-tpl-${entry.id}`}
+                        type="button"
+                        className="cnvh-tpl-card"
+                        onClick={() => void handleLaunchTemplate(entry)}
+                      >
+                        <div className="cnvh-tpl-preview">
+                          <div
+                            className="cnvh-tpl-poster"
+                            style={{
+                              width: fw,
+                              height: fh,
+                              background: entry.bgEnd
+                                ? `linear-gradient(135deg, ${entry.bg ?? '#fff'}, ${entry.bgEnd})`
+                                : (entry.bg ?? '#ffffff'),
+                              color: entry.ink ?? '#0f172a',
+                            }}
+                          >
+                            <span
+                              className="cnvh-tpl-poster-bar"
+                              style={{ background: entry.accent ?? '#2563eb' }}
+                            />
+                            <span className="cnvh-tpl-poster-headline">
+                              {entry.headline || entry.title}
+                            </span>
+                            {(entry.swatches?.length ?? 0) > 0 && (
+                              <span className="cnvh-tpl-poster-swatches">
+                                {entry.swatches!.map((c, idx) => (
+                                  <span key={`${c}-${idx}`} style={{ background: c }} />
+                                ))}
+                              </span>
+                            )}
+                          </div>
+
+                          <span className="cnvh-tpl-source">{entry.source}</span>
+                          {entry.pageCount && entry.pageCount > 1 && (
+                            <span className="cnvh-tpl-pages mono">{entry.pageCount}p</span>
+                          )}
+                          {isBusy && (
+                            <span className="cnvh-tpl-loading-overlay">
+                              <Loader2 size={18} className="spin" />
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="cnvh-tpl-meta">
+                          <span className="cnvh-tpl-name">{entry.title}</span>
+                          <span className="cnvh-tpl-sub">
+                            <span>{entry.category}</span>
+                            <span className="mono">
+                              {entry.width}×{entry.height}
+                            </span>
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+
+        {/* 4. "Recents" Grid / List Section */}
+        <section
+          ref={recentsSectionRef}
+          id="canvas-home-recents"
+          className="cnvh-section"
+          aria-label="Recent designs"
+        >
+          <div className="cnvh-section-head">
+            <h2 className="cnvh-section-title">Recents</h2>
+
+            <div className="cnvh-recents-controls">
+              <select
+                aria-label="Filter by owner"
+                className="cnvh-filter-select"
+                value={ownerFilter}
+                onChange={(e) => setOwnerFilter(e.target.value as 'all' | 'me')}
+              >
+                <option value="all">Owner: Anyone</option>
+                <option value="me">Owner: Me (Local)</option>
+              </select>
+
+              <select
+                aria-label="Filter by design type"
+                className="cnvh-filter-select"
+                value={typeFilter}
+                onChange={(e) => setTypeFilter(e.target.value)}
+              >
+                <option value="all">Type: All</option>
+                <option value="social">Social</option>
+                <option value="thumbnail">Thumbnails</option>
+                <option value="poster">Posters & Print</option>
+                <option value="deck">Decks</option>
+                <option value="custom">Custom</option>
+              </select>
+
+              <button
+                type="button"
+                className="cnvh-filter-select"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                onClick={() =>
+                  setSortBy((prev) => (prev === 'updated' ? 'name' : 'updated'))
+                }
+                title="Toggle sort order"
+              >
+                <ArrowUpDown size={12} />
+                <span>{sortBy === 'updated' ? 'Last edited' : 'Name A–Z'}</span>
+              </button>
+
+              <div className="cnvh-view-toggle" role="group" aria-label="View layout">
+                <button
+                  type="button"
+                  className={viewMode === 'grid' ? 'active' : ''}
+                  onClick={() => setViewMode('grid')}
+                  title="Grid view"
+                  aria-label="Grid view"
+                >
+                  <LayoutGrid size={14} />
+                </button>
+                <button
+                  type="button"
+                  className={viewMode === 'list' ? 'active' : ''}
+                  onClick={() => setViewMode('list')}
+                  title="List view"
+                  aria-label="List view"
+                >
+                  <List size={14} />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {visibleRecents.length === 0 ? (
+            <div className="cnvh-empty-recents">
+              <strong>No recent Canvas designs yet</strong>
+              <span>
+                Pick any template above, type an idea into Gleedwave AI, or start with a blank canvas.
+              </span>
+              <button
+                id="canvas-home-new-blank-btn"
+                type="button"
+                className="btn btn-sm btn-accent"
+                onClick={() => void handleLaunchPreset('Untitled Design', 1080, 1080)}
+              >
+                <Plus size={14} /> Create blank 1080×1080 design
+              </button>
+            </div>
+          ) : viewMode === 'grid' ? (
+            <div className="cnvh-recents-grid">
+              {visibleRecents.map((proj) => {
+                const doc = recentDocs[proj.id];
+                const firstPage = doc?.pages[0];
+                const isRenaming = renamingId === proj.id;
+                return (
+                  <div
+                    key={proj.id}
+                    id={`canvas-recent-${proj.id}`}
+                    className={`cnvh-recent-card ${openMenuId === proj.id ? 'menu-open' : ''}`}
+                    onClick={() => {
+                      if (!isRenaming) {
+                        navigate(`/canvas/edit/${encodeURIComponent(proj.id)}`);
+                      }
+                    }}
+                  >
+                    <div className="cnvh-recent-thumb">
+                      {firstPage ? (
+                        <PageThumbnail page={firstPage} maxWidth={184} maxHeight={132} />
+                      ) : (
+                        <LayoutTemplate size={24} color="#94a3b8" />
+                      )}
+                    </div>
+
+                    <div className="cnvh-recent-foot">
+                      <div className="cnvh-recent-info">
+                        {isRenaming ? (
+                          <input
+                            className="cnvh-recent-rename-input"
+                            autoFocus
+                            value={renameDraft}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) => setRenameDraft(e.target.value)}
+                            onBlur={() => void handleCommitRename(proj)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') void handleCommitRename(proj);
+                              if (e.key === 'Escape') setRenamingId(null);
+                            }}
+                          />
+                        ) : (
+                          <span className="cnvh-recent-title">{proj.name}</span>
+                        )}
+                        <span className="cnvh-recent-meta">
+                          {proj.summary ? `${proj.summary} · ` : ''}
+                          {formatRelativeTime(proj.updatedAt)}
+                        </span>
+                      </div>
+
+                      <div
+                        className="cnvh-menu-anchor"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          className="cnvh-dots-btn"
+                          aria-label={`Actions for ${proj.name}`}
+                          onClick={() =>
+                            setOpenMenuId((cur) => (cur === proj.id ? null : proj.id))
+                          }
+                        >
+                          <DotsIcon size={15} />
+                        </button>
+
+                        {openMenuId === proj.id && (
+                          <div className="cnvh-card-menu">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenMenuId(null);
+                                setRenamingId(proj.id);
+                                setRenameDraft(proj.name);
+                              }}
+                            >
+                              <Pencil size={13} /> Rename
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDuplicateRecent(proj)}
+                            >
+                              <Copy size={13} /> Duplicate
+                            </button>
+                            <button
+                              type="button"
+                              className="danger"
+                              onClick={() => void handleDeleteRecent(proj.id)}
+                            >
+                              <Trash2 size={13} /> Delete
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="cnvh-recents-list">
+              {visibleRecents.map((proj) => {
+                const firstPage = recentDocs[proj.id]?.pages[0];
+                return (
+                  <div
+                    key={proj.id}
+                    className={`cnvh-recent-list-row ${openMenuId === proj.id ? 'menu-open' : ''}`}
+                    onClick={() =>
+                      navigate(`/canvas/edit/${encodeURIComponent(proj.id)}`)
+                    }
+                  >
+                    <div className="cnvh-recent-list-thumb">
+                      {firstPage ? (
+                        <PageThumbnail page={firstPage} maxWidth={58} maxHeight={40} />
+                      ) : (
+                        <LayoutTemplate size={16} color="#94a3b8" />
+                      )}
+                    </div>
+                    <div className="cnvh-recent-info">
+                      <span className="cnvh-recent-title">{proj.name}</span>
+                      <span className="cnvh-recent-meta">
+                        {proj.summary || 'Canvas Design'} · Edited{' '}
+                        {formatRelativeTime(proj.updatedAt)}
+                      </span>
+                    </div>
+                    <div
+                      className="cnvh-menu-anchor"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        className="cnvh-dots-btn"
+                        aria-label={`Actions for ${proj.name}`}
+                        onClick={() =>
+                          setOpenMenuId((cur) => (cur === proj.id ? null : proj.id))
+                        }
+                      >
+                        <DotsIcon size={15} />
+                      </button>
+                      {openMenuId === proj.id && (
+                        <div className="cnvh-card-menu">
+                          <button
+                            type="button"
+                            onClick={() => void handleDuplicateRecent(proj)}
+                          >
+                            <Copy size={13} /> Duplicate
+                          </button>
+                          <button
+                            type="button"
+                            className="danger"
+                            onClick={() => void handleDeleteRecent(proj.id)}
+                          >
+                            <Trash2 size={13} /> Delete
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* Custom Size Modal */}
+      {customModalOpen && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="canvas-home-custom-title"
+          onClick={() => setCustomModalOpen(false)}
+        >
+          <div className="cnvh-modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="cnvh-modal-head">
+              <h2 id="canvas-home-custom-title">Custom Size</h2>
+              <button
+                type="button"
+                className="cnv-icon-btn"
+                onClick={() => setCustomModalOpen(false)}
+                aria-label="Close custom size dialog"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <form
+              className="cnvh-modal-body"
+              onSubmit={(e) => {
+                e.preventDefault();
+                setCustomModalOpen(false);
+                void handleLaunchPreset(
+                  `Custom ${customW}×${customH}`,
+                  customW,
+                  customH,
+                );
+              }}
+            >
+              <div className="cnv-size-custom-row">
+                <label>
+                  <span>Width (px)</span>
+                  <input
+                    id="canvas-home-custom-w"
+                    type="number"
+                    min={120}
+                    max={4096}
+                    className="mono"
+                    value={customW}
+                    onChange={(e) => setCustomW(Number(e.target.value))}
+                  />
+                </label>
+                <span className="cnv-size-times">×</span>
+                <label>
+                  <span>Height (px)</span>
+                  <input
+                    id="canvas-home-custom-h"
+                    type="number"
+                    min={120}
+                    max={4096}
+                    className="mono"
+                    value={customH}
+                    onChange={(e) => setCustomH(Number(e.target.value))}
+                  />
+                </label>
+              </div>
+              <button
+                id="canvas-home-custom-create-btn"
+                type="submit"
+                className="btn btn-accent"
+              >
+                Create new design
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* More Dimension Presets Modal */}
+      {morePresetsOpen && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="canvas-home-more-title"
+          onClick={() => setMorePresetsOpen(false)}
+        >
+          <div className="cnvh-modal-card wide" onClick={(e) => e.stopPropagation()}>
+            <div className="cnvh-modal-head">
+              <h2 id="canvas-home-more-title">All Canvas Dimension Presets</h2>
+              <button
+                type="button"
+                className="cnv-icon-btn"
+                onClick={() => setMorePresetsOpen(false)}
+                aria-label="Close presets dialog"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="cnvh-modal-body">
+              <div className="cnvh-presets-grid">
+                {CANVAS_SIZE_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className="cnvh-preset-tile"
+                    onClick={() => {
+                      setMorePresetsOpen(false);
+                      void handleLaunchPreset(
+                        preset.label,
+                        preset.width,
+                        preset.height,
+                      );
+                    }}
+                  >
+                    <strong>{preset.label}</strong>
+                    <span className="mono">
+                      {preset.category} · {preset.width}×{preset.height}px
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
 import {
+  ArrowLeft,
   Undo2,
   Redo2,
   Share2,
@@ -12,6 +14,8 @@ import {
   FileCode2,
   FileText,
   SlidersHorizontal,
+  Moon,
+  Sun,
 } from 'lucide-react';
 import { useStudioProject } from '../utils/projectStore';
 import {
@@ -70,6 +74,7 @@ const FEATURED_SIZE_IDS = new Set([
 ]);
 
 export default function CanvasPage() {
+  const { projectId: routeProjectId } = useParams<{ projectId?: string }>();
   const initialDoc = useMemo(() => createInitialCanvasDocument(), []);
 
   const normalize = useCallback(
@@ -87,6 +92,7 @@ export default function CanvasPage() {
     toolId: 'canvas',
     defaultName: 'Untitled Design',
     initialData: initialDoc,
+    explicitProjectId: routeProjectId,
     schemaVersion: 2,
     normalize,
     getSummary: (d) => {
@@ -98,6 +104,7 @@ export default function CanvasPage() {
   });
 
   const [leftTab, setLeftTab] = useState<LeftRailTab | null>('design');
+  const [darkSurround, setDarkSurround] = useState(false);
   const [showCheckerboard, setShowCheckerboard] = useState(false);
   const [showGuides, setShowGuides] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -797,11 +804,23 @@ export default function CanvasPage() {
     )?.label ?? 'Custom Size';
 
   return (
-    <div className="cnv-root">
+    <div className={`cnv-root ${darkSurround ? 'dark-surround' : ''}`}>
       {/* 1. Compact Canva-Style Single-Row Top Toolbar */}
       <header className="cnv-topbar">
-        {/* Left: Project Name, Undo/Redo, Saved status */}
+        {/* Left: Back to Canvas, Project Name, Undo/Redo, Saved status */}
         <div className="cnv-topbar-left">
+          <Link
+            id="canvas-back-home-btn"
+            to="/canvas"
+            className="cnv-back-btn"
+            title="Back to Canvas Home"
+          >
+            <ArrowLeft size={14} />
+            <span>Back to Canvas</span>
+          </Link>
+
+          <span className="cnv-prop-sep" />
+
           <input
             id="project-name-canvas"
             type="text"
@@ -951,11 +970,26 @@ export default function CanvasPage() {
           )}
         </div>
 
-        {/* Right: Save to Drive + Export / Share Dropdown */}
+        {/* Right: Light/Dark surround toggle + Save to Drive + Export / Share Dropdown */}
         <div
           className="cnv-topbar-right"
           onPointerDown={(e) => e.stopPropagation()}
         >
+          <button
+            id="canvas-theme-toggle-btn"
+            type="button"
+            className="cnv-top-icon-btn"
+            onClick={() => setDarkSurround((v) => !v)}
+            title={
+              darkSurround
+                ? 'Switch to light canvas surround'
+                : 'Switch to dark canvas surround'
+            }
+            aria-label="Toggle dark canvas surround"
+          >
+            {darkSurround ? <Sun size={14} /> : <Moon size={14} />}
+          </button>
+
           <button
             id="canvas-topbar-drive-btn"
             type="button"

@@ -236,26 +236,28 @@ interface UseStudioProjectOptions<T> {
   toolId: string;
   defaultName: string;
   initialData: T;
+  explicitProjectId?: string;
   schemaVersion?: number;
   normalize?: (raw: unknown) => T;
   getSummary?: (data: T) => string;
 }
 
 /**
- * Manages project identity, URL `?project=<id>` loading, editable project title,
- * schema migration/normalization of legacy snapshots, and debounced auto-save
- * into IndexedDB + localStorage index.
+ * Manages project identity, URL `?project=<id>` or route param loading,
+ * editable project title, schema migration/normalization of legacy snapshots,
+ * and debounced auto-save into IndexedDB + localStorage index.
  */
 export function useStudioProject<T>({
   toolId,
   defaultName,
   initialData,
+  explicitProjectId,
   schemaVersion = 1,
   normalize,
   getSummary,
 }: UseStudioProjectOptions<T>) {
   const [searchParams, setSearchParams] = useSearchParams();
-  const requestedId = searchParams.get('project');
+  const requestedId = explicitProjectId || searchParams.get('project');
 
   const [fallbackProjectId, setFallbackProjectId] = useState<string>(() => {
     const existingForTool = readIndex().find((p) => p.toolId === toolId);

@@ -6,6 +6,7 @@ import StudioHome from './pages/StudioHome';
 
 const CutPage = lazy(() => import('./pages/CutPage'));
 const StagePage = lazy(() => import('./pages/StagePage'));
+const CanvasHomePage = lazy(() => import('./pages/CanvasHomePage'));
 const CanvasPage = lazy(() => import('./pages/CanvasPage'));
 const BoardPage = lazy(() => import('./pages/BoardPage'));
 const PhotoPage = lazy(() => import('./pages/PhotoPage'));
@@ -36,6 +37,22 @@ export function App() {
           />
           <Route
             path="canvas"
+            element={
+              <Suspense fallback={<RouteLoading />}>
+                <CanvasHomePage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="canvas/edit"
+            element={
+              <Suspense fallback={<RouteLoading />}>
+                <CanvasPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="canvas/edit/:projectId"
             element={
               <Suspense fallback={<RouteLoading />}>
                 <CanvasPage />

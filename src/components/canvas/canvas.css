@@ -31,6 +31,76 @@
   position: relative;
 }
 
+.cnv-root.dark-surround {
+  --cnv-bg: #131822;
+  --cnv-surface: rgba(24, 30, 41, 0.94);
+  --cnv-surface-solid: #1b2230;
+  --cnv-surface-hover: #252f42;
+  --cnv-border: rgba(255, 255, 255, 0.09);
+  --cnv-border-strong: rgba(255, 255, 255, 0.16);
+  --cnv-ink: #f1f5f9;
+  --cnv-ink-sec: #cbd5e1;
+  --cnv-ink-muted: #94a3b8;
+  --cnv-accent: #3b82f6;
+  --cnv-accent-soft: rgba(59, 130, 246, 0.22);
+}
+
+.cnv-root.dark-surround .cnv-stage-viewport {
+  background-color: #131822;
+}
+
+.cnv-root.dark-surround .cnv-topbar,
+.cnv-root.dark-surround .cnv-propbar,
+.cnv-root.dark-surround .cnv-icon-rail,
+.cnv-root.dark-surround .cnv-asset-drawer,
+.cnv-root.dark-surround .cnv-bottom-bar {
+  background: var(--cnv-surface);
+}
+
+.cnv-root.dark-surround .cnv-top-btn:not(.accent),
+.cnv-root.dark-surround .cnv-resize-pill,
+.cnv-root.dark-surround .cnv-prop-btn,
+.cnv-root.dark-surround .cnv-prop-select,
+.cnv-root.dark-surround .cnv-prop-color,
+.cnv-root.dark-surround .cnv-stepper,
+.cnv-root.dark-surround .cnv-search-box,
+.cnv-root.dark-surround .cnv-template-card,
+.cnv-root.dark-surround .cnv-element-tile,
+.cnv-root.dark-surround .cnv-text-starter,
+.cnv-root.dark-surround .cnv-layer-item,
+.cnv-root.dark-surround .cnv-seg-btn,
+.cnv-root.dark-surround .cnv-filter-pill:not(.active),
+.cnv-root.dark-surround .cnv-zoom-pill-btn,
+.cnv-root.dark-surround .cnv-zoom-icon,
+.cnv-root.dark-surround .cnv-zoom-fit,
+.cnv-root.dark-surround .cnv-back-btn {
+  background: var(--cnv-surface-solid);
+  color: var(--cnv-ink);
+}
+
+.cnv-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--cnv-border);
+  background: #ffffff;
+  color: var(--cnv-ink-sec);
+  font-size: 0.75rem;
+  font-weight: 650;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.cnv-back-btn:hover {
+  background: var(--cnv-surface-hover);
+  border-color: var(--cnv-border-strong);
+  color: var(--cnv-ink);
+}
+
 /* ---- 1. Compact Canva-Style Single-Row Top Toolbar ---- */
 
 .cnv-topbar {
@@ -73,12 +143,12 @@
   border: 1px solid transparent;
   border-radius: 8px;
   padding: 5px 8px;
-  font-size: 0.88rem;
+  font-size: 0.86rem;
   font-weight: 700;
   letter-spacing: -0.015em;
   color: var(--cnv-ink);
-  width: 185px;
-  min-width: 88px;
+  width: 145px;
+  min-width: 72px;
   transition: border-color 140ms ease, background-color 140ms ease;
 }
 
