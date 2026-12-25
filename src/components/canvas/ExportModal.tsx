@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Download,
   CloudUpload,
@@ -10,6 +11,9 @@ import {
   FileImage,
   FileCode2,
   FileText,
+  Film,
+  Sparkles,
+  Maximize2,
 } from 'lucide-react';
 import { formatBytes } from './canvasStorage';
 import {
@@ -17,6 +21,12 @@ import {
   renderPageToBlob,
   triggerBlobDownload,
 } from './renderer';
+import { exportCanvasPageToMp4 } from './videoExporter';
+import {
+  SMART_RESIZE_PRESETS,
+  batchExportCanvasSmartResizes,
+  type SmartResizePreset,
+} from '../../utils/smartResize';
 import type {
   CanvasDocument,
   CanvasPageData,
@@ -45,6 +55,7 @@ export function ExportModal({
   pages,
   activePage,
 }: ExportModalProps) {
+  const navigate = useNavigate();
   const [settings, setSettings] = useState<ExportSettings>({
     format: initialFormat,
     scale: 2,
@@ -54,7 +65,17 @@ export function ExportModal({
   });
   const [estimate, setEstimate] = useState<{ key: string; bytes: number } | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [mp4Progress, setMp4Progress] = useState(0);
+  const [mp4Status, setMp4Status] = useState<string | null>(null);
+  const [lastMp4Blob, setLastMp4Blob] = useState<Blob | null>(null);
   const [exportSuccess, setExportSuccess] = useState<string | null>(null);
+  const [smartPresets, setSmartPresets] = useState<SmartResizePreset['id'][]>([
+    '1x1',
+    '4x5',
+    '9x16',
+    '16x9',
+  ]);
+  const [batchExporting, setBatchExporting] = useState(false);
   const [driveState, setDriveState] = useState<
     'idle' | 'uploading' | 'done' | 'error' | 'unconfigured'
   >('idle');
@@ -76,6 +97,11 @@ export function ExportModal({
       if (settings.format === 'json') {
         const bytes = new Blob([JSON.stringify(doc, null, 2)]).size;
         if (!cancelled) setEstimate({ key: estimateKey, bytes });
+        return;
+      }
+      if (settings.format === 'mp4') {
+        const dur = activePage.durationSec || 5;
+        if (!cancelled) setEstimate({ key: estimateKey, bytes: Math.round(dur * 420_000) });
         return;
       }
       void renderPageToBlob(activePage, settings).then(({ blob }) => {
@@ -107,6 +133,7 @@ export function ExportModal({
   const handleDownload = async () => {
     setExporting(true);
     setExportSuccess(null);
+    setMp4Status(null);
     try {
       if (settings.format === 'json') {
         const blob = new Blob([JSON.stringify(doc, null, 2)], {
@@ -114,6 +141,22 @@ export function ExportModal({
         });
         triggerBlobDownload(blob, `${slug}.canvas.json`);
         setExportSuccess(`Exported full project JSON (${pages.length} ${pages.length === 1 ? 'page' : 'pages'}).`);
+        return;
+      }
+
+      if (settings.format === 'mp4') {
+        const { blob, durationSec } = await exportCanvasPageToMp4({
+          page: activePage,
+          fps: 24,
+          maxSide: settings.scale >= 2 ? 1080 : 720,
+          onStatus: (m) => setMp4Status(m),
+          onProgress: (p) => setMp4Progress(p),
+        });
+        setLastMp4Blob(blob);
+        triggerBlobDownload(blob, `${slug}.mp4`);
+        setExportSuccess(
+          `Rendered ${durationSec}s MP4 video locally via ffmpeg.wasm (${formatBytes(blob.size)}).`,
+        );
         return;
       }
 
@@ -135,9 +178,76 @@ export function ExportModal({
       setExportSuccess(
         `Exported ${targetPages.length} ${targetPages.length === 1 ? 'page' : 'pages'} as ${settings.format.toUpperCase()} (${settings.format === 'svg' ? 'Vector' : `${settings.scale}×`}).`,
       );
+    } catch (err) {
+      setMp4Status(
+        err instanceof Error ? err.message : 'Export failed.',
+      );
     } finally {
       setExporting(false);
     }
+  };
+
+  const handleSmartBatchExport = async () => {
+    if (smartPresets.length === 0) return;
+    setBatchExporting(true);
+    setExportSuccess(null);
+    try {
+      const fmt =
+        settings.format === 'jpg' || settings.format === 'webp' ? settings.format : 'png';
+      const count = await batchExportCanvasSmartResizes(
+        activePage,
+        projectName,
+        smartPresets,
+        fmt,
+        settings.quality,
+      );
+      setExportSuccess(
+        `Smart-resized & downloaded ${count} format variants (${smartPresets.join(', ')}) as ${fmt.toUpperCase()}.`,
+      );
+    } finally {
+      setBatchExporting(false);
+    }
+  };
+
+  const handlePostToShowcase = async () => {
+    let mp4Blob = lastMp4Blob;
+    if (!mp4Blob) {
+      setExporting(true);
+      try {
+        const res = await exportCanvasPageToMp4({
+          page: activePage,
+          fps: 24,
+          maxSide: 1080,
+          onStatus: (m) => setMp4Status(m),
+          onProgress: (p) => setMp4Progress(p),
+        });
+        mp4Blob = res.blob;
+        setLastMp4Blob(mp4Blob);
+      } catch (err) {
+        setMp4Status(
+          err instanceof Error
+            ? err.message
+            : 'Render an MP4 first or open Showcase to upload directly.',
+        );
+        setExporting(false);
+        return;
+      } finally {
+        setExporting(false);
+      }
+    }
+
+    const mp4File = new File([mp4Blob], `${slug}.mp4`, { type: 'video/mp4' });
+    onClose();
+    navigate('/showcase', {
+      state: {
+        showcaseDraft: {
+          title: projectName || 'Canvas Motion Video',
+          file: mp4File,
+          projectJson: JSON.stringify(doc),
+          tags: 'canvas,motion,studio',
+        },
+      },
+    });
   };
 
   const handleSendToDrive = async () => {
@@ -174,12 +284,14 @@ export function ExportModal({
   };
 
   const isVectorOrJson = settings.format === 'svg' || settings.format === 'json';
-  const outW = isVectorOrJson
-    ? activePage.width
-    : Math.round(activePage.width * settings.scale);
-  const outH = isVectorOrJson
-    ? activePage.height
-    : Math.round(activePage.height * settings.scale);
+  const outW =
+    isVectorOrJson || settings.format === 'mp4'
+      ? activePage.width
+      : Math.round(activePage.width * settings.scale);
+  const outH =
+    isVectorOrJson || settings.format === 'mp4'
+      ? activePage.height
+      : Math.round(activePage.height * settings.scale);
 
   return (
     <div
@@ -193,7 +305,9 @@ export function ExportModal({
         <div className="cnv-export-head">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <div className="cnv-export-icon-badge">
-              {settings.format === 'svg' || settings.format === 'json' ? (
+              {settings.format === 'mp4' ? (
+                <Film size={18} />
+              ) : settings.format === 'svg' || settings.format === 'json' ? (
                 <FileCode2 size={18} />
               ) : settings.format === 'pdf' ? (
                 <FileText size={18} />
@@ -202,10 +316,11 @@ export function ExportModal({
               )}
             </div>
             <div>
-              <h2 id="canvas-export-modal-title">Export & Share Design</h2>
+              <h2 id="canvas-export-modal-title">Export &amp; Share Design</h2>
               <p>
                 {outW}×{outH}px · {targetPages.length}{' '}
                 {targetPages.length === 1 ? 'page' : 'pages'}
+                {settings.format === 'mp4' ? ` · ${activePage.durationSec || 5}s motion` : ''}
               </p>
             </div>
           </div>
@@ -223,8 +338,8 @@ export function ExportModal({
         <div className="cnv-export-body">
           <div className="cnv-export-field">
             <label>Format</label>
-            <div className="cnv-seg-6">
-              {(['png', 'jpg', 'webp', 'svg', 'pdf', 'json'] as ExportFormat[]).map((fmt) => (
+            <div className="cnv-seg-7">
+              {(['png', 'jpg', 'webp', 'svg', 'pdf', 'mp4', 'json'] as ExportFormat[]).map((fmt) => (
                 <button
                   key={fmt}
                   id={`canvas-export-fmt-${fmt}`}
@@ -238,7 +353,7 @@ export function ExportModal({
             </div>
           </div>
 
-          {!isVectorOrJson && (
+          {!isVectorOrJson && settings.format !== 'mp4' && (
             <div className="cnv-export-field">
               <label>Resolution Scale</label>
               <div className="cnv-seg-3">
@@ -290,25 +405,55 @@ export function ExportModal({
             </label>
           )}
 
-          {pages.length > 1 && settings.format !== 'json' && (
-            <div className="cnv-export-field">
-              <label>Pages</label>
-              <div className="cnv-seg-2">
+          {/* Smart Resize Multi-Format Batch Export */}
+          {settings.format !== 'json' && settings.format !== 'mp4' && (
+            <div className="cnv-smart-batch-box">
+              <div className="cnv-smart-batch-head">
+                <span>
+                  <Maximize2 size={12} style={{ display: 'inline', verticalAlign: '-1px' }} />{' '}
+                  Smart Resize Batch Export
+                </span>
                 <button
+                  id="canvas-smart-batch-btn"
                   type="button"
-                  className={`cnv-seg-btn ${settings.scope === 'current' ? 'active' : ''}`}
-                  onClick={() => updateSettings((prev) => ({ ...prev, scope: 'current' }))}
+                  className="btn btn-sm"
+                  disabled={batchExporting || smartPresets.length === 0}
+                  onClick={() => void handleSmartBatchExport()}
                 >
-                  Current Page ({activePage.name})
-                </button>
-                <button
-                  type="button"
-                  className={`cnv-seg-btn ${settings.scope === 'all' ? 'active' : ''}`}
-                  onClick={() => updateSettings((prev) => ({ ...prev, scope: 'all' }))}
-                >
-                  All Pages ({pages.length})
+                  {batchExporting ? <Loader2 size={12} className="spin" /> : <Download size={12} />}
+                  Export {smartPresets.length} sizes
                 </button>
               </div>
+              <div className="cnv-smart-batch-chips">
+                {SMART_RESIZE_PRESETS.map((p) => {
+                  const on = smartPresets.includes(p.id);
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      className={`cnv-filter-pill ${on ? 'active' : ''}`}
+                      onClick={() =>
+                        setSmartPresets((prev) =>
+                          prev.includes(p.id)
+                            ? prev.filter((x) => x !== p.id)
+                            : [...prev, p.id],
+                        )
+                      }
+                    >
+                      {p.aspect}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {settings.format === 'mp4' && mp4Status && (
+            <div className="cnv-export-notice info">
+              {exporting ? <Loader2 size={14} className="spin" /> : <Film size={14} />}
+              <span>
+                {mp4Status} {exporting ? `(${mp4Progress}%)` : ''}
+              </span>
             </div>
           )}
 
@@ -345,7 +490,18 @@ export function ExportModal({
         </div>
 
         <div className="cnv-export-foot">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <button
+              id="canvas-post-showcase-btn"
+              type="button"
+              className="btn btn-sm"
+              onClick={() => void handlePostToShowcase()}
+              disabled={exporting}
+              title="Render MP4 and publish to Showcase feed with remixable project.json"
+            >
+              <Sparkles size={13} /> Post to Showcase
+            </button>
+
             <button
               id="canvas-send-drive-btn"
               type="button"
@@ -358,7 +514,7 @@ export function ExportModal({
               ) : (
                 <CloudUpload size={14} />
               )}
-              {DRIVE_API_URL ? 'Save to Drive' : 'Connect Drive R2'}
+              {DRIVE_API_URL ? 'Drive' : 'Connect Drive'}
             </button>
             <a
               href="https://drive.gleedwave.ai"
@@ -366,7 +522,7 @@ export function ExportModal({
               rel="noopener noreferrer"
               className="cnv-drive-link"
             >
-              Drive <ExternalLink size={11} />
+              <ExternalLink size={11} />
             </a>
           </div>
 
@@ -374,7 +530,7 @@ export function ExportModal({
             id="canvas-confirm-export-btn"
             type="button"
             className="btn btn-sm btn-accent"
-            onClick={handleDownload}
+            onClick={() => void handleDownload()}
             disabled={exporting}
           >
             {exporting ? <Loader2 size={14} className="spin" /> : <Download size={14} />}

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   X,
   Download,
@@ -9,6 +10,7 @@ import {
   CheckCircle2,
   AlertCircle,
   Loader2,
+  Sparkles,
 } from 'lucide-react';
 import {
   formatFileBytes,
@@ -16,6 +18,15 @@ import {
   type ExportMime,
   type ResamplingQuality,
 } from './types';
+import {
+  useSharedBrandKit,
+  type SharedBrandKit,
+} from '../../utils/brandKitStore';
+import {
+  SMART_RESIZE_PRESETS,
+  batchExportPhotoSmartResizes,
+  type SmartResizePreset,
+} from '../../utils/smartResize';
 
 interface ResizeExportModalProps {
   open: boolean;
@@ -36,33 +47,96 @@ interface ResizeExportModalProps {
   onApplyDocumentResize: (width: number, height: number, quality: ResamplingQuality) => Promise<void>;
 }
 
-function renderScaledBlob(
+function loadWatermarkImage(src: string): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+async function renderScaledBlob(
   source: HTMLCanvasElement,
   targetW: number,
   targetH: number,
   mime: ExportMime,
   quality: number,
   resampling: ResamplingQuality,
+  watermarkKit?: SharedBrandKit | null,
 ): Promise<Blob | null> {
-  return new Promise((resolve) => {
-    const out = document.createElement('canvas');
-    out.width = Math.max(1, Math.round(targetW));
-    out.height = Math.max(1, Math.round(targetH));
-    const ctx = out.getContext('2d');
-    if (!ctx) {
-      resolve(null);
-      return;
-    }
-    if (mime === 'image/jpeg') {
-      // JPEG has no alpha channel: composite over clean white background
+  const out = document.createElement('canvas');
+  out.width = Math.max(1, Math.round(targetW));
+  out.height = Math.max(1, Math.round(targetH));
+  const ctx = out.getContext('2d');
+  if (!ctx) return null;
+
+  if (mime === 'image/jpeg') {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, out.width, out.height);
+  }
+  ctx.imageSmoothingEnabled = resampling === 'smooth';
+  if (resampling === 'smooth') {
+    ctx.imageSmoothingQuality = 'high';
+  }
+  ctx.drawImage(source, 0, 0, out.width, out.height);
+
+  if (watermarkKit) {
+    const wm = watermarkKit.watermarkDefaults;
+    const pad = Math.round(Math.min(out.width, out.height) * 0.04);
+    const wmSrc = watermarkKit.assets.watermark || watermarkKit.assets.logoLight;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0.1, Math.min(1, wm.opacity));
+
+    if (wmSrc) {
+      const img = await loadWatermarkImage(wmSrc);
+      if (img && img.naturalWidth > 0) {
+        const w = Math.max(36, Math.round(out.width * wm.scale));
+        const h = Math.max(16, Math.round((w * img.naturalHeight) / img.naturalWidth));
+        const x =
+          wm.position === 'top-left' || wm.position === 'bottom-left'
+            ? pad
+            : wm.position === 'center'
+              ? Math.round((out.width - w) / 2)
+              : out.width - w - pad;
+        const y =
+          wm.position === 'top-left' || wm.position === 'top-right'
+            ? pad
+            : wm.position === 'center'
+              ? Math.round((out.height - h) / 2)
+              : out.height - h - pad;
+        ctx.drawImage(img, x, y, w, h);
+      }
+    } else {
+      const fontSize = Math.max(14, Math.round(out.width * wm.scale * 0.22));
+      ctx.font = `700 ${fontSize}px ${watermarkKit.fonts.mono}`;
+      const label = watermarkKit.name.toUpperCase();
+      const metrics = ctx.measureText(label);
+      const bw = Math.round(metrics.width + fontSize * 1.1);
+      const bh = Math.round(fontSize * 1.7);
+      const x =
+        wm.position === 'top-left' || wm.position === 'bottom-left'
+          ? pad
+          : wm.position === 'center'
+            ? Math.round((out.width - bw) / 2)
+            : out.width - bw - pad;
+      const y =
+        wm.position === 'top-left' || wm.position === 'top-right'
+          ? pad
+          : wm.position === 'center'
+            ? Math.round((out.height - bh) / 2)
+            : out.height - bh - pad;
+      ctx.fillStyle = watermarkKit.colors.secondary;
+      ctx.fillRect(x, y, bw, bh);
       ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, out.width, out.height);
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, x + Math.round(fontSize * 0.55), y + bh / 2);
     }
-    ctx.imageSmoothingEnabled = resampling === 'smooth';
-    if (resampling === 'smooth') {
-      ctx.imageSmoothingQuality = 'high';
-    }
-    ctx.drawImage(source, 0, 0, out.width, out.height);
+    ctx.restore();
+  }
+
+  return await new Promise((resolve) => {
     out.toBlob(
       (blob) => resolve(blob),
       mime,
@@ -85,12 +159,21 @@ export function ResizeExportModal({
   onExportSettingsChange,
   onApplyDocumentResize,
 }: ResizeExportModalProps) {
+  const { activeKit } = useSharedBrandKit();
   const [tab, setTab] = useState<'resize' | 'export'>(initialTab);
   const [widthInput, setWidthInput] = useState(docWidth);
   const [heightInput, setHeightInput] = useState(docHeight);
   const [lockAspect, setLockAspect] = useState(true);
   const [scalePreset, setScalePreset] = useState<number | null>(1);
   const [resampling, setResampling] = useState<ResamplingQuality>(exportResampling);
+  const [applyBrandWatermark, setApplyBrandWatermark] = useState(false);
+  const [smartPresets, setSmartPresets] = useState<SmartResizePreset['id'][]>([
+    '1x1',
+    '4x5',
+    '9x16',
+    '16x9',
+  ]);
+  const [busyBatch, setBusyBatch] = useState(false);
   const [estimatedBytes, setEstimatedBytes] = useState<number | null>(null);
   const [busyResize, setBusyResize] = useState(false);
   const [driveState, setDriveState] = useState<'idle' | 'uploading' | 'done' | 'error' | 'unconfigured'>('idle');
@@ -110,6 +193,7 @@ export function ResizeExportModal({
         exportFormat,
         exportQuality,
         resampling,
+        applyBrandWatermark ? activeKit : null,
       ).then((blob) => {
         if (!cancelled) {
           setEstimatedBytes(blob ? blob.size : null);
@@ -121,7 +205,17 @@ export function ResizeExportModal({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [open, gradedCanvas, widthInput, heightInput, exportFormat, exportQuality, resampling]);
+  }, [
+    open,
+    gradedCanvas,
+    widthInput,
+    heightInput,
+    exportFormat,
+    exportQuality,
+    resampling,
+    applyBrandWatermark,
+    activeKit,
+  ]);
 
   if (!open) return null;
 
@@ -179,6 +273,7 @@ export function ResizeExportModal({
       exportFormat,
       exportQuality,
       resampling,
+      applyBrandWatermark ? activeKit : null,
     );
     if (!blob) return;
     const url = URL.createObjectURL(blob);
@@ -187,6 +282,22 @@ export function ResizeExportModal({
     a.download = buildFileName();
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const handleSmartResizeBatch = async () => {
+    if (!gradedCanvas || smartPresets.length === 0) return;
+    setBusyBatch(true);
+    try {
+      await batchExportPhotoSmartResizes(
+        gradedCanvas,
+        projectName,
+        smartPresets,
+        exportFormat,
+        exportQuality,
+      );
+    } finally {
+      setBusyBatch(false);
+    }
   };
 
   const handleSendToDrive = async () => {
@@ -208,6 +319,7 @@ export function ResizeExportModal({
         exportFormat,
         exportQuality,
         resampling,
+        applyBrandWatermark ? activeKit : null,
       );
       if (!blob) throw new Error('Unable to encode image blob');
       const form = new FormData();
@@ -416,6 +528,67 @@ export function ResizeExportModal({
                   />
                 </div>
               )}
+              {/* Shared Brand Kit Watermark Defaults */}
+              {activeKit && (
+                <div className="photo-brand-wm-box">
+                  <label className="photo-brand-wm-check">
+                    <input
+                      id="photo-apply-brand-wm"
+                      type="checkbox"
+                      checked={applyBrandWatermark}
+                      onChange={(e) => setApplyBrandWatermark(e.target.checked)}
+                    />
+                    <span>
+                      <Sparkles size={12} style={{ display: 'inline', verticalAlign: '-1px' }} />{' '}
+                      Apply Brand Watermark ({activeKit.name} ·{' '}
+                      {activeKit.watermarkDefaults.position} ·{' '}
+                      {Math.round(activeKit.watermarkDefaults.opacity * 100)}%)
+                    </span>
+                  </label>
+                  <Link to="/brand-kit" className="photo-brand-wm-link" onClick={onClose}>
+                    Edit Kit
+                  </Link>
+                </div>
+              )}
+
+              {/* Smart Resize Multi-Format Batch Export */}
+              <div className="photo-brand-wm-box" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <span style={{ fontSize: '0.74rem', fontWeight: 600 }}>
+                    Smart Resize Batch (4:5, 9:16, 16:9, 1:1)
+                  </span>
+                  <button
+                    id="photo-smart-batch-btn"
+                    type="button"
+                    className="photo-opt-pill active"
+                    disabled={busyBatch || smartPresets.length === 0}
+                    onClick={() => void handleSmartResizeBatch()}
+                  >
+                    {busyBatch ? 'Exporting…' : `Export ${smartPresets.length} sizes`}
+                  </button>
+                </div>
+                <div className="photo-seg-row">
+                  {SMART_RESIZE_PRESETS.map((p) => {
+                    const active = smartPresets.includes(p.id);
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className={`photo-opt-pill ${active ? 'active' : ''}`}
+                        onClick={() =>
+                          setSmartPresets((prev) =>
+                            prev.includes(p.id)
+                              ? prev.filter((x) => x !== p.id)
+                              : [...prev, p.id],
+                          )
+                        }
+                      >
+                        {p.aspect}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
 
             {driveState !== 'idle' && (

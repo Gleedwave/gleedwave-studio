@@ -1120,6 +1120,68 @@ export default function CanvasPage() {
           onAddElement={handleAddElement}
           onAddTextPreset={handleAddTextPreset}
           onAddFontPairing={handleAddFontPairing}
+          onApplyBrandColor={(hex) => {
+            if (selectedIds.length > 0) {
+              updateActivePage((p) => ({
+                ...p,
+                layers: p.layers.map((l) => {
+                  if (!selectedIds.includes(l.id)) return l;
+                  if (l.kind === 'text') return { ...l, color: hex };
+                  if (l.kind === 'shape') return { ...l, fill: hex };
+                  return l;
+                }),
+              }));
+              showToast(`Applied brand color ${hex} to selection.`);
+            } else {
+              handleUpdateBackground({ mode: 'solid', colorA: hex });
+              showToast(`Applied brand color ${hex} to canvas background.`);
+            }
+          }}
+          onApplyBrandFont={(fontStack, role) => {
+            const targetTextIds =
+              selectedIds.length > 0
+                ? selectedIds
+                : activePage.layers.filter((l) => l.kind === 'text').map((l) => l.id);
+            if (targetTextIds.length === 0) {
+              handleAddTextPreset(role === 'heading' ? 'heading' : 'body');
+              return;
+            }
+            updateActivePage((p) => ({
+              ...p,
+              layers: p.layers.map((l) =>
+                l.kind === 'text' && targetTextIds.includes(l.id)
+                  ? { ...l, fontFamily: fontStack }
+                  : l,
+              ),
+            }));
+            showToast(`Applied Brand ${role} font.`);
+          }}
+          onInsertBrandLogo={(dataUrl, label) => {
+            const w = Math.round(activePage.width * 0.24);
+            const h = Math.round(w * 0.5);
+            const layer: CanvasLayer = {
+              id: createId('img'),
+              kind: 'image',
+              name: label,
+              x: Math.round((activePage.width - w) / 2),
+              y: Math.round(activePage.height * 0.08),
+              w,
+              h,
+              rotation: 0,
+              opacity: 1,
+              visible: true,
+              locked: false,
+              src: dataUrl,
+              fit: 'contain',
+              radius: 0,
+              flipH: false,
+              flipV: false,
+              filters: { ...DEFAULT_FILTERS },
+            };
+            updateActivePage((p) => ({ ...p, layers: [...p.layers, layer] }));
+            setSelectedIds([layer.id]);
+            showToast(`Inserted ${label} onto artboard.`);
+          }}
           uploads={uploads}
           onUploadFiles={(files, kind) => {
             void handleUploadFiles(files, kind);

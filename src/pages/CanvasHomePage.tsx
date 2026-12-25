@@ -62,6 +62,7 @@ import {
   createDocumentFromUploadedAsset,
 } from '../components/canvas/promptStarter';
 import { PageThumbnail } from '../components/canvas/LayerContent';
+import { TemplateMediaThumb } from '../components/canvas/TemplateMediaThumb';
 import '../components/canvas/canvasHome.css';
 
 type HeroMode = 'designs' | 'templates' | 'ai';
@@ -119,12 +120,12 @@ const FEATURED_COLLECTIONS: CollectionDef[] = [
   },
   {
     id: 'story-highlights',
-    title: 'Story & Carousels',
-    subtitle: 'Multi-page social flows',
-    bg: 'linear-gradient(135deg, #fce7f3 0%, #fbcfe8 100%)',
-    ink: '#831843',
-    filterCategory: 'Social',
-    searchHint: 'carousel',
+    title: 'Short Video & Motion',
+    subtitle: 'Animated reels & openers',
+    bg: 'linear-gradient(135deg, #dbeafe 0%, #bfdbfe 100%)',
+    ink: '#1e3a8a',
+    filterCategory: 'All',
+    searchHint: 'video',
   },
 ];
 
@@ -136,6 +137,9 @@ const GALLERY_CATEGORIES = [
   'Cards',
   'Decks',
 ] as const;
+
+const GALLERY_FORMATS = ['All', '1:1', '4:5', '9:16', '16:9', '3:4', 'Letter'] as const;
+const GALLERY_PAGE_SIZE = 16;
 
 const AI_SUGGESTIONS = [
   'Tech startup launch social post',
@@ -173,11 +177,14 @@ export default function CanvasHomePage() {
   );
   const [catalog, setCatalog] = useState<TemplateCatalogEntry[]>([]);
   const [catalogLoading, setCatalogLoading] = useState(true);
-  const [galleryOpen, setGalleryOpen] = useState(() => handoff?.studioStarter === 'social-post');
+  const [galleryOpen, setGalleryOpen] = useState(true);
   const [galleryCategory, setGalleryCategory] = useState<string>(() =>
     handoff?.studioStarter === 'social-post' ? 'Social' : 'All',
   );
+  const [galleryFormat, setGalleryFormat] = useState<string>('All');
+  const [galleryMediaType, setGalleryMediaType] = useState<'all' | 'static' | 'video'>('all');
   const [gallerySearch, setGallerySearch] = useState('');
+  const [galleryPage, setGalleryPage] = useState(1);
   const [activeCollectionId, setActiveCollectionId] = useState<string | null>(() =>
     handoff?.studioStarter === 'social-post' ? 'social-packs' : null,
   );
@@ -264,16 +271,28 @@ export default function CanvasHomePage() {
   const filteredTemplates = useMemo(() => {
     return catalog.filter((entry) => {
       const catOk = galleryCategory === 'All' || entry.category === galleryCategory;
+      const fmtOk =
+        galleryFormat === 'All' ||
+        entry.aspect_ratio.toLowerCase() === galleryFormat.toLowerCase();
+      const typeOk = galleryMediaType === 'all' || entry.type === galleryMediaType;
       const q = gallerySearch.trim().toLowerCase();
       const qOk =
         !q ||
         entry.title.toLowerCase().includes(q) ||
         entry.category.toLowerCase().includes(q) ||
         entry.source.toLowerCase().includes(q) ||
+        entry.aspect_ratio.toLowerCase().includes(q) ||
         (entry.tags ?? []).some((t) => t.toLowerCase().includes(q));
-      return catOk && qOk;
+      return catOk && fmtOk && typeOk && qOk;
     });
-  }, [catalog, galleryCategory, gallerySearch]);
+  }, [catalog, galleryCategory, galleryFormat, galleryMediaType, gallerySearch]);
+
+  const totalGalleryPages = Math.max(1, Math.ceil(filteredTemplates.length / GALLERY_PAGE_SIZE));
+  const safeGalleryPage = Math.min(galleryPage, totalGalleryPages);
+  const paginatedTemplates = useMemo(() => {
+    const start = (safeGalleryPage - 1) * GALLERY_PAGE_SIZE;
+    return filteredTemplates.slice(start, start + GALLERY_PAGE_SIZE);
+  }, [filteredTemplates, safeGalleryPage]);
 
   const visibleRecents = useMemo(() => {
     const filtered = recents.filter((proj) => {
@@ -771,7 +790,7 @@ export default function CanvasHomePage() {
             })}
           </div>
 
-          {/* Searchable Template Gallery (expands when Templates pill, Browse All, or any Collection is clicked) */}
+          {/* Searchable, Paginated R2 Template Gallery */}
           {galleryOpen && (
             <div ref={galleryRef} id="canvas-home-template-gallery" className="cnvh-gallery-panel">
               <div className="cnvh-gallery-toolbar">
@@ -784,6 +803,7 @@ export default function CanvasHomePage() {
                       className={`cnvh-cat-chip ${galleryCategory === cat ? 'active' : ''}`}
                       onClick={() => {
                         setGalleryCategory(cat);
+                        setGalleryPage(1);
                         setActiveCollectionId(null);
                       }}
                     >
@@ -792,94 +812,138 @@ export default function CanvasHomePage() {
                   ))}
                 </div>
 
-                <div className="cnvh-gallery-search">
-                  <Search size={13} />
-                  <input
-                    id="canvas-home-gallery-search"
-                    type="text"
-                    placeholder="Filter templates..."
-                    value={gallerySearch}
-                    onChange={(e) => setGallerySearch(e.target.value)}
-                  />
+                <div className="cnvh-gallery-controls-right">
+                  <select
+                    id="canvas-home-format-filter"
+                    aria-label="Filter by format aspect ratio"
+                    className="cnvh-filter-select"
+                    value={galleryFormat}
+                    onChange={(e) => {
+                      setGalleryFormat(e.target.value);
+                      setGalleryPage(1);
+                    }}
+                  >
+                    {GALLERY_FORMATS.map((fmt) => (
+                      <option key={fmt} value={fmt}>
+                        {fmt === 'All' ? 'Format: All' : `Format: ${fmt}`}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    id="canvas-home-type-filter"
+                    aria-label="Filter by static or video templates"
+                    className="cnvh-filter-select"
+                    value={galleryMediaType}
+                    onChange={(e) => {
+                      setGalleryMediaType(e.target.value as 'all' | 'static' | 'video');
+                      setGalleryPage(1);
+                    }}
+                  >
+                    <option value="all">Type: All</option>
+                    <option value="static">Static</option>
+                    <option value="video">Short Video</option>
+                  </select>
+
+                  <div className="cnvh-gallery-search">
+                    <Search size={13} />
+                    <input
+                      id="canvas-home-gallery-search"
+                      type="text"
+                      placeholder="Filter templates..."
+                      value={gallerySearch}
+                      onChange={(e) => {
+                        setGallerySearch(e.target.value);
+                        setGalleryPage(1);
+                      }}
+                    />
+                  </div>
                 </div>
               </div>
 
               {catalogLoading ? (
                 <div className="cnvh-empty-recents">
                   <Loader2 size={18} className="spin" />
-                  <span>Loading templates…</span>
+                  <span>Loading R2 templates…</span>
                 </div>
               ) : filteredTemplates.length === 0 ? (
                 <div className="cnvh-empty-recents">
-                  <span>No templates match &ldquo;{gallerySearch}&rdquo;.</span>
+                  <span>No templates match the current filters.</span>
                 </div>
               ) : (
-                <div className="cnvh-gallery-grid">
-                  {filteredTemplates.map((entry) => {
-                    const sc = Math.min(132 / entry.width, 118 / entry.height);
-                    const fw = Math.max(54, Math.round(entry.width * sc));
-                    const fh = Math.max(44, Math.round(entry.height * sc));
-                    const isBusy = launchingTemplateId === entry.id;
-                    return (
-                      <button
-                        key={entry.id}
-                        id={`canvas-home-tpl-${entry.id}`}
-                        type="button"
-                        className="cnvh-tpl-card"
-                        onClick={() => void handleLaunchTemplate(entry)}
-                      >
-                        <div className="cnvh-tpl-preview">
-                          <div
-                            className="cnvh-tpl-poster"
-                            style={{
-                              width: fw,
-                              height: fh,
-                              background: entry.bgEnd
-                                ? `linear-gradient(135deg, ${entry.bg ?? '#fff'}, ${entry.bgEnd})`
-                                : (entry.bg ?? '#ffffff'),
-                              color: entry.ink ?? '#0f172a',
-                            }}
-                          >
-                            <span
-                              className="cnvh-tpl-poster-bar"
-                              style={{ background: entry.accent ?? '#2563eb' }}
-                            />
-                            <span className="cnvh-tpl-poster-headline">
-                              {entry.headline || entry.title}
-                            </span>
-                            {(entry.swatches?.length ?? 0) > 0 && (
-                              <span className="cnvh-tpl-poster-swatches">
-                                {entry.swatches!.map((c, idx) => (
-                                  <span key={`${c}-${idx}`} style={{ background: c }} />
-                                ))}
+                <>
+                  <div className="cnvh-gallery-grid">
+                    {paginatedTemplates.map((entry) => {
+                      const isBusy = launchingTemplateId === entry.id;
+                      return (
+                        <button
+                          key={entry.id}
+                          id={`canvas-home-tpl-${entry.id}`}
+                          type="button"
+                          className="cnvh-tpl-card"
+                          onClick={() => void handleLaunchTemplate(entry)}
+                        >
+                          <div className="cnvh-tpl-preview">
+                            <TemplateMediaThumb entry={entry} />
+                            <span className="cnvh-tpl-source">{entry.aspect_ratio}</span>
+                            {entry.pageCount && entry.pageCount > 1 && (
+                              <span className="cnvh-tpl-pages mono">{entry.pageCount}p</span>
+                            )}
+                            {isBusy && (
+                              <span className="cnvh-tpl-loading-overlay">
+                                <Loader2 size={18} className="spin" />
                               </span>
                             )}
                           </div>
 
-                          <span className="cnvh-tpl-source">{entry.source}</span>
-                          {entry.pageCount && entry.pageCount > 1 && (
-                            <span className="cnvh-tpl-pages mono">{entry.pageCount}p</span>
-                          )}
-                          {isBusy && (
-                            <span className="cnvh-tpl-loading-overlay">
-                              <Loader2 size={18} className="spin" />
+                          <div className="cnvh-tpl-meta">
+                            <span className="cnvh-tpl-name">{entry.title}</span>
+                            <span className="cnvh-tpl-sub">
+                              <span>
+                                {entry.category}
+                                {entry.type === 'video' ? ' · Video' : ''}
+                              </span>
+                              <span className="mono">
+                                {entry.width}×{entry.height}
+                              </span>
                             </span>
-                          )}
-                        </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
 
-                        <div className="cnvh-tpl-meta">
-                          <span className="cnvh-tpl-name">{entry.title}</span>
-                          <span className="cnvh-tpl-sub">
-                            <span>{entry.category}</span>
-                            <span className="mono">
-                              {entry.width}×{entry.height}
-                            </span>
-                          </span>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
+                  {totalGalleryPages > 1 && (
+                    <div className="cnvh-pagination-bar" id="canvas-home-pagination">
+                      <span className="cnvh-pagination-info">
+                        Showing {(safeGalleryPage - 1) * GALLERY_PAGE_SIZE + 1}–
+                        {Math.min(safeGalleryPage * GALLERY_PAGE_SIZE, filteredTemplates.length)} of{' '}
+                        {filteredTemplates.length} templates
+                      </span>
+                      <div className="cnvh-pagination-btns">
+                        <button
+                          type="button"
+                          className="cnvh-cat-chip"
+                          disabled={safeGalleryPage <= 1}
+                          onClick={() => setGalleryPage((p) => Math.max(1, p - 1))}
+                        >
+                          Previous
+                        </button>
+                        <span className="mono" style={{ fontSize: '0.76rem', padding: '0 6px' }}>
+                          Page {safeGalleryPage} / {totalGalleryPages}
+                        </span>
+                        <button
+                          type="button"
+                          className="cnvh-cat-chip"
+                          disabled={safeGalleryPage >= totalGalleryPages}
+                          onClick={() => setGalleryPage((p) => Math.min(totalGalleryPages, p + 1))}
+                        >
+                          Next
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
               )}
             </div>
           )}

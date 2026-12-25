@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlignLeft,
   AlignCenter,
@@ -36,8 +36,16 @@ import {
   FONT_OPTIONS,
   type CanvasLayer,
   type ImageFit,
+  type LayerAnimationType,
   type PageBackground,
 } from './types';
+import {
+  FONT_STYLE_GROUPS,
+  ensureFontLoaded,
+  fetchFontsIndex,
+  getCachedFontsIndex,
+  type CuratedFontEntry,
+} from '../../utils/fontLibrary';
 
 export type AlignEdge = 'left' | 'centerX' | 'right' | 'top' | 'centerY' | 'bottom';
 
@@ -79,7 +87,14 @@ export function TopPropertyBar({
   onUngroup,
 }: TopPropertyBarProps) {
   const [popover, setPopover] = useState<OpenPopover>(null);
+  const [curatedFonts, setCuratedFonts] = useState<CuratedFontEntry[]>(() =>
+    getCachedFontsIndex(),
+  );
   const replaceImgRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    void fetchFontsIndex().then(setCuratedFonts);
+  }, []);
 
   const togglePopover = (next: OpenPopover) => {
     setPopover((prev) => (prev === next ? null : next));
@@ -192,13 +207,62 @@ export function TopPropertyBar({
               className="cnv-prop-select"
               aria-label="Font family"
               value={single.fontFamily ?? FONT_OPTIONS[0].family}
-              onChange={(e) => onUpdateSelected({ fontFamily: e.target.value })}
+              onChange={(e) => {
+                const nextFont = e.target.value;
+                void ensureFontLoaded(nextFont, single.fontWeight ?? 700);
+                onUpdateSelected({ fontFamily: nextFont });
+              }}
             >
-              {FONT_OPTIONS.map((f) => (
-                <option key={f.id} value={f.family}>
-                  {f.label}
-                </option>
-              ))}
+              {FONT_STYLE_GROUPS.map((group) => {
+                const list = curatedFonts.filter((f) => f.styleGroup === group);
+                if (list.length === 0) return null;
+                return (
+                  <optgroup key={group} label={`Free · ${group}`}>
+                    {list.map((f) => (
+                      <option key={f.id} value={f.cssStack}>
+                        {f.family}
+                      </option>
+                    ))}
+                  </optgroup>
+                );
+              })}
+              <optgroup label="System Stacks">
+                {FONT_OPTIONS.map((f) => (
+                  <option key={f.id} value={f.family}>
+                    {f.label}
+                  </option>
+                ))}
+              </optgroup>
+            </select>
+
+            <select
+              id="canvas-layer-animation-select"
+              className="cnv-prop-select"
+              style={{ maxWidth: 118 }}
+              aria-label="Layer motion animation"
+              title="Motion preset for MP4 export"
+              value={single.animation?.type ?? 'none'}
+              onChange={(e) => {
+                const type = e.target.value as LayerAnimationType;
+                onUpdateSelected({
+                  animation:
+                    type === 'none'
+                      ? undefined
+                      : {
+                          type,
+                          durationSec: single.animation?.durationSec ?? 1.0,
+                          delaySec: single.animation?.delaySec ?? 0.2,
+                          direction: type === 'slide' ? 'up' : undefined,
+                        },
+                });
+              }}
+            >
+              <option value="none">Motion: None</option>
+              <option value="fade">Fade In</option>
+              <option value="slide">Slide Up</option>
+              <option value="zoom">Zoom Pop</option>
+              <option value="typewriter">Typewriter</option>
+              <option value="ken-burns">Ken Burns</option>
             </select>
 
             <div className="cnv-stepper">

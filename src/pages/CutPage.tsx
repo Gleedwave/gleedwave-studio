@@ -31,8 +31,12 @@ import {
   CloudUpload,
   Check,
   Loader2,
+  Sparkles,
+  Subtitles,
 } from 'lucide-react';
 import { useStudioProject } from '../utils/projectStore';
+import { useSharedBrandKit } from '../utils/brandKitStore';
+import { SubtitleStylerPanel } from '../components/cut/SubtitleStylerModal';
 import {
   CUT_SCHEMA_VERSION,
   DEFAULT_AUDIO_CHANNELS,
@@ -380,6 +384,8 @@ export default function CutPage() {
     },
   });
 
+  const { activeKit: brandKit } = useSharedBrandKit();
+  const [showSubtitleModal, setShowSubtitleModal] = useState(false);
   const [activePage, setActivePage] = useState<CutPageTab>('edit');
   const [libraryTab, setLibraryTab] = useState<VnLibraryTab>('media');
   const [inspectorTab, setInspectorTab] = useState<InspectorTabId>('voice');
@@ -2480,6 +2486,54 @@ export default function CutPage() {
         </div>
 
         <div className="vn-top-right">
+          <button
+            id="cut-brand-title-btn"
+            type="button"
+            className="vn-top-btn"
+            title={`Insert Brand Lower-Third & Overlay (${brandKit?.name ?? 'Brand Kit'})`}
+            onClick={() => {
+              if (!brandKit) return;
+              handleAddTitlePreset({
+                text: `${brandKit.name} · Featured Clip`,
+                duration: 4.0,
+                color: '#ffffff',
+                bgColor: brandKit.colors.primary,
+                pillBg: true,
+                textShadow: true,
+                fontSize: 38,
+                position: 'bottom',
+                posX: 50,
+                posY: 84,
+                opacity: 1,
+                fadeIn: 0.25,
+                fadeOut: 0.25,
+              });
+              const overlayPreset = OVERLAY_ELEMENT_PRESETS[0];
+              if (overlayPreset) {
+                handleAddOverlayPreset({
+                  ...overlayPreset,
+                  label: brandKit.name,
+                  accentColor: brandKit.colors.accent,
+                });
+              }
+              setStatusMessage(`Applied Brand Kit "${brandKit.name}" lower-third & overlay.`);
+            }}
+          >
+            <Sparkles size={13} />
+            <span style={{ fontSize: '0.72rem', marginLeft: 4 }}>Brand</span>
+          </button>
+
+          <button
+            id="cut-captions-styler-btn"
+            type="button"
+            className="vn-top-btn"
+            title="Import & style .srt / .vtt captions"
+            onClick={() => setShowSubtitleModal(true)}
+          >
+            <Subtitles size={13} />
+            <span style={{ fontSize: '0.72rem', marginLeft: 4 }}>Captions</span>
+          </button>
+
           {activePage === 'edit' && (
             <>
               <button
@@ -3283,6 +3337,38 @@ export default function CutPage() {
                 </div>
               ))}
             </div>
+          </div>
+        </div>
+      )}
+
+      {showSubtitleModal && (
+        <div
+          id="cut-subtitle-modal"
+          className="cut-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Subtitle and Caption Styler"
+          onClick={() => setShowSubtitleModal(false)}
+        >
+          <div
+            className="cut-modal-card"
+            style={{ width: 'min(840px, 94vw)', maxHeight: '88vh', overflowY: 'auto' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <SubtitleStylerPanel
+              onClose={() => setShowSubtitleModal(false)}
+              onApplyToCut={(clips, presetName) => {
+                pushHistory(currentSnapshot());
+                patchPersisted({
+                  t1Visible: true,
+                  t1Clips: [...t1Clips, ...clips],
+                });
+                setShowSubtitleModal(false);
+                setStatusMessage(
+                  `Added ${clips.length} burned-in captions (${presetName}) to track T1.`,
+                );
+              }}
+            />
           </div>
         </div>
       )}

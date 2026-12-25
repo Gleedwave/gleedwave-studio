@@ -1,4 +1,5 @@
 import { useRef, useState, type DragEvent } from 'react';
+import { Link } from 'react-router-dom';
 import {
   LayoutTemplate,
   Shapes,
@@ -22,6 +23,8 @@ import {
   Image as ImageIcon,
   Folder,
   Loader2,
+  Sparkles,
+  ExternalLink,
 } from 'lucide-react';
 import {
   BACKGROUND_GRADIENTS,
@@ -34,6 +37,7 @@ import {
   type FontPairingPreset,
 } from './templates';
 import { PageThumbnail } from './LayerContent';
+import { TemplateMediaThumb } from './TemplateMediaThumb';
 import { buildShapeInnerSvg } from './shapeSvg';
 import { formatBytes } from './canvasStorage';
 import {
@@ -46,9 +50,11 @@ import type {
   StarterTemplate,
   UploadedAsset,
 } from './types';
+import { useSharedBrandKit } from '../../utils/brandKitStore';
 
 export type LeftRailTab =
   | 'design'
+  | 'brand'
   | 'elements'
   | 'text'
   | 'uploads'
@@ -67,6 +73,9 @@ interface LeftAssetRailProps {
   onAddElement: (item: ElementCatalogItem) => void;
   onAddTextPreset: (variant: 'heading' | 'subheading' | 'body') => void;
   onAddFontPairing: (preset: FontPairingPreset) => void;
+  onApplyBrandColor?: (hex: string) => void;
+  onApplyBrandFont?: (fontStack: string, role: 'heading' | 'body' | 'mono') => void;
+  onInsertBrandLogo?: (dataUrl: string, label: string) => void;
   uploads: UploadedAsset[];
   onUploadFiles: (files: FileList | File[], kind: 'upload' | 'logo') => void;
   onInsertAsset: (asset: UploadedAsset) => void;
@@ -85,6 +94,7 @@ interface LeftAssetRailProps {
 
 const RAIL_TABS: { id: LeftRailTab; label: string; icon: typeof LayoutTemplate }[] = [
   { id: 'design', label: 'Design', icon: LayoutTemplate },
+  { id: 'brand', label: 'Brand', icon: Sparkles },
   { id: 'elements', label: 'Elements', icon: Shapes },
   { id: 'text', label: 'Text', icon: Type },
   { id: 'uploads', label: 'Uploads', icon: Upload },
@@ -100,6 +110,9 @@ const DESIGN_CATEGORIES = [
   'Cards',
   'Decks',
 ] as const;
+
+const DESIGN_FORMATS = ['All', '1:1', '4:5', '9:16', '16:9', '3:4', 'Letter'] as const;
+const RAIL_PAGE_SIZE = 12;
 
 const ELEMENT_CATEGORIES = [
   'All',
@@ -124,57 +137,22 @@ function CatalogTemplateCard({
   const cachedDoc = getCachedTemplateDocument(entry.id);
   const firstPage = cachedDoc?.pages[0];
 
-  const maxW = 112;
-  const maxH = 104;
-  const scale = Math.min(maxW / entry.width, maxH / entry.height);
-  const frameW = Math.max(44, Math.round(entry.width * scale));
-  const frameH = Math.max(36, Math.round(entry.height * scale));
-  const bgCss = entry.bgEnd
-    ? `linear-gradient(135deg, ${entry.bg ?? '#ffffff'} 0%, ${entry.bgEnd} 100%)`
-    : (entry.bg ?? '#f8fafc');
-  const accent = entry.accent ?? '#2563eb';
-  const ink = entry.ink ?? '#0f172a';
-  const swatches = entry.swatches ?? [];
-
   return (
     <button
       id={`canvas-tpl-${entry.id}`}
       type="button"
       className={`cnv-template-card ${isActive ? 'active' : ''}`}
       onClick={onClick}
-      title={`${entry.title} (${entry.width}×${entry.height} · ${entry.source})`}
+      title={`${entry.title} (${entry.width}×${entry.height} · ${entry.aspect_ratio})`}
     >
       <div className="cnv-template-preview">
-        {firstPage ? (
+        {firstPage && entry.type !== 'video' ? (
           <PageThumbnail page={firstPage} maxWidth={112} maxHeight={104} />
         ) : (
-          <div
-            className="cnv-mini-poster"
-            style={{
-              width: frameW,
-              height: frameH,
-              background: bgCss,
-              color: ink,
-            }}
-          >
-            <span
-              className="cnv-mini-poster-accent"
-              style={{ background: accent }}
-            />
-            <span className="cnv-mini-poster-title">
-              {entry.headline || entry.title}
-            </span>
-            {swatches.length > 0 && (
-              <span className="cnv-mini-poster-dots">
-                {swatches.map((c, idx) => (
-                  <span key={`${c}-${idx}`} style={{ background: c }} />
-                ))}
-              </span>
-            )}
-          </div>
+          <TemplateMediaThumb entry={entry} compact />
         )}
 
-        <span className="cnv-template-source-pill">{entry.source}</span>
+        <span className="cnv-template-source-pill">{entry.aspect_ratio}</span>
 
         {entry.pageCount && entry.pageCount > 1 && (
           <span className="cnv-template-pages-pill mono">{entry.pageCount}p</span>
@@ -215,6 +193,9 @@ export function LeftAssetRail({
   onAddElement,
   onAddTextPreset,
   onAddFontPairing,
+  onApplyBrandColor,
+  onApplyBrandFont,
+  onInsertBrandLogo,
   uploads,
   onUploadFiles,
   onInsertAsset,
@@ -230,8 +211,12 @@ export function LeftAssetRail({
   onMoveLayerOrder,
   onDeleteLayer,
 }: LeftAssetRailProps) {
+  const { activeKit } = useSharedBrandKit();
   const [tplSearch, setTplSearch] = useState('');
   const [tplCategory, setTplCategory] = useState<string>('All');
+  const [tplFormat, setTplFormat] = useState<string>('All');
+  const [tplType, setTplType] = useState<'all' | 'static' | 'video'>('all');
+  const [tplVisibleCount, setTplVisibleCount] = useState<number>(RAIL_PAGE_SIZE);
   const [elCategory, setElCategory] = useState<string>('All');
   const [elSearch, setElSearch] = useState('');
   const [dropActive, setDropActive] = useState(false);
@@ -240,15 +225,22 @@ export function LeftAssetRail({
 
   const filteredCatalog = catalogEntries.filter((entry) => {
     const matchesCat = tplCategory === 'All' || entry.category === tplCategory;
+    const matchesFmt =
+      tplFormat === 'All' ||
+      entry.aspect_ratio.toLowerCase() === tplFormat.toLowerCase();
+    const matchesType = tplType === 'all' || entry.type === tplType;
     const q = tplSearch.trim().toLowerCase();
     const matchesQuery =
       !q ||
       entry.title.toLowerCase().includes(q) ||
       entry.category.toLowerCase().includes(q) ||
       entry.source.toLowerCase().includes(q) ||
+      entry.aspect_ratio.toLowerCase().includes(q) ||
       (entry.tags ?? []).some((tag) => tag.toLowerCase().includes(q));
-    return matchesCat && matchesQuery;
+    return matchesCat && matchesFmt && matchesType && matchesQuery;
   });
+
+  const paginatedCatalog = filteredCatalog.slice(0, tplVisibleCount);
 
   const filteredElements = ELEMENT_CATALOG.filter((el) => {
     const matchesCat = elCategory === 'All' || el.category === elCategory;
@@ -336,7 +328,10 @@ export function LeftAssetRail({
                     type="text"
                     placeholder="Search templates..."
                     value={tplSearch}
-                    onChange={(e) => setTplSearch(e.target.value)}
+                    onChange={(e) => {
+                      setTplSearch(e.target.value);
+                      setTplVisibleCount(RAIL_PAGE_SIZE);
+                    }}
                   />
                 </div>
 
@@ -347,30 +342,76 @@ export function LeftAssetRail({
                       id={`canvas-cat-${cat.toLowerCase()}`}
                       type="button"
                       className={`cnv-filter-pill ${tplCategory === cat ? 'active' : ''}`}
-                      onClick={() => setTplCategory(cat)}
+                      onClick={() => {
+                        setTplCategory(cat);
+                        setTplVisibleCount(RAIL_PAGE_SIZE);
+                      }}
                     >
                       {cat}
                     </button>
                   ))}
                 </div>
 
+                <div className="cnv-rail-filter-pair">
+                  <select
+                    aria-label="Filter format"
+                    className="cnv-mini-select"
+                    value={tplFormat}
+                    onChange={(e) => {
+                      setTplFormat(e.target.value);
+                      setTplVisibleCount(RAIL_PAGE_SIZE);
+                    }}
+                  >
+                    {DESIGN_FORMATS.map((f) => (
+                      <option key={f} value={f}>
+                        {f === 'All' ? 'Format: All' : f}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Filter media type"
+                    className="cnv-mini-select"
+                    value={tplType}
+                    onChange={(e) => {
+                      setTplType(e.target.value as 'all' | 'static' | 'video');
+                      setTplVisibleCount(RAIL_PAGE_SIZE);
+                    }}
+                  >
+                    <option value="all">All Types</option>
+                    <option value="static">Static</option>
+                    <option value="video">Video</option>
+                  </select>
+                </div>
+
                 {catalogLoading ? (
                   <div className="cnv-empty-hint">
                     <Loader2 size={16} className="spin" style={{ marginBottom: 6 }} />
-                    <div>Loading template catalog…</div>
+                    <div>Loading R2 template catalog…</div>
                   </div>
                 ) : filteredCatalog.length > 0 ? (
-                  <div className="cnv-template-grid">
-                    {filteredCatalog.map((entry) => (
-                      <CatalogTemplateCard
-                        key={entry.id}
-                        entry={entry}
-                        isActive={activeTemplateId === entry.id}
-                        isLoading={loadingTemplateId === entry.id}
-                        onClick={() => onSelectCatalogTemplate(entry)}
-                      />
-                    ))}
-                  </div>
+                  <>
+                    <div className="cnv-template-grid">
+                      {paginatedCatalog.map((entry) => (
+                        <CatalogTemplateCard
+                          key={entry.id}
+                          entry={entry}
+                          isActive={activeTemplateId === entry.id}
+                          isLoading={loadingTemplateId === entry.id}
+                          onClick={() => onSelectCatalogTemplate(entry)}
+                        />
+                      ))}
+                    </div>
+                    {paginatedCatalog.length < filteredCatalog.length && (
+                      <button
+                        id="canvas-rail-load-more"
+                        type="button"
+                        className="cnv-action-wide-btn"
+                        onClick={() => setTplVisibleCount((n) => n + RAIL_PAGE_SIZE)}
+                      >
+                        Load more ({filteredCatalog.length - paginatedCatalog.length} remaining)
+                      </button>
+                    )}
+                  </>
                 ) : catalogEntries.length === 0 ? (
                   <div className="cnv-template-grid">
                     {STARTER_TEMPLATES.map((tpl) => (
@@ -850,6 +891,104 @@ export function LeftAssetRail({
                     );
                   })
                 )}
+              </div>
+            )}
+
+            {/* PINNED BRAND KIT TAB */}
+            {activeTab === 'brand' && activeKit && (
+              <div className="cnv-drawer-stack">
+                <div className="cnv-brand-head-card">
+                  <div>
+                    <div className="cnv-brand-kit-name">{activeKit.name}</div>
+                    <div className="cnv-brand-kit-sub">
+                      Click any swatch, font, or logo to apply in one click.
+                    </div>
+                  </div>
+                  <Link to="/brand-kit" className="cnv-brand-edit-link" title="Edit Brand Kit">
+                    Edit <ExternalLink size={11} />
+                  </Link>
+                </div>
+
+                <div className="cnv-drawer-section">
+                  <div className="cnv-section-cap">Brand Colors</div>
+                  <div className="cnv-brand-swatches">
+                    {[
+                      { label: 'Primary', hex: activeKit.colors.primary },
+                      { label: 'Secondary', hex: activeKit.colors.secondary },
+                      { label: 'Accent', hex: activeKit.colors.accent },
+                      ...activeKit.colors.neutrals.map((hex, i) => ({
+                        label: `Neutral ${i + 1}`,
+                        hex,
+                      })),
+                    ].map((sw) => (
+                      <button
+                        key={`${sw.label}-${sw.hex}`}
+                        type="button"
+                        className="cnv-brand-swatch-btn"
+                        title={`Apply ${sw.label} (${sw.hex})`}
+                        onClick={() => onApplyBrandColor?.(sw.hex)}
+                      >
+                        <span className="cnv-brand-dot" style={{ background: sw.hex }} />
+                        <span>{sw.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="cnv-drawer-section">
+                  <div className="cnv-section-cap">Brand Typography</div>
+                  <div className="cnv-brand-font-list">
+                    {(
+                      [
+                        ['heading', 'Heading Font', activeKit.fonts.heading],
+                        ['body', 'Body Font', activeKit.fonts.body],
+                        ['mono', 'Mono / Caption', activeKit.fonts.mono],
+                      ] as const
+                    ).map(([role, label, stack]) => (
+                      <button
+                        key={role}
+                        type="button"
+                        className="cnv-brand-font-btn"
+                        onClick={() => onApplyBrandFont?.(stack, role)}
+                      >
+                        <span className="cnv-brand-font-role">{label}</span>
+                        <span className="cnv-brand-font-sample" style={{ fontFamily: stack }}>
+                          {stack.split(',')[0]?.replace(/"/g, '') || label}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="cnv-drawer-section">
+                  <div className="cnv-section-cap">Logos &amp; Watermark</div>
+                  <div className="cnv-brand-assets-grid">
+                    {(
+                      [
+                        ['Logo (Light)', activeKit.assets.logoLight, '#0f172a'],
+                        ['Logo (Dark)', activeKit.assets.logoDark, '#f8fafc'],
+                        ['Watermark', activeKit.assets.watermark, '#1e293b'],
+                      ] as const
+                    ).map(([label, url, bg]) => (
+                      <button
+                        key={label}
+                        type="button"
+                        className="cnv-brand-logo-tile"
+                        style={{ background: bg }}
+                        disabled={!url}
+                        onClick={() => {
+                          if (url) onInsertBrandLogo?.(url, `${activeKit.name} ${label}`);
+                        }}
+                      >
+                        {url ? (
+                          <img src={url} alt={label} className="cnv-brand-logo-img" />
+                        ) : (
+                          <span className="cnv-brand-logo-empty">{label} (Upload in Brand Kit)</span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
             )}
           </div>

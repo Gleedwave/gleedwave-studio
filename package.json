@@ -5,9 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "typecheck": "tsc -b --noEmit",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "templates:r2": "node scripts/migrate-templates-r2.mjs",
+    "templates:scale": "node scripts/generate-template-variants.mjs"
   },
   "dependencies": {
     "@excalidraw/excalidraw": "^0.18.1",
