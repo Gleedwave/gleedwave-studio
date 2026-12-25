@@ -11,8 +11,10 @@ import {
   Camera,
   Layers,
 } from 'lucide-react';
+import { useLocation } from 'react-router-dom';
 import { EditorToolbar } from '../components/EditorToolbar';
 import { useStudioProject } from '../utils/projectStore';
+import type { StudioHandoffState } from '../utils/studioRouter';
 
 type ShapeKind = 'torusKnot' | 'icosahedron' | 'monolith' | 'sphere';
 type LightingPreset = 'daylight' | 'rim' | 'dramatic';
@@ -121,6 +123,27 @@ export default function StagePage() {
   const patchState = (partial: Partial<StageProjectState>) => {
     setStageState((prev) => ({ ...prev, ...partial }));
   };
+
+  const stageLocation = useLocation();
+  const stageHandoffRef = useRef(false);
+  useEffect(() => {
+    if (stageHandoffRef.current) return;
+    const handoff = stageLocation.state as StudioHandoffState | null;
+    if (!handoff) return;
+    stageHandoffRef.current = true;
+    if (handoff.studioPrompt && handoff.studioStarter === 'prompt') {
+      setProjectName(handoff.studioPrompt.trim().slice(0, 40));
+    } else if (handoff.studioStarter === 'mockup') {
+      setProjectName('3D Hero Mockup');
+    }
+    if (handoff.brainContext?.primaryColor) {
+      setStageState((prev) => ({
+        ...prev,
+        color: handoff.brainContext?.primaryColor ?? prev.color,
+        lighting: handoff.studioStarter === 'mockup' ? 'rim' : prev.lighting,
+      }));
+    }
+  }, [stageLocation.state, setProjectName, setStageState]);
 
   useEffect(() => {
     autoRotateRef.current = autoRotate;

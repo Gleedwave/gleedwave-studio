@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { getActiveBrainContext } from '../utils/brainStore';
+import type { StudioHandoffState } from '../utils/studioRouter';
 import {
   ArrowRight,
   Crown,
@@ -160,17 +162,25 @@ function classifyProjectType(doc?: CanvasDocument): string {
 
 export default function CanvasHomePage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
   const legacyProjectId = searchParams.get('project');
+  const handoff = (location.state as StudioHandoffState | null) ?? null;
 
   const [heroMode, setHeroMode] = useState<HeroMode>('ai');
-  const [promptText, setPromptText] = useState('');
+  const [promptText, setPromptText] = useState(() =>
+    handoff?.studioStarter === 'social-post' ? 'Design a social post' : handoff?.studioPrompt ?? '',
+  );
   const [catalog, setCatalog] = useState<TemplateCatalogEntry[]>([]);
   const [catalogLoading, setCatalogLoading] = useState(true);
-  const [galleryOpen, setGalleryOpen] = useState(false);
-  const [galleryCategory, setGalleryCategory] = useState<string>('All');
+  const [galleryOpen, setGalleryOpen] = useState(() => handoff?.studioStarter === 'social-post');
+  const [galleryCategory, setGalleryCategory] = useState<string>(() =>
+    handoff?.studioStarter === 'social-post' ? 'Social' : 'All',
+  );
   const [gallerySearch, setGallerySearch] = useState('');
-  const [activeCollectionId, setActiveCollectionId] = useState<string | null>(null);
+  const [activeCollectionId, setActiveCollectionId] = useState<string | null>(() =>
+    handoff?.studioStarter === 'social-post' ? 'social-packs' : null,
+  );
   const [launchingTemplateId, setLaunchingTemplateId] = useState<string | null>(null);
 
   // Recents state
@@ -335,6 +345,7 @@ export default function CanvasHomePage() {
     }
     const { title, document } = createDocumentFromPrompt(
       trimmed || 'Modern creative design post',
+      getActiveBrainContext() ?? undefined,
     );
     await launchNewProject(title, document);
   };

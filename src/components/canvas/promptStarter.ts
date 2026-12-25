@@ -7,12 +7,22 @@ import {
   type PageBackground,
   type UploadedAsset,
 } from './types';
+import type { ActiveBrainContext } from '../../utils/brainStore';
 
 const SANS = FONT_OPTIONS[0].family;
 const GEO = FONT_OPTIONS[1].family;
 const SERIF = FONT_OPTIONS[3].family;
 const DISPLAY = FONT_OPTIONS[5].family;
 const MONO = FONT_OPTIONS[7].family;
+
+function hexLuminance(hex: string): number {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return 0.5;
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
 
 /**
  * Creates a clean blank canvas project at the requested pixel dimensions.
@@ -118,7 +128,10 @@ export function createDocumentFromUploadedAsset(asset: UploadedAsset): CanvasDoc
  * Generates an editable multi-layer CanvasDocument tailored to a freeform user
  * idea prompt (dimensions, palette, typography, and accent geometry).
  */
-export function createDocumentFromPrompt(rawPrompt: string): {
+export function createDocumentFromPrompt(
+  rawPrompt: string,
+  brainContext?: ActiveBrainContext,
+): {
   title: string;
   document: CanvasDocument;
 } {
@@ -173,7 +186,30 @@ export function createDocumentFromPrompt(rawPrompt: string): {
   let pillInk = '#ffffff';
   let headingFont = SANS;
 
-  if (isDark) {
+  if (brainContext && !isPromo && !isEco) {
+    const surfaceDark = hexLuminance(brainContext.surfaceColor) < 0.42;
+    background = {
+      mode: 'linear',
+      colorA: brainContext.surfaceColor,
+      colorB: surfaceDark ? brainContext.secondaryColor : '#f1f5f9',
+      angle: 140,
+      texture: surfaceDark ? 'dots' : 'mesh',
+      textureOpacity: 0.13,
+    };
+    ink = surfaceDark ? '#f8fafc' : '#0f172a';
+    subInk = surfaceDark ? '#cbd5e1' : '#475569';
+    accent = brainContext.accentColor;
+    pillBg = brainContext.primaryColor;
+    pillInk = '#ffffff';
+    headingFont =
+      brainContext.headingStyle === 'serif'
+        ? SERIF
+        : brainContext.headingStyle === 'geometric'
+          ? GEO
+          : brainContext.headingStyle === 'display'
+            ? DISPLAY
+            : SANS;
+  } else if (isDark) {
     background = {
       mode: 'linear',
       colorA: '#0b1120',

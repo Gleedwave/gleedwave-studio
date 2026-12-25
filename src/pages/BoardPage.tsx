@@ -3,8 +3,10 @@ import { Excalidraw } from '@excalidraw/excalidraw';
 import '@excalidraw/excalidraw/index.css';
 import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types';
 import { RotateCcw, Plus } from 'lucide-react';
+import { useLocation } from 'react-router-dom';
 import { EditorToolbar } from '../components/EditorToolbar';
 import { useStudioProject } from '../utils/projectStore';
+import type { StudioHandoffState } from '../utils/studioRouter';
 
 declare global {
   interface Window {
@@ -47,6 +49,16 @@ export default function BoardPage() {
     initialData: DEFAULT_BOARD_STATE,
     getSummary: (d) => `${d.elements.length} elements`,
   });
+
+  const boardLocation = useLocation();
+  const boardHandoffRef = useRef(false);
+  useEffect(() => {
+    if (boardHandoffRef.current) return;
+    const handoff = boardLocation.state as StudioHandoffState | null;
+    if (!handoff?.studioPrompt) return;
+    boardHandoffRef.current = true;
+    setProjectName(handoff.studioPrompt.trim().slice(0, 42));
+  }, [boardLocation.state, setProjectName]);
 
   useEffect(() => {
     window.EXCALIDRAW_ASSET_PATH = '/excalidraw-assets/';

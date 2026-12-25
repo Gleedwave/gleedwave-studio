@@ -7,7 +7,8 @@ import {
   type ChangeEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
+import type { StudioHandoffState } from '../utils/studioRouter';
 import type { FFmpeg } from '@ffmpeg/ffmpeg';
 import {
   ArrowLeft,
@@ -1272,6 +1273,27 @@ export default function CutPage() {
     void registerFilesToBin(files, activePage !== 'media');
     e.target.value = '';
   };
+
+  const cutLocation = useLocation();
+  const cutHandoffRef = useRef(false);
+  useEffect(() => {
+    if (cutHandoffRef.current) return;
+    const handoff = cutLocation.state as StudioHandoffState | null;
+    if (!handoff) return;
+    cutHandoffRef.current = true;
+    if (handoff.studioFile) {
+      const baseName = handoff.studioFile.name.replace(/\.[^.]+$/, '') || 'Imported Cut';
+      setProjectName(baseName.slice(0, 40));
+      void registerFilesToBin([handoff.studioFile], true);
+      return;
+    }
+    if (handoff.studioPrompt) {
+      const cleanTitle = handoff.studioPrompt.trim().slice(0, 40);
+      if (cleanTitle) setProjectName(cleanTitle);
+      const brainSuffix = handoff.brainContext ? ` · Brain: ${handoff.brainContext.kitName}` : '';
+      setStatusMessage(`Starter ready: "${handoff.studioPrompt}"${brainSuffix}`);
+    }
+  }, [cutLocation.state, registerFilesToBin, setProjectName]);
 
   const handleGenerateSample = useCallback(
     async (sampleId: SampleClipId, autoAdd = true) => {

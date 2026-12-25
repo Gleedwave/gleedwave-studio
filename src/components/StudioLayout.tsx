@@ -1,29 +1,73 @@
 import { useState, useEffect } from 'react';
-import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
-  LayoutGrid,
   Menu,
   X,
+  Plus,
+  ChevronDown,
+  ChevronUp,
+  Brain,
+  Sparkles,
+  HelpCircle,
+  History,
+  Settings,
   ArrowUpRight,
   Waves,
   Search,
+  Trash2,
 } from 'lucide-react';
 import { STUDIO_TOOLS, ECOSYSTEM_LINKS } from '../data/studioTools';
 import { CrossOriginBadge } from './CrossOriginBadge';
 import { ToolIcon } from './ToolIcon';
 import { RouteErrorBoundary } from './RouteErrorBoundary';
 import { CommandPalette } from './CommandPalette';
+import { BrainDrawer } from './BrainDrawer';
+import {
+  StudioUtilityModals,
+  type UtilityModalKind,
+} from './StudioUtilityModals';
+import {
+  deleteProject,
+  listRecentProjects,
+  subscribeRecentProjects,
+  type StudioProjectSummary,
+} from '../utils/projectStore';
+import { useStudioPrefs } from '../utils/studioTheme';
+import { useBrainStore } from '../utils/brainStore';
+import { getProjectRoute } from '../utils/studioRouter';
+
+const RECENT_COLLAPSED_COUNT = 4;
 
 export function StudioLayout() {
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [brainOpen, setBrainOpen] = useState(false);
+  const [utilityModal, setUtilityModal] = useState<UtilityModalKind>(null);
+  const [showMoreRecent, setShowMoreRecent] = useState(false);
+  const [recentProjects, setRecentProjects] = useState<StudioProjectSummary[]>(
+    () => listRecentProjects(),
+  );
+
   const location = useLocation();
+  const navigate = useNavigate();
+  const { prefs, toggleSidebarCollapsed } = useStudioPrefs();
+  const { brain, activeKit } = useBrainStore();
 
   useEffect(() => {
-    const activeTool = STUDIO_TOOLS.find((tool) => tool.path === location.pathname);
-    document.title = activeTool
-      ? `${activeTool.name} — Gleedwave Studio`
-      : 'Gleedwave Studio — Local-First Creative Suite';
+    return subscribeRecentProjects(() => {
+      setRecentProjects(listRecentProjects());
+    });
+  }, []);
+
+  useEffect(() => {
+    const activeTool = STUDIO_TOOLS.find((tool) => location.pathname.startsWith(tool.path));
+    if (location.pathname === '/brain') {
+      document.title = 'Brain — Gleedwave Studio';
+    } else if (activeTool) {
+      document.title = `${activeTool.name} — Gleedwave Studio`;
+    } else {
+      document.title = 'Gleedwave Studio — Local-First Creative Suite';
+    }
   }, [location.pathname]);
 
   useEffect(() => {
@@ -33,120 +77,309 @@ export function StudioLayout() {
         setPaletteOpen((prev) => !prev);
       }
     };
+    const onOpenBrain = () => setBrainOpen(true);
+    const onOpenSettings = () => setUtilityModal('settings');
+    const onOpenNewProject = () => setUtilityModal('new-project');
+
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('gleedwave:open-brain', onOpenBrain);
+    window.addEventListener('gleedwave:open-settings', onOpenSettings);
+    window.addEventListener('gleedwave:open-new-project', onOpenNewProject);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('gleedwave:open-brain', onOpenBrain);
+      window.removeEventListener('gleedwave:open-settings', onOpenSettings);
+      window.removeEventListener('gleedwave:open-new-project', onOpenNewProject);
+    };
   }, []);
 
+  const collapsed = prefs.sidebarCollapsed;
+  const visibleRecents = showMoreRecent
+    ? recentProjects.slice(0, 12)
+    : recentProjects.slice(0, RECENT_COLLAPSED_COUNT);
+
+  const isBrainRoute = location.pathname === '/brain';
+
   return (
-    <div className="studio-shell">
-      {sidebarOpen && (
+    <div className={`studio-shell ${collapsed ? 'sidebar-collapsed' : ''}`}>
+      {mobileSidebarOpen && (
         <div
           className="sidebar-backdrop"
-          onClick={() => setSidebarOpen(false)}
+          onClick={() => setMobileSidebarOpen(false)}
           aria-hidden="true"
         />
       )}
 
       <aside
-        className={`studio-sidebar ${sidebarOpen ? 'open' : ''}`}
+        className={`studio-sidebar ${mobileSidebarOpen ? 'open' : ''} ${
+          collapsed ? 'collapsed' : ''
+        }`}
         aria-label="Studio navigation"
       >
-        <div className="sidebar-brand">
-          <div className="brand-mark" aria-hidden="true">
-            <Waves size={18} strokeWidth={2.2} />
-          </div>
-          <div className="brand-text">
-            <span className="brand-title">Gleedwave Studio</span>
-            <span className="brand-domain">studio.gleedwave.ai</span>
-          </div>
+        {/* 1. Top: Collapse toggle + Gleedwave Studio brand mark + New Project pill */}
+        <div className="sidebar-top-bar">
           <button
+            id="sidebar-collapse-toggle"
             type="button"
-            className="btn btn-icon"
-            style={{ marginLeft: 'auto', display: sidebarOpen ? 'inline-flex' : 'none' }}
-            onClick={() => setSidebarOpen(false)}
-            aria-label="Close navigation menu"
+            className="sidebar-menu-btn"
+            onClick={() => {
+              if (mobileSidebarOpen) {
+                setMobileSidebarOpen(false);
+              } else {
+                toggleSidebarCollapsed();
+              }
+            }}
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           >
-            <X size={16} />
+            {mobileSidebarOpen ? <X size={18} /> : <Menu size={18} />}
           </button>
+
+          {!collapsed && (
+            <Link
+              id="nav-home"
+              to="/"
+              className="sidebar-brand-link"
+              onClick={() => setMobileSidebarOpen(false)}
+            >
+              <span className="brand-mark" aria-hidden="true">
+                <Waves size={16} strokeWidth={2.2} />
+              </span>
+              <span className="brand-title">Gleedwave Studio</span>
+            </Link>
+          )}
+
+          {!collapsed && (
+            <button
+              id="sidebar-command-trigger"
+              type="button"
+              className="sidebar-menu-btn sidebar-search-icon"
+              onClick={() => {
+                setMobileSidebarOpen(false);
+                setPaletteOpen(true);
+              }}
+              aria-label="Quick jump (⌘K)"
+              title="Quick jump (⌘K)"
+            >
+              <Search size={15} />
+            </button>
+          )}
         </div>
 
         <button
-          id="sidebar-command-trigger"
+          id="sidebar-new-project-btn"
           type="button"
-          className="command-trigger"
+          className="sidebar-new-pill"
           onClick={() => {
-            setSidebarOpen(false);
-            setPaletteOpen(true);
+            setMobileSidebarOpen(false);
+            setUtilityModal('new-project');
           }}
+          title="New project"
         >
-          <Search size={14} color="#64748b" />
-          <span>Quick jump…</span>
-          <kbd className="kbd-pill">⌘K</kbd>
+          <Plus size={17} strokeWidth={2.25} />
+          {!collapsed && <span>New project</span>}
         </button>
 
-        <nav className="sidebar-nav" aria-label="Workspace overview">
-          <NavLink
-            id="nav-home"
-            to="/"
-            end
-            onClick={() => setSidebarOpen(false)}
-            className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+        <div className="sidebar-scroll-region">
+          {/* 2. Recent section */}
+          {!collapsed && (
+            <section className="sidebar-group" aria-label="Recent projects">
+              <div className="sidebar-section-label">Recent</div>
+              {recentProjects.length === 0 ? (
+                <div className="sidebar-recent-empty">
+                  Projects you create auto-save here
+                </div>
+              ) : (
+                <div className="sidebar-recent-list">
+                  {visibleRecents.map((project) => {
+                    const tool = STUDIO_TOOLS.find((t) => t.id === project.toolId);
+                    const href = getProjectRoute(project);
+                    return (
+                      <div key={project.id} className="sidebar-recent-row">
+                        <button
+                          type="button"
+                          className="sidebar-recent-item"
+                          onClick={() => {
+                            setMobileSidebarOpen(false);
+                            navigate(href);
+                          }}
+                          title={`${project.name} (${tool?.shortName ?? project.toolId})`}
+                        >
+                          <span className="sidebar-recent-icon">
+                            <ToolIcon toolId={project.toolId} size={14} />
+                          </span>
+                          <span className="sidebar-recent-name">{project.name}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="sidebar-recent-del"
+                          aria-label={`Remove ${project.name}`}
+                          title="Remove from recent"
+                          onClick={() => void deleteProject(project.id)}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {(recentProjects.length > RECENT_COLLAPSED_COUNT || recentProjects.length > 0) && (
+                <button
+                  id="sidebar-recent-toggle"
+                  type="button"
+                  className="sidebar-show-more"
+                  onClick={() => {
+                    if (recentProjects.length > RECENT_COLLAPSED_COUNT) {
+                      setShowMoreRecent((prev) => !prev);
+                    } else {
+                      setUtilityModal('activity');
+                    }
+                  }}
+                >
+                  {showMoreRecent ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                  <span>
+                    {recentProjects.length > RECENT_COLLAPSED_COUNT
+                      ? showMoreRecent
+                        ? 'Show less'
+                        : `Show more (${recentProjects.length - RECENT_COLLAPSED_COUNT})`
+                      : 'Show more'}
+                  </span>
+                </button>
+              )}
+            </section>
+          )}
+
+          {/* 3. Creative Suite section */}
+          <section className="sidebar-group" aria-label="Creative Suite">
+            {!collapsed && <div className="sidebar-section-label">Creative Suite</div>}
+            <nav className="sidebar-nav" aria-label="Studio applications">
+              {STUDIO_TOOLS.map((tool) => (
+                <NavLink
+                  key={tool.id}
+                  id={`nav-${tool.id}`}
+                  to={tool.path}
+                  onClick={() => setMobileSidebarOpen(false)}
+                  title={`${tool.shortName} (${tool.category})`}
+                  className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+                >
+                  <span className="nav-item-icon">
+                    <ToolIcon toolId={tool.id} size={16} />
+                  </span>
+                  {!collapsed && (
+                    <>
+                      <span className="nav-item-label">{tool.shortName}</span>
+                      <span className="nav-item-meta">{tool.category}</span>
+                    </>
+                  )}
+                </NavLink>
+              ))}
+            </nav>
+          </section>
+        </div>
+
+        {/* 4. Prominent Brain Entry (Gem manager slot) */}
+        <div className="sidebar-brain-slot">
+          <button
+            id="sidebar-brain-btn"
+            type="button"
+            className={`sidebar-brain-pill ${brainOpen || isBrainRoute ? 'active' : ''}`}
+            onClick={() => {
+              setMobileSidebarOpen(false);
+              setBrainOpen(true);
+            }}
+            title={
+              brain.enabled && activeKit
+                ? `Brain · Active: ${activeKit.name}`
+                : 'Brain · Brand kits, palettes & project context'
+            }
           >
-            <span className="nav-item-icon">
-              <LayoutGrid size={17} />
+            <span className="sidebar-brain-icon">
+              <Brain size={17} />
             </span>
-            <span>Studio Home</span>
-          </NavLink>
-        </nav>
+            {!collapsed && (
+              <>
+                <span className="sidebar-brain-copy">
+                  <span className="sidebar-brain-label">Brain</span>
+                  <span className="sidebar-brain-sub">
+                    {brain.enabled && activeKit ? activeKit.name : 'Brand kits & context'}
+                  </span>
+                </span>
+                <span
+                  className={`sidebar-brain-spark ${brain.enabled ? 'on' : ''}`}
+                  aria-hidden="true"
+                >
+                  <Sparkles size={13} />
+                </span>
+              </>
+            )}
+          </button>
+        </div>
 
-        <div className="sidebar-section-label">Creative Suite</div>
-
-        <nav className="sidebar-nav" aria-label="Studio applications">
-          {STUDIO_TOOLS.map((tool) => (
-            <NavLink
-              key={tool.id}
-              id={`nav-${tool.id}`}
-              to={tool.path}
-              onClick={() => setSidebarOpen(false)}
-              className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
-            >
-              <span className="nav-item-icon">
-                <ToolIcon toolId={tool.id} size={17} />
-              </span>
-              <span>{tool.shortName}</span>
-              <span className="nav-item-meta">{tool.category}</span>
-            </NavLink>
-          ))}
-        </nav>
-
-        <div className="sidebar-spacer" />
-
+        {/* 5. Bottom utility links + Cross-Origin Badge + Ecosystem */}
         <div className="sidebar-footer">
-          <CrossOriginBadge />
-
-          <div>
-            <div
-              className="sidebar-section-label"
-              style={{ padding: '4px 4px 6px' }}
+          <div className="sidebar-utility-list">
+            <button
+              id="sidebar-help-btn"
+              type="button"
+              className="sidebar-utility-btn"
+              onClick={() => {
+                setMobileSidebarOpen(false);
+                setUtilityModal('help');
+              }}
+              title="Help"
             >
-              Gleedwave Ecosystem
-            </div>
-            <div className="ecosystem-links">
+              <HelpCircle size={15} />
+              {!collapsed && <span>Help</span>}
+            </button>
+            <button
+              id="sidebar-activity-btn"
+              type="button"
+              className="sidebar-utility-btn"
+              onClick={() => {
+                setMobileSidebarOpen(false);
+                setUtilityModal('activity');
+              }}
+              title="Activity"
+            >
+              <History size={15} />
+              {!collapsed && <span>Activity</span>}
+            </button>
+            <button
+              id="sidebar-settings-btn"
+              type="button"
+              className="sidebar-utility-btn"
+              onClick={() => {
+                setMobileSidebarOpen(false);
+                setUtilityModal('settings');
+              }}
+              title="Settings"
+            >
+              <Settings size={15} />
+              {!collapsed && <span>Settings</span>}
+            </button>
+          </div>
+
+          {!collapsed && <CrossOriginBadge />}
+
+          {!collapsed && (
+            <div className="ecosystem-strip" aria-label="Gleedwave Ecosystem">
               {ECOSYSTEM_LINKS.map((item) => (
                 <a
                   key={item.href}
                   href={item.href}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="eco-link"
+                  className="eco-link-compact"
                   title={item.domain}
                 >
                   <span>{item.label}</span>
-                  <ArrowUpRight size={12} color="#94a3b8" />
+                  <ArrowUpRight size={11} />
                 </a>
               ))}
             </div>
-          </div>
+          )}
         </div>
       </aside>
 
@@ -156,19 +389,30 @@ export function StudioLayout() {
             <button
               id="mobile-menu-btn"
               type="button"
-              className="btn btn-icon"
-              onClick={() => setSidebarOpen(true)}
+              className="studio-icon-btn"
+              onClick={() => setMobileSidebarOpen(true)}
               aria-label="Open navigation menu"
             >
               <Menu size={17} />
             </button>
-            <span className="brand-title">Gleedwave Studio</span>
+            <Link to="/" className="brand-title">
+              Gleedwave Studio
+            </Link>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <button
+              id="mobile-brain-btn"
+              type="button"
+              className="studio-icon-btn"
+              onClick={() => setBrainOpen(true)}
+              aria-label="Open Brain"
+            >
+              <Brain size={16} />
+            </button>
+            <button
               id="mobile-command-btn"
               type="button"
-              className="btn btn-icon"
+              className="studio-icon-btn"
               onClick={() => setPaletteOpen(true)}
               aria-label="Open command palette"
             >
@@ -188,6 +432,18 @@ export function StudioLayout() {
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
+      />
+
+      <BrainDrawer
+        open={brainOpen}
+        onClose={() => setBrainOpen(false)}
+      />
+
+      <StudioUtilityModals
+        activeModal={utilityModal}
+        onClose={() => setUtilityModal(null)}
+        recentProjects={recentProjects}
+        onOpenBrain={() => setBrainOpen(true)}
       />
     </div>
   );

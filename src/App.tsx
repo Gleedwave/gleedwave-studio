@@ -12,6 +12,7 @@ const BoardPage = lazy(() => import('./pages/BoardPage'));
 const PhotoPage = lazy(() => import('./pages/PhotoPage'));
 const AudioPage = lazy(() => import('./pages/AudioPage'));
 const CodePage = lazy(() => import('./pages/CodePage'));
+const BrainPage = lazy(() => import('./pages/BrainPage'));
 
 export function App() {
   return (
@@ -19,6 +20,14 @@ export function App() {
       <Routes>
         <Route element={<StudioLayout />}>
           <Route index element={<StudioHome />} />
+          <Route
+            path="brain"
+            element={
+              <Suspense fallback={<RouteLoading />}>
+                <BrainPage />
+              </Suspense>
+            }
+          />
           <Route
             path="cut"
             element={

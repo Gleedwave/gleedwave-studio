@@ -16,8 +16,10 @@ import {
   PanelRightClose,
   PanelRightOpen,
 } from 'lucide-react';
+import { useLocation } from 'react-router-dom';
 import { EditorToolbar } from '../components/EditorToolbar';
 import { useStudioProject } from '../utils/projectStore';
+import type { StudioHandoffState } from '../utils/studioRouter';
 import {
   DEFAULT_ADJUSTMENTS,
   aspectRatioNumber,
@@ -759,6 +761,38 @@ export default function PhotoPage() {
       e.target.value = '';
     }
   };
+
+  const photoLocation = useLocation();
+  const photoHandoffRef = useRef(false);
+  useEffect(() => {
+    if (photoHandoffRef.current) return;
+    const handoff = photoLocation.state as StudioHandoffState | null;
+    if (!handoff) return;
+    photoHandoffRef.current = true;
+    if (handoff.studioFile) {
+      const file = handoff.studioFile;
+      const baseName = file.name.replace(/\.[^.]+$/, '') || 'Studio Photo';
+      setProjectName(baseName.slice(0, 40));
+      void importImageFileAsRasterLayer(file, imageCache).then(({ layer, width, height }) => {
+        setProjectState((prev) => ({
+          ...prev,
+          docWidth: width,
+          docHeight: height,
+          layers: [layer],
+          selectedLayerId: layer.id,
+        }));
+        window.requestAnimationFrame(() => fitToScreen(width, height));
+      });
+      return;
+    }
+    if (handoff.studioStarter === 'retouch' || handoff.studioPrompt) {
+      setRightDockCollapsed(false);
+      setAdjustmentsCollapsed(false);
+      if (handoff.studioPrompt && handoff.studioStarter === 'prompt') {
+        setProjectName(handoff.studioPrompt.trim().slice(0, 40));
+      }
+    }
+  }, [photoLocation.state, imageCache, setProjectName, setProjectState, fitToScreen]);
 
   // Adjustment mutations
   const handleAdjustmentChange = (key: keyof ColorAdjustments, value: number) => {

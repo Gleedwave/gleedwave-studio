@@ -17,6 +17,8 @@ import {
   type StudioProjectSummary,
 } from '../utils/projectStore';
 
+import { getProjectRoute } from '../utils/studioRouter';
+
 interface CommandPaletteProps {
   open: boolean;
   onClose: () => void;
@@ -62,9 +64,17 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
         id: 'route-home',
         group: 'Workspace',
         label: 'Studio Home',
-        subtitle: 'Overview & recent projects',
+        subtitle: 'Minimalist workspace & prompt launcher',
         keywords: 'home dashboard overview projects',
         internalPath: '/',
+      },
+      {
+        id: 'route-brain',
+        group: 'Workspace',
+        label: 'Brain',
+        subtitle: 'Brand kits, palettes, style rules & project context',
+        keywords: 'brain brand kit palette tone prompt context memory',
+        internalPath: '/brain',
       },
       ...STUDIO_TOOLS.map((tool) => ({
         id: `route-${tool.id}`,
@@ -86,7 +96,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
         subtitle: `${tool?.shortName ?? proj.toolId} · ${formatRelativeTime(proj.updatedAt)}`,
         keywords: `${proj.name} ${proj.toolId} ${proj.summary ?? ''} recent project`,
         toolId: proj.toolId,
-        internalPath: `${tool?.path ?? '/'}?project=${encodeURIComponent(proj.id)}`,
+        internalPath: getProjectRoute(proj),
       };
     });
 
