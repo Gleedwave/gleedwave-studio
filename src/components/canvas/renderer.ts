@@ -1,0 +1,577 @@
+import { buildShapeFillDef, buildShapeInnerSvg, isHexDark } from './shapeSvg';
+import type { CanvasLayer, CanvasPageData, ExportFormat, ExportSettings } from './types';
+
+function escapeXml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function loadImage(src: string): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+function wrapLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  letterSpacing: number,
+): string[] {
+  const measure = (s: string) =>
+    ctx.measureText(s).width + Math.max(0, s.length - 1) * letterSpacing;
+
+  const out: string[] = [];
+  const paragraphs = text.split('\n');
+  for (const para of paragraphs) {
+    if (!para) {
+      out.push('');
+      continue;
+    }
+    const words = para.split(' ');
+    let current = '';
+    for (const word of words) {
+      const candidate = current ? `${current} ${word}` : word;
+      if (current && measure(candidate) > maxWidth) {
+        out.push(current);
+        current = word;
+      } else {
+        current = candidate;
+      }
+    }
+    if (current) out.push(current);
+  }
+  return out;
+}
+
+function drawSpacedText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  letterSpacing: number,
+  strokeOnly = false,
+) {
+  if (!letterSpacing || Math.abs(letterSpacing) < 0.05) {
+    if (strokeOnly) ctx.strokeText(text, x, y);
+    else ctx.fillText(text, x, y);
+    return;
+  }
+  let cursor = x;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (strokeOnly) ctx.strokeText(ch, cursor, y);
+    else ctx.fillText(ch, cursor, y);
+    cursor += ctx.measureText(ch).width + letterSpacing;
+  }
+}
+
+function drawTextureOnCanvas(
+  ctx: CanvasRenderingContext2D,
+  page: CanvasPageData,
+) {
+  const { background: bg, width: w, height: h } = page;
+  if (bg.texture === 'none' || bg.mode === 'transparent') return;
+
+  const isDark = isHexDark(bg.colorA);
+  const ink = isDark ? 'rgba(255,255,255,0.65)' : 'rgba(15,23,42,0.55)';
+  const op = Math.max(0.04, Math.min(0.6, bg.textureOpacity));
+
+  ctx.save();
+  if (bg.texture === 'dots') {
+    ctx.globalAlpha = op;
+    ctx.fillStyle = ink;
+    for (let y = 12; y < h; y += 24) {
+      for (let x = 12; x < w; x += 24) {
+        ctx.beginPath();
+        ctx.arc(x, y, 1.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  } else if (bg.texture === 'grid') {
+    ctx.globalAlpha = op * 0.7;
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = 0; x <= w; x += 36) {
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, h);
+    }
+    for (let y = 0; y <= h; y += 36) {
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+    }
+    ctx.stroke();
+  } else if (bg.texture === 'diagonal') {
+    ctx.globalAlpha = op * 0.65;
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    for (let d = -h; d < w + h; d += 18) {
+      ctx.moveTo(d, 0);
+      ctx.lineTo(d + h, h);
+    }
+    ctx.stroke();
+  } else if (bg.texture === 'paper') {
+    ctx.globalAlpha = op * 0.4;
+    ctx.fillStyle = ink;
+    for (let y = 7; y < h; y += 14) {
+      for (let x = 7; x < w; x += 14) {
+        const jitter = ((x * 31 + y * 17) % 5) - 2;
+        ctx.fillRect(x + jitter, y, 1.2, 1.2);
+      }
+    }
+  } else if (bg.texture === 'mesh') {
+    ctx.globalAlpha = Math.min(0.9, op * 2.5);
+    const g1 = ctx.createRadialGradient(
+      w * 0.12,
+      h * 0.14,
+      0,
+      w * 0.12,
+      h * 0.14,
+      Math.max(w, h) * 0.46,
+    );
+    g1.addColorStop(0, 'rgba(37, 99, 235, 0.36)');
+    g1.addColorStop(1, 'rgba(37, 99, 235, 0)');
+    ctx.fillStyle = g1;
+    ctx.fillRect(0, 0, w, h);
+
+    const g2 = ctx.createRadialGradient(
+      w * 0.86,
+      h * 0.82,
+      0,
+      w * 0.86,
+      h * 0.82,
+      Math.max(w, h) * 0.46,
+    );
+    g2.addColorStop(0, 'rgba(14, 165, 233, 0.32)');
+    g2.addColorStop(1, 'rgba(14, 165, 233, 0)');
+    ctx.fillStyle = g2;
+    ctx.fillRect(0, 0, w, h);
+  }
+  ctx.restore();
+}
+
+async function renderShapeToCanvas(
+  ctx: CanvasRenderingContext2D,
+  layer: CanvasLayer,
+) {
+  const gradId = `exp-shg-${layer.id.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const { def, fillRef } = buildShapeFillDef(layer, gradId);
+  const inner = buildShapeInnerSvg(
+    layer.shapeType ?? 'rect',
+    layer.w,
+    layer.h,
+    fillRef,
+    layer.stroke ?? 'transparent',
+    layer.strokeWidth ?? 0,
+    layer.radius ?? 0,
+  );
+  const svgStr = `<svg xmlns="http://www.w3.org/2000/svg" width="${layer.w}" height="${layer.h}" viewBox="0 0 ${layer.w} ${layer.h}">${def ? `<defs>${def}</defs>` : ''}${inner}</svg>`;
+  const dataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgStr)}`;
+  const img = await loadImage(dataUrl);
+  if (img) {
+    ctx.drawImage(img, 0, 0, layer.w, layer.h);
+  }
+}
+
+async function renderImageToCanvas(
+  ctx: CanvasRenderingContext2D,
+  layer: CanvasLayer,
+) {
+  if (!layer.src) return;
+  const img = await loadImage(layer.src);
+  if (!img) return;
+
+  const rad = Math.min(layer.radius ?? 0, layer.w / 2, layer.h / 2);
+  ctx.save();
+  if (rad > 0) {
+    ctx.beginPath();
+    ctx.roundRect(0, 0, layer.w, layer.h, rad);
+    ctx.clip();
+  }
+
+  const f = layer.filters ?? { brightness: 100, contrast: 100, saturation: 100, blur: 0 };
+  const filterParts = [
+    f.brightness !== 100 ? `brightness(${f.brightness}%)` : '',
+    f.contrast !== 100 ? `contrast(${f.contrast}%)` : '',
+    f.saturation !== 100 ? `saturate(${f.saturation}%)` : '',
+    f.blur > 0 ? `blur(${f.blur}px)` : '',
+  ].filter(Boolean);
+  if (filterParts.length > 0) {
+    ctx.filter = filterParts.join(' ');
+  }
+
+  if (layer.flipH || layer.flipV) {
+    ctx.translate(layer.flipH ? layer.w : 0, layer.flipV ? layer.h : 0);
+    ctx.scale(layer.flipH ? -1 : 1, layer.flipV ? -1 : 1);
+  }
+
+  const iw = img.naturalWidth || layer.w;
+  const ih = img.naturalHeight || layer.h;
+  const fit = layer.fit ?? 'cover';
+
+  if (fit === 'fill') {
+    ctx.drawImage(img, 0, 0, layer.w, layer.h);
+  } else {
+    const scaleRatio =
+      fit === 'contain'
+        ? Math.min(layer.w / iw, layer.h / ih)
+        : Math.max(layer.w / iw, layer.h / ih);
+    const dw = iw * scaleRatio;
+    const dh = ih * scaleRatio;
+    const dx = (layer.w - dw) / 2;
+    const dy = (layer.h - dh) / 2;
+    ctx.drawImage(img, dx, dy, dw, dh);
+  }
+  ctx.restore();
+}
+
+function renderTextToCanvas(ctx: CanvasRenderingContext2D, layer: CanvasLayer) {
+  const fontSize = layer.fontSize ?? 48;
+  const weight = layer.fontWeight ?? 700;
+  const style = layer.fontStyle ?? 'normal';
+  const family = layer.fontFamily ?? 'sans-serif';
+  const lineHeight = fontSize * (layer.lineHeight ?? 1.18);
+  const letterSpacing = layer.letterSpacing ?? 0;
+  const padX = layer.textBgEnabled ? (layer.textBgPaddingX ?? 20) : 0;
+  const padY = layer.textBgEnabled ? (layer.textBgPaddingY ?? 10) : 0;
+
+  if (layer.textBgEnabled) {
+    ctx.save();
+    ctx.fillStyle = layer.textBgColor ?? '#2563eb';
+    const r = Math.min(layer.textBgRadius ?? 16, layer.w / 2, layer.h / 2);
+    ctx.beginPath();
+    ctx.roundRect(0, 0, layer.w, layer.h, r);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  ctx.save();
+  ctx.font = `${style} ${weight} ${fontSize}px ${family}`;
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = layer.color ?? '#0f172a';
+
+  if (layer.shadow?.enabled) {
+    ctx.shadowColor = layer.shadow.color;
+    ctx.shadowBlur = layer.shadow.blur;
+    ctx.shadowOffsetX = layer.shadow.offsetX;
+    ctx.shadowOffsetY = layer.shadow.offsetY;
+  }
+
+  const innerW = Math.max(20, layer.w - padX * 2);
+  const lines = wrapLines(ctx, layer.text ?? '', innerW, letterSpacing);
+  const totalTextH = lines.length * lineHeight;
+  const startY = layer.textBgEnabled
+    ? Math.max(padY, (layer.h - totalTextH) / 2 + (lineHeight - fontSize) * 0.12)
+    : padY;
+
+  const align = layer.textAlign ?? 'left';
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const lineW =
+      ctx.measureText(line).width + Math.max(0, line.length - 1) * letterSpacing;
+    let drawX = padX;
+    if (align === 'center') {
+      drawX = padX + (innerW - lineW) / 2;
+    } else if (align === 'right') {
+      drawX = padX + innerW - lineW;
+    }
+    const drawY = startY + i * lineHeight;
+
+    if ((layer.textOutlineWidth ?? 0) > 0) {
+      ctx.strokeStyle = layer.textOutlineColor ?? '#0f172a';
+      ctx.lineWidth = (layer.textOutlineWidth ?? 0) * 2;
+      ctx.lineJoin = 'round';
+      drawSpacedText(ctx, line, drawX, drawY, letterSpacing, true);
+    }
+
+    drawSpacedText(ctx, line, drawX, drawY, letterSpacing, false);
+
+    if (layer.textDecoration === 'underline' && line.length > 0) {
+      ctx.save();
+      ctx.shadowColor = 'transparent';
+      ctx.fillRect(drawX, drawY + fontSize * 1.04, lineW, Math.max(2, fontSize * 0.06));
+      ctx.restore();
+    }
+  }
+  ctx.restore();
+}
+
+export async function renderPageToCanvas(
+  page: CanvasPageData,
+  scale: number,
+  transparentBg: boolean,
+): Promise<HTMLCanvasElement> {
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(page.width * scale);
+  canvas.height = Math.round(page.height * scale);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+
+  ctx.save();
+  ctx.scale(scale, scale);
+
+  const bg = page.background;
+  const keepTransparent = transparentBg || bg.mode === 'transparent';
+
+  if (!keepTransparent) {
+    if (bg.mode === 'solid') {
+      ctx.fillStyle = bg.colorA;
+      ctx.fillRect(0, 0, page.width, page.height);
+    } else if (bg.mode === 'radial') {
+      const cx = page.width * 0.5;
+      const cy = page.height * 0.45;
+      const r = Math.hypot(page.width, page.height) * 0.62;
+      const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+      grad.addColorStop(0, bg.colorA);
+      grad.addColorStop(1, bg.colorB);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, page.width, page.height);
+    } else {
+      const rad = ((bg.angle - 90) * Math.PI) / 180;
+      const cx = page.width / 2;
+      const cy = page.height / 2;
+      const r = Math.hypot(page.width, page.height) / 2;
+      const grad = ctx.createLinearGradient(
+        cx - Math.cos(rad) * r,
+        cy - Math.sin(rad) * r,
+        cx + Math.cos(rad) * r,
+        cy + Math.sin(rad) * r,
+      );
+      grad.addColorStop(0, bg.colorA);
+      grad.addColorStop(1, bg.colorB);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, page.width, page.height);
+    }
+    drawTextureOnCanvas(ctx, page);
+  }
+
+  for (const layer of page.layers) {
+    if (!layer.visible) continue;
+    ctx.save();
+    ctx.globalAlpha = layer.opacity;
+    const cx = layer.x + layer.w / 2;
+    const cy = layer.y + layer.h / 2;
+    ctx.translate(cx, cy);
+    if (layer.rotation) {
+      ctx.rotate((layer.rotation * Math.PI) / 180);
+    }
+    ctx.translate(-layer.w / 2, -layer.h / 2);
+
+    if (layer.kind !== 'text' && layer.shadow?.enabled) {
+      ctx.shadowColor = layer.shadow.color;
+      ctx.shadowBlur = layer.shadow.blur;
+      ctx.shadowOffsetX = layer.shadow.offsetX;
+      ctx.shadowOffsetY = layer.shadow.offsetY;
+    }
+
+    if (layer.kind === 'shape') {
+      await renderShapeToCanvas(ctx, layer);
+    } else if (layer.kind === 'image') {
+      await renderImageToCanvas(ctx, layer);
+    } else if (layer.kind === 'text') {
+      renderTextToCanvas(ctx, layer);
+    }
+
+    ctx.restore();
+  }
+
+  ctx.restore();
+  return canvas;
+}
+
+export function buildPageSvg(page: CanvasPageData, transparentBg: boolean): string {
+  const defs: string[] = [];
+  const bg = page.background;
+  let bgMarkup = '';
+
+  const keepTransparent = transparentBg || bg.mode === 'transparent';
+  if (!keepTransparent) {
+    if (bg.mode === 'solid') {
+      bgMarkup = `  <rect width="${page.width}" height="${page.height}" fill="${escapeXml(bg.colorA)}" />`;
+    } else if (bg.mode === 'radial') {
+      defs.push(
+        `<radialGradient id="page-bg" cx="50%" cy="45%" r="70%"><stop offset="0%" stop-color="${escapeXml(bg.colorA)}" /><stop offset="100%" stop-color="${escapeXml(bg.colorB)}" /></radialGradient>`,
+      );
+      bgMarkup = `  <rect width="${page.width}" height="${page.height}" fill="url(#page-bg)" />`;
+    } else {
+      const rad = ((bg.angle - 90) * Math.PI) / 180;
+      const x1 = 50 - Math.cos(rad) * 50;
+      const y1 = 50 - Math.sin(rad) * 50;
+      const x2 = 50 + Math.cos(rad) * 50;
+      const y2 = 50 + Math.sin(rad) * 50;
+      defs.push(
+        `<linearGradient id="page-bg" x1="${x1.toFixed(1)}%" y1="${y1.toFixed(1)}%" x2="${x2.toFixed(1)}%" y2="${y2.toFixed(1)}%"><stop offset="0%" stop-color="${escapeXml(bg.colorA)}" /><stop offset="100%" stop-color="${escapeXml(bg.colorB)}" /></linearGradient>`,
+      );
+      bgMarkup = `  <rect width="${page.width}" height="${page.height}" fill="url(#page-bg)" />`;
+    }
+
+    if (bg.texture === 'dots' || bg.texture === 'grid' || bg.texture === 'diagonal') {
+      const ink = isHexDark(bg.colorA) ? '#ffffff' : '#0f172a';
+      const op = Math.max(0.05, Math.min(0.45, bg.textureOpacity));
+      if (bg.texture === 'dots') {
+        defs.push(
+          `<pattern id="page-tex" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="12" cy="12" r="1.4" fill="${ink}" fill-opacity="${op}" /></pattern>`,
+        );
+      } else if (bg.texture === 'grid') {
+        defs.push(
+          `<pattern id="page-tex" width="36" height="36" patternUnits="userSpaceOnUse"><path d="M 36 0 L 0 0 0 36" fill="none" stroke="${ink}" stroke-opacity="${(op * 0.7).toFixed(2)}" stroke-width="1" /></pattern>`,
+        );
+      } else {
+        defs.push(
+          `<pattern id="page-tex" width="18" height="18" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="18" stroke="${ink}" stroke-opacity="${(op * 0.7).toFixed(2)}" stroke-width="1.2" /></pattern>`,
+        );
+      }
+      bgMarkup += `\n  <rect width="${page.width}" height="${page.height}" fill="url(#page-tex)" />`;
+    }
+  }
+
+  const layersMarkup: string[] = [];
+
+  page.layers.forEach((layer, idx) => {
+    if (!layer.visible) return;
+    const cx = layer.x + layer.w / 2;
+    const cy = layer.y + layer.h / 2;
+    const transform = layer.rotation
+      ? `translate(${layer.x.toFixed(1)} ${layer.y.toFixed(1)}) rotate(${layer.rotation.toFixed(1)} ${(layer.w / 2).toFixed(1)} ${(layer.h / 2).toFixed(1)})`
+      : `translate(${layer.x.toFixed(1)} ${layer.y.toFixed(1)})`;
+
+    let filterAttr = '';
+    if (layer.shadow?.enabled) {
+      const fid = `shd-${idx}`;
+      defs.push(
+        `<filter id="${fid}" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="${layer.shadow.offsetX}" dy="${layer.shadow.offsetY}" stdDeviation="${(layer.shadow.blur / 2).toFixed(1)}" flood-color="${escapeXml(layer.shadow.color)}" /></filter>`,
+      );
+      filterAttr = ` filter="url(#${fid})"`;
+    }
+
+    if (layer.kind === 'shape') {
+      const gradId = `shg-${idx}`;
+      const { def, fillRef } = buildShapeFillDef(layer, gradId);
+      if (def) defs.push(def);
+      const inner = buildShapeInnerSvg(
+        layer.shapeType ?? 'rect',
+        layer.w,
+        layer.h,
+        fillRef,
+        layer.stroke ?? 'transparent',
+        layer.strokeWidth ?? 0,
+        layer.radius ?? 0,
+      );
+      layersMarkup.push(
+        `  <g opacity="${layer.opacity}" transform="${transform}"${filterAttr}>${inner}</g>`,
+      );
+    } else if (layer.kind === 'image' && layer.src) {
+      const clipId = `img-clip-${idx}`;
+      const rad = Math.min(layer.radius ?? 0, layer.w / 2, layer.h / 2);
+      defs.push(
+        `<clipPath id="${clipId}"><rect x="0" y="0" width="${layer.w}" height="${layer.h}" rx="${rad}" ry="${rad}" /></clipPath>`,
+      );
+      const flipStr =
+        layer.flipH || layer.flipV
+          ? ` transform="translate(${layer.flipH ? layer.w : 0} ${layer.flipV ? layer.h : 0}) scale(${layer.flipH ? -1 : 1} ${layer.flipV ? -1 : 1})"`
+          : '';
+      const preserve =
+        layer.fit === 'contain'
+          ? 'xMidYMid meet'
+          : layer.fit === 'fill'
+            ? 'none'
+            : 'xMidYMid slice';
+      layersMarkup.push(
+        `  <g opacity="${layer.opacity}" transform="${transform}"${filterAttr}><g clip-path="url(#${clipId})"><image href="${escapeXml(layer.src)}" width="${layer.w}" height="${layer.h}" preserveAspectRatio="${preserve}"${flipStr} /></g></g>`,
+      );
+    } else if (layer.kind === 'text') {
+      const fontSize = layer.fontSize ?? 48;
+      const lineHeight = fontSize * (layer.lineHeight ?? 1.18);
+      const padX = layer.textBgEnabled ? (layer.textBgPaddingX ?? 20) : 0;
+      const padY = layer.textBgEnabled ? (layer.textBgPaddingY ?? 10) : 0;
+      const align = layer.textAlign ?? 'left';
+      const anchor = align === 'center' ? 'middle' : align === 'right' ? 'end' : 'start';
+      const anchorX =
+        align === 'center' ? layer.w / 2 : align === 'right' ? layer.w - padX : padX;
+
+      const lines = (layer.text ?? '').split('\n');
+      const totalH = lines.length * lineHeight;
+      const startY = layer.textBgEnabled
+        ? Math.max(padY, (layer.h - totalH) / 2) + fontSize * 0.88
+        : padY + fontSize * 0.88;
+
+      const pillRect = layer.textBgEnabled
+        ? `<rect x="0" y="0" width="${layer.w}" height="${layer.h}" rx="${Math.min(layer.textBgRadius ?? 16, layer.w / 2, layer.h / 2)}" fill="${escapeXml(layer.textBgColor ?? '#2563eb')}" />`
+        : '';
+
+      const outlineAttrs =
+        (layer.textOutlineWidth ?? 0) > 0
+          ? ` stroke="${escapeXml(layer.textOutlineColor ?? '#0f172a')}" stroke-width="${(layer.textOutlineWidth ?? 0) * 2}" paint-order="stroke"`
+          : '';
+
+      const tspans = lines
+        .map(
+          (line, li) =>
+            `<tspan x="${anchorX.toFixed(1)}" y="${(startY + li * lineHeight).toFixed(1)}">${escapeXml(line || ' ')}</tspan>`,
+        )
+        .join('');
+
+      const textEl = `<text font-family="${escapeXml(layer.fontFamily ?? 'sans-serif')}" font-size="${fontSize}" font-weight="${layer.fontWeight ?? 700}" font-style="${layer.fontStyle ?? 'normal'}" text-decoration="${layer.textDecoration ?? 'none'}" letter-spacing="${layer.letterSpacing ?? 0}" text-anchor="${anchor}" fill="${escapeXml(layer.color ?? '#0f172a')}"${outlineAttrs}>${tspans}</text>`;
+      layersMarkup.push(
+        `  <g opacity="${layer.opacity}" transform="${transform}" data-center="${cx.toFixed(0)},${cy.toFixed(0)}"${filterAttr}>${pillRect}${textEl}</g>`,
+      );
+    }
+  });
+
+  const defsBlock = defs.length > 0 ? `  <defs>\n    ${defs.join('\n    ')}\n  </defs>\n` : '';
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${page.width}" height="${page.height}" viewBox="0 0 ${page.width} ${page.height}">\n${defsBlock}${bgMarkup}\n${layersMarkup.join('\n')}\n</svg>`;
+}
+
+export async function renderPageToBlob(
+  page: CanvasPageData,
+  settings: Pick<ExportSettings, 'format' | 'scale' | 'quality' | 'transparentBg'>,
+): Promise<{ blob: Blob; mimeType: string; ext: ExportFormat }> {
+  if (settings.format === 'svg') {
+    const svg = buildPageSvg(page, settings.transparentBg);
+    return {
+      blob: new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }),
+      mimeType: 'image/svg+xml',
+      ext: 'svg',
+    };
+  }
+
+  const allowTransparency = settings.format === 'png' && settings.transparentBg;
+  const canvas = await renderPageToCanvas(page, settings.scale, allowTransparency);
+  const mimeType =
+    settings.format === 'jpg'
+      ? 'image/jpeg'
+      : settings.format === 'webp'
+        ? 'image/webp'
+        : 'image/png';
+
+  const blob = await new Promise<Blob>((resolve) => {
+    canvas.toBlob(
+      (b) => resolve(b ?? new Blob([], { type: mimeType })),
+      mimeType,
+      settings.format === 'png' ? undefined : settings.quality,
+    );
+  });
+
+  return { blob, mimeType, ext: settings.format };
+}
+
+export function triggerBlobDownload(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
