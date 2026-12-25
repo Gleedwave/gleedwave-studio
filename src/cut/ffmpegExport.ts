@@ -2,6 +2,7 @@ import { FFmpeg } from '@ffmpeg/ffmpeg';
 import { fetchFile } from '@ffmpeg/util';
 import { getColorPresetById } from '../lib/colorPresets';
 import { loadGoogleFontCoepSafe } from '../lib/googleFonts';
+import { waitForFontsReady } from '../utils/fontLibrary';
 import {
   type AudioChannelState,
   type AudioClip,
@@ -161,6 +162,7 @@ async function renderTextOverlayPng(
     clip.fontFamily || '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
   if (clip.fontFamily) {
     await loadGoogleFontCoepSafe(clip.fontFamily);
+    await waitForFontsReady([{ fontFamily: clip.fontFamily, fontWeight: 700 }]);
   }
   const canvas = document.createElement('canvas');
   canvas.width = width;

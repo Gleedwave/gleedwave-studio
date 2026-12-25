@@ -36,6 +36,7 @@ import {
   FONT_OPTIONS,
   type CanvasLayer,
   type ImageFit,
+  type LayerAnimationType,
   type PageBackground,
 } from './types';
 import { FontPicker } from '../FontPicker';
@@ -197,6 +198,36 @@ export function TopPropertyBar({
               ariaLabel="Canvas font family"
               onChange={(cssFamily) => onUpdateSelected({ fontFamily: cssFamily })}
             />
+
+            <select
+              id="canvas-layer-animation-select"
+              className="cnv-prop-select"
+              style={{ maxWidth: 118 }}
+              aria-label="Layer motion animation"
+              title="Motion preset for MP4 export"
+              value={single.animation?.type ?? 'none'}
+              onChange={(e) => {
+                const type = e.target.value as LayerAnimationType;
+                onUpdateSelected({
+                  animation:
+                    type === 'none'
+                      ? undefined
+                      : {
+                          type,
+                          durationSec: single.animation?.durationSec ?? 1.0,
+                          delaySec: single.animation?.delaySec ?? 0.2,
+                          direction: type === 'slide' ? 'up' : undefined,
+                        },
+                });
+              }}
+            >
+              <option value="none">Motion: None</option>
+              <option value="fade">Fade In</option>
+              <option value="slide">Slide Up</option>
+              <option value="zoom">Zoom Pop</option>
+              <option value="typewriter">Typewriter</option>
+              <option value="ken-burns">Ken Burns</option>
+            </select>
 
             <div className="cnv-stepper">
               <button

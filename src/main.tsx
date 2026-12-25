@@ -2,6 +2,8 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
 import './styles/studioWorkspace.css';
+import './styles/studioFeatures.css';
+import './utils/bundledFonts';
 import App from './App';
 import { initStudioTheme } from './utils/studioTheme';
 

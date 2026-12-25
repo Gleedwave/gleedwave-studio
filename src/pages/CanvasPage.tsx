@@ -61,6 +61,7 @@ import {
 import {
   renderPagesToPdfBlob,
   renderPageToBlob,
+  renderPageToCanvas,
   triggerBlobDownload,
 } from '../components/canvas/renderer';
 import { LeftAssetRail, type LeftRailTab } from '../components/canvas/LeftAssetRail';
@@ -87,7 +88,7 @@ export default function CanvasPage() {
   const { projectId: routeProjectId } = useParams<{ projectId?: string }>();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { brain, activeKit, selectBrandKit } = useBrainStore();
+  const { activeKit } = useBrainStore();
   const initialDoc = useMemo(() => createInitialCanvasDocument(), []);
 
   const normalize = useCallback(
@@ -163,7 +164,7 @@ export default function CanvasPage() {
       }
     }
     preloadGoogleFonts(families);
-  }, [doc.pages, activeKit.fonts.heading, activeKit.fonts.body]);
+  }, [doc.pages, activeKit]);
 
   const showToast = useCallback((msg: string) => {
     setQuickToast(msg);
@@ -826,30 +827,25 @@ export default function CanvasPage() {
     showToast(`Exported ${slug}.${ext}`);
   };
 
-  // ---- Brand Kit Actions (Synced Live from Brain) ----
+  // ---- Brand Kit Actions (Synced with Shared Brand Kit) ----
 
-  const handleInsertBrandLogo = (variant: 'light' | 'dark') => {
-    const src = activeKit.logos?.[variant];
-    if (!src) {
-      showToast(`No ${variant} logo in "${activeKit.name}". Upload one in Brain.`);
-      return;
-    }
+  const handleInsertBrandLogo = (dataUrl: string, label: string, opacity = 1) => {
     const id = createId('img');
-    const w = Math.round(Math.min(340, activePage.width * 0.34));
-    const h = Math.round(w * 0.28);
+    const w = Math.round(Math.min(340, activePage.width * 0.28));
+    const h = Math.round(w * 0.42);
     const logoLayer: CanvasLayer = {
       id,
       kind: 'image',
-      name: `${activeKit.name} Logo (${variant})`,
-      x: Math.round(activePage.width * 0.06),
-      y: Math.round(activePage.height * 0.06),
+      name: label,
+      x: Math.round((activePage.width - w) / 2),
+      y: Math.round(activePage.height * 0.08),
       w,
       h,
       rotation: 0,
-      opacity: activeKit.watermarkOpacity,
+      opacity,
       visible: true,
       locked: false,
-      src,
+      src: dataUrl,
       fit: 'contain',
       radius: 0,
       flipH: false,
@@ -858,7 +854,7 @@ export default function CanvasPage() {
     };
     updateActivePage((p) => ({ ...p, layers: [...p.layers, logoLayer] }));
     setSelectedIds([id]);
-    showToast(`Inserted "${activeKit.name}" ${variant} logo.`);
+    showToast(`Inserted ${label} onto artboard.`);
   };
 
   const handleApplyBrandColor = (hex: string) => {
@@ -879,7 +875,32 @@ export default function CanvasPage() {
     showToast(`Applied ${hex} to selected layer(s).`);
   };
 
-  const handleApplyBrandTypography = (scope: 'selected' | 'all') => {
+  const handleApplyBrandFont = (fontStack: string, role: 'heading' | 'body' | 'mono') => {
+    const targetTextIds =
+      selectedIds.length > 0
+        ? selectedIds
+        : activePage.layers.filter((l) => l.kind === 'text').map((l) => l.id);
+    if (targetTextIds.length === 0) {
+      handleAddTextPreset(role === 'heading' ? 'heading' : 'body');
+      return;
+    }
+    updateActivePage((p) => ({
+      ...p,
+      layers: p.layers.map((l) =>
+        l.kind === 'text' && targetTextIds.includes(l.id)
+          ? { ...l, fontFamily: fontStack }
+          : l,
+      ),
+    }));
+    showToast(`Applied Brand ${role} font.`);
+  };
+
+  const handleApplyBrandTypography = (
+    scope: 'selected' | 'all',
+    headingFont: string,
+    bodyFont: string,
+    kitName: string,
+  ) => {
     updateActivePage((p) => ({
       ...p,
       layers: p.layers.map((l) => {
@@ -888,14 +909,19 @@ export default function CanvasPage() {
         const isHeading = (l.fontSize ?? 32) >= 42 || (l.fontWeight ?? 400) >= 700;
         return {
           ...l,
-          fontFamily: isHeading ? activeKit.fonts.heading : activeKit.fonts.body,
+          fontFamily: isHeading ? headingFont : bodyFont,
         };
       }),
     }));
-    showToast(`Applied "${activeKit.name}" typography.`);
+    showToast(`Applied "${kitName}" typography.`);
   };
 
-  const handleAddBrandText = (role: 'heading' | 'body') => {
+  const handleAddBrandText = (
+    role: 'heading' | 'body',
+    fontStack: string,
+    colorHex: string,
+    kitName: string,
+  ) => {
     const id = createId('txt');
     const isHeading = role === 'heading';
     const w = Math.min(isHeading ? 680 : 540, activePage.width - 80);
@@ -903,7 +929,7 @@ export default function CanvasPage() {
     const newLayer: CanvasLayer = {
       id,
       kind: 'text',
-      name: isHeading ? `${activeKit.name} Heading` : `${activeKit.name} Body`,
+      name: isHeading ? `${kitName} Heading` : `${kitName} Body`,
       x: Math.round((activePage.width - w) / 2),
       y: Math.round((activePage.height - h) / 2),
       w,
@@ -912,8 +938,8 @@ export default function CanvasPage() {
       opacity: 1,
       visible: true,
       locked: false,
-      text: isHeading ? activeKit.name : activeKit.tagline || 'Crafted with Gleedwave Studio.',
-      fontFamily: isHeading ? activeKit.fonts.heading : activeKit.fonts.body,
+      text: isHeading ? kitName : 'Crafted with Gleedwave Studio.',
+      fontFamily: fontStack,
       fontSize: isHeading ? 76 : 30,
       fontWeight: isHeading ? 800 : 500,
       fontStyle: 'normal',
@@ -921,7 +947,7 @@ export default function CanvasPage() {
       textAlign: 'left',
       lineHeight: 1.18,
       letterSpacing: isHeading ? -1.4 : 0,
-      color: isHeading ? activeKit.primaryColor : activeKit.textColor,
+      color: colorHex,
     };
     updateActivePage((p) => ({ ...p, layers: [...p.layers, newLayer] }));
     setSelectedIds([id]);
@@ -1452,13 +1478,6 @@ export default function CanvasPage() {
         <LeftAssetRail
           activeTab={leftTab}
           onSelectTab={setLeftTab}
-          activeBrandKit={activeKit}
-          brandKits={brain.brandKits}
-          onSelectBrandKit={selectBrandKit}
-          onInsertBrandLogo={handleInsertBrandLogo}
-          onApplyBrandColor={handleApplyBrandColor}
-          onApplyBrandTypography={handleApplyBrandTypography}
-          onAddBrandText={handleAddBrandText}
           activeTemplateId={doc.templateId}
           catalogEntries={catalogEntries}
           catalogLoading={catalogLoading}
@@ -1468,8 +1487,49 @@ export default function CanvasPage() {
           }}
           onApplyBuiltInTemplate={handleApplyBuiltInTemplate}
           onAddElement={handleAddElement}
+          onInsertGraphicLayer={(dataUrl, label, srcW, srcH) => {
+            const maxDim = Math.round(Math.min(activePage.width, activePage.height) * 0.45);
+            const ratio = srcW > 0 && srcH > 0 ? srcW / srcH : 1;
+            const w = ratio >= 1 ? maxDim : Math.round(maxDim * ratio);
+            const h = ratio >= 1 ? Math.round(maxDim / ratio) : maxDim;
+            const id = createId('img');
+            const layer: CanvasLayer = {
+              id,
+              kind: 'image',
+              name: label,
+              x: Math.round((activePage.width - w) / 2),
+              y: Math.round((activePage.height - h) / 2),
+              w: Math.max(96, w),
+              h: Math.max(96, h),
+              rotation: 0,
+              opacity: 1,
+              visible: true,
+              locked: false,
+              src: dataUrl,
+              fit: 'contain',
+              radius: 0,
+              flipH: false,
+              flipV: false,
+              filters: { ...DEFAULT_FILTERS },
+            };
+            updateActivePage((p) => ({ ...p, layers: [...p.layers, layer] }));
+            setSelectedIds([id]);
+            showToast(`Inserted ${label} onto artboard.`);
+          }}
+          onCaptureCurrentCanvas={async () => {
+            try {
+              return await renderPageToCanvas(activePage, 1, false);
+            } catch {
+              return null;
+            }
+          }}
           onAddTextPreset={handleAddTextPreset}
           onAddFontPairing={handleAddFontPairing}
+          onApplyBrandColor={handleApplyBrandColor}
+          onApplyBrandFont={handleApplyBrandFont}
+          onApplyBrandTypography={handleApplyBrandTypography}
+          onAddBrandText={handleAddBrandText}
+          onInsertBrandLogo={handleInsertBrandLogo}
           uploads={uploads}
           onUploadFiles={(files, kind) => {
             void handleUploadFiles(files, kind);

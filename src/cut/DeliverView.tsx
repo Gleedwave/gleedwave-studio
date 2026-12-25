@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Download,
   Cpu,
@@ -14,6 +15,7 @@ import {
   HardDriveUpload,
   ExternalLink,
   Subtitles,
+  Sparkles,
 } from 'lucide-react';
 import {
   DELIVER_PRESETS,
@@ -85,6 +87,7 @@ export function DeliverView({
   onRenderQueue,
   onRenderImmediate,
 }: DeliverViewProps) {
+  const navigate = useNavigate();
   const [driveNotice, setDriveNotice] = useState<string | null>(null);
   const [uploadingDrive, setUploadingDrive] = useState(false);
 
@@ -94,6 +97,36 @@ export function DeliverView({
   const estBytes = Math.round(((settings.bitrateKbps * 1000) / 8) * Math.max(1, totalDuration));
   const presetMeta =
     DELIVER_PRESETS[settings.presetId] ?? DELIVER_PRESETS['youtube-1080p'];
+
+  const handlePostToShowcase = (job?: DeliverQueueItem) => {
+    const targetJob =
+      job ?? safeQueue.find((q) => q.status === 'done' && q.outputBlob);
+    if (targetJob?.outputBlob) {
+      const file = new File(
+        [targetJob.outputBlob],
+        targetJob.outputName ?? `${projectName || 'cut-render'}.mp4`,
+        { type: targetJob.outputBlob.type || 'video/mp4' },
+      );
+      navigate('/showcase', {
+        state: {
+          showcaseDraft: {
+            title: projectName || 'Gleedwave Cut Video',
+            file,
+            tags: 'cut,video,studio',
+          },
+        },
+      });
+      return;
+    }
+    navigate('/showcase', {
+      state: {
+        showcaseDraft: {
+          title: projectName || 'Gleedwave Cut Video',
+          tags: 'cut,video,studio',
+        },
+      },
+    });
+  };
 
   const handleSendToDrive = async (job?: DeliverQueueItem) => {
     if (!driveApiUrl) {
@@ -366,6 +399,17 @@ export function DeliverView({
             <HardDriveUpload size={13} />
           )}
           {driveApiUrl ? 'Send to Drive' : 'Send to Drive (Connect Drive R2)'}
+        </button>
+
+        <button
+          id="deliver-post-showcase-btn"
+          type="button"
+          className="cut-nle-btn"
+          style={{ width: '100%' }}
+          onClick={() => handlePostToShowcase()}
+        >
+          <Sparkles size={13} />
+          Post to Showcase
         </button>
 
         {driveNotice && (

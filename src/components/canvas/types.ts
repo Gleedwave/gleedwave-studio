@@ -59,6 +59,29 @@ export interface ImageFilters {
   blur: number; // 0..24 px, default 0
 }
 
+export type LayerAnimationType =
+  | 'none'
+  | 'fade'
+  | 'slide'
+  | 'zoom'
+  | 'typewriter'
+  | 'ken-burns';
+
+export interface LayerAnimation {
+  type: LayerAnimationType;
+  durationSec: number;
+  delaySec: number;
+  direction?: 'up' | 'down' | 'left' | 'right';
+}
+
+export interface PageBackgroundVideo {
+  url: string;
+  loop?: boolean;
+  muted?: boolean;
+  opacity?: number;
+  playbackRate?: number;
+}
+
 export interface CanvasLayer {
   id: string;
   kind: LayerKind;
@@ -112,6 +135,9 @@ export interface CanvasLayer {
   flipV?: boolean;
   filters?: ImageFilters;
 
+  // Motion & Animation properties (Short Video Templates)
+  animation?: LayerAnimation;
+
   // Shared shadow
   shadow?: LayerShadow;
 }
@@ -131,6 +157,8 @@ export interface CanvasPageData {
   width: number;
   height: number;
   background: PageBackground;
+  backgroundVideo?: PageBackgroundVideo;
+  durationSec?: number;
   layers: CanvasLayer[];
 }
 
@@ -197,7 +225,7 @@ export interface SnapGuide {
   kind: 'center' | 'edge' | 'layer';
 }
 
-export type ExportFormat = 'png' | 'jpg' | 'webp' | 'svg' | 'pdf' | 'json';
+export type ExportFormat = 'png' | 'jpg' | 'webp' | 'svg' | 'pdf' | 'mp4' | 'json';
 
 export interface ExportSettings {
   format: ExportFormat;
@@ -408,6 +436,35 @@ export function normalizeCanvasDocument(
           textureOpacity:
             typeof bgRaw.textureOpacity === 'number' ? bgRaw.textureOpacity : 0.14,
         },
+        ...(po.backgroundVideo &&
+        typeof po.backgroundVideo === 'object' &&
+        typeof (po.backgroundVideo as Record<string, unknown>).url === 'string'
+          ? {
+              backgroundVideo: {
+                url: String((po.backgroundVideo as Record<string, unknown>).url),
+                loop: (po.backgroundVideo as Record<string, unknown>).loop !== false,
+                muted: (po.backgroundVideo as Record<string, unknown>).muted !== false,
+                opacity:
+                  typeof (po.backgroundVideo as Record<string, unknown>).opacity === 'number'
+                    ? Math.min(
+                        1,
+                        Math.max(
+                          0,
+                          Number((po.backgroundVideo as Record<string, unknown>).opacity),
+                        ),
+                      )
+                    : 0.4,
+                playbackRate:
+                  typeof (po.backgroundVideo as Record<string, unknown>).playbackRate ===
+                  'number'
+                    ? Number((po.backgroundVideo as Record<string, unknown>).playbackRate)
+                    : 1,
+              },
+            }
+          : {}),
+        ...(typeof po.durationSec === 'number' && po.durationSec > 0
+          ? { durationSec: Math.min(60, Math.max(1, po.durationSec)) }
+          : {}),
         layers,
       });
     }
@@ -527,6 +584,33 @@ function normalizeLayer(l: Record<string, unknown>): CanvasLayer {
     locked: typeof l.locked === 'boolean' ? l.locked : false,
     groupId: typeof l.groupId === 'string' ? l.groupId : null,
   };
+
+  if (l.animation && typeof l.animation === 'object') {
+    const a = l.animation as Record<string, unknown>;
+    const validTypes = ['none', 'fade', 'slide', 'zoom', 'typewriter', 'ken-burns'] as const;
+    const rawType = typeof a.type === 'string' ? a.type : 'none';
+    const animType = (
+      validTypes.includes(rawType as (typeof validTypes)[number]) ? rawType : 'none'
+    ) as LayerAnimationType;
+    if (animType !== 'none') {
+      base.animation = {
+        type: animType,
+        durationSec:
+          typeof a.durationSec === 'number' && a.durationSec > 0
+            ? Math.min(30, a.durationSec)
+            : 1,
+        delaySec:
+          typeof a.delaySec === 'number' && a.delaySec >= 0 ? Math.min(30, a.delaySec) : 0,
+        direction:
+          a.direction === 'up' ||
+          a.direction === 'down' ||
+          a.direction === 'left' ||
+          a.direction === 'right'
+            ? a.direction
+            : undefined,
+      };
+    }
+  }
 
   if (l.shadow && typeof l.shadow === 'object') {
     const s = l.shadow as Record<string, unknown>;

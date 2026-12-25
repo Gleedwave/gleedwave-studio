@@ -15,6 +15,9 @@ import {
   Waves,
   Search,
   Trash2,
+  Clapperboard,
+  Palette,
+  Sliders,
 } from 'lucide-react';
 import { STUDIO_TOOLS, ECOSYSTEM_LINKS } from '../data/studioTools';
 import { CrossOriginBadge } from './CrossOriginBadge';
@@ -63,6 +66,12 @@ export function StudioLayout() {
     const activeTool = STUDIO_TOOLS.find((tool) => location.pathname.startsWith(tool.path));
     if (location.pathname === '/brain') {
       document.title = 'Brain — Gleedwave Studio';
+    } else if (location.pathname === '/showcase') {
+      document.title = 'Showcase — Gleedwave Studio';
+    } else if (location.pathname === '/brand-kit') {
+      document.title = 'Brand Kit — Gleedwave Studio';
+    } else if (location.pathname === '/utilities') {
+      document.title = 'Utilities — Gleedwave Studio';
     } else if (activeTool) {
       document.title = `${activeTool.name} — Gleedwave Studio`;
     } else {
@@ -275,6 +284,60 @@ export function StudioLayout() {
                   )}
                 </NavLink>
               ))}
+
+              <NavLink
+                id="nav-showcase"
+                to="/showcase"
+                onClick={() => setMobileSidebarOpen(false)}
+                title="Showcase (Video Feed)"
+                className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+              >
+                <span className="nav-item-icon">
+                  <Clapperboard size={16} />
+                </span>
+                {!collapsed && (
+                  <>
+                    <span className="nav-item-label">Showcase</span>
+                    <span className="nav-item-meta">Feed</span>
+                  </>
+                )}
+              </NavLink>
+
+              <NavLink
+                id="nav-brand-kit"
+                to="/brand-kit"
+                onClick={() => setMobileSidebarOpen(false)}
+                title="Brand Kit (Shared Assets)"
+                className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+              >
+                <span className="nav-item-icon">
+                  <Palette size={16} />
+                </span>
+                {!collapsed && (
+                  <>
+                    <span className="nav-item-label">Brand Kit</span>
+                    <span className="nav-item-meta">Shared</span>
+                  </>
+                )}
+              </NavLink>
+
+              <NavLink
+                id="nav-utilities"
+                to="/utilities"
+                onClick={() => setMobileSidebarOpen(false)}
+                title="Utilities (Batch & Captions)"
+                className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+              >
+                <span className="nav-item-icon">
+                  <Sliders size={16} />
+                </span>
+                {!collapsed && (
+                  <>
+                    <span className="nav-item-label">Utilities</span>
+                    <span className="nav-item-meta">Batch</span>
+                  </>
+                )}
+              </NavLink>
             </nav>
           </section>
         </div>

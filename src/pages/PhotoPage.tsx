@@ -20,6 +20,9 @@ import {
   LayoutTemplate,
   Scissors,
   CloudUpload,
+  Archive,
+  Eraser,
+  Loader2,
 } from 'lucide-react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { EditorToolbar } from '../components/EditorToolbar';
@@ -38,6 +41,10 @@ import {
   saveBlobToGleedwaveDrive,
 } from '../lib/studioHandoff';
 import type { StudioHandoffState } from '../utils/studioRouter';
+import {
+  removeBackgroundClientSide,
+  type BackgroundRemovalProgress,
+} from '../utils/backgroundRemoval';
 import {
   DEFAULT_ADJUSTMENTS,
   DEFAULT_BRAND_WATERMARK,
@@ -81,6 +88,7 @@ import { CanvasStage } from '../components/photo/CanvasStage';
 import { AdjustmentsPanel } from '../components/photo/AdjustmentsPanel';
 import { LayersPanel } from '../components/photo/LayersPanel';
 import { ResizeExportModal } from '../components/photo/ResizeExportModal';
+import { PhotoBatchModal } from '../components/photo/PhotoBatchModal';
 import '../components/photo/photoEditor.css';
 
 const MAX_HISTORY = 40;
@@ -248,6 +256,10 @@ export default function PhotoPage() {
 
   const [modalOpen, setModalOpen] = useState(false);
   const [modalTab, setModalTab] = useState<'resize' | 'export'>('export');
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [bgRemoving, setBgRemoving] = useState(false);
+  const [bgProgress, setBgProgress] = useState<BackgroundRemovalProgress | null>(null);
+  const [bgCutoutReady, setBgCutoutReady] = useState(false);
   const [sendMenuOpen, setSendMenuOpen] = useState(false);
   const [handoffBusy, setHandoffBusy] = useState(false);
   const [photoToast, setPhotoToast] = useState<string | null>(null);
@@ -1070,6 +1082,76 @@ export default function PhotoPage() {
     }
   };
 
+  const exportCurrentPhotoAsFile = async (): Promise<File | null> => {
+    const blob = await exportFlattenedPngBlob();
+    if (!blob) return null;
+    const slug =
+      (projectName.trim() || 'studio-photo')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-') || 'studio-photo';
+    return new File([blob], `${slug}.png`, { type: 'image/png' });
+  };
+
+  const handleRemoveBackground = async () => {
+    if (bgRemoving) return;
+    const sourceBlob = await exportFlattenedPngBlob();
+    if (!sourceBlob) {
+      showToast('No photo layer available to segment.');
+      return;
+    }
+    setBgRemoving(true);
+    setBgCutoutReady(false);
+    setBgProgress({
+      stage: 'loading-engine',
+      percent: 5,
+      message: 'Initializing browser background remover…',
+    });
+    try {
+      const result = await removeBackgroundClientSide(sourceBlob, (p) => {
+        setBgProgress(p);
+      });
+      const layerId = createLayerId('cutout');
+      const cutoutLayer: RasterLayer = {
+        id: layerId,
+        kind: 'raster',
+        name: 'Subject Cutout (Transparent PNG)',
+        visible: true,
+        locked: false,
+        opacity: 100,
+        blendMode: 'normal',
+        x: 0,
+        y: 0,
+        width: state.docWidth,
+        height: state.docHeight,
+        rotation: 0,
+        flipX: false,
+        flipY: false,
+        dataUrl: result.dataUrl,
+        bitmapWidth: result.width,
+        bitmapHeight: result.height,
+      };
+      commitDocChange((prev) => ({
+        ...prev,
+        // Hide existing layers underneath so transparency checkerboard is immediately clear
+        layers: [
+          ...prev.layers.map((l) => ({ ...l, visible: false })),
+          cutoutLayer,
+        ],
+        selectedLayerId: layerId,
+      }));
+      setBgCutoutReady(true);
+      showToast(
+        result.engine === 'onnx-wasm'
+          ? 'Background removed via client-side ONNX WASM — transparent PNG layer added.'
+          : 'Background removed (offline edge cutout) — transparent PNG layer added.',
+      );
+    } catch {
+      showToast('Background removal failed. Please try again.');
+    } finally {
+      setBgRemoving(false);
+    }
+  };
+
   const handleApplyDocumentResize = async (
     width: number,
     height: number,
@@ -1148,6 +1230,33 @@ export default function PhotoPage() {
               title="Image Resize"
             >
               <Maximize2 size={14} /> Resize
+            </button>
+            <button
+              id="photo-batch-btn"
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setBatchOpen(true)}
+              title="Batch Export, Resize & Watermark to .ZIP"
+            >
+              <Archive size={14} /> Batch
+            </button>
+            <button
+              id="photo-remove-bg-btn"
+              type="button"
+              className="btn btn-sm"
+              disabled={bgRemoving}
+              onClick={() => void handleRemoveBackground()}
+              title="One-click client-side AI background remover (lazy WASM/ONNX)"
+            >
+              {bgRemoving ? (
+                <>
+                  <Loader2 size={14} className="spin" /> {bgProgress?.percent ?? 10}%
+                </>
+              ) : (
+                <>
+                  <Eraser size={14} /> Remove BG
+                </>
+              )}
             </button>
             <button
               id="photo-theme-toggle-btn"
@@ -1423,11 +1532,74 @@ export default function PhotoPage() {
         </aside>
       </div>
 
+      {(bgRemoving || bgCutoutReady) && (
+        <div
+          id="photo-bg-status-bar"
+          className="photo-bg-status-bar"
+          role="status"
+          aria-live="polite"
+        >
+          {bgRemoving && bgProgress ? (
+            <>
+              <Loader2 size={14} className="spin" />
+              <div className="photo-bg-progress-meta">
+                <span>{bgProgress.message}</span>
+                <div className="photo-bg-progress-track">
+                  <div
+                    className="photo-bg-progress-fill"
+                    style={{ width: `${bgProgress.percent}%` }}
+                  />
+                </div>
+              </div>
+              <span className="mono">{bgProgress.percent}%</span>
+            </>
+          ) : (
+            <>
+              <span>Transparent PNG cutout added as top layer.</span>
+              <div className="photo-bg-handoff-actions">
+                <button
+                  id="photo-cutout-open-canvas-btn"
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={handoffBusy}
+                  onClick={() => void handlePhotoHandoff('canvas')}
+                >
+                  <LayoutTemplate size={13} /> Open in Canvas
+                </button>
+                <button
+                  id="photo-cutout-send-cut-btn"
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={handoffBusy}
+                  onClick={() => void handlePhotoHandoff('cut')}
+                >
+                  <Scissors size={13} /> Send to Cut
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setBgCutoutReady(false)}
+                >
+                  Dismiss
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
       {photoToast && (
         <div className="studio-handoff-toast" role="status" aria-live="polite">
           {photoToast}
         </div>
       )}
+
+      {/* Batch Export & Resize (.ZIP) Modal */}
+      <PhotoBatchModal
+        open={batchOpen}
+        onClose={() => setBatchOpen(false)}
+        onExportCurrentPhotoFile={exportCurrentPhotoAsFile}
+      />
 
       {/* Image Resize & Export / Drive Modal */}
       {modalOpen && (

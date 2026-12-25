@@ -1,0 +1,336 @@
+{
+  "version": 1,
+  "basePath": "fonts",
+  "groups": [
+    "Clean",
+    "Bold Headline",
+    "Editorial Serif",
+    "Handwritten",
+    "Retro",
+    "Tech/Mono"
+  ],
+  "fonts": [
+    {
+      "id": "inter",
+      "family": "Inter",
+      "styleGroup": "Clean",
+      "license": "SIL OFL 1.1",
+      "weights": [400, 600, 700, 800],
+      "r2Paths": {
+        "400": "fonts/inter/400.woff2",
+        "600": "fonts/inter/600.woff2",
+        "700": "fonts/inter/700.woff2",
+        "800": "fonts/inter/800.woff2"
+      },
+      "googleFamily": "Inter:wght@400;600;700;800",
+      "cssStack": "\"Inter\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif"
+    },
+    {
+      "id": "plus-jakarta-sans",
+      "family": "Plus Jakarta Sans",
+      "styleGroup": "Clean",
+      "license": "SIL OFL 1.1",
+      "weights": [400, 600, 700, 800],
+      "r2Paths": {
+        "400": "fonts/plus-jakarta-sans/400.woff2",
+        "600": "fonts/plus-jakarta-sans/600.woff2",
+        "700": "fonts/plus-jakarta-sans/700.woff2",
+        "800": "fonts/plus-jakarta-sans/800.woff2"
+      },
+      "googleFamily": "Plus+Jakarta+Sans:wght@400;600;700;800",
+      "cssStack": "\"Plus Jakarta Sans\", \"Inter\", system-ui, sans-serif"
+    },
+    {
+      "id": "dm-sans",
+      "family": "DM Sans",
+      "styleGroup": "Clean",
+      "license": "SIL OFL 1.1",
+      "weights": [400, 500, 700],
+      "r2Paths": {
+        "400": "fonts/dm-sans/400.woff2",
+        "500": "fonts/dm-sans/500.woff2",
+        "700": "fonts/dm-sans/700.woff2"
+      },
+      "googleFamily": "DM+Sans:wght@400;500;700",
+      "cssStack": "\"DM Sans\", \"Helvetica Neue\", Arial, sans-serif"
+    },
+    {
+      "id": "outfit",
+      "family": "Outfit",
+      "styleGroup": "Clean",
+      "license": "SIL OFL 1.1",
+      "weights": [400, 600, 700, 800],
+      "r2Paths": {
+        "400": "fonts/outfit/400.woff2",
+        "600": "fonts/outfit/600.woff2",
+        "700": "fonts/outfit/700.woff2",
+        "800": "fonts/outfit/800.woff2"
+      },
+      "googleFamily": "Outfit:wght@400;600;700;800",
+      "cssStack": "\"Outfit\", \"Avenir Next\", system-ui, sans-serif"
+    },
+    {
+      "id": "syne",
+      "family": "Syne",
+      "styleGroup": "Bold Headline",
+      "license": "SIL OFL 1.1",
+      "weights": [600, 700, 800],
+      "r2Paths": {
+        "600": "fonts/syne/600.woff2",
+        "700": "fonts/syne/700.woff2",
+        "800": "fonts/syne/800.woff2"
+      },
+      "googleFamily": "Syne:wght@600;700;800",
+      "cssStack": "\"Syne\", \"Avenir Next\", \"Arial Black\", sans-serif"
+    },
+    {
+      "id": "bebas-neue",
+      "family": "Bebas Neue",
+      "styleGroup": "Bold Headline",
+      "license": "SIL OFL 1.1",
+      "weights": [400],
+      "r2Paths": {
+        "400": "fonts/bebas-neue/400.woff2"
+      },
+      "googleFamily": "Bebas+Neue",
+      "cssStack": "\"Bebas Neue\", Impact, \"Arial Narrow\", sans-serif"
+    },
+    {
+      "id": "anton",
+      "family": "Anton",
+      "styleGroup": "Bold Headline",
+      "license": "SIL OFL 1.1",
+      "weights": [400],
+      "r2Paths": {
+        "400": "fonts/anton/400.woff2"
+      },
+      "googleFamily": "Anton",
+      "cssStack": "\"Anton\", Impact, \"Arial Black\", sans-serif"
+    },
+    {
+      "id": "archivo-black",
+      "family": "Archivo Black",
+      "styleGroup": "Bold Headline",
+      "license": "SIL OFL 1.1",
+      "weights": [400],
+      "r2Paths": {
+        "400": "fonts/archivo-black/400.woff2"
+      },
+      "googleFamily": "Archivo+Black",
+      "cssStack": "\"Archivo Black\", \"Arial Black\", sans-serif"
+    },
+    {
+      "id": "playfair-display",
+      "family": "Playfair Display",
+      "styleGroup": "Editorial Serif",
+      "license": "SIL OFL 1.1",
+      "weights": [400, 600, 700, 800],
+      "r2Paths": {
+        "400": "fonts/playfair-display/400.woff2",
+        "600": "fonts/playfair-display/600.woff2",
+        "700": "fonts/playfair-display/700.woff2",
+        "800": "fonts/playfair-display/800.woff2"
+      },
+      "googleFamily": "Playfair+Display:wght@400;600;700;800",
+      "cssStack": "\"Playfair Display\", Georgia, \"Times New Roman\", serif"
+    },
+    {
+      "id": "fraunces",
+      "family": "Fraunces",
+      "styleGroup": "Editorial Serif",
+      "license": "SIL OFL 1.1",
+      "weights": [400, 600, 700],
+      "r2Paths": {
+        "400": "fonts/fraunces/400.woff2",
+        "600": "fonts/fraunces/600.woff2",
+        "700": "fonts/fraunces/700.woff2"
+      },
+      "googleFamily": "Fraunces:wght@400;600;700",
+      "cssStack": "\"Fraunces\", Georgia, Cambria, serif"
+    },
+    {
+      "id": "newsreader",
+      "family": "Newsreader",
+      "styleGroup": "Editorial Serif",
+      "license": "SIL OFL 1.1",
+      "weights": [400, 600, 700],
+      "r2Paths": {
+        "400": "fonts/newsreader/400.woff2",
+        "600": "fonts/newsreader/600.woff2",
+        "700": "fonts/newsreader/700.woff2"
+      },
+      "googleFamily": "Newsreader:wght@400;600;700",
+      "cssStack": "\"Newsreader\", Georgia, \"Times New Roman\", serif"
+    },
+    {
+      "id": "cormorant-garamond",
+      "family": "Cormorant Garamond",
+      "styleGroup": "Editorial Serif",
+      "license": "SIL OFL 1.1",
+      "weights": [400, 600, 700],
+      "r2Paths": {
+        "400": "fonts/cormorant-garamond/400.woff2",
+        "600": "fonts/cormorant-garamond/600.woff2",
+        "700": "fonts/cormorant-garamond/700.woff2"
+      },
+      "googleFamily": "Cormorant+Garamond:wght@400;600;700",
+      "cssStack": "\"Cormorant Garamond\", \"Palatino Linotype\", Georgia, serif"
+    },
+    {
+      "id": "caveat",
+      "family": "Caveat",
+      "styleGroup": "Handwritten",
+      "license": "SIL OFL 1.1",
+      "weights": [400, 600, 700],
+      "r2Paths": {
+        "400": "fonts/caveat/400.woff2",
+        "600": "fonts/caveat/600.woff2",
+        "700": "fonts/caveat/700.woff2"
+      },
+      "googleFamily": "Caveat:wght@400;600;700",
+      "cssStack": "\"Caveat\", \"Segoe Script\", \"Brush Script MT\", cursive"
+    },
+    {
+      "id": "pacifico",
+      "family": "Pacifico",
+      "styleGroup": "Handwritten",
+      "license": "SIL OFL 1.1",
+      "weights": [400],
+      "r2Paths": {
+        "400": "fonts/pacifico/400.woff2"
+      },
+      "googleFamily": "Pacifico",
+      "cssStack": "\"Pacifico\", \"Brush Script MT\", cursive"
+    },
+    {
+      "id": "dancing-script",
+      "family": "Dancing Script",
+      "styleGroup": "Handwritten",
+      "license": "SIL OFL 1.1",
+      "weights": [500, 700],
+      "r2Paths": {
+        "500": "fonts/dancing-script/500.woff2",
+        "700": "fonts/dancing-script/700.woff2"
+      },
+      "googleFamily": "Dancing+Script:wght@500;700",
+      "cssStack": "\"Dancing Script\", \"Snell Roundhand\", cursive"
+    },
+    {
+      "id": "patrick-hand",
+      "family": "Patrick Hand",
+      "styleGroup": "Handwritten",
+      "license": "SIL OFL 1.1",
+      "weights": [400],
+      "r2Paths": {
+        "400": "fonts/patrick-hand/400.woff2"
+      },
+      "googleFamily": "Patrick+Hand",
+      "cssStack": "\"Patrick Hand\", \"Comic Sans MS\", cursive"
+    },
+    {
+      "id": "abril-fatface",
+      "family": "Abril Fatface",
+      "styleGroup": "Retro",
+      "license": "SIL OFL 1.1",
+      "weights": [400],
+      "r2Paths": {
+        "400": "fonts/abril-fatface/400.woff2"
+      },
+      "googleFamily": "Abril+Fatface",
+      "cssStack": "\"Abril Fatface\", Georgia, \"Times New Roman\", serif"
+    },
+    {
+      "id": "righteous",
+      "family": "Righteous",
+      "styleGroup": "Retro",
+      "license": "SIL OFL 1.1",
+      "weights": [400],
+      "r2Paths": {
+        "400": "fonts/righteous/400.woff2"
+      },
+      "googleFamily": "Righteous",
+      "cssStack": "\"Righteous\", \"Trebuchet MS\", sans-serif"
+    },
+    {
+      "id": "bungee",
+      "family": "Bungee",
+      "styleGroup": "Retro",
+      "license": "SIL OFL 1.1",
+      "weights": [400],
+      "r2Paths": {
+        "400": "fonts/bungee/400.woff2"
+      },
+      "googleFamily": "Bungee",
+      "cssStack": "\"Bungee\", Impact, \"Arial Black\", sans-serif"
+    },
+    {
+      "id": "space-grotesk",
+      "family": "Space Grotesk",
+      "styleGroup": "Retro",
+      "license": "SIL OFL 1.1",
+      "weights": [400, 600, 700],
+      "r2Paths": {
+        "400": "fonts/space-grotesk/400.woff2",
+        "600": "fonts/space-grotesk/600.woff2",
+        "700": "fonts/space-grotesk/700.woff2"
+      },
+      "googleFamily": "Space+Grotesk:wght@400;600;700",
+      "cssStack": "\"Space Grotesk\", \"Helvetica Neue\", sans-serif"
+    },
+    {
+      "id": "jetbrains-mono",
+      "family": "JetBrains Mono",
+      "styleGroup": "Tech/Mono",
+      "license": "SIL OFL 1.1",
+      "weights": [400, 600, 700],
+      "r2Paths": {
+        "400": "fonts/jetbrains-mono/400.woff2",
+        "600": "fonts/jetbrains-mono/600.woff2",
+        "700": "fonts/jetbrains-mono/700.woff2"
+      },
+      "googleFamily": "JetBrains+Mono:wght@400;600;700",
+      "cssStack": "\"JetBrains Mono\", ui-monospace, \"SF Mono\", Menlo, monospace"
+    },
+    {
+      "id": "ibm-plex-mono",
+      "family": "IBM Plex Mono",
+      "styleGroup": "Tech/Mono",
+      "license": "SIL OFL 1.1",
+      "weights": [400, 600, 700],
+      "r2Paths": {
+        "400": "fonts/ibm-plex-mono/400.woff2",
+        "600": "fonts/ibm-plex-mono/600.woff2",
+        "700": "fonts/ibm-plex-mono/700.woff2"
+      },
+      "googleFamily": "IBM+Plex+Mono:wght@400;600;700",
+      "cssStack": "\"IBM Plex Mono\", ui-monospace, Menlo, monospace"
+    },
+    {
+      "id": "fira-code",
+      "family": "Fira Code",
+      "styleGroup": "Tech/Mono",
+      "license": "SIL OFL 1.1",
+      "weights": [400, 600, 700],
+      "r2Paths": {
+        "400": "fonts/fira-code/400.woff2",
+        "600": "fonts/fira-code/600.woff2",
+        "700": "fonts/fira-code/700.woff2"
+      },
+      "googleFamily": "Fira+Code:wght@400;600;700",
+      "cssStack": "\"Fira Code\", ui-monospace, Consolas, monospace"
+    },
+    {
+      "id": "space-mono",
+      "family": "Space Mono",
+      "styleGroup": "Tech/Mono",
+      "license": "SIL OFL 1.1",
+      "weights": [400, 700],
+      "r2Paths": {
+        "400": "fonts/space-mono/400.woff2",
+        "700": "fonts/space-mono/700.woff2"
+      },
+      "googleFamily": "Space+Mono:wght@400;700",
+      "cssStack": "\"Space Mono\", ui-monospace, \"Courier New\", monospace"
+    }
+  ]
+}

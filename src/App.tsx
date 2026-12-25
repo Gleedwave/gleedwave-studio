@@ -13,6 +13,9 @@ const PhotoPage = lazy(() => import('./pages/PhotoPage'));
 const AudioPage = lazy(() => import('./pages/AudioPage'));
 const CodePage = lazy(() => import('./pages/CodePage'));
 const BrainPage = lazy(() => import('./pages/BrainPage'));
+const ShowcasePage = lazy(() => import('./pages/ShowcasePage'));
+const BrandKitPage = lazy(() => import('./pages/BrandKitPage'));
+const UtilitiesPage = lazy(() => import('./pages/UtilitiesPage'));
 
 export function App() {
   return (
@@ -25,6 +28,30 @@ export function App() {
             element={
               <Suspense fallback={<RouteLoading />}>
                 <BrainPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="showcase"
+            element={
+              <Suspense fallback={<RouteLoading />}>
+                <ShowcasePage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="brand-kit"
+            element={
+              <Suspense fallback={<RouteLoading />}>
+                <BrandKitPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="utilities"
+            element={
+              <Suspense fallback={<RouteLoading />}>
+                <UtilitiesPage />
               </Suspense>
             }
           />

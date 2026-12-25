@@ -2084,11 +2084,12 @@
 .cnv-brand-select {
   flex: 1;
   min-width: 0;
+  width: 100%;
   height: 32px;
   padding: 0 9px;
   border-radius: 8px;
   border: 1px solid var(--cnv-border-strong);
-  background: #ffffff;
+  background: var(--cnv-surface-solid);
   color: var(--cnv-ink);
   font-size: 0.76rem;
   font-weight: 650;
@@ -2179,17 +2180,16 @@
 }
 
 .cnv-brand-swatch-btn {
-  display: grid;
-  grid-template-columns: 18px minmax(0, 1fr);
-  grid-template-rows: auto auto;
-  column-gap: 7px;
-  row-gap: 1px;
+  display: flex;
   align-items: center;
-  padding: 6px 7px;
+  gap: 7px;
+  padding: 6px 8px;
   border-radius: 9px;
   border: 1px solid var(--cnv-border);
-  background: #ffffff;
+  background: var(--cnv-surface-solid);
   color: var(--cnv-ink);
+  font-size: 0.72rem;
+  font-weight: 550;
   cursor: pointer;
   text-align: left;
   transition: border-color 120ms ease;

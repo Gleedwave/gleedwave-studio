@@ -1128,7 +1128,6 @@ export function VnInspectorPanel({
                         }
                       />
                     </label>
-
                     <div className="control-row">
                       <span className="control-label-row">Font Family</span>
                       <FontPicker
@@ -1141,9 +1140,10 @@ export function VnInspectorPanel({
                         }
                         brandFonts={activeBrandKit.fonts}
                         ariaLabel="Title font family"
-                        onChange={(cssFamily) =>
-                          onPatchT1(selectedT1.id, { fontFamily: cssFamily })
-                        }
+                        onChange={(cssFamily, displayName) => {
+                          onPatchT1(selectedT1.id, { fontFamily: cssFamily });
+                          onStatus(`Applied font "${displayName}".`);
+                        }}
                       />
                     </div>
 
