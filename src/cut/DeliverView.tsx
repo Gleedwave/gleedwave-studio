@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   Download,
   Cpu,
@@ -10,6 +11,8 @@ import {
   ShieldAlert,
   Trash2,
   Film,
+  HardDriveUpload,
+  ExternalLink,
 } from 'lucide-react';
 import {
   DELIVER_PRESETS,
@@ -71,11 +74,55 @@ export function DeliverView({
   onRenderQueue,
   onRenderImmediate,
 }: DeliverViewProps) {
+  const [driveNotice, setDriveNotice] = useState<string | null>(null);
+  const [uploadingDrive, setUploadingDrive] = useState(false);
+
+  const driveApiUrl = (import.meta.env.VITE_DRIVE_API_URL as string | undefined)?.trim() || '';
   const safeQueue = queue ?? [];
   const isBusy = ffmpegStatus === 'loading' || ffmpegStatus === 'processing';
   const estBytes = Math.round(((settings.bitrateKbps * 1000) / 8) * Math.max(1, totalDuration));
   const presetMeta =
     DELIVER_PRESETS[settings.presetId] ?? DELIVER_PRESETS['youtube-1080p'];
+
+  const handleSendToDrive = async (job?: DeliverQueueItem) => {
+    if (!driveApiUrl) {
+      setDriveNotice(
+        'Connect Drive R2 — Configure VITE_DRIVE_API_URL to push renders directly to drive.gleedwave.ai (local download remains 100% available).',
+      );
+      return;
+    }
+
+    const targetJob =
+      job ?? safeQueue.find((q) => q.status === 'done' && q.outputBlob);
+    if (!targetJob?.outputBlob) {
+      setDriveNotice('Render a video or WAV clip first, then send it to Drive.');
+      return;
+    }
+
+    try {
+      setUploadingDrive(true);
+      setDriveNotice(`Uploading ${targetJob.outputName ?? 'render'} to Gleedwave Drive…`);
+      const form = new FormData();
+      form.append(
+        'file',
+        targetJob.outputBlob,
+        targetJob.outputName ?? `${projectName || 'render'}.${presetMeta.ext}`,
+      );
+      form.append('project', projectName || 'Gleedwave Cut');
+      const res = await fetch(`${driveApiUrl.replace(/\/+$/, '')}/upload`, {
+        method: 'POST',
+        body: form,
+      });
+      if (!res.ok) throw new Error(`Drive upload failed (HTTP ${res.status}).`);
+      setDriveNotice(`Uploaded ${targetJob.outputName ?? 'render'} to Gleedwave Drive.`);
+    } catch (err) {
+      setDriveNotice(
+        err instanceof Error ? err.message : 'Unable to upload to Drive.',
+      );
+    } finally {
+      setUploadingDrive(false);
+    }
+  };
 
   const selectPreset = (presetId: DeliverPresetId) => {
     const p = DELIVER_PRESETS[presetId];
@@ -253,6 +300,36 @@ export function DeliverView({
             Render Now
           </button>
         </div>
+
+        <button
+          id="deliver-send-drive-btn"
+          type="button"
+          className="cut-nle-btn"
+          style={{ width: '100%' }}
+          onClick={() => void handleSendToDrive()}
+          disabled={uploadingDrive}
+        >
+          {uploadingDrive ? (
+            <Loader2 size={13} className="spin" />
+          ) : (
+            <HardDriveUpload size={13} />
+          )}
+          {driveApiUrl ? 'Send to Drive' : 'Send to Drive (Connect Drive R2)'}
+        </button>
+
+        {driveNotice && (
+          <div className="cut-drive-notice" role="status">
+            <span>{driveNotice}</span>
+            <a
+              href="https://drive.gleedwave.ai"
+              target="_blank"
+              rel="noreferrer"
+              className="cut-drive-link"
+            >
+              Open Drive <ExternalLink size={11} />
+            </a>
+          </div>
+        )}
       </aside>
 
       {/* Right: Render Queue + Engine Telemetry */}
@@ -346,14 +423,25 @@ export function DeliverView({
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                       {job.status === 'done' && job.outputUrl && (
-                        <a
-                          href={job.outputUrl}
-                          download={job.outputName}
-                          className="cut-nle-btn primary"
-                        >
-                          <Download size={12} /> Download (
-                          {job.outputBytes ? fmtBytes(job.outputBytes) : 'file'})
-                        </a>
+                        <>
+                          <a
+                            href={job.outputUrl}
+                            download={job.outputName}
+                            className="cut-nle-btn primary"
+                          >
+                            <Download size={12} /> Download (
+                            {job.outputBytes ? fmtBytes(job.outputBytes) : 'file'})
+                          </a>
+                          <button
+                            type="button"
+                            className="cut-nle-btn"
+                            title={driveApiUrl ? 'Upload render to Drive' : 'Connect Drive R2'}
+                            onClick={() => void handleSendToDrive(job)}
+                            disabled={uploadingDrive}
+                          >
+                            <HardDriveUpload size={12} /> Drive
+                          </button>
+                        </>
                       )}
                       {job.status === 'done' && (
                         <CheckCircle2 size={16} color="#10b981" />

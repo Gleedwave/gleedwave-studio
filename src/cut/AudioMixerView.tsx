@@ -25,6 +25,8 @@ export function AudioMixerView({
   const anySolo = Boolean(
     channels?.V1?.solo || channels?.A1?.solo || channels?.A2?.solo,
   );
+  const masterLevel = meterLevels?.MASTER ?? 0;
+  const masterClip = masterLevel >= 0.94;
 
   return (
     <div className="cut-fairlight-page">
@@ -51,6 +53,7 @@ export function AudioMixerView({
           const mutedBySolo = anySolo && !ch.solo;
           const level = ch.muted || mutedBySolo ? 0 : (meterLevels?.[track] ?? 0);
           const levelPct = Math.round(Math.max(0, Math.min(1, level)) * 100);
+          const isClipping = level >= 0.94 || (ch.gainDb > 2 && level >= 0.86);
           const dbText =
             ch.gainDb <= -47.5
               ? '-∞ dB'
@@ -60,8 +63,16 @@ export function AudioMixerView({
             <div key={track} className="cut-mixer-strip">
               <div className="cut-mixer-strip-title">
                 <span>{ch.label}</span>
-                <span className="mono" style={{ opacity: 0.65, fontSize: '0.68rem' }}>
-                  {track}
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <span
+                    className={`cut-clip-led ${isClipping ? 'lit' : ''}`}
+                    title={isClipping ? 'Peak clipping (>= 0 dB)' : '0 dB Peak indicator'}
+                  >
+                    0dB
+                  </span>
+                  <span className="mono" style={{ opacity: 0.65, fontSize: '0.68rem' }}>
+                    {track}
+                  </span>
                 </span>
               </div>
 
@@ -185,8 +196,16 @@ export function AudioMixerView({
         <div className="cut-mixer-strip master">
           <div className="cut-mixer-strip-title">
             <span>Master Bus</span>
-            <span className="mono" style={{ opacity: 0.7, fontSize: '0.68rem' }}>
-              MAIN L/R
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              <span
+                className={`cut-clip-led ${masterClip ? 'lit' : ''}`}
+                title={masterClip ? 'Master bus peak clipping!' : 'Master 0 dBFS peak LED'}
+              >
+                CLIP
+              </span>
+              <span className="mono" style={{ opacity: 0.7, fontSize: '0.68rem' }}>
+                MAIN L/R
+              </span>
             </span>
           </div>
 
@@ -208,7 +227,7 @@ export function AudioMixerView({
                 <div
                   className="cut-meter-fill"
                   style={{
-                    height: `${Math.round(Math.min(1, meterLevels?.MASTER ?? 0) * 100)}%`,
+                    height: `${Math.round(Math.min(1, masterLevel) * 100)}%`,
                   }}
                 />
               </div>
@@ -216,7 +235,7 @@ export function AudioMixerView({
                 <div
                   className="cut-meter-fill"
                   style={{
-                    height: `${Math.round(Math.min(1, (meterLevels?.MASTER ?? 0) * 0.94) * 100)}%`,
+                    height: `${Math.round(Math.min(1, masterLevel * 0.94) * 100)}%`,
                   }}
                 />
               </div>
@@ -224,8 +243,8 @@ export function AudioMixerView({
           </div>
 
           <div className="cut-fader-readout mono">
-            {(meterLevels?.MASTER ?? 0) > 0.01
-              ? `${(20 * Math.log10(Math.max(0.001, meterLevels?.MASTER ?? 0))).toFixed(1)} dBFS`
+            {masterLevel > 0.01
+              ? `${(20 * Math.log10(Math.max(0.001, masterLevel))).toFixed(1)} dBFS`
               : '-∞ dBFS'}
           </div>
         </div>

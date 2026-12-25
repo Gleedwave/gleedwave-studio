@@ -176,16 +176,23 @@ async function renderTextOverlayPng(
   const bx = Math.max(12, Math.min(width - boxW - 12, cx - boxW / 2));
   const by = Math.max(12, Math.min(height - boxH - 12, cy - boxH / 2));
 
-  ctx.fillStyle = clip.bgColor;
-  ctx.beginPath();
-  ctx.roundRect(bx, by, boxW, boxH, Math.round(14 * scaleFactor));
-  ctx.fill();
+  if (clip.pillBg !== false) {
+    ctx.fillStyle = clip.bgColor;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, boxW, boxH, Math.round(14 * scaleFactor));
+    ctx.fill();
+  }
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = clip.color;
-  ctx.shadowColor = 'rgba(0,0,0,0.35)';
-  ctx.shadowBlur = 10;
+  if (clip.textShadow !== false) {
+    ctx.shadowColor = 'rgba(0,0,0,0.6)';
+    ctx.shadowBlur = 12;
+  } else {
+    ctx.shadowColor = 'transparent';
+    ctx.shadowBlur = 0;
+  }
   ctx.font = `700 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
   ctx.fillText(
     text,
@@ -515,7 +522,7 @@ export async function runDeliverExport({
     // Burn in T1 titles / lower-thirds via transparent PNG overlays
     const activeOverlays =
       settings.burnTextOverlays && t1Visible
-        ? t1Clips.filter((t) => t.text.trim().length > 0)
+        ? (t1Clips ?? []).filter((t) => t.text.trim().length > 0)
         : [];
 
     for (let i = 0; i < activeOverlays.length; i += 1) {

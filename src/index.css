@@ -2865,6 +2865,7 @@ a {
 .cut-safe-guides {
   position: absolute;
   inset: 0;
+  z-index: 6;
   pointer-events: none;
 }
 
@@ -2900,6 +2901,7 @@ a {
 
 .cut-draggable-title {
   position: absolute;
+  z-index: 12;
   transform: translate(-50%, -50%);
   padding: 6px 16px;
   border-radius: 10px;
@@ -3798,6 +3800,395 @@ a {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+/* Viewer Zoom, Live Transitions, On-Canvas Transform & T1 Handles */
+
+.cut-stage-canvas-area.zoom-100 {
+  overflow: auto;
+}
+
+.cut-preview-box-16x9.zoom-50 {
+  width: min(50cqw, calc(50cqh * 16 / 9));
+  height: min(50cqh, calc(50cqw * 9 / 16));
+}
+
+.cut-preview-box-16x9.vertical-9x16.zoom-50 {
+  width: min(50cqw, calc(50cqh * 9 / 16));
+  height: min(50cqh, calc(50cqw * 16 / 9));
+}
+
+.cut-preview-box-16x9.zoom-100 {
+  width: 960px;
+  height: 540px;
+  max-width: none;
+  max-height: none;
+  flex-shrink: 0;
+}
+
+.cut-preview-box-16x9.vertical-9x16.zoom-100 {
+  width: 360px;
+  height: 640px;
+  max-width: none;
+  max-height: none;
+  flex-shrink: 0;
+}
+
+.cut-zoom-segmented {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(15, 23, 42, 0.72);
+  overflow: hidden;
+}
+
+.cut-zoom-seg-btn {
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 0.66rem;
+  font-weight: 650;
+  padding: 3px 6px;
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.cut-zoom-seg-btn:hover {
+  color: #f8fafc;
+}
+
+.cut-zoom-seg-btn.active {
+  background: #2563eb;
+  color: #ffffff;
+}
+
+.cut-preview-outgoing {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.cut-preview-video,
+.cut-preview-image {
+  position: relative;
+  z-index: 2;
+}
+
+.cut-live-trans-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 8;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(37, 99, 235, 0.85);
+  color: #ffffff;
+  font-size: 0.66rem;
+  font-weight: 700;
+  pointer-events: none;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+}
+
+.cut-transform-overlay {
+  position: absolute;
+  inset: 4%;
+  z-index: 9;
+  border: 1.5px dashed rgba(56, 189, 248, 0.92);
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.55);
+  cursor: move;
+  touch-action: none;
+}
+
+.cut-transform-hud {
+  position: absolute;
+  top: -22px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  color: #bae6fd;
+  font-size: 0.64rem;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.cut-transform-handle {
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  background: #38bdf8;
+  border: 1.5px solid #020617;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  z-index: 10;
+}
+
+.cut-transform-handle.nw {
+  top: -6px;
+  left: -6px;
+  cursor: nwse-resize;
+}
+
+.cut-transform-handle.ne {
+  top: -6px;
+  right: -6px;
+  cursor: nesw-resize;
+}
+
+.cut-transform-handle.sw {
+  bottom: -6px;
+  left: -6px;
+  cursor: nesw-resize;
+}
+
+.cut-transform-handle.se {
+  bottom: -6px;
+  right: -6px;
+  cursor: nwse-resize;
+}
+
+.cut-draggable-title.selected {
+  outline: 1.5px dashed rgba(56, 189, 248, 0.95);
+  outline-offset: 3px;
+}
+
+.cut-title-resize-handle {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  width: 11px;
+  height: 11px;
+  border-radius: 999px;
+  background: #38bdf8;
+  border: 1.5px solid #020617;
+  cursor: nwse-resize;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+}
+
+.cut-inline-title-input {
+  background: rgba(2, 6, 23, 0.55);
+  border: 1px solid #38bdf8;
+  border-radius: 5px;
+  padding: 2px 6px;
+  font-weight: 700;
+  text-align: center;
+  min-width: 120px;
+  outline: none;
+}
+
+.cut-title-style-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.cut-title-style-chip {
+  padding: 5px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--nle-border);
+  background: var(--nle-panel-elev);
+  color: var(--nle-ink);
+  font-size: 0.67rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: border-color 110ms ease, background-color 110ms ease;
+}
+
+.cut-title-style-chip:hover {
+  border-color: rgba(59, 130, 246, 0.6);
+  background: rgba(59, 130, 246, 0.12);
+}
+
+/* Audio Fade Handles, Snap Guide Badge & Playhead SMPTE Scrub Tooltip */
+
+.cut-audio-fade-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.cut-fade-handle {
+  position: absolute;
+  top: 2px;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  transform: rotate(45deg);
+  background: #5eead4;
+  border: 1px solid #042f2e;
+  cursor: ew-resize;
+  z-index: 6;
+  opacity: 0.78;
+  transition: transform 100ms ease, opacity 100ms ease;
+}
+
+.cut-fade-handle:hover {
+  opacity: 1;
+  transform: rotate(45deg) scale(1.22);
+}
+
+.cut-snap-guide-badge {
+  position: absolute;
+  top: 2px;
+  left: 4px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #f59e0b;
+  color: #020617;
+  font-size: 0.6rem;
+  font-weight: 800;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.cut-playhead-smpte {
+  position: absolute;
+  top: -2px;
+  left: 8px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #ef4444;
+  color: #ffffff;
+  font-size: 0.64rem;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+/* Fairlight 0 dB Peak / Clip Warning LED */
+
+.cut-clip-led {
+  padding: 1px 4px;
+  border-radius: 4px;
+  font-size: 0.58rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  background: rgba(148, 163, 184, 0.14);
+  color: var(--nle-muted);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  transition: background-color 90ms ease, color 90ms ease, box-shadow 90ms ease;
+}
+
+.cut-clip-led.lit {
+  background: #ef4444;
+  color: #ffffff;
+  border-color: #fca5a5;
+  box-shadow: 0 0 10px rgba(239, 68, 68, 0.75);
+}
+
+/* Deliver Drive R2 Notice */
+
+.cut-drive-notice {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: rgba(14, 165, 233, 0.1);
+  font-size: 0.72rem;
+  line-height: 1.4;
+}
+
+.cut-drive-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 650;
+  color: #38bdf8;
+  text-decoration: none;
+}
+
+.cut-drive-link:hover {
+  text-decoration: underline;
+}
+
+/* Keyboard Shortcuts Cheatsheet Modal */
+
+.cut-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(2, 6, 23, 0.64);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.cut-modal-card {
+  width: 100%;
+  max-width: 440px;
+  border-radius: 14px;
+  border: 1px solid var(--nle-border);
+  background: var(--nle-panel);
+  color: var(--nle-ink);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+
+.cut-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--nle-border);
+  background: var(--nle-panel-elev);
+  font-size: 0.86rem;
+}
+
+.cut-shortcuts-list {
+  display: flex;
+  flex-direction: column;
+  padding: 10px 14px 14px;
+  gap: 6px;
+  max-height: 70vh;
+  overflow-y: auto;
+}
+
+.cut-shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 6px;
+  border-radius: 6px;
+  background: var(--nle-panel-elev);
+  font-size: 0.76rem;
+}
+
+.cut-shortcut-desc {
+  color: var(--nle-ink);
+  opacity: 0.9;
+}
+
+.cut-kbd {
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--nle-border);
+  background: var(--nle-panel);
+  color: #38bdf8;
+  font-size: 0.68rem;
+  font-weight: 700;
+  white-space: nowrap;
 }
 
 @media (max-width: 1120px) {

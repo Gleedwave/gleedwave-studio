@@ -35,20 +35,30 @@ import {
   type VideoClip,
   clipKey,
   fmtShortTime,
+  fmtTimecode,
 } from './types';
+
+export type ClipDragMode = 'move' | 'trim-left' | 'trim-right' | 'fade-in' | 'fade-out';
 
 interface ClipDragSession {
   track: TrackId;
   clipId: string;
-  mode: 'move' | 'trim-left' | 'trim-right';
+  mode: ClipDragMode;
   startClientX: number;
   origStart: number;
   origDuration: number;
   origSourceStart: number;
+  origFadeIn: number;
+  origFadeOut: number;
   sourceDuration: number;
   speed: number;
   isImage: boolean;
   moved: boolean;
+}
+
+interface SnapPoint {
+  time: number;
+  label: string;
 }
 
 interface MagneticTimelineProps {
@@ -68,8 +78,8 @@ interface MagneticTimelineProps {
   magneticRipple: boolean;
   t1Visible: boolean;
   channels: Record<'V1' | 'A1' | 'A2', AudioChannelState>;
-  canUnlinkSelected?: boolean;
-  onUnlinkSelected?: () => void;
+  linkToggleState?: 'unlink' | 'link' | 'disabled';
+  onToggleLinkSelected?: () => void;
   onSelectTool: (tool: TimelineTool) => void;
   onSetPlayhead: (time: number) => void;
   onSetZoom: (zoom: number) => void;
@@ -89,9 +99,16 @@ interface MagneticTimelineProps {
   onUpdateClipTiming: (
     track: TrackId,
     clipId: string,
-    patch: { start?: number; duration?: number; sourceStart?: number },
+    patch: {
+      start?: number;
+      duration?: number;
+      sourceStart?: number;
+      fadeIn?: number;
+      fadeOut?: number;
+    },
+    dragMode?: ClipDragMode,
   ) => void;
-  onFinishClipDrag: (track: TrackId, moved: boolean) => void;
+  onFinishClipDrag: (track: TrackId, moved: boolean, dragMode?: ClipDragMode) => void;
 }
 
 export function MagneticTimeline({
@@ -111,8 +128,8 @@ export function MagneticTimeline({
   magneticRipple,
   t1Visible,
   channels,
-  canUnlinkSelected = false,
-  onUnlinkSelected,
+  linkToggleState = 'disabled',
+  onToggleLinkSelected,
   onSelectTool,
   onSetPlayhead,
   onSetZoom,
@@ -137,7 +154,8 @@ export function MagneticTimeline({
   const scrubbingRef = useRef(false);
   const dragRef = useRef<ClipDragSession | null>(null);
 
-  const [snapGuideTime, setSnapGuideTime] = useState<number | null>(null);
+  const [isScrubbing, setIsScrubbing] = useState(false);
+  const [snapGuide, setSnapGuide] = useState<SnapPoint | null>(null);
   const [trimTooltip, setTrimTooltip] = useState<{
     x: number;
     label: string;
@@ -146,6 +164,13 @@ export function MagneticTimeline({
   const v1Muted = Boolean(channels?.V1?.muted);
   const a1Muted = Boolean(channels?.A1?.muted);
   const a2Muted = Boolean(channels?.A2?.muted);
+
+  const safeV1 = v1Clips ?? [];
+  const safeA1 = a1Clips ?? [];
+  const safeA2 = a2Clips ?? [];
+  const safeT1 = t1Clips ?? [];
+  const safeMarkers = markers ?? [];
+  const safeSelected = selectedKeys ?? [];
 
   const timelineWidthPx = Math.max(720, Math.ceil((totalDuration + 2) * zoom));
 
@@ -159,49 +184,70 @@ export function MagneticTimeline({
     return ticks;
   }, [totalDuration, rulerStepSec]);
 
-  const getSnapPoints = useCallback(
-    (excludeId: string): number[] => {
-      const pts = [0, playhead, ...(markers ?? []).map((m) => m.time)];
-      for (const c of v1Clips ?? []) {
-        if (c.id !== excludeId) pts.push(c.start, c.start + c.duration);
+  const getSnapPoints = (excludeId: string): SnapPoint[] => {
+    const pts: SnapPoint[] = [
+      { time: 0, label: '00:00' },
+      { time: playhead, label: 'Playhead' },
+      ...safeMarkers.map((m) => ({
+        time: m.time,
+        label: m.label || 'Marker',
+      })),
+    ];
+    for (const c of safeV1) {
+      if (c.id !== excludeId) {
+        pts.push(
+          { time: c.start, label: 'V1 In' },
+          { time: c.start + c.duration, label: 'V1 Out' },
+        );
       }
-      for (const c of a1Clips ?? []) {
-        if (c.id !== excludeId) pts.push(c.start, c.start + c.duration);
+    }
+    for (const c of safeA1) {
+      if (c.id !== excludeId) {
+        pts.push(
+          { time: c.start, label: 'A1 In' },
+          { time: c.start + c.duration, label: 'A1 Out' },
+        );
       }
-      for (const c of a2Clips ?? []) {
-        if (c.id !== excludeId) pts.push(c.start, c.start + c.duration);
+    }
+    for (const c of safeA2) {
+      if (c.id !== excludeId) {
+        pts.push(
+          { time: c.start, label: 'A2 In' },
+          { time: c.start + c.duration, label: 'A2 Out' },
+        );
       }
-      for (const c of t1Clips ?? []) {
-        if (c.id !== excludeId) pts.push(c.start, c.start + c.duration);
+    }
+    for (const c of safeT1) {
+      if (c.id !== excludeId) {
+        pts.push(
+          { time: c.start, label: 'T1 In' },
+          { time: c.start + c.duration, label: 'T1 Out' },
+        );
       }
-      return pts;
-    },
-    [playhead, markers, v1Clips, a1Clips, a2Clips, t1Clips],
-  );
+    }
+    return pts;
+  };
 
-  const applySnap = useCallback(
-    (rawTime: number, excludeId: string): number => {
-      if (!snapEnabled) {
-        setSnapGuideTime(null);
-        return Math.max(0, Number(rawTime.toFixed(2)));
+  const applySnap = (rawTime: number, excludeId: string): number => {
+    if (!snapEnabled) {
+      setSnapGuide(null);
+      return Math.max(0, Number(rawTime.toFixed(2)));
+    }
+    const threshold = 11 / zoom;
+    let best = rawTime;
+    let bestDist = threshold;
+    let guide: SnapPoint | null = null;
+    for (const pt of getSnapPoints(excludeId)) {
+      const d = Math.abs(rawTime - pt.time);
+      if (d < bestDist) {
+        bestDist = d;
+        best = pt.time;
+        guide = pt;
       }
-      const threshold = 10 / zoom;
-      let best = rawTime;
-      let bestDist = threshold;
-      let guide: number | null = null;
-      for (const pt of getSnapPoints(excludeId)) {
-        const d = Math.abs(rawTime - pt);
-        if (d < bestDist) {
-          bestDist = d;
-          best = pt;
-          guide = pt;
-        }
-      }
-      setSnapGuideTime(guide);
-      return Math.max(0, Number(best.toFixed(2)));
-    },
-    [snapEnabled, zoom, getSnapPoints],
-  );
+    }
+    setSnapGuide(guide);
+    return Math.max(0, Number(best.toFixed(2)));
+  };
 
   const clientXToTime = useCallback(
     (clientX: number): number => {
@@ -218,7 +264,7 @@ export function MagneticTimeline({
     e: ReactPointerEvent<HTMLElement>,
     track: TrackId,
     clipId: string,
-    mode: 'move' | 'trim-left' | 'trim-right',
+    mode: ClipDragMode,
   ) => {
     e.stopPropagation();
 
@@ -232,23 +278,23 @@ export function MagneticTimeline({
 
     const key = clipKey(track, clipId);
     if (e.shiftKey || e.metaKey || e.ctrlKey) {
-      const next = selectedKeys.includes(key)
-        ? selectedKeys.filter((k) => k !== key)
-        : [...selectedKeys, key];
+      const next = safeSelected.includes(key)
+        ? safeSelected.filter((k) => k !== key)
+        : [...safeSelected, key];
       onSelectKeys(next);
       if (mode === 'move') return;
-    } else if (!selectedKeys.includes(key)) {
+    } else if (!safeSelected.includes(key)) {
       onSelectKeys([key]);
     }
 
-    const vClip = track === 'V1' ? v1Clips.find((c) => c.id === clipId) : null;
+    const vClip = track === 'V1' ? safeV1.find((c) => c.id === clipId) : null;
     const aClip =
       track === 'A1'
-        ? a1Clips.find((c) => c.id === clipId)
+        ? safeA1.find((c) => c.id === clipId)
         : track === 'A2'
-          ? a2Clips.find((c) => c.id === clipId)
+          ? safeA2.find((c) => c.id === clipId)
           : null;
-    const tClip = track === 'T1' ? t1Clips.find((c) => c.id === clipId) : null;
+    const tClip = track === 'T1' ? safeT1.find((c) => c.id === clipId) : null;
     const target = vClip ?? aClip ?? tClip;
     if (!target) return;
 
@@ -262,6 +308,8 @@ export function MagneticTimeline({
       origStart: target.start,
       origDuration: target.duration,
       origSourceStart: vClip?.sourceStart ?? aClip?.sourceStart ?? 0,
+      origFadeIn: vClip?.fadeIn ?? aClip?.fadeIn ?? tClip?.fadeIn ?? 0,
+      origFadeOut: vClip?.fadeOut ?? aClip?.fadeOut ?? tClip?.fadeOut ?? 0,
       sourceDuration: vClip?.sourceDuration ?? aClip?.sourceDuration ?? 60,
       speed: vClip?.speed ?? aClip?.speed ?? 1,
       isImage: vClip?.kind === 'image',
@@ -277,9 +325,35 @@ export function MagneticTimeline({
 
     const minDur = 0.25;
 
+    if (drag.mode === 'fade-in') {
+      const maxFade = Math.max(0, Number((drag.origDuration - drag.origFadeOut - 0.1).toFixed(2)));
+      const nextFadeIn = Number(
+        Math.max(0, Math.min(maxFade, drag.origFadeIn + deltaSec)).toFixed(2),
+      );
+      onUpdateClipTiming(drag.track, drag.clipId, { fadeIn: nextFadeIn }, 'fade-in');
+      setTrimTooltip({
+        x: (drag.origStart + nextFadeIn) * zoom,
+        label: `Fade In ${nextFadeIn.toFixed(2)}s`,
+      });
+      return;
+    }
+
+    if (drag.mode === 'fade-out') {
+      const maxFade = Math.max(0, Number((drag.origDuration - drag.origFadeIn - 0.1).toFixed(2)));
+      const nextFadeOut = Number(
+        Math.max(0, Math.min(maxFade, drag.origFadeOut - deltaSec)).toFixed(2),
+      );
+      onUpdateClipTiming(drag.track, drag.clipId, { fadeOut: nextFadeOut }, 'fade-out');
+      setTrimTooltip({
+        x: (drag.origStart + drag.origDuration - nextFadeOut) * zoom,
+        label: `Fade Out ${nextFadeOut.toFixed(2)}s`,
+      });
+      return;
+    }
+
     if (drag.mode === 'move') {
       const nextStart = applySnap(drag.origStart + deltaSec, drag.clipId);
-      onUpdateClipTiming(drag.track, drag.clipId, { start: nextStart });
+      onUpdateClipTiming(drag.track, drag.clipId, { start: nextStart }, 'move');
       setTrimTooltip({ x: nextStart * zoom, label: `Start ${fmtShortTime(nextStart)}` });
       return;
     }
@@ -297,18 +371,28 @@ export function MagneticTimeline({
         const nextSrcStart = Number(
           Math.max(0, drag.origSourceStart + clampedDelta * drag.speed).toFixed(2),
         );
-        onUpdateClipTiming(drag.track, drag.clipId, {
-          start: nextStart,
-          duration: nextDur,
-          sourceStart: nextSrcStart,
-        });
-        setTrimTooltip({ x: nextStart * zoom, label: `Dur ${nextDur.toFixed(1)}s` });
+        onUpdateClipTiming(
+          drag.track,
+          drag.clipId,
+          {
+            start: nextStart,
+            duration: nextDur,
+            sourceStart: nextSrcStart,
+          },
+          'trim-left',
+        );
+        setTrimTooltip({ x: nextStart * zoom, label: `In ${fmtShortTime(nextStart)} · ${nextDur.toFixed(1)}s` });
       } else {
         const nextDur = Number(Math.max(minDur, origEnd - nextStart).toFixed(2));
-        onUpdateClipTiming(drag.track, drag.clipId, {
-          start: Number(nextStart.toFixed(2)),
-          duration: nextDur,
-        });
+        onUpdateClipTiming(
+          drag.track,
+          drag.clipId,
+          {
+            start: Number(nextStart.toFixed(2)),
+            duration: nextDur,
+          },
+          'trim-left',
+        );
         setTrimTooltip({ x: nextStart * zoom, label: `Dur ${nextDur.toFixed(1)}s` });
       }
       return;
@@ -322,20 +406,20 @@ export function MagneticTimeline({
       nextDur = Math.min(Math.max(minDur, maxDur), nextDur);
     }
     const rounded = Number(nextDur.toFixed(2));
-    onUpdateClipTiming(drag.track, drag.clipId, { duration: rounded });
+    onUpdateClipTiming(drag.track, drag.clipId, { duration: rounded }, 'trim-right');
     setTrimTooltip({
       x: (drag.origStart + rounded) * zoom,
-      label: `Dur ${rounded.toFixed(1)}s`,
+      label: `Out ${fmtShortTime(drag.origStart + rounded)} · ${rounded.toFixed(1)}s`,
     });
   };
 
   const handleCanvasPointerUp = () => {
     const drag = dragRef.current;
     if (drag) {
-      onFinishClipDrag(drag.track, drag.moved);
+      onFinishClipDrag(drag.track, drag.moved, drag.mode);
     }
     dragRef.current = null;
-    setSnapGuideTime(null);
+    setSnapGuide(null);
     setTrimTooltip(null);
   };
 
@@ -363,15 +447,20 @@ export function MagneticTimeline({
         }
       }}
     >
-      {clips.map((clip) => {
+      {(clips ?? []).map((clip) => {
         const key = clipKey(track, clip.id);
-        const isSel = selectedKeys.includes(key);
+        const isSel = safeSelected.includes(key);
         const asset = mediaBinById.get(clip.mediaId);
         const peaks = asset?.waveform ?? [];
         const clipW = Math.max(40, clip.duration * zoom - 2);
+        const fadeInPx = Math.min(clipW * 0.48, Math.max(0, clip.fadeIn * zoom));
+        const fadeOutPx = Math.min(clipW * 0.48, Math.max(0, clip.fadeOut * zoom));
+
         return (
           <div
             key={clip.id}
+            data-clip-track={track}
+            data-clip-id={clip.id}
             className={`cut-clip cut-clip-audio ${track === 'A2' ? 'a2-tint' : ''} ${isSel ? 'selected' : ''}`}
             style={{ left: `${clip.start * zoom}px`, width: `${clipW}px` }}
             onPointerDown={(e) => handleClipPointerDown(e, track, clip.id, 'move')}
@@ -389,19 +478,86 @@ export function MagneticTimeline({
                   ))}
               </div>
             )}
+
+            {/* Sloped Volume Envelope Fade In / Fade Out Curve Overlay */}
+            {(fadeInPx > 1 || fadeOutPx > 1) && (
+              <svg
+                className="cut-audio-fade-svg"
+                viewBox={`0 0 ${clipW} 40`}
+                preserveAspectRatio="none"
+                aria-hidden="true"
+              >
+                {fadeInPx > 1 && (
+                  <>
+                    <polygon
+                      points={`0,0 ${fadeInPx},0 0,40`}
+                      fill="rgba(2, 6, 23, 0.56)"
+                    />
+                    <line
+                      x1="0"
+                      y1="40"
+                      x2={fadeInPx}
+                      y2="2"
+                      stroke="#5eead4"
+                      strokeWidth="1.6"
+                    />
+                  </>
+                )}
+                {fadeOutPx > 1 && (
+                  <>
+                    <polygon
+                      points={`${clipW - fadeOutPx},0 ${clipW},0 ${clipW},40`}
+                      fill="rgba(2, 6, 23, 0.56)"
+                    />
+                    <line
+                      x1={clipW - fadeOutPx}
+                      y1="2"
+                      x2={clipW}
+                      y2="40"
+                      stroke="#5eead4"
+                      strokeWidth="1.6"
+                    />
+                  </>
+                )}
+              </svg>
+            )}
+
             <div className="cut-clip-badge-bar">
-              <span className="cut-clip-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                {clip.linkedGroupId && <Link2 size={10} style={{ flexShrink: 0, opacity: 0.9 }} />}
+              <span
+                className="cut-clip-label"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+              >
+                {clip.linkedGroupId && (
+                  <Link2 size={10} style={{ flexShrink: 0, opacity: 0.92 }} />
+                )}
                 {clip.name}
               </span>
               <span className="cut-clip-dur">{clip.duration.toFixed(1)}s</span>
             </div>
+
+            {/* Draggable Audio Fade-In & Fade-Out Corner Handles */}
+            <span
+              className="cut-fade-handle in"
+              style={{ left: `${Math.max(4, fadeInPx)}px` }}
+              title={`Drag to adjust Fade In (${clip.fadeIn.toFixed(2)}s)`}
+              onPointerDown={(e) => handleClipPointerDown(e, track, clip.id, 'fade-in')}
+            />
+            <span
+              className="cut-fade-handle out"
+              style={{ right: `${Math.max(4, fadeOutPx)}px` }}
+              title={`Drag to adjust Fade Out (${clip.fadeOut.toFixed(2)}s)`}
+              onPointerDown={(e) => handleClipPointerDown(e, track, clip.id, 'fade-out')}
+            />
+
+            {/* Independent Trim Handles (supports J-cut / L-cut even when linked!) */}
             <span
               className="cut-trim-handle left"
+              title="Trim audio In edge (J-cut)"
               onPointerDown={(e) => handleClipPointerDown(e, track, clip.id, 'trim-left')}
             />
             <span
               className="cut-trim-handle right"
+              title="Trim audio Out edge (L-cut)"
               onPointerDown={(e) => handleClipPointerDown(e, track, clip.id, 'trim-right')}
             />
           </div>
@@ -476,16 +632,24 @@ export function MagneticTimeline({
           >
             <Type size={12} /> + Title
           </button>
-          {onUnlinkSelected && (
+          {onToggleLinkSelected && (
             <button
               id="cut-unlink-btn"
               type="button"
-              className="cut-nle-btn"
-              title="Unlink selected V1 / A1 clips"
-              onClick={onUnlinkSelected}
-              disabled={!canUnlinkSelected}
+              className={`cut-nle-btn ${linkToggleState === 'unlink' ? 'active' : ''}`}
+              title="Link / Unlink selected V1 & A1 pair (Cmd/Ctrl+L)"
+              onClick={onToggleLinkSelected}
+              disabled={linkToggleState === 'disabled'}
             >
-              <Unlink2 size={12} /> Unlink
+              {linkToggleState === 'link' ? (
+                <>
+                  <Link2 size={12} /> Link
+                </>
+              ) : (
+                <>
+                  <Unlink2 size={12} /> Unlink
+                </>
+              )}
             </button>
           )}
           <button
@@ -494,7 +658,7 @@ export function MagneticTimeline({
             className="cut-nle-btn icon"
             title="Duplicate selected clip"
             onClick={onDuplicateSelected}
-            disabled={selectedKeys.length !== 1}
+            disabled={safeSelected.length !== 1}
           >
             <Copy size={12} />
           </button>
@@ -504,7 +668,7 @@ export function MagneticTimeline({
             className="cut-nle-btn icon"
             title="Delete selected clip(s) (Del)"
             onClick={onDeleteSelected}
-            disabled={selectedKeys.length === 0}
+            disabled={safeSelected.length === 0}
           >
             <Trash2 size={12} />
           </button>
@@ -555,13 +719,13 @@ export function MagneticTimeline({
         <div className="cut-track-headers">
           <div className="cut-ruler-corner">
             <span>Tracks</span>
-            <span className="mono">{markers.length}M</span>
+            <span className="mono">{safeMarkers.length}M</span>
           </div>
 
           <div className="cut-track-header t1">
             <div className="cut-track-name">
               <span className="cut-track-code">T1 · Titles</span>
-              <span className="cut-track-sub">{t1Clips.length}</span>
+              <span className="cut-track-sub">{safeT1.length}</span>
             </div>
             <button
               id="cut-toggle-t1-btn"
@@ -577,7 +741,7 @@ export function MagneticTimeline({
           <div className="cut-track-header v1">
             <div className="cut-track-name">
               <span className="cut-track-code">V1 · Primary</span>
-              <span className="cut-track-sub">{v1Clips.length} clips</span>
+              <span className="cut-track-sub">{safeV1.length} clips</span>
             </div>
             <button
               id="cut-mute-v1-btn"
@@ -593,7 +757,7 @@ export function MagneticTimeline({
           <div className="cut-track-header a1">
             <div className="cut-track-name">
               <span className="cut-track-code">A1 · Music</span>
-              <span className="cut-track-sub">{a1Clips.length} clips</span>
+              <span className="cut-track-sub">{safeA1.length} clips</span>
             </div>
             <button
               id="cut-mute-a1-btn"
@@ -609,7 +773,7 @@ export function MagneticTimeline({
           <div className="cut-track-header a1">
             <div className="cut-track-name">
               <span className="cut-track-code">A2 · SFX/VO</span>
-              <span className="cut-track-sub">{a2Clips.length} clips</span>
+              <span className="cut-track-sub">{safeA2.length} clips</span>
             </div>
             <button
               id="cut-mute-a2-btn"
@@ -637,6 +801,7 @@ export function MagneticTimeline({
               className="cut-ruler"
               onPointerDown={(e) => {
                 scrubbingRef.current = true;
+                setIsScrubbing(true);
                 e.currentTarget.setPointerCapture(e.pointerId);
                 onSetPlayhead(clientXToTime(e.clientX));
               }}
@@ -645,6 +810,7 @@ export function MagneticTimeline({
               }}
               onPointerUp={() => {
                 scrubbingRef.current = false;
+                setIsScrubbing(false);
               }}
             >
               {rulerTicks.map((sec) => (
@@ -656,7 +822,7 @@ export function MagneticTimeline({
                   {sec}s
                 </div>
               ))}
-              {markers.map((marker) => (
+              {safeMarkers.map((marker) => (
                 <button
                   key={marker.id}
                   type="button"
@@ -671,7 +837,7 @@ export function MagneticTimeline({
               ))}
             </div>
 
-            {/* T1 Titles Track (above V1 like FCP/Resolve!) */}
+            {/* T1 Titles Track */}
             <div
               className={`cut-lane t1 ${!t1Visible ? 'muted-lane' : ''} ${tool === 'blade' ? 'blade-cursor' : ''}`}
               onPointerDown={(e) => {
@@ -681,9 +847,9 @@ export function MagneticTimeline({
                 }
               }}
             >
-              {t1Clips.map((tClip) => {
+              {safeT1.map((tClip) => {
                 const key = clipKey('T1', tClip.id);
-                const isSel = selectedKeys.includes(key);
+                const isSel = safeSelected.includes(key);
                 return (
                   <div
                     key={tClip.id}
@@ -723,9 +889,9 @@ export function MagneticTimeline({
                 }
               }}
             >
-              {v1Clips.map((clip) => {
+              {safeV1.map((clip) => {
                 const key = clipKey('V1', clip.id);
-                const isSel = selectedKeys.includes(key);
+                const isSel = safeSelected.includes(key);
                 const asset = mediaBinById.get(clip.mediaId);
                 const thumbs = asset?.thumbnails ?? [];
                 const clipW = Math.max(40, clip.duration * zoom - 2);
@@ -733,6 +899,8 @@ export function MagneticTimeline({
                 return (
                   <div
                     key={clip.id}
+                    data-clip-track="V1"
+                    data-clip-id={clip.id}
                     className={`cut-clip cut-clip-video ${isSel ? 'selected' : ''}`}
                     style={{ left: `${clip.start * zoom}px`, width: `${clipW}px` }}
                     onPointerDown={(e) => handleClipPointerDown(e, 'V1', clip.id, 'move')}
@@ -762,8 +930,13 @@ export function MagneticTimeline({
                     )}
 
                     <div className="cut-clip-badge-bar">
-                      <span className="cut-clip-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                        {clip.linkedGroupId && <Link2 size={10} style={{ flexShrink: 0, opacity: 0.9 }} />}
+                      <span
+                        className="cut-clip-label"
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                      >
+                        {clip.linkedGroupId && (
+                          <Link2 size={10} style={{ flexShrink: 0, opacity: 0.92 }} />
+                        )}
                         {clip.name}
                       </span>
                       <span className="cut-clip-dur">
@@ -787,10 +960,10 @@ export function MagneticTimeline({
             </div>
 
             {/* A1 & A2 Audio Lanes */}
-            {renderAudioLane('A1', a1Clips, a1Muted)}
-            {renderAudioLane('A2', a2Clips, a2Muted)}
+            {renderAudioLane('A1', safeA1, a1Muted)}
+            {renderAudioLane('A2', safeA2, a2Muted)}
 
-            {/* Live Trim Duration Tooltip */}
+            {/* Live Trim / Fade Duration Tooltip */}
             {trimTooltip && (
               <div
                 className="cut-trim-tooltip mono"
@@ -800,20 +973,27 @@ export function MagneticTimeline({
               </div>
             )}
 
-            {/* Golden Magnetic Snap Guide */}
-            {snapGuideTime !== null && (
+            {/* Crisp Golden Magnetic Snap Guide + Snap Target Badge */}
+            {snapGuide !== null && (
               <div
                 className="cut-snap-guide"
-                style={{ left: `${snapGuideTime * zoom}px` }}
-              />
+                style={{ left: `${snapGuide.time * zoom}px` }}
+              >
+                <span className="cut-snap-guide-badge mono">{snapGuide.label}</span>
+              </div>
             )}
 
-            {/* Playhead Needle */}
+            {/* Playhead Needle + Live SMPTE Timecode Tooltip while Scrubbing */}
             <div
               className="cut-playhead"
               style={{ left: `${playhead * zoom}px` }}
             >
               <div className="cut-playhead-handle" />
+              {isScrubbing && (
+                <div className="cut-playhead-smpte mono">
+                  {fmtTimecode(playhead)}
+                </div>
+              )}
             </div>
           </div>
         </div>

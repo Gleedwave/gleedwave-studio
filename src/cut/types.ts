@@ -109,6 +109,8 @@ export interface AudioClip {
   linkedGroupId?: string;
 }
 
+export type ViewerZoomMode = 'fit' | '50' | '100';
+
 export interface TextClip {
   id: string;
   track: 'T1';
@@ -118,6 +120,8 @@ export interface TextClip {
   duration: number;
   color: string;
   bgColor: string;
+  pillBg?: boolean;
+  textShadow?: boolean;
   fontSize: number;
   position: OverlayPosition;
   posX: number; // 5 .. 95 (%)
@@ -167,6 +171,7 @@ export interface DeliverQueueItem {
   outputUrl?: string;
   outputName?: string;
   outputBytes?: number;
+  outputBlob?: Blob;
   error?: string;
 }
 
@@ -380,6 +385,8 @@ export const DEFAULT_T1_CLIPS: TextClip[] = [
     duration: 2.8,
     color: '#ffffff',
     bgColor: 'rgba(15, 23, 42, 0.82)',
+    pillBg: true,
+    textShadow: true,
     fontSize: 26,
     position: 'bottom',
     posX: 50,
@@ -441,6 +448,8 @@ function normalizeTextClip(raw: unknown, idx: number): TextClip | null {
       typeof r.bgColor === 'string' && r.bgColor
         ? r.bgColor
         : 'rgba(15, 23, 42, 0.8)',
+    pillBg: asBoolean(r.pillBg, true),
+    textShadow: asBoolean(r.textShadow, true),
     fontSize: Math.max(12, Math.min(72, asFiniteNumber(r.fontSize, 26))),
     position,
     posX: Math.max(5, Math.min(95, asFiniteNumber(r.posX, 50))),
