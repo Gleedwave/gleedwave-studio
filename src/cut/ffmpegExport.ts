@@ -1,6 +1,7 @@
 import { FFmpeg } from '@ffmpeg/ffmpeg';
 import { fetchFile } from '@ffmpeg/util';
 import { getColorPresetById } from '../lib/colorPresets';
+import { waitForFontsReady } from '../utils/fontLibrary';
 import {
   type AudioChannelState,
   type AudioClip,
@@ -156,15 +157,21 @@ async function renderTextOverlayPng(
   ctx.save();
   ctx.globalAlpha = clip.opacity;
 
+  const fontStack =
+    clip.fontFamily || '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  if (clip.fontFamily) {
+    await waitForFontsReady([{ fontFamily: clip.fontFamily, fontWeight: 700 }]);
+  }
+
   const scaleFactor = width / 720;
   const fontSize = Math.max(20, Math.round(clip.fontSize * scaleFactor));
   const subSize = Math.max(14, Math.round(fontSize * 0.56));
   const text = clip.text.trim() || 'Title';
   const sub = clip.subtitle?.trim() || '';
 
-  ctx.font = `700 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+  ctx.font = `700 ${fontSize}px ${fontStack}`;
   const mainWidth = ctx.measureText(text).width;
-  ctx.font = `500 ${subSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+  ctx.font = `500 ${subSize}px ${fontStack}`;
   const subWidth = sub ? ctx.measureText(sub).width : 0;
 
   const padX = Math.round(28 * scaleFactor);
@@ -194,7 +201,7 @@ async function renderTextOverlayPng(
     ctx.shadowColor = 'transparent';
     ctx.shadowBlur = 0;
   }
-  ctx.font = `700 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+  ctx.font = `700 ${fontSize}px ${fontStack}`;
   ctx.fillText(
     text,
     bx + boxW / 2,
@@ -204,7 +211,7 @@ async function renderTextOverlayPng(
 
   if (sub) {
     ctx.globalAlpha = clip.opacity * 0.85;
-    ctx.font = `500 ${subSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+    ctx.font = `500 ${subSize}px ${fontStack}`;
     ctx.fillText(
       sub,
       bx + boxW / 2,

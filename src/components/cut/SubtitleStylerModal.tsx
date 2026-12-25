@@ -21,6 +21,7 @@ import {
   type SubtitleCue,
 } from '../../utils/subtitleUtils';
 import type { TextClip } from '../../cut/types';
+import { GoogleFontPicker } from '../GoogleFontPicker';
 
 interface SubtitleStylerPanelProps {
   onApplyToCut?: (clips: TextClip[], presetName: string) => void;
@@ -35,6 +36,9 @@ export function SubtitleStylerPanel({
 }: SubtitleStylerPanelProps) {
   const [cues, setCues] = useState<SubtitleCue[]>(SAMPLE_SUBTITLE_CUES);
   const [presetId, setPresetId] = useState<CaptionStylePresetId>('bold-outline');
+  const [captionFont, setCaptionFont] = useState<string>(
+    '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+  );
   const [activeCueIndex, setActiveCueIndex] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -79,7 +83,7 @@ export function SubtitleStylerPanel({
 
   const handlePushToCut = () => {
     if (!onApplyToCut || cues.length === 0) return;
-    const clips = cuesToCutTextClips(cues, presetId);
+    const clips = cuesToCutTextClips(cues, presetId, captionFont);
     onApplyToCut(clips, activeStyle.name);
     setNotice(`Pushed ${clips.length} styled captions to Cut T1 timeline.`);
   };
@@ -151,7 +155,18 @@ export function SubtitleStylerPanel({
       {/* Style Presets + Live Preview */}
       <div className="sub-styler-top-grid">
         <div className="sub-presets-col">
-          <span className="bk-label">JSON Caption Style Presets</span>
+          <span className="bk-label">Caption Font (Google Fonts)</span>
+          <GoogleFontPicker
+            id="subtitle-font-picker"
+            variant="field"
+            ariaLabel="Caption font family"
+            value={captionFont}
+            weight={activeStyle.bold ? 700 : 400}
+            onChange={(stack) => setCaptionFont(stack)}
+          />
+          <span className="bk-label" style={{ marginTop: 8 }}>
+            JSON Caption Style Presets
+          </span>
           <div className="sub-presets-grid">
             {CAPTION_STYLE_PRESETS.map((preset) => (
               <button
@@ -177,6 +192,7 @@ export function SubtitleStylerPanel({
                 top: `${activeStyle.yPercent}%`,
                 color: activeStyle.color,
                 backgroundColor: activeStyle.bgColor,
+                fontFamily: captionFont,
                 fontWeight: activeStyle.bold ? 800 : 600,
                 fontSize: `${Math.max(13, Math.round(activeStyle.fontSize * 0.42))}px`,
               }}

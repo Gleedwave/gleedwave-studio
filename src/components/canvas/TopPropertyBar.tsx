@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   AlignLeft,
   AlignCenter,
@@ -39,13 +39,7 @@ import {
   type LayerAnimationType,
   type PageBackground,
 } from './types';
-import {
-  FONT_STYLE_GROUPS,
-  ensureFontLoaded,
-  fetchFontsIndex,
-  getCachedFontsIndex,
-  type CuratedFontEntry,
-} from '../../utils/fontLibrary';
+import { GoogleFontPicker } from '../GoogleFontPicker';
 
 export type AlignEdge = 'left' | 'centerX' | 'right' | 'top' | 'centerY' | 'bottom';
 
@@ -87,14 +81,7 @@ export function TopPropertyBar({
   onUngroup,
 }: TopPropertyBarProps) {
   const [popover, setPopover] = useState<OpenPopover>(null);
-  const [curatedFonts, setCuratedFonts] = useState<CuratedFontEntry[]>(() =>
-    getCachedFontsIndex(),
-  );
   const replaceImgRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    void fetchFontsIndex().then(setCuratedFonts);
-  }, []);
 
   const togglePopover = (next: OpenPopover) => {
     setPopover((prev) => (prev === next ? null : next));
@@ -202,38 +189,16 @@ export function TopPropertyBar({
         {/* TEXT SELECTED */}
         {single && single.kind === 'text' && (
           <>
-            <select
+            <GoogleFontPicker
               id="canvas-font-family-select"
-              className="cnv-prop-select"
-              aria-label="Font family"
+              variant="toolbar"
+              ariaLabel="Font family"
               value={single.fontFamily ?? FONT_OPTIONS[0].family}
-              onChange={(e) => {
-                const nextFont = e.target.value;
-                void ensureFontLoaded(nextFont, single.fontWeight ?? 700);
+              weight={single.fontWeight ?? 700}
+              onChange={(nextFont) => {
                 onUpdateSelected({ fontFamily: nextFont });
               }}
-            >
-              {FONT_STYLE_GROUPS.map((group) => {
-                const list = curatedFonts.filter((f) => f.styleGroup === group);
-                if (list.length === 0) return null;
-                return (
-                  <optgroup key={group} label={`Free · ${group}`}>
-                    {list.map((f) => (
-                      <option key={f.id} value={f.cssStack}>
-                        {f.family}
-                      </option>
-                    ))}
-                  </optgroup>
-                );
-              })}
-              <optgroup label="System Stacks">
-                {FONT_OPTIONS.map((f) => (
-                  <option key={f.id} value={f.family}>
-                    {f.label}
-                  </option>
-                ))}
-              </optgroup>
-            </select>
+            />
 
             <select
               id="canvas-layer-animation-select"

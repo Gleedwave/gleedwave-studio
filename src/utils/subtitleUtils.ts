@@ -189,6 +189,7 @@ export function resolveCaptionPreset(presetId: CaptionStylePresetId): CaptionSty
 export function cuesToCutTextClips(
   cues: SubtitleCue[],
   presetId: CaptionStylePresetId,
+  fontFamily?: string,
 ): TextClip[] {
   const style = resolveCaptionPreset(presetId);
   return cues.map((cue, idx) => ({
@@ -198,6 +199,7 @@ export function cuesToCutTextClips(
     start: Math.max(0, cue.start),
     duration: Math.max(0.4, Number((cue.end - cue.start).toFixed(2))),
     fontSize: style.fontSize,
+    fontFamily: fontFamily || undefined,
     color: style.color,
     bgColor: style.bgColor,
     pillBg: !style.outline,

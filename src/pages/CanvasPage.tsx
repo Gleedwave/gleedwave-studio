@@ -60,6 +60,7 @@ import {
 import {
   renderPagesToPdfBlob,
   renderPageToBlob,
+  renderPageToCanvas,
   triggerBlobDownload,
 } from '../components/canvas/renderer';
 import { LeftAssetRail, type LeftRailTab } from '../components/canvas/LeftAssetRail';
@@ -1470,6 +1471,42 @@ export default function CanvasPage() {
           }}
           onApplyBuiltInTemplate={handleApplyBuiltInTemplate}
           onAddElement={handleAddElement}
+          onInsertGraphicLayer={(dataUrl, label, srcW, srcH) => {
+            const maxDim = Math.round(Math.min(activePage.width, activePage.height) * 0.45);
+            const ratio = srcW > 0 && srcH > 0 ? srcW / srcH : 1;
+            const w = ratio >= 1 ? maxDim : Math.round(maxDim * ratio);
+            const h = ratio >= 1 ? Math.round(maxDim / ratio) : maxDim;
+            const id = createId('img');
+            const layer: CanvasLayer = {
+              id,
+              kind: 'image',
+              name: label,
+              x: Math.round((activePage.width - w) / 2),
+              y: Math.round((activePage.height - h) / 2),
+              w: Math.max(96, w),
+              h: Math.max(96, h),
+              rotation: 0,
+              opacity: 1,
+              visible: true,
+              locked: false,
+              src: dataUrl,
+              fit: 'contain',
+              radius: 0,
+              flipH: false,
+              flipV: false,
+              filters: { ...DEFAULT_FILTERS },
+            };
+            updateActivePage((p) => ({ ...p, layers: [...p.layers, layer] }));
+            setSelectedIds([id]);
+            showToast(`Inserted ${label} onto artboard.`);
+          }}
+          onCaptureCurrentCanvas={async () => {
+            try {
+              return await renderPageToCanvas(activePage, 1, false);
+            } catch {
+              return null;
+            }
+          }}
           onAddTextPreset={handleAddTextPreset}
           onAddFontPairing={handleAddFontPairing}
           onApplyBrandColor={handleApplyBrandColor}

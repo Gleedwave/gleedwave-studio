@@ -19,11 +19,11 @@ import {
   Image as ImageIcon,
 } from 'lucide-react';
 import {
-  BRAND_FONT_CHOICES,
   useBrainStore,
   type BrainSnippetCategory,
 } from '../utils/brainStore';
 import { formatRelativeTime } from '../utils/projectStore';
+import { GoogleFontPicker } from './GoogleFontPicker';
 
 type BrainTab = 'brand' | 'style' | 'context';
 
@@ -477,44 +477,36 @@ export function BrainWorkspaceContent({ mode, onClose }: BrainWorkspaceContentPr
 
                 {/* Heading & Body Font Pair */}
                 <div className="brain-field-row">
-                  <label className="brain-field">
+                  <div className="brain-field">
                     <span className="brain-field-label">Heading Font</span>
-                    <select
+                    <GoogleFontPicker
                       id="brain-heading-font-select"
-                      className="brain-select"
+                      variant="field"
+                      ariaLabel="Heading Font"
                       value={activeKit.fonts.heading}
-                      onChange={(e) =>
+                      weight={700}
+                      onChange={(stack) =>
                         updateBrandKit(activeKit.id, {
-                          fonts: { ...activeKit.fonts, heading: e.target.value },
+                          fonts: { ...activeKit.fonts, heading: stack },
                         })
                       }
-                    >
-                      {BRAND_FONT_CHOICES.map((f) => (
-                        <option key={f.id} value={f.family}>
-                          {f.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="brain-field">
+                    />
+                  </div>
+                  <div className="brain-field">
                     <span className="brain-field-label">Body Font</span>
-                    <select
+                    <GoogleFontPicker
                       id="brain-body-font-select"
-                      className="brain-select"
+                      variant="field"
+                      ariaLabel="Body Font"
                       value={activeKit.fonts.body}
-                      onChange={(e) =>
+                      weight={400}
+                      onChange={(stack) =>
                         updateBrandKit(activeKit.id, {
-                          fonts: { ...activeKit.fonts, body: e.target.value },
+                          fonts: { ...activeKit.fonts, body: stack },
                         })
                       }
-                    >
-                      {BRAND_FONT_CHOICES.map((f) => (
-                        <option key={f.id} value={f.family}>
-                          {f.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                    />
+                  </div>
                 </div>
 
                 {/* Optional Watermark Text & Opacity */}

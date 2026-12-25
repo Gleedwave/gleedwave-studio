@@ -1,5 +1,6 @@
 import { buildShapeFillDef, buildShapeInnerSvg, isHexDark } from './shapeSvg';
 import type { CanvasLayer, CanvasPageData, ExportFormat, ExportSettings } from './types';
+import { preloadFontsForCanvasLayers } from '../../utils/fontLibrary';
 
 function escapeXml(str: string): string {
   return str
@@ -322,6 +323,8 @@ export async function renderPageToCanvas(
   scale: number,
   transparentBg: boolean,
 ): Promise<HTMLCanvasElement> {
+  await preloadFontsForCanvasLayers(page.layers);
+
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(page.width * scale);
   canvas.height = Math.round(page.height * scale);

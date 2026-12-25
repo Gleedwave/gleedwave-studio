@@ -161,6 +161,7 @@ export interface TextClip {
   pillBg?: boolean;
   textShadow?: boolean;
   fontSize: number;
+  fontFamily?: string;
   position: OverlayPosition;
   posX: number; // 5 .. 95 (%)
   posY: number; // 5 .. 95 (%)

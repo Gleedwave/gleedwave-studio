@@ -548,16 +548,17 @@
 .bk-color-box {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 6px;
+  gap: 4px;
+  padding: 4px 5px;
   border-radius: 9px;
   border: 1px solid var(--gsh-border);
   background: var(--gsh-surface-muted);
 }
 
 .bk-color-box input[type='color'] {
-  width: 24px;
-  height: 24px;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
   border: none;
   padding: 0;
   background: transparent;
@@ -570,7 +571,8 @@
   border: none;
   background: transparent;
   color: var(--gsh-ink);
-  font-size: 0.72rem;
+  font-size: 0.69rem;
+  letter-spacing: -0.02em;
   outline: none;
 }
 
@@ -1469,4 +1471,626 @@
   .bk-wcag-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* ============================================================
+   Batch 3 — GoogleFontPicker, Photo Batch ZIP, BG Remover,
+   Canvas QR/Barcode SVG & Device Mockup Generator
+   ============================================================ */
+
+/* ---------- Searchable GoogleFontPicker ---------- */
+
+.gfp-root {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+}
+
+.gfp-root.gfp-field {
+  width: 100%;
+}
+
+.gfp-root.gfp-toolbar {
+  width: 168px;
+}
+
+.gfp-trigger {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--cnv-border-strong, var(--gsh-border-strong));
+  background: var(--cnv-surface-solid, var(--gsh-surface));
+  color: var(--cnv-ink, var(--gsh-ink));
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  min-height: 32px;
+  transition: border-color 120ms ease;
+}
+
+.gfp-root.gfp-toolbar .gfp-trigger {
+  min-height: 28px;
+  padding: 4px 8px;
+  font-size: 0.74rem;
+}
+
+.gfp-trigger:hover,
+.gfp-root.open .gfp-trigger {
+  border-color: var(--cnv-accent, var(--gsh-accent));
+}
+
+.gfp-trigger-ico,
+.gfp-trigger-caret {
+  flex-shrink: 0;
+  opacity: 0.72;
+}
+
+.gfp-trigger-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gfp-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  width: 292px;
+  max-width: min(320px, 90vw);
+  z-index: 950;
+  border-radius: 12px;
+  border: 1px solid var(--cnv-border-strong, var(--gsh-border-strong));
+  background: var(--cnv-surface-solid, var(--gsh-surface-elevated));
+  color: var(--cnv-ink, var(--gsh-ink));
+  box-shadow: 0 18px 42px -12px rgba(2, 6, 23, 0.45);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gfp-search-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--cnv-border-strong, var(--gsh-border-strong));
+  background: var(--cnv-surface-hover, var(--gsh-surface-muted));
+}
+
+.gfp-search-ico {
+  opacity: 0.65;
+  flex-shrink: 0;
+}
+
+.gfp-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--cnv-ink, var(--gsh-ink));
+  font-size: 0.76rem;
+  outline: none;
+}
+
+.gfp-clear-btn {
+  border: none;
+  background: transparent;
+  color: var(--cnv-ink-muted, var(--gsh-ink-muted));
+  cursor: pointer;
+  display: inline-flex;
+  padding: 2px;
+}
+
+.gfp-cat-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.gfp-cat-pill {
+  padding: 3px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--cnv-border, var(--gsh-border));
+  background: transparent;
+  color: var(--cnv-ink-sec, var(--gsh-ink-muted));
+  font-size: 0.66rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.gfp-cat-pill.active {
+  background: var(--cnv-accent-soft, var(--gsh-accent-soft));
+  border-color: var(--cnv-accent, var(--gsh-accent));
+  color: var(--cnv-accent, var(--gsh-accent));
+}
+
+.gfp-meta-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.66rem;
+  color: var(--cnv-ink-muted, var(--gsh-ink-muted));
+}
+
+.gfp-coep-tag {
+  font-weight: 600;
+  opacity: 0.85;
+}
+
+.gfp-list {
+  max-height: 230px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-right: 2px;
+}
+
+.gfp-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: var(--cnv-ink, var(--gsh-ink));
+  cursor: pointer;
+  text-align: left;
+}
+
+.gfp-option:hover {
+  background: var(--cnv-surface-hover, var(--gsh-surface-hover));
+}
+
+.gfp-option.selected {
+  background: var(--cnv-accent-soft, var(--gsh-accent-soft));
+  color: var(--cnv-accent, var(--gsh-accent));
+}
+
+.gfp-option-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.gfp-option-name {
+  font-size: 0.8rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gfp-option-meta {
+  font-size: 0.64rem;
+  color: var(--cnv-ink-muted, var(--gsh-ink-muted));
+}
+
+.gfp-option-check {
+  flex-shrink: 0;
+}
+
+.gfp-empty {
+  padding: 18px 8px;
+  text-align: center;
+  font-size: 0.74rem;
+  color: var(--cnv-ink-muted, var(--gsh-ink-muted));
+}
+
+.gfp-load-more {
+  margin-top: 4px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px dashed var(--cnv-border-strong, var(--gsh-border-strong));
+  background: transparent;
+  color: var(--cnv-accent, var(--gsh-accent));
+  font-size: 0.7rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* ---------- Photo Batch Export (.ZIP) Modal & BG Remover Bar ---------- */
+
+.photo-batch-modal {
+  width: min(640px, 94vw);
+  max-height: 88vh;
+  border-radius: 16px;
+  border: 1px solid var(--gsh-border-strong);
+  background: var(--gsh-surface-elevated);
+  color: var(--gsh-ink);
+  box-shadow: 0 24px 64px -16px rgba(2, 6, 23, 0.55);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.photo-batch-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--gsh-border);
+}
+
+.photo-batch-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.photo-batch-title h3 {
+  margin: 0;
+  font-size: 0.94rem;
+  font-weight: 700;
+}
+
+.photo-batch-title p {
+  margin: 2px 0 0;
+  font-size: 0.74rem;
+  color: var(--gsh-ink-muted);
+}
+
+.photo-batch-body {
+  padding: 16px 18px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.photo-batch-dropzone {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1.5px dashed var(--gsh-border-strong);
+  background: var(--gsh-surface-muted);
+  cursor: pointer;
+  flex-wrap: wrap;
+}
+
+.photo-batch-dropzone.active,
+.photo-batch-dropzone:hover {
+  border-color: var(--gsh-accent);
+  background: var(--gsh-accent-soft);
+}
+
+.photo-batch-dropzone strong {
+  display: block;
+  font-size: 0.8rem;
+}
+
+.photo-batch-dropzone span {
+  font-size: 0.7rem;
+  color: var(--gsh-ink-muted);
+}
+
+.photo-batch-controls,
+.photo-batch-subrow {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.photo-batch-queue {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.photo-batch-list {
+  max-height: 148px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.photo-batch-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--gsh-border);
+  background: var(--gsh-surface);
+  font-size: 0.74rem;
+}
+
+.photo-batch-item-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.photo-batch-item-size {
+  font-size: 0.68rem;
+  color: var(--gsh-ink-muted);
+}
+
+.photo-batch-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--gsh-border);
+  background: var(--gsh-surface);
+}
+
+.photo-batch-foot-note {
+  font-size: 0.72rem;
+  color: var(--gsh-ink-muted);
+}
+
+.photo-bg-status-bar {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 820;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--gsh-accent-border);
+  background: var(--gsh-surface-elevated);
+  color: var(--gsh-ink);
+  box-shadow: 0 16px 36px -10px rgba(2, 6, 23, 0.55);
+  font-size: 0.76rem;
+  max-width: min(620px, 92vw);
+}
+
+.photo-bg-progress-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 210px;
+}
+
+.photo-bg-progress-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--gsh-surface-muted);
+  overflow: hidden;
+}
+
+.photo-bg-progress-fill {
+  height: 100%;
+  background: var(--gsh-accent);
+  transition: width 180ms ease;
+}
+
+.photo-bg-handoff-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.photo-bg-handoff-actions .btn {
+  background: var(--gsh-surface-muted);
+  color: var(--gsh-ink);
+  border: 1px solid var(--gsh-border-strong);
+}
+
+.photo-bg-handoff-actions .btn:hover {
+  border-color: var(--gsh-accent);
+  color: var(--gsh-accent);
+}
+
+/* ---------- Canvas QR/Barcode & Device Mockups ---------- */
+
+.cnv-qr-card {
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--cnv-border-strong, var(--gsh-border-strong));
+  background: var(--cnv-surface-hover, var(--gsh-surface-muted));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cnv-qr-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.cnv-qr-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--cnv-ink, var(--gsh-ink));
+}
+
+.cnv-qr-mode-switch {
+  display: flex;
+  gap: 4px;
+}
+
+.cnv-qr-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cnv-qr-input {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--cnv-border-strong, var(--gsh-border-strong));
+  background: var(--cnv-surface-solid, var(--gsh-surface));
+  color: var(--cnv-ink, var(--gsh-ink));
+  font-size: 0.74rem;
+}
+
+.cnv-qr-colors-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cnv-qr-color-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--cnv-ink-sec, var(--gsh-ink-muted));
+}
+
+.cnv-qr-color-chip input[type='color'] {
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--cnv-border-strong);
+  border-radius: 6px;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.cnv-qr-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.68rem;
+  color: var(--cnv-ink-sec, var(--gsh-ink-muted));
+  margin-left: auto;
+}
+
+.cnv-qr-brand-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.cnv-qr-brand-lbl {
+  font-size: 0.66rem;
+  font-weight: 600;
+  color: var(--cnv-ink-muted, var(--gsh-ink-muted));
+}
+
+.cnv-qr-swatch {
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(128, 128, 128, 0.45);
+  cursor: pointer;
+}
+
+.cnv-qr-swatch.active {
+  outline: 2px solid var(--cnv-accent, #2563eb);
+  outline-offset: 1px;
+}
+
+.cnv-qr-preview {
+  display: grid;
+  place-items: center;
+  padding: 10px;
+  border-radius: 8px;
+  background: repeating-conic-gradient(rgba(148, 163, 184, 0.18) 0% 25%, transparent 0% 50%)
+    50% / 12px 12px;
+  border: 1px solid var(--cnv-border, var(--gsh-border));
+}
+
+.cnv-qr-preview-img {
+  max-width: 136px;
+  max-height: 112px;
+  object-fit: contain;
+}
+
+.cnv-mockup-preview-box {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--cnv-border-strong, var(--gsh-border-strong));
+  background: var(--cnv-surface-hover, var(--gsh-surface-muted));
+  display: grid;
+  place-items: center;
+}
+
+.cnv-mockup-preview-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.cnv-mockup-src-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.cnv-mockup-frame-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.cnv-mockup-frame-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--cnv-border, var(--gsh-border));
+  background: var(--cnv-surface-solid, var(--gsh-surface));
+  color: var(--cnv-ink, var(--gsh-ink));
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cnv-mockup-frame-btn.active {
+  border-color: var(--cnv-accent, #2563eb);
+  background: var(--cnv-accent-soft, rgba(37, 99, 235, 0.12));
+  color: var(--cnv-accent, #2563eb);
+}
+
+.cnv-mockup-bg-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.cnv-mockup-bg-chip {
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid var(--cnv-border-strong, var(--gsh-border-strong));
+  cursor: pointer;
+}
+
+.cnv-mockup-bg-chip.active {
+  outline: 2px solid var(--cnv-accent, #2563eb);
+  outline-offset: 1px;
+}
+
+.cnv-mockup-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
 }

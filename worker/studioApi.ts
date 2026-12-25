@@ -99,6 +99,60 @@ export default {
       });
     }
 
+    // 1b. COEP-safe Google Fonts CSS2 & WOFF2 Proxy (/api/fonts/css2 & /api/fonts/file)
+    if (request.method === 'GET' && pathname === '/api/fonts/css2') {
+      const upstream = new URL('https://fonts.googleapis.com/css2');
+      url.searchParams.forEach((value, key) => {
+        if (key === 'family' || key === 'display' || key === 'text') {
+          upstream.searchParams.append(key, value);
+        }
+      });
+      if (!upstream.searchParams.has('family')) {
+        return jsonResponse({ error: 'Missing family query parameter' }, 400);
+      }
+      const res = await fetch(upstream.toString(), {
+        headers: {
+          'User-Agent':
+            request.headers.get('User-Agent') ||
+            'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36',
+        },
+      });
+      if (!res.ok) {
+        return jsonResponse({ error: `Font upstream HTTP ${res.status}` }, res.status);
+      }
+      let css = await res.text();
+      css = css.replace(
+        /https:\/\/fonts\.gstatic\.com\/([^)\s'"]+)/g,
+        (_m, relPath: string) => `${assetOrigin}/api/fonts/file/${relPath}`,
+      );
+      return new Response(css, {
+        status: 200,
+        headers: corsHeaders({
+          'Content-Type': 'text/css; charset=utf-8',
+          'Cache-Control': 'public, max-age=86400, s-maxage=604800',
+        }),
+      });
+    }
+
+    if (request.method === 'GET' && pathname.startsWith('/api/fonts/file/')) {
+      const rel = pathname.slice('/api/fonts/file/'.length).replace(/^\/+/, '');
+      if (!rel || rel.includes('..')) {
+        return jsonResponse({ error: 'Invalid font path' }, 400);
+      }
+      const upstream = `https://fonts.gstatic.com/${rel}`;
+      const res = await fetch(upstream);
+      if (!res.ok || !res.body) {
+        return jsonResponse({ error: 'Font binary not found' }, 404);
+      }
+      return new Response(res.body, {
+        status: 200,
+        headers: corsHeaders({
+          'Content-Type': res.headers.get('Content-Type') || 'font/woff2',
+          'Cache-Control': 'public, max-age=31536000, immutable',
+        }),
+      });
+    }
+
     // 2. Shared Brand Kit JSON read/write: /api/brands/:userId/:brandId/kit.json
     const kitMatch = /^\/api\/brands\/([^/]+)\/([^/]+)\/kit\.json$/.exec(pathname);
     if (kitMatch) {

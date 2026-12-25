@@ -24,6 +24,7 @@ import {
   Loader2,
   Sparkles,
   ExternalLink,
+  MonitorSmartphone,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import {
@@ -38,6 +39,8 @@ import {
 } from './templates';
 import { PageThumbnail } from './LayerContent';
 import { TemplateMediaThumb } from './TemplateMediaThumb';
+import { QrBarcodePanel } from './QrBarcodePanel';
+import { MockupGeneratorPanel } from './MockupGeneratorPanel';
 import { buildShapeInnerSvg } from './shapeSvg';
 import { formatBytes } from './canvasStorage';
 import {
@@ -56,6 +59,7 @@ export type LeftRailTab =
   | 'design'
   | 'brand'
   | 'elements'
+  | 'mockups'
   | 'text'
   | 'uploads'
   | 'background'
@@ -71,6 +75,8 @@ interface LeftAssetRailProps {
   onSelectCatalogTemplate: (entry: TemplateCatalogEntry) => void;
   onApplyBuiltInTemplate: (tpl: StarterTemplate) => void;
   onAddElement: (item: ElementCatalogItem) => void;
+  onInsertGraphicLayer?: (dataUrl: string, label: string, width: number, height: number) => void;
+  onCaptureCurrentCanvas?: () => Promise<HTMLCanvasElement | null>;
   onAddTextPreset: (variant: 'heading' | 'subheading' | 'body') => void;
   onAddFontPairing: (preset: FontPairingPreset) => void;
   onApplyBrandColor?: (hex: string) => void;
@@ -108,6 +114,7 @@ const RAIL_TABS: { id: LeftRailTab; label: string; icon: typeof LayoutTemplate }
   { id: 'design', label: 'Design', icon: LayoutTemplate },
   { id: 'brand', label: 'Brand', icon: Sparkles },
   { id: 'elements', label: 'Elements', icon: Shapes },
+  { id: 'mockups', label: 'Mockups', icon: MonitorSmartphone },
   { id: 'text', label: 'Text', icon: Type },
   { id: 'uploads', label: 'Uploads', icon: Upload },
   { id: 'background', label: 'Background', icon: Palette },
@@ -204,6 +211,8 @@ export function LeftAssetRail({
   onSelectCatalogTemplate,
   onApplyBuiltInTemplate,
   onAddElement,
+  onInsertGraphicLayer,
+  onCaptureCurrentCanvas,
   onAddTextPreset,
   onAddFontPairing,
   onApplyBrandColor,
@@ -467,6 +476,10 @@ export function LeftAssetRail({
             {/* ELEMENTS TAB */}
             {activeTab === 'elements' && (
               <div className="cnv-drawer-stack">
+                {onInsertGraphicLayer && (
+                  <QrBarcodePanel onInsertVectorLayer={onInsertGraphicLayer} />
+                )}
+
                 <div className="cnv-search-box">
                   <Search size={13} />
                   <input
@@ -526,6 +539,16 @@ export function LeftAssetRail({
                 </div>
               </div>
             )}
+
+            {/* MOCKUPS TAB */}
+            {activeTab === 'mockups' &&
+              onCaptureCurrentCanvas &&
+              onInsertGraphicLayer && (
+                <MockupGeneratorPanel
+                  onCaptureCurrentCanvas={onCaptureCurrentCanvas}
+                  onInsertMockupToCanvas={onInsertGraphicLayer}
+                />
+              )}
 
             {/* TEXT TAB */}
             {activeTab === 'text' && (

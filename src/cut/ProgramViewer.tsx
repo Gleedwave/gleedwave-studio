@@ -714,6 +714,7 @@ export function ProgramViewer({
                       ? '0 2px 10px rgba(0, 0, 0, 0.72)'
                       : 'none',
                     fontSize: `${tClip.fontSize}px`,
+                    fontFamily: tClip.fontFamily || undefined,
                     opacity: Math.max(0, Math.min(1, tClip.opacity * fade)),
                   }}
                 >

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type DragEvent } from 'react';
+import { useRef, useState, type DragEvent } from 'react';
 import {
   Palette,
   Type,
@@ -23,13 +23,7 @@ import {
   useSharedBrandKit,
   type WatermarkPosition,
 } from '../utils/brandKitStore';
-import {
-  FONT_STYLE_GROUPS,
-  ensureFontLoaded,
-  fetchFontsIndex,
-  getCachedFontsIndex,
-  type CuratedFontEntry,
-} from '../utils/fontLibrary';
+import { GoogleFontPicker } from './GoogleFontPicker';
 
 const WM_POSITIONS: { id: WatermarkPosition; label: string }[] = [
   { id: 'top-left', label: 'Top Left' },
@@ -50,7 +44,6 @@ export function BrandKitPanel() {
     syncNow,
   } = useSharedBrandKit();
 
-  const [fonts, setFonts] = useState<CuratedFontEntry[]>(() => getCachedFontsIndex());
   const [newKitName, setNewKitName] = useState('');
   const [addingKit, setAddingKit] = useState(false);
   const [extractedSwatches, setExtractedSwatches] = useState<string[]>([]);
@@ -62,10 +55,6 @@ export function BrandKitPanel() {
   const logoLightRef = useRef<HTMLInputElement | null>(null);
   const logoDarkRef = useRef<HTMLInputElement | null>(null);
   const watermarkRef = useRef<HTMLInputElement | null>(null);
-
-  useEffect(() => {
-    void fetchFontsIndex().then((list) => setFonts(list));
-  }, []);
 
   if (!activeKit) return null;
 
@@ -169,36 +158,22 @@ export function BrandKitPanel() {
     value: string,
     field: 'heading' | 'body' | 'mono',
   ) => (
-    <label className="bk-field">
+    <div className="bk-field">
       <span className="bk-label">{label}</span>
-      <select
+      <GoogleFontPicker
         id={id}
-        className="brain-select"
+        variant="field"
+        ariaLabel={label}
         value={value}
-        onChange={(e) => {
-          const stack = e.target.value;
-          void ensureFontLoaded(stack, field === 'heading' ? 700 : 400);
+        weight={field === 'heading' ? 700 : 400}
+        onChange={(stack) => {
           updateActiveKit((prev) => ({
             ...prev,
             fonts: { ...prev.fonts, [field]: stack },
           }));
         }}
-      >
-        {FONT_STYLE_GROUPS.map((group) => {
-          const groupFonts = fonts.filter((f) => f.styleGroup === group);
-          if (groupFonts.length === 0) return null;
-          return (
-            <optgroup key={group} label={group}>
-              {groupFonts.map((f) => (
-                <option key={f.id} value={f.cssStack}>
-                  {f.family} ({f.license})
-                </option>
-              ))}
-            </optgroup>
-          );
-        })}
-      </select>
-    </label>
+      />
+    </div>
   );
 
   const wmPosStyle = (() => {
