@@ -1,0 +1,1135 @@
+import {
+  Palette,
+  Gauge,
+  Volume2,
+  AudioWaveform,
+  Layers,
+  Crop,
+  Droplets,
+  Type,
+  PanelRightClose,
+  PanelRightOpen,
+  RotateCcw,
+  Link2,
+  Unlink2,
+  Move,
+  FlipHorizontal2,
+  FlipVertical2,
+  RotateCw,
+  Snowflake,
+  Ban,
+  Baby,
+  User,
+  Sparkles,
+  Bot,
+  Orbit,
+  Ghost,
+  Phone,
+  Megaphone,
+  Fan,
+  Radio,
+  Bird,
+  Zap,
+  Mountain,
+  Waves,
+  Disc3,
+} from 'lucide-react';
+import {
+  DEFAULT_COLOR_GRADE,
+  DEFAULT_TRANSFORM,
+  type AudioClip,
+  type ClipColorGrade,
+  type ClipTransform,
+  type InspectorTabId,
+  type OverlayClip,
+  type TextClip,
+  type VideoBlendMode,
+  type VideoClip,
+  type VideoMaskShape,
+  type VoiceEffectId,
+} from './types';
+import { VOICE_EFFECT_PRESETS, getVoiceEffectPreset } from './voiceEffects';
+import type { TitlePresetItem } from './VnMediaLibrary';
+
+export interface ColorLookPreset {
+  name: string;
+  desc: string;
+  patch: Partial<ClipColorGrade>;
+}
+
+interface VnInspectorPanelProps {
+  width: number;
+  collapsed: boolean;
+  activeTab: InspectorTabId;
+  onChangeTab: (tab: InspectorTabId) => void;
+  onToggleCollapse: () => void;
+  selectedV1: VideoClip | null;
+  targetV1: VideoClip | null;
+  selectedAudio: { track: 'A1' | 'A2'; clip: AudioClip } | null;
+  targetVoiceAudio: { track: 'A1' | 'A2'; clip: AudioClip } | null;
+  selectedT1: TextClip | null;
+  selectedO1: OverlayClip | null;
+  linkToggleState: 'unlink' | 'link' | 'disabled';
+  transformMode: boolean;
+  lookPresets: ColorLookPreset[];
+  titlePresets: TitlePresetItem[];
+  onToggleLinkSelected: () => void;
+  onToggleTransformMode: () => void;
+  onPatchV1: (id: string, patch: Partial<VideoClip>, record?: boolean) => void;
+  onPatchV1Color: (id: string, colorPatch: Partial<ClipColorGrade>) => void;
+  onPatchV1Transform: (id: string, trPatch: Partial<ClipTransform>) => void;
+  onPatchAudio: (track: 'A1' | 'A2', id: string, patch: Partial<AudioClip>) => void;
+  onPatchT1: (id: string, patch: Partial<TextClip>) => void;
+  onPatchO1: (id: string, patch: Partial<OverlayClip>) => void;
+  onApplyVoiceEffect: (effectId: VoiceEffectId) => void;
+  onFreezeFrame: () => void;
+  onOpenColorPage: () => void;
+  onStatus: (msg: string) => void;
+}
+
+const RAIL_ITEMS: { id: InspectorTabId; label: string; Icon: typeof Palette }[] = [
+  { id: 'filters', label: 'Filters / Color', Icon: Palette },
+  { id: 'speed', label: 'Speed', Icon: Gauge },
+  { id: 'volume', label: 'Volume / Audio', Icon: Volume2 },
+  { id: 'voice', label: 'Voice Effects', Icon: AudioWaveform },
+  { id: 'mask', label: 'Mask / Blend', Icon: Layers },
+  { id: 'crop', label: 'Crop / Transform', Icon: Crop },
+  { id: 'opacity', label: 'Opacity', Icon: Droplets },
+  { id: 'text', label: 'Title / Text', Icon: Type },
+];
+
+function VoiceGlyph({ id }: { id: VoiceEffectId }) {
+  switch (id) {
+    case 'none':
+      return <Ban size={15} />;
+    case 'child':
+      return <Baby size={15} />;
+    case 'man':
+      return <User size={15} />;
+    case 'woman':
+      return <Sparkles size={15} />;
+    case 'robot':
+      return <Bot size={15} />;
+    case 'alien':
+      return <Orbit size={15} />;
+    case 'ghost':
+      return <Ghost size={15} />;
+    case 'telephone':
+      return <Phone size={15} />;
+    case 'megaphone':
+      return <Megaphone size={15} />;
+    case 'fan':
+      return <Fan size={15} />;
+    case 'deep':
+      return <Radio size={15} />;
+    case 'duck':
+      return <Bird size={15} />;
+    case 'chipmunk':
+      return <Zap size={15} />;
+    case 'cave':
+      return <Mountain size={15} />;
+    case 'echo':
+      return <Waves size={15} />;
+    case 'scratch':
+      return <Disc3 size={15} />;
+  }
+}
+
+const MASK_OPTIONS: { id: VideoMaskShape; label: string }[] = [
+  { id: 'none', label: 'None' },
+  { id: 'rounded', label: 'Rounded' },
+  { id: 'circle', label: 'Circle' },
+  { id: 'oval', label: 'Oval' },
+  { id: 'split-left', label: 'Split' },
+];
+
+const BLEND_OPTIONS: { id: VideoBlendMode; label: string }[] = [
+  { id: 'normal', label: 'Normal' },
+  { id: 'screen', label: 'Screen' },
+  { id: 'multiply', label: 'Multiply' },
+  { id: 'overlay', label: 'Overlay' },
+  { id: 'lighten', label: 'Lighten' },
+];
+
+export function VnInspectorPanel({
+  width,
+  collapsed,
+  activeTab,
+  onChangeTab,
+  onToggleCollapse,
+  selectedV1,
+  targetV1,
+  selectedAudio,
+  targetVoiceAudio,
+  selectedT1,
+  selectedO1,
+  linkToggleState,
+  transformMode,
+  lookPresets,
+  titlePresets,
+  onToggleLinkSelected,
+  onToggleTransformMode,
+  onPatchV1,
+  onPatchV1Color,
+  onPatchV1Transform,
+  onPatchAudio,
+  onPatchT1,
+  onPatchO1,
+  onApplyVoiceEffect,
+  onFreezeFrame,
+  onOpenColorPage,
+  onStatus,
+}: VnInspectorPanelProps) {
+  const activeV1 = selectedV1 ?? targetV1;
+  const activeVoiceEffect: VoiceEffectId =
+    targetVoiceAudio?.clip.voiceEffect ?? activeV1?.voiceEffect ?? 'none';
+  const activeVoiceMeta = getVoiceEffectPreset(activeVoiceEffect);
+  const tabTitle =
+    RAIL_ITEMS.find((item) => item.id === activeTab)?.label ?? 'Inspector';
+
+  return (
+    <div className="vn-inspector-shell">
+      {!collapsed && (
+        <aside
+          className="vn-inspector-drawer"
+          style={{ width }}
+          aria-label="Context Inspector"
+        >
+          <div className="vn-inspector-head">
+            <span className="vn-inspector-heading">{tabTitle}</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              {linkToggleState !== 'disabled' && (
+                <button
+                  id="insp-unlink-btn"
+                  type="button"
+                  className="cut-micro-btn"
+                  title="Link / Unlink V1 video & A1 audio (Cmd/Ctrl+L)"
+                  onClick={onToggleLinkSelected}
+                >
+                  {linkToggleState === 'link' ? (
+                    <>
+                      <Link2 size={10} /> Link
+                    </>
+                  ) : (
+                    <>
+                      <Unlink2 size={10} /> Unlink
+                    </>
+                  )}
+                </button>
+              )}
+              {activeV1 && (
+                <button
+                  type="button"
+                  className="cut-micro-btn"
+                  title="Reset clip adjustments"
+                  onClick={() =>
+                    onPatchV1(
+                      activeV1.id,
+                      {
+                        speed: 1,
+                        reverse: false,
+                        opacity: 1,
+                        volume: 1,
+                        fadeIn: 0,
+                        fadeOut: 0,
+                        flipH: false,
+                        flipV: false,
+                        maskShape: 'none',
+                        blendMode: 'normal',
+                        keyframeZoom: false,
+                        transform: { ...DEFAULT_TRANSFORM },
+                        color: structuredClone(DEFAULT_COLOR_GRADE),
+                      },
+                      true,
+                    )
+                  }
+                >
+                  <RotateCcw size={10} />
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="vn-inspector-body">
+            {/* 1. VOICE EFFECTS: 4-column grid of 16 rounded-square cards with yellow active border */}
+            {activeTab === 'voice' && (
+              <section className="inspector-section">
+                <div className="vn-voice-header-bar">
+                  <span className="vn-voice-target">
+                    {targetVoiceAudio
+                      ? `${targetVoiceAudio.track} · ${targetVoiceAudio.clip.name}`
+                      : activeV1
+                        ? `V1 · ${activeV1.name}`
+                        : 'Add a clip to preview DSP'}
+                  </span>
+                  <span className="vn-voice-chip mono">Web Audio DSP</span>
+                </div>
+
+                <div
+                  id="vn-voice-effect-grid"
+                  className="vn-voice-grid-4"
+                  role="radiogroup"
+                  aria-label="Voice Effect Presets"
+                >
+                  {VOICE_EFFECT_PRESETS.map((preset) => {
+                    const isActive = activeVoiceEffect === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        id={`vn-voice-${preset.id}`}
+                        type="button"
+                        role="radio"
+                        aria-checked={isActive}
+                        className={`vn-voice-card ${isActive ? 'active' : ''}`}
+                        title={`${preset.label} — ${preset.shortDesc}`}
+                        onClick={() => onApplyVoiceEffect(preset.id)}
+                      >
+                        <span className="vn-voice-icon">
+                          <VoiceGlyph id={preset.id} />
+                        </span>
+                        <span className="vn-voice-label">{preset.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="vn-voice-readout">
+                  <strong>{activeVoiceMeta.label}:</strong> {activeVoiceMeta.shortDesc}
+                  {activeVoiceMeta.id !== 'none' && (
+                    <span className="mono" style={{ display: 'block', marginTop: 3, opacity: 0.72 }}>
+                      Pitch {activeVoiceMeta.playbackRate.toFixed(2)}x · HPF{' '}
+                      {activeVoiceMeta.highpassHz}Hz · LPF {activeVoiceMeta.lowpassHz}Hz
+                    </span>
+                  )}
+                </div>
+              </section>
+            )}
+
+            {/* 2. FILTERS / COLOR */}
+            {activeTab === 'filters' && (
+              <section className="inspector-section">
+                {!activeV1 ? (
+                  <div className="cut-bin-empty">
+                    Add or select a V1 video clip to apply color looks and filters.
+                  </div>
+                ) : (
+                  <>
+                    <div className="vn-look-grid">
+                      {lookPresets.map((look) => (
+                        <button
+                          key={look.name}
+                          type="button"
+                          className="vn-look-card"
+                          onClick={() => {
+                            onPatchV1Color(activeV1.id, {
+                              ...DEFAULT_COLOR_GRADE,
+                              ...look.patch,
+                            });
+                            onStatus(`Applied "${look.name}" look.`);
+                          }}
+                        >
+                          <span className="vn-look-name">{look.name}</span>
+                          <span className="vn-look-desc">{look.desc}</span>
+                        </button>
+                      ))}
+                    </div>
+
+                    {(
+                      [
+                        ['exposure', 'Exposure', -2, 2, 0.05, 'EV'],
+                        ['contrast', 'Contrast', 50, 160, 1, '%'],
+                        ['saturation', 'Saturation', 0, 200, 1, '%'],
+                        ['temperature', 'Temperature', -100, 100, 1, ''],
+                        ['vignette', 'Vignette', 0, 100, 1, '%'],
+                      ] as const
+                    ).map(([field, label, min, max, step, unit]) => {
+                      const val = activeV1.color[field] ?? DEFAULT_COLOR_GRADE[field];
+                      return (
+                        <label key={field} className="control-row">
+                          <span className="control-label-row">
+                            <span>{label}</span>
+                            <span className="mono">
+                              {field === 'exposure' ? val.toFixed(2) : val}
+                              {unit}
+                            </span>
+                          </span>
+                          <input
+                            type="range"
+                            min={min}
+                            max={max}
+                            step={step}
+                            value={val}
+                            onChange={(e) =>
+                              onPatchV1Color(activeV1.id, {
+                                [field]: Number(e.target.value),
+                              })
+                            }
+                            className="range-input"
+                          />
+                        </label>
+                      );
+                    })}
+
+                    <button
+                      type="button"
+                      className="cut-nle-btn"
+                      style={{ width: '100%', justifyContent: 'center', marginTop: 4 }}
+                      onClick={onOpenColorPage}
+                    >
+                      <Palette size={12} /> Open Full Color Wheels &amp; Scopes
+                    </button>
+                  </>
+                )}
+              </section>
+            )}
+
+            {/* 3. SPEED */}
+            {activeTab === 'speed' && (
+              <section className="inspector-section">
+                {selectedAudio ? (
+                  <>
+                    <div className="vn-subcaption">
+                      {selectedAudio.track} · {selectedAudio.clip.name}
+                    </div>
+                    <label className="control-row">
+                      <span className="control-label-row">
+                        <span>Audio Speed</span>
+                        <span className="mono">{selectedAudio.clip.speed.toFixed(2)}x</span>
+                      </span>
+                      <input
+                        type="range"
+                        min={0.5}
+                        max={2}
+                        step={0.05}
+                        value={selectedAudio.clip.speed}
+                        onChange={(e) =>
+                          onPatchAudio(selectedAudio.track, selectedAudio.clip.id, {
+                            speed: Number(e.target.value),
+                          })
+                        }
+                        className="range-input"
+                      />
+                    </label>
+                  </>
+                ) : activeV1 ? (
+                  <>
+                    <div className="vn-subcaption">V1 · {activeV1.name}</div>
+                    <div className="vn-chip-row">
+                      {[0.5, 1, 1.5, 2, 3].map((spd) => (
+                        <button
+                          key={spd}
+                          type="button"
+                          className={`vn-pill-chip mono ${Math.abs(activeV1.speed - spd) < 0.02 ? 'active' : ''}`}
+                          onClick={() => onPatchV1(activeV1.id, { speed: spd }, true)}
+                        >
+                          {spd}x
+                        </button>
+                      ))}
+                    </div>
+
+                    <label className="control-row">
+                      <span className="control-label-row">
+                        <span>Speed Curve</span>
+                        <span className="mono">{activeV1.speed.toFixed(2)}x</span>
+                      </span>
+                      <input
+                        id="insp-speed"
+                        type="range"
+                        min={0.25}
+                        max={4}
+                        step={0.05}
+                        value={activeV1.speed}
+                        onChange={(e) =>
+                          onPatchV1(activeV1.id, { speed: Number(e.target.value) })
+                        }
+                        className="range-input"
+                      />
+                    </label>
+
+                    {activeV1.kind === 'video' && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        <label className="vn-check-row">
+                          <input
+                            id="insp-reverse"
+                            type="checkbox"
+                            checked={activeV1.reverse}
+                            onChange={(e) =>
+                              onPatchV1(
+                                activeV1.id,
+                                { reverse: e.target.checked },
+                                true,
+                              )
+                            }
+                          />
+                          <span>Reverse Playback</span>
+                        </label>
+                        <button
+                          type="button"
+                          className="cut-nle-btn"
+                          style={{ justifyContent: 'center' }}
+                          onClick={onFreezeFrame}
+                        >
+                          <Snowflake size={12} /> Insert 2s Freeze Frame
+                        </button>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="cut-bin-empty">
+                    Select a V1, A1, or A2 clip to adjust playback speed.
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* 4. VOLUME / AUDIO */}
+            {activeTab === 'volume' && (
+              <section className="inspector-section">
+                {selectedAudio || targetVoiceAudio ? (
+                  (() => {
+                    const pair = (selectedAudio ?? targetVoiceAudio)!;
+                    const { track, clip } = pair;
+                    return (
+                      <>
+                        <div className="vn-subcaption">
+                          {track} · {clip.name}
+                        </div>
+                        {clip.linkedGroupId && (
+                          <div className="cut-link-banner">
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                              <Link2 size={11} color="#2dd4bf" /> Linked to V1 Video
+                            </span>
+                            <button
+                              type="button"
+                              className="cut-micro-btn"
+                              onClick={onToggleLinkSelected}
+                            >
+                              Unlink
+                            </button>
+                          </div>
+                        )}
+                        <label className="control-row">
+                          <span className="control-label-row">
+                            <span>Volume</span>
+                            <span className="mono">{Math.round(clip.volume * 100)}%</span>
+                          </span>
+                          <input
+                            type="range"
+                            min={0}
+                            max={2}
+                            step={0.05}
+                            value={clip.volume}
+                            onChange={(e) =>
+                              onPatchAudio(track, clip.id, {
+                                volume: Number(e.target.value),
+                              })
+                            }
+                            className="range-input"
+                          />
+                        </label>
+                        <div className="segmented-grid">
+                          <label className="control-row">
+                            <span className="control-label-row">
+                              <span>Fade In</span>
+                              <span className="mono">{clip.fadeIn.toFixed(1)}s</span>
+                            </span>
+                            <input
+                              type="range"
+                              min={0}
+                              max={3}
+                              step={0.1}
+                              value={clip.fadeIn}
+                              onChange={(e) =>
+                                onPatchAudio(track, clip.id, {
+                                  fadeIn: Number(e.target.value),
+                                })
+                              }
+                              className="range-input"
+                            />
+                          </label>
+                          <label className="control-row">
+                            <span className="control-label-row">
+                              <span>Fade Out</span>
+                              <span className="mono">{clip.fadeOut.toFixed(1)}s</span>
+                            </span>
+                            <input
+                              type="range"
+                              min={0}
+                              max={3}
+                              step={0.1}
+                              value={clip.fadeOut}
+                              onChange={(e) =>
+                                onPatchAudio(track, clip.id, {
+                                  fadeOut: Number(e.target.value),
+                                })
+                              }
+                              className="range-input"
+                            />
+                          </label>
+                        </div>
+                      </>
+                    );
+                  })()
+                ) : activeV1 ? (
+                  <>
+                    <div className="vn-subcaption">V1 Audio · {activeV1.name}</div>
+                    <label className="control-row">
+                      <span className="control-label-row">
+                        <span>Clip Volume</span>
+                        <span className="mono">{Math.round(activeV1.volume * 100)}%</span>
+                      </span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={2}
+                        step={0.05}
+                        value={activeV1.volume}
+                        onChange={(e) =>
+                          onPatchV1(activeV1.id, { volume: Number(e.target.value) })
+                        }
+                        className="range-input"
+                      />
+                    </label>
+                  </>
+                ) : (
+                  <div className="cut-bin-empty">
+                    Select an audio or video clip to adjust gain and fade envelopes.
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* 5. MASK / BLEND */}
+            {activeTab === 'mask' && (
+              <section className="inspector-section">
+                {!activeV1 ? (
+                  <div className="cut-bin-empty">
+                    Select a V1 clip to apply Masks &amp; Blend modes.
+                  </div>
+                ) : (
+                  <>
+                    <div className="vn-subcaption">Mask Shape</div>
+                    <div className="vn-chip-row wrap">
+                      {MASK_OPTIONS.map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          className={`vn-pill-chip ${(activeV1.maskShape ?? 'none') === m.id ? 'active' : ''}`}
+                          onClick={() => onPatchV1(activeV1.id, { maskShape: m.id }, true)}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="vn-subcaption" style={{ marginTop: 6 }}>
+                      Blend Mode
+                    </div>
+                    <div className="vn-chip-row wrap">
+                      {BLEND_OPTIONS.map((b) => (
+                        <button
+                          key={b.id}
+                          type="button"
+                          className={`vn-pill-chip ${(activeV1.blendMode ?? 'normal') === b.id ? 'active' : ''}`}
+                          onClick={() => onPatchV1(activeV1.id, { blendMode: b.id }, true)}
+                        >
+                          {b.label}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </section>
+            )}
+
+            {/* 6. CROP / TRANSFORM */}
+            {activeTab === 'crop' && (
+              <section className="inspector-section">
+                {!activeV1 ? (
+                  <div className="cut-bin-empty">
+                    Select a V1 clip to transform, rotate, flip, or crop.
+                  </div>
+                ) : (
+                  <>
+                    <div style={{ display: 'flex', gap: 5 }}>
+                      <button
+                        id="insp-transform-box-btn"
+                        type="button"
+                        className={`cut-nle-btn ${transformMode ? 'active' : ''}`}
+                        style={{ flex: 1, justifyContent: 'center' }}
+                        onClick={onToggleTransformMode}
+                      >
+                        <Move size={11} /> On-Canvas Box
+                      </button>
+                      <button
+                        type="button"
+                        className={`cut-nle-btn icon ${activeV1.flipH ? 'active' : ''}`}
+                        title="Flip Horizontal"
+                        onClick={() =>
+                          onPatchV1(activeV1.id, { flipH: !activeV1.flipH }, true)
+                        }
+                      >
+                        <FlipHorizontal2 size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        className={`cut-nle-btn icon ${activeV1.flipV ? 'active' : ''}`}
+                        title="Flip Vertical"
+                        onClick={() =>
+                          onPatchV1(activeV1.id, { flipV: !activeV1.flipV }, true)
+                        }
+                      >
+                        <FlipVertical2 size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        className="cut-nle-btn icon"
+                        title="Rotate +90°"
+                        onClick={() => {
+                          const nextRot = ((activeV1.transform.rotation + 90 + 180) % 360) - 180;
+                          onPatchV1Transform(activeV1.id, { rotation: nextRot });
+                        }}
+                      >
+                        <RotateCw size={12} />
+                      </button>
+                    </div>
+
+                    <label className="control-row">
+                      <span className="control-label-row">
+                        <span>Scale</span>
+                        <span className="mono">
+                          {Math.round(activeV1.transform.scale * 100)}%
+                        </span>
+                      </span>
+                      <input
+                        id="insp-scale"
+                        type="range"
+                        min={0.25}
+                        max={2.5}
+                        step={0.05}
+                        value={activeV1.transform.scale}
+                        onChange={(e) =>
+                          onPatchV1Transform(activeV1.id, { scale: Number(e.target.value) })
+                        }
+                        className="range-input"
+                      />
+                    </label>
+
+                    <div className="segmented-grid">
+                      <label className="control-row">
+                        <span className="control-label-row">
+                          <span>Pos X</span>
+                          <span className="mono">{activeV1.transform.posX}%</span>
+                        </span>
+                        <input
+                          type="range"
+                          min={-50}
+                          max={50}
+                          value={activeV1.transform.posX}
+                          onChange={(e) =>
+                            onPatchV1Transform(activeV1.id, { posX: Number(e.target.value) })
+                          }
+                          className="range-input"
+                        />
+                      </label>
+                      <label className="control-row">
+                        <span className="control-label-row">
+                          <span>Pos Y</span>
+                          <span className="mono">{activeV1.transform.posY}%</span>
+                        </span>
+                        <input
+                          type="range"
+                          min={-50}
+                          max={50}
+                          value={activeV1.transform.posY}
+                          onChange={(e) =>
+                            onPatchV1Transform(activeV1.id, { posY: Number(e.target.value) })
+                          }
+                          className="range-input"
+                        />
+                      </label>
+                    </div>
+
+                    <label className="control-row">
+                      <span className="control-label-row">
+                        <span>Rotation</span>
+                        <span className="mono">{activeV1.transform.rotation}°</span>
+                      </span>
+                      <input
+                        type="range"
+                        min={-180}
+                        max={180}
+                        value={activeV1.transform.rotation}
+                        onChange={(e) =>
+                          onPatchV1Transform(activeV1.id, {
+                            rotation: Number(e.target.value),
+                          })
+                        }
+                        className="range-input"
+                      />
+                    </label>
+
+                    <div className="vn-subcaption" style={{ marginTop: 4 }}>
+                      Edge Crop
+                    </div>
+                    <div className="segmented-grid">
+                      {(
+                        [
+                          ['cropLeft', 'Left'],
+                          ['cropRight', 'Right'],
+                          ['cropTop', 'Top'],
+                          ['cropBottom', 'Bottom'],
+                        ] as const
+                      ).map(([field, label]) => (
+                        <label key={field} className="control-row">
+                          <span className="control-label-row">
+                            <span>{label}</span>
+                            <span className="mono">{activeV1.transform[field]}%</span>
+                          </span>
+                          <input
+                            type="range"
+                            min={0}
+                            max={45}
+                            value={activeV1.transform[field]}
+                            onChange={(e) =>
+                              onPatchV1Transform(activeV1.id, {
+                                [field]: Number(e.target.value),
+                              })
+                            }
+                            className="range-input"
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </section>
+            )}
+
+            {/* 7. OPACITY & KEYFRAME */}
+            {activeTab === 'opacity' && (
+              <section className="inspector-section">
+                {selectedO1 ? (
+                  <>
+                    <div className="vn-subcaption">O1 · {selectedO1.label}</div>
+                    <label className="control-row">
+                      <span className="control-label-row">
+                        <span>Opacity</span>
+                        <span className="mono">{Math.round(selectedO1.opacity * 100)}%</span>
+                      </span>
+                      <input
+                        type="range"
+                        min={0.1}
+                        max={1}
+                        step={0.05}
+                        value={selectedO1.opacity}
+                        onChange={(e) =>
+                          onPatchO1(selectedO1.id, { opacity: Number(e.target.value) })
+                        }
+                        className="range-input"
+                      />
+                    </label>
+                    <label className="control-row">
+                      <span className="control-label-row">
+                        <span>Scale</span>
+                        <span className="mono">{Math.round(selectedO1.scale * 100)}%</span>
+                      </span>
+                      <input
+                        type="range"
+                        min={0.5}
+                        max={2}
+                        step={0.05}
+                        value={selectedO1.scale}
+                        onChange={(e) =>
+                          onPatchO1(selectedO1.id, { scale: Number(e.target.value) })
+                        }
+                        className="range-input"
+                      />
+                    </label>
+                  </>
+                ) : activeV1 ? (
+                  <>
+                    <div className="vn-subcaption">V1 · {activeV1.name}</div>
+                    <label className="control-row">
+                      <span className="control-label-row">
+                        <span>Opacity</span>
+                        <span className="mono">{Math.round(activeV1.opacity * 100)}%</span>
+                      </span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.02}
+                        value={activeV1.opacity}
+                        onChange={(e) =>
+                          onPatchV1(activeV1.id, { opacity: Number(e.target.value) })
+                        }
+                        className="range-input"
+                      />
+                    </label>
+                    <div className="segmented-grid">
+                      <label className="control-row">
+                        <span className="control-label-row">
+                          <span>Fade In</span>
+                          <span className="mono">{activeV1.fadeIn.toFixed(1)}s</span>
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={Math.min(3, activeV1.duration / 2)}
+                          step={0.1}
+                          value={activeV1.fadeIn}
+                          onChange={(e) =>
+                            onPatchV1(activeV1.id, { fadeIn: Number(e.target.value) })
+                          }
+                          className="range-input"
+                        />
+                      </label>
+                      <label className="control-row">
+                        <span className="control-label-row">
+                          <span>Fade Out</span>
+                          <span className="mono">{activeV1.fadeOut.toFixed(1)}s</span>
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={Math.min(3, activeV1.duration / 2)}
+                          step={0.1}
+                          value={activeV1.fadeOut}
+                          onChange={(e) =>
+                            onPatchV1(activeV1.id, { fadeOut: Number(e.target.value) })
+                          }
+                          className="range-input"
+                        />
+                      </label>
+                    </div>
+                    <label className="vn-check-row">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(activeV1.keyframeZoom)}
+                        onChange={(e) =>
+                          onPatchV1(
+                            activeV1.id,
+                            { keyframeZoom: e.target.checked },
+                            true,
+                          )
+                        }
+                      />
+                      <span>Ken Burns Smooth Zoom Keyframe</span>
+                    </label>
+                  </>
+                ) : (
+                  <div className="cut-bin-empty">
+                    Select a V1 or O1 clip to edit opacity and fades.
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* 8. TITLE / TEXT & OVERLAY */}
+            {activeTab === 'text' && (
+              <section className="inspector-section">
+                {selectedT1 ? (
+                  <>
+                    <label className="control-row">
+                      <span className="control-label-row">Headline</span>
+                      <input
+                        id="cut-t1-text-input"
+                        type="text"
+                        className="cut-nle-input"
+                        value={selectedT1.text}
+                        onChange={(e) =>
+                          onPatchT1(selectedT1.id, { text: e.target.value })
+                        }
+                      />
+                    </label>
+                    <label className="control-row">
+                      <span className="control-label-row">Subtitle</span>
+                      <input
+                        type="text"
+                        className="cut-nle-input"
+                        value={selectedT1.subtitle ?? ''}
+                        onChange={(e) =>
+                          onPatchT1(selectedT1.id, { subtitle: e.target.value })
+                        }
+                      />
+                    </label>
+
+                    <div className="cut-title-style-grid">
+                      {titlePresets.map((preset) => (
+                        <button
+                          key={preset.id}
+                          id={`insp-t1-preset-${preset.id}`}
+                          type="button"
+                          className="cut-title-style-chip"
+                          title={preset.desc}
+                          onClick={() => {
+                            onPatchT1(selectedT1.id, {
+                              color: preset.clip.color,
+                              bgColor: preset.clip.bgColor,
+                              pillBg: preset.clip.pillBg,
+                              textShadow: preset.clip.textShadow,
+                              fontSize: preset.clip.fontSize,
+                              position: preset.clip.position,
+                              posX: preset.clip.posX,
+                              posY: preset.clip.posY,
+                              opacity: preset.clip.opacity,
+                            });
+                            onStatus(`Applied "${preset.label}" style.`);
+                          }}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div style={{ display: 'flex', gap: 10, fontSize: '0.72rem' }}>
+                      <label className="vn-check-row">
+                        <input
+                          id="insp-t1-pill-bg"
+                          type="checkbox"
+                          checked={selectedT1.pillBg !== false}
+                          onChange={(e) =>
+                            onPatchT1(selectedT1.id, { pillBg: e.target.checked })
+                          }
+                        />
+                        <span>Bg Pill</span>
+                      </label>
+                      <label className="vn-check-row">
+                        <input
+                          id="insp-t1-shadow"
+                          type="checkbox"
+                          checked={selectedT1.textShadow !== false}
+                          onChange={(e) =>
+                            onPatchT1(selectedT1.id, { textShadow: e.target.checked })
+                          }
+                        />
+                        <span>Shadow</span>
+                      </label>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.72rem' }}>
+                        <span>Ink</span>
+                        <input
+                          type="color"
+                          value={selectedT1.color}
+                          onChange={(e) =>
+                            onPatchT1(selectedT1.id, { color: e.target.value })
+                          }
+                        />
+                      </label>
+                      <label className="control-row" style={{ flex: 1 }}>
+                        <span className="control-label-row">
+                          <span>Size</span>
+                          <span className="mono">{selectedT1.fontSize}px</span>
+                        </span>
+                        <input
+                          type="range"
+                          min={14}
+                          max={72}
+                          value={selectedT1.fontSize}
+                          onChange={(e) =>
+                            onPatchT1(selectedT1.id, { fontSize: Number(e.target.value) })
+                          }
+                          className="range-input"
+                        />
+                      </label>
+                    </div>
+                  </>
+                ) : selectedO1 ? (
+                  <>
+                    <div className="vn-subcaption">Overlay Element · O1</div>
+                    <label className="control-row">
+                      <span className="control-label-row">Label</span>
+                      <input
+                        type="text"
+                        className="cut-nle-input"
+                        value={selectedO1.label}
+                        onChange={(e) =>
+                          onPatchO1(selectedO1.id, { label: e.target.value })
+                        }
+                      />
+                    </label>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.72rem' }}>
+                        <span>Accent</span>
+                        <input
+                          type="color"
+                          value={selectedO1.accentColor}
+                          onChange={(e) =>
+                            onPatchO1(selectedO1.id, { accentColor: e.target.value })
+                          }
+                        />
+                      </label>
+                      <label className="control-row" style={{ flex: 1 }}>
+                        <span className="control-label-row">
+                          <span>Scale</span>
+                          <span className="mono">{Math.round(selectedO1.scale * 100)}%</span>
+                        </span>
+                        <input
+                          type="range"
+                          min={0.5}
+                          max={2}
+                          step={0.05}
+                          value={selectedO1.scale}
+                          onChange={(e) =>
+                            onPatchO1(selectedO1.id, { scale: Number(e.target.value) })
+                          }
+                          className="range-input"
+                        />
+                      </label>
+                    </div>
+                  </>
+                ) : (
+                  <div className="cut-bin-empty">
+                    Select a T1 Title or O1 Overlay clip to edit text, presets, and styling.
+                  </div>
+                )}
+              </section>
+            )}
+          </div>
+        </aside>
+      )}
+
+      {/* Far-Right Slim Vertical Icon Rail (Always visible to switch or expand Inspector!) */}
+      <nav className="vn-inspector-rail" aria-label="Inspector Tools">
+        <button
+          id="vn-rail-collapse-btn"
+          type="button"
+          className="vn-rail-btn collapse"
+          title={collapsed ? 'Expand Inspector drawer' : 'Collapse Inspector drawer'}
+          onClick={onToggleCollapse}
+        >
+          {collapsed ? <PanelRightOpen size={14} /> : <PanelRightClose size={14} />}
+        </button>
+
+        <div className="vn-rail-divider" />
+
+        {RAIL_ITEMS.map(({ id, label, Icon }) => {
+          const active = !collapsed && activeTab === id;
+          return (
+            <button
+              key={id}
+              id={`vn-rail-${id}`}
+              type="button"
+              className={`vn-rail-btn ${active ? 'active' : ''}`}
+              title={label}
+              aria-label={label}
+              onClick={() => {
+                if (collapsed) {
+                  onChangeTab(id);
+                  onToggleCollapse();
+                } else {
+                  onChangeTab(id);
+                }
+              }}
+            >
+              <Icon size={15} />
+            </button>
+          );
+        })}
+      </nav>
+    </div>
+  );
+}

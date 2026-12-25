@@ -1,10 +1,39 @@
 export type MediaKind = 'video' | 'audio' | 'image';
-export type TrackId = 'V1' | 'A1' | 'A2' | 'T1';
+export type TrackId = 'V1' | 'A1' | 'A2' | 'T1' | 'O1';
 export type OverlayPosition = 'top' | 'center' | 'bottom';
 export type CutPageTab = 'media' | 'edit' | 'color' | 'audio' | 'deliver';
 export type TimelineTool = 'select' | 'blade';
 export type TransitionKind = 'none' | 'cross-dissolve' | 'dip-to-black' | 'slide-left';
 export type ScopeMode = 'waveform' | 'parade' | 'vectorscope';
+export type AspectRatioPreset = '16:9' | '9:16' | '1:1' | '4:5';
+export type InspectorTabId =
+  | 'filters'
+  | 'speed'
+  | 'volume'
+  | 'voice'
+  | 'mask'
+  | 'crop'
+  | 'opacity'
+  | 'text';
+export type VideoMaskShape = 'none' | 'rounded' | 'circle' | 'oval' | 'split-left';
+export type VideoBlendMode = 'normal' | 'screen' | 'multiply' | 'overlay' | 'lighten';
+export type VoiceEffectId =
+  | 'none'
+  | 'child'
+  | 'man'
+  | 'woman'
+  | 'robot'
+  | 'alien'
+  | 'ghost'
+  | 'telephone'
+  | 'megaphone'
+  | 'fan'
+  | 'deep'
+  | 'duck'
+  | 'chipmunk'
+  | 'cave'
+  | 'echo'
+  | 'scratch';
 export type DeliverPresetId =
   | 'youtube-1080p'
   | 'shorts-9x16'
@@ -91,6 +120,12 @@ export interface VideoClip {
   color: ClipColorGrade;
   linkedGroupId?: string;
   audioDetached?: boolean;
+  flipH?: boolean;
+  flipV?: boolean;
+  maskShape?: VideoMaskShape;
+  blendMode?: VideoBlendMode;
+  keyframeZoom?: boolean;
+  voiceEffect?: VoiceEffectId;
 }
 
 export interface AudioClip {
@@ -107,6 +142,7 @@ export interface AudioClip {
   fadeIn: number;
   fadeOut: number;
   linkedGroupId?: string;
+  voiceEffect?: VoiceEffectId;
 }
 
 export type ViewerZoomMode = 'fit' | '50' | '100';
@@ -129,6 +165,20 @@ export interface TextClip {
   opacity: number;
   fadeIn: number;
   fadeOut: number;
+}
+
+export interface OverlayClip {
+  id: string;
+  track: 'O1';
+  kind: 'rec-dot' | 'subscribe-pill' | 'cinema-bars' | 'sparkle-badge' | 'arrow-tag';
+  label: string;
+  start: number;
+  duration: number;
+  posX: number; // 5 .. 95 (%)
+  posY: number; // 5 .. 95 (%)
+  scale: number;
+  opacity: number;
+  accentColor: string;
 }
 
 export interface TimelineMarker {
@@ -180,6 +230,7 @@ export interface TimelineSnapshot {
   a1Clips: AudioClip[];
   a2Clips: AudioClip[];
   t1Clips: TextClip[];
+  o1Clips: OverlayClip[];
   markers: TimelineMarker[];
 }
 
@@ -189,8 +240,11 @@ export interface CutPersistedState {
   snapEnabled: boolean;
   magneticRipple: boolean;
   safeGuides: boolean;
+  aspectRatio: AspectRatioPreset;
   t1Visible: boolean;
   t1Clips: TextClip[];
+  o1Visible: boolean;
+  o1Clips: OverlayClip[];
   markers: TimelineMarker[];
   channels: Record<'V1' | 'A1' | 'A2', AudioChannelState>;
   deliver: DeliverSettings;
@@ -337,6 +391,22 @@ export function fmtShortTime(sec: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${d}`;
 }
 
+export function fmtMonitorTime(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return '0:00.00';
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  const cs = Math.floor((sec % 1) * 100);
+  return `${m}:${String(s).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
+}
+
+export function fmtBadgeDuration(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return '0:00';
+  const total = Math.max(0, Math.round(sec));
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
 export function fmtBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -373,7 +443,63 @@ export function computeFadeMultiplier(
   return mult;
 }
 
-export const CUT_SCHEMA_VERSION = 3;
+export const CUT_SCHEMA_VERSION = 4;
+
+export const OVERLAY_ELEMENT_PRESETS: {
+  kind: OverlayClip['kind'];
+  label: string;
+  desc: string;
+  accentColor: string;
+  posX: number;
+  posY: number;
+  duration: number;
+}[] = [
+  {
+    kind: 'rec-dot',
+    label: 'REC Indicator',
+    desc: 'Camera viewfinder live recording pill',
+    accentColor: '#ef4444',
+    posX: 82,
+    posY: 14,
+    duration: 4,
+  },
+  {
+    kind: 'subscribe-pill',
+    label: 'Subscribe CTA',
+    desc: 'Creator notification badge',
+    accentColor: '#facc15',
+    posX: 80,
+    posY: 84,
+    duration: 3.5,
+  },
+  {
+    kind: 'cinema-bars',
+    label: '2.39:1 Letterbox',
+    desc: 'Anamorphic widescreen cinema bars',
+    accentColor: '#020617',
+    posX: 50,
+    posY: 50,
+    duration: 5,
+  },
+  {
+    kind: 'sparkle-badge',
+    label: 'NEW Highlight',
+    desc: 'Glowing pill callout sticker',
+    accentColor: '#38bdf8',
+    posX: 82,
+    posY: 18,
+    duration: 3,
+  },
+  {
+    kind: 'arrow-tag',
+    label: 'Focus Pointer',
+    desc: 'Directional callout pointer tag',
+    accentColor: '#f59e0b',
+    posX: 50,
+    posY: 36,
+    duration: 3,
+  },
+];
 
 export const DEFAULT_T1_CLIPS: TextClip[] = [
   {
@@ -412,8 +538,11 @@ export const DEFAULT_CUT_PERSISTED_STATE: CutPersistedState = {
   snapEnabled: true,
   magneticRipple: true,
   safeGuides: false,
+  aspectRatio: '16:9',
   t1Visible: true,
   t1Clips: DEFAULT_T1_CLIPS,
+  o1Visible: true,
+  o1Clips: [],
   markers: [],
   channels: DEFAULT_AUDIO_CHANNELS,
   deliver: DEFAULT_DELIVER_SETTINGS,
@@ -457,6 +586,34 @@ function normalizeTextClip(raw: unknown, idx: number): TextClip | null {
     opacity: Math.max(0.05, Math.min(1, asFiniteNumber(r.opacity, 1))),
     fadeIn: Math.max(0, asFiniteNumber(r.fadeIn, 0.2)),
     fadeOut: Math.max(0, asFiniteNumber(r.fadeOut, 0.2)),
+  };
+}
+
+function normalizeOverlayClip(raw: unknown, idx: number): OverlayClip | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const k = r.kind;
+  const kind: OverlayClip['kind'] =
+    k === 'rec-dot' ||
+    k === 'subscribe-pill' ||
+    k === 'cinema-bars' ||
+    k === 'sparkle-badge' ||
+    k === 'arrow-tag'
+      ? k
+      : 'rec-dot';
+  return {
+    id: typeof r.id === 'string' && r.id ? r.id : `o1-migrated-${idx}`,
+    track: 'O1',
+    kind,
+    label: typeof r.label === 'string' && r.label ? r.label : 'Overlay',
+    start: Math.max(0, asFiniteNumber(r.start, 0)),
+    duration: Math.max(0.25, asFiniteNumber(r.duration, 3.5)),
+    posX: Math.max(5, Math.min(95, asFiniteNumber(r.posX, 50))),
+    posY: Math.max(5, Math.min(95, asFiniteNumber(r.posY, 50))),
+    scale: Math.max(0.4, Math.min(2.5, asFiniteNumber(r.scale, 1))),
+    opacity: Math.max(0.05, Math.min(1, asFiniteNumber(r.opacity, 1))),
+    accentColor:
+      typeof r.accentColor === 'string' && r.accentColor ? r.accentColor : '#facc15',
   };
 }
 
@@ -519,6 +676,12 @@ export function normalizeCutPersistedState(raw: unknown): CutPersistedState {
         .filter((item): item is TextClip => item !== null)
     : structuredClone(DEFAULT_T1_CLIPS);
 
+  const o1Clips: OverlayClip[] = Array.isArray(r.o1Clips)
+    ? r.o1Clips
+        .map((item, idx) => normalizeOverlayClip(item, idx))
+        .filter((item): item is OverlayClip => item !== null)
+    : [];
+
   const markers: TimelineMarker[] = Array.isArray(r.markers)
     ? r.markers
         .map((item, idx) => normalizeMarker(item, idx))
@@ -562,6 +725,17 @@ export function normalizeCutPersistedState(raw: unknown): CutPersistedState {
     ),
   };
 
+  const rawAspect = r.aspectRatio;
+  const aspectRatio: AspectRatioPreset =
+    rawAspect === '16:9' ||
+    rawAspect === '9:16' ||
+    rawAspect === '1:1' ||
+    rawAspect === '4:5'
+      ? rawAspect
+      : presetId === 'shorts-9x16'
+        ? '9:16'
+        : '16:9';
+
   return {
     darkMode: asBoolean(r.darkMode, DEFAULT_CUT_PERSISTED_STATE.darkMode),
     zoom: Math.max(30, Math.min(220, asFiniteNumber(r.zoom, DEFAULT_CUT_PERSISTED_STATE.zoom))),
@@ -571,11 +745,15 @@ export function normalizeCutPersistedState(raw: unknown): CutPersistedState {
       DEFAULT_CUT_PERSISTED_STATE.magneticRipple,
     ),
     safeGuides: asBoolean(r.safeGuides, DEFAULT_CUT_PERSISTED_STATE.safeGuides),
+    aspectRatio,
     t1Visible: asBoolean(r.t1Visible, DEFAULT_CUT_PERSISTED_STATE.t1Visible),
     t1Clips,
+    o1Visible: asBoolean(r.o1Visible, DEFAULT_CUT_PERSISTED_STATE.o1Visible),
+    o1Clips,
     markers,
     channels,
     deliver,
   };
 }
+
 

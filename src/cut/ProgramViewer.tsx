@@ -14,20 +14,25 @@ import {
   Frame,
   Film,
   Move,
-  PanelLeftClose,
-  PanelLeftOpen,
-  PanelRightClose,
-  PanelRightOpen,
+  Repeat,
+  Maximize2,
+  Minimize2,
+  Bell,
+  Sparkles,
+  ArrowUpRight,
 } from 'lucide-react';
 import {
   DEFAULT_COLOR_GRADE,
   DEFAULT_TRANSFORM,
+  type AspectRatioPreset,
   type ClipTransform,
   type MediaAsset,
+  type OverlayClip,
   type TextClip,
   type VideoClip,
   type ViewerZoomMode,
   computeFadeMultiplier,
+  fmtMonitorTime,
   fmtTimecode,
 } from './types';
 import { buildLiveGradeCss } from './colorUtils';
@@ -40,24 +45,25 @@ interface ProgramViewerProps {
   outgoingV1Clip?: VideoClip | null;
   outgoingV1Asset?: MediaAsset | null;
   activeT1Clips: TextClip[];
+  activeO1Clips?: OverlayClip[];
   selectedT1Id?: string | null;
+  selectedO1Id?: string | null;
   v1ClipsCount: number;
   v1Muted: boolean;
   playhead: number;
   totalDuration: number;
   shuttleRate: number; // 0 = paused, +1/+2/+4 forward, -1/-2/-4 reverse
   safeGuides: boolean;
-  aspect9x16?: boolean;
+  aspectRatio?: AspectRatioPreset;
+  onChangeAspectRatio?: (ratio: AspectRatioPreset) => void;
+  loopPlayback?: boolean;
+  onToggleLoop?: () => void;
+  hideTransport?: boolean;
   viewerZoom?: ViewerZoomMode;
   onChangeViewerZoom?: (zoom: ViewerZoomMode) => void;
   transformMode?: boolean;
   onToggleTransformMode?: () => void;
   onUpdateV1Transform?: (clipId: string, patch: Partial<ClipTransform>) => void;
-  showPanelToggles?: boolean;
-  leftCollapsed?: boolean;
-  rightCollapsed?: boolean;
-  onToggleLeftPanel?: () => void;
-  onToggleRightPanel?: () => void;
   onMediaFrameReady?: () => void;
   onTogglePlay: () => void;
   onShuttle: (dir: -1 | 0 | 1) => void;
@@ -68,10 +74,13 @@ interface ProgramViewerProps {
   onResizeTextOverlay?: (clipId: string, fontSize: number) => void;
   onEditTextOverlay?: (clipId: string, text: string) => void;
   onSelectTextOverlay: (clipId: string) => void;
+  onSelectOverlayElement?: (clipId: string) => void;
+  onDragOverlayElement?: (clipId: string, posX: number, posY: number) => void;
 }
 
 type CanvasInteraction =
   | { kind: 'title-move'; clipId: string }
+  | { kind: 'overlay-move'; clipId: string }
   | {
       kind: 'title-resize';
       clipId: string;
@@ -96,6 +105,13 @@ type CanvasInteraction =
       origScale: number;
     };
 
+function aspectClassName(ratio: AspectRatioPreset): string {
+  if (ratio === '9:16') return 'ratio-9x16';
+  if (ratio === '1:1') return 'ratio-1x1';
+  if (ratio === '4:5') return 'ratio-4x5';
+  return 'ratio-16x9';
+}
+
 export function ProgramViewer({
   videoRef,
   imageRef,
@@ -104,24 +120,25 @@ export function ProgramViewer({
   outgoingV1Clip = null,
   outgoingV1Asset = null,
   activeT1Clips = [],
+  activeO1Clips = [],
   selectedT1Id = null,
+  selectedO1Id = null,
   v1ClipsCount,
   v1Muted,
   playhead,
   totalDuration,
   shuttleRate,
   safeGuides,
-  aspect9x16 = false,
+  aspectRatio = '16:9',
+  onChangeAspectRatio,
+  loopPlayback = false,
+  onToggleLoop,
+  hideTransport = false,
   viewerZoom = 'fit',
   onChangeViewerZoom,
   transformMode = false,
   onToggleTransformMode,
   onUpdateV1Transform,
-  showPanelToggles = false,
-  leftCollapsed = false,
-  rightCollapsed = false,
-  onToggleLeftPanel,
-  onToggleRightPanel,
   onMediaFrameReady,
   onTogglePlay,
   onShuttle,
@@ -132,16 +149,34 @@ export function ProgramViewer({
   onResizeTextOverlay,
   onEditTextOverlay,
   onSelectTextOverlay,
+  onSelectOverlayElement,
+  onDragOverlayElement,
 }: ProgramViewerProps) {
+  const stageSectionRef = useRef<HTMLElement | null>(null);
   const stageBoxRef = useRef<HTMLDivElement | null>(null);
   const interactionRef = useRef<CanvasInteraction | null>(null);
 
   const [editingTitleId, setEditingTitleId] = useState<string | null>(null);
   const [editingDraft, setEditingDraft] = useState('');
+  const [isFullscreen, setIsFullscreen] = useState(false);
 
   const isPlaying = shuttleRate !== 0;
 
-  // Compute live visual style: Transform + Crop + Color Grade + Fades + Live Transitions
+  const handleToggleFullscreen = () => {
+    const el = stageSectionRef.current;
+    if (!el) return;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {});
+      setIsFullscreen(false);
+    } else if (el.requestFullscreen) {
+      void el
+        .requestFullscreen()
+        .then(() => setIsFullscreen(true))
+        .catch(() => setIsFullscreen(false));
+    }
+  };
+
+  // Compute live visual style: Transform + Flip + Keyframe Zoom + Mask + Blend + Crop + Color Grade + Fades + Transitions
   let mediaStyle: React.CSSProperties | undefined;
   let outgoingStyle: React.CSSProperties | undefined;
   let outgoingSrc: string | null = null;
@@ -174,7 +209,6 @@ export function ProgramViewer({
       const p = Math.max(0, Math.min(1, localTime / activeV1Clip.transitionDuration));
       const pct = Math.round(p * 100);
 
-      // Prepare outgoing clip still frame (last extracted frame or image URL)
       if (outgoingV1Clip && outgoingV1Asset) {
         const outThumbs = outgoingV1Asset.thumbnails ?? [];
         outgoingSrc =
@@ -232,11 +266,32 @@ export function ProgramViewer({
     }
 
     const tr = activeV1Clip.transform ?? DEFAULT_TRANSFORM;
+    const kfScale = activeV1Clip.keyframeZoom
+      ? 1 + 0.14 * Math.min(1, localTime / Math.max(0.1, activeV1Clip.duration))
+      : 1;
+    const sx = (activeV1Clip.flipH ? -1 : 1) * tr.scale * kfScale;
+    const sy = (activeV1Clip.flipV ? -1 : 1) * tr.scale * kfScale;
+
+    let clipPath = `inset(${tr.cropTop}% ${tr.cropRight}% ${tr.cropBottom}% ${tr.cropLeft}%)`;
+    if (activeV1Clip.maskShape === 'circle') {
+      clipPath = 'circle(42% at 50% 50%)';
+    } else if (activeV1Clip.maskShape === 'oval') {
+      clipPath = 'ellipse(44% 36% at 50% 50%)';
+    } else if (activeV1Clip.maskShape === 'rounded') {
+      clipPath = `inset(${Math.max(4, tr.cropTop)}% ${Math.max(4, tr.cropRight)}% ${Math.max(4, tr.cropBottom)}% ${Math.max(4, tr.cropLeft)}% round 20px)`;
+    } else if (activeV1Clip.maskShape === 'split-left') {
+      clipPath = 'inset(0% 50% 0% 0%)';
+    }
+
     mediaStyle = {
       opacity: Math.max(0, Math.min(1, activeV1Clip.opacity * fade * transOpacity)),
       filter: gradeCss.filter,
-      transform: `translate(${tr.posX + transSlideX}%, ${tr.posY}%) scale(${tr.scale}) rotate(${tr.rotation}deg)`,
-      clipPath: `inset(${tr.cropTop}% ${tr.cropRight}% ${tr.cropBottom}% ${tr.cropLeft}%)`,
+      transform: `translate(${tr.posX + transSlideX}%, ${tr.posY}%) scale(${sx.toFixed(3)}, ${sy.toFixed(3)}) rotate(${tr.rotation}deg)`,
+      clipPath,
+      mixBlendMode:
+        activeV1Clip.blendMode && activeV1Clip.blendMode !== 'normal'
+          ? activeV1Clip.blendMode
+          : undefined,
     };
   }
 
@@ -255,6 +310,17 @@ export function ProgramViewer({
         Math.max(6, Math.min(94, ((e.clientY - rect.top) / rect.height) * 100)),
       );
       onDragTextOverlay(inter.clipId, posX, posY);
+      return;
+    }
+
+    if (inter.kind === 'overlay-move' && onDragOverlayElement) {
+      const posX = Math.round(
+        Math.max(5, Math.min(95, ((e.clientX - rect.left) / rect.width) * 100)),
+      );
+      const posY = Math.round(
+        Math.max(6, Math.min(94, ((e.clientY - rect.top) / rect.height) * 100)),
+      );
+      onDragOverlayElement(inter.clipId, posX, posY);
       return;
     }
 
@@ -307,14 +373,18 @@ export function ProgramViewer({
   const activeTransform = activeV1Clip?.transform ?? DEFAULT_TRANSFORM;
 
   return (
-    <section className="cut-center-stage" aria-label="Program Viewer">
+    <section
+      ref={stageSectionRef}
+      className="cut-center-stage"
+      aria-label="Program Monitor"
+    >
       <div
         className={`cut-stage-canvas-area ${viewerZoom === '100' ? 'zoom-100' : ''}`}
       >
         <div className={`cut-preview-frame zoom-${viewerZoom}`}>
           <div
             ref={stageBoxRef}
-            className={`cut-preview-box-16x9 ${aspect9x16 ? 'vertical-9x16' : ''} zoom-${viewerZoom}`}
+            className={`cut-preview-box-16x9 ${aspectClassName(aspectRatio)} zoom-${viewerZoom}`}
             onPointerMove={handleStagePointerMove}
             onPointerUp={handleStagePointerUp}
           >
@@ -384,14 +454,14 @@ export function ProgramViewer({
                   }}
                 >
                   <Film size={28} color="#3b82f6" />
-                  <div style={{ fontSize: '0.9rem', fontWeight: 650, color: '#f8fafc' }}>
+                  <div style={{ fontSize: '0.88rem', fontWeight: 650, color: '#f8fafc' }}>
                     {v1ClipsCount === 0
-                      ? 'Program Monitor · Offline'
+                      ? 'Program Monitor · Ready'
                       : 'Playhead over empty gap'}
                   </div>
-                  <div style={{ fontSize: '0.75rem', maxWidth: 320 }}>
-                    Click any Built-In Sample Clip in the Media bin or import a
-                    video to start editing, grading, and delivering.
+                  <div style={{ fontSize: '0.73rem', maxWidth: 300 }}>
+                    Click any clip in <strong>My Stocks</strong> or import media to
+                    begin editing in real time.
                   </div>
                 </div>
               </>
@@ -457,7 +527,7 @@ export function ProgramViewer({
               </div>
             )}
 
-            {/* On-Canvas V1 Transform Bounding Box (drag to move, corner handles to scale) */}
+            {/* On-Canvas V1 Transform Bounding Box */}
             {transformMode && activeV1Clip && onUpdateV1Transform && (
               <div
                 id="cut-v1-transform-box"
@@ -509,7 +579,84 @@ export function ProgramViewer({
               </div>
             )}
 
-            {/* Draggable + Resizable + Inline-Editable Live T1 Titles & Lower-Thirds */}
+            {/* Live O1 Overlay / Graphic Elements (z-index: 11) */}
+            {(activeO1Clips ?? []).map((oClip) => {
+              const isSel = selectedO1Id === oClip.id;
+              if (oClip.kind === 'cinema-bars') {
+                return (
+                  <div
+                    key={oClip.id}
+                    className={`vn-cinema-bars-overlay ${isSel ? 'selected' : ''}`}
+                    style={{ opacity: oClip.opacity }}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      onSelectOverlayElement?.(oClip.id);
+                    }}
+                  >
+                    <div className="vn-cinema-bar top" />
+                    <div className="vn-cinema-bar bottom" />
+                  </div>
+                );
+              }
+
+              return (
+                <div
+                  key={oClip.id}
+                  id={`cut-viewer-overlay-${oClip.id}`}
+                  className={`vn-draggable-overlay ${isSel ? 'selected' : ''}`}
+                  style={{
+                    left: `${oClip.posX}%`,
+                    top: `${oClip.posY}%`,
+                    opacity: oClip.opacity,
+                    transform: `translate(-50%, -50%) scale(${oClip.scale})`,
+                    borderColor: isSel ? '#facc15' : undefined,
+                  }}
+                  title="Drag overlay element to reposition"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    onSelectOverlayElement?.(oClip.id);
+                    interactionRef.current = { kind: 'overlay-move', clipId: oClip.id };
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  }}
+                >
+                  {oClip.kind === 'rec-dot' && (
+                    <span className="vn-ov-rec mono">
+                      <span
+                        className="vn-ov-dot"
+                        style={{ background: oClip.accentColor }}
+                      />
+                      REC · {fmtMonitorTime(playhead)}
+                    </span>
+                  )}
+                  {oClip.kind === 'subscribe-pill' && (
+                    <span
+                      className="vn-ov-cta"
+                      style={{ background: oClip.accentColor, color: '#0f172a' }}
+                    >
+                      <Bell size={12} /> {oClip.label}
+                    </span>
+                  )}
+                  {oClip.kind === 'sparkle-badge' && (
+                    <span
+                      className="vn-ov-sparkle"
+                      style={{ borderColor: oClip.accentColor, color: '#f8fafc' }}
+                    >
+                      <Sparkles size={12} color={oClip.accentColor} /> {oClip.label}
+                    </span>
+                  )}
+                  {oClip.kind === 'arrow-tag' && (
+                    <span
+                      className="vn-ov-arrow"
+                      style={{ background: oClip.accentColor, color: '#0f172a' }}
+                    >
+                      <ArrowUpRight size={13} /> {oClip.label}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+
+            {/* Draggable + Resizable + Inline-Editable Live T1 Titles (z-index: 12) */}
             {(activeT1Clips ?? []).map((tClip) => {
               const localT = Math.max(0, playhead - tClip.start);
               const fade = computeFadeMultiplier(
@@ -617,110 +764,35 @@ export function ProgramViewer({
         </div>
       </div>
 
-      {/* Pro Transport, J/K/L Shuttle, Transform & Viewer Zoom Bar */}
-      <div className="cut-stage-transport">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-          <button
-            id="cut-jump-start-btn"
-            type="button"
-            className="cut-dark-btn"
-            title="Start of timeline"
-            onClick={() => onJump(0)}
-          >
-            <SkipBack size={12} />
-          </button>
-          <button
-            id="cut-step-back-btn"
-            type="button"
-            className="cut-dark-btn"
-            title="Step back 1 frame (←)"
-            onClick={() => onStepFrame(-1)}
-          >
-            <ChevronLeft size={13} />
-          </button>
-          <button
-            id="cut-shuttle-j-btn"
-            type="button"
-            className={`cut-dark-btn mono ${shuttleRate < 0 ? 'primary' : ''}`}
-            title="Reverse shuttle (J)"
-            onClick={() => onShuttle(-1)}
-          >
-            J
-          </button>
-          <button
-            id="cut-play-btn"
-            type="button"
-            className={`cut-dark-btn ${isPlaying ? 'primary' : ''}`}
-            title="Play / Pause (Space / K)"
-            onClick={onTogglePlay}
-          >
-            {isPlaying ? <Pause size={13} /> : <Play size={13} />}
-          </button>
-          <button
-            id="cut-shuttle-l-btn"
-            type="button"
-            className={`cut-dark-btn mono ${shuttleRate > 1 ? 'primary' : ''}`}
-            title="Forward shuttle (L)"
-            onClick={() => onShuttle(1)}
-          >
-            L
-          </button>
-          <button
-            id="cut-step-fwd-btn"
-            type="button"
-            className="cut-dark-btn"
-            title="Step forward 1 frame (→)"
-            onClick={() => onStepFrame(1)}
-          >
-            <ChevronRight size={13} />
-          </button>
-          <button
-            type="button"
-            className="cut-dark-btn"
-            title="End of timeline"
-            onClick={() => onJump(totalDuration)}
-          >
-            <SkipForward size={12} />
-          </button>
+      {/* VN-Style Slim Info Strip Directly Beneath Preview Frame */}
+      <div className="vn-monitor-info-strip" aria-label="Monitor Info Strip">
+        <div className="vn-monitor-time mono" id="vn-monitor-timecode">
+          <span className="current">{fmtMonitorTime(playhead)}</span>
+          <span className="sep">/</span>
+          <span className="total">{fmtMonitorTime(totalDuration)}</span>
           {shuttleRate !== 0 && (
-            <span className="cut-shuttle-badge mono">
+            <span className="cut-shuttle-badge mono" style={{ marginLeft: 6 }}>
               {shuttleRate > 0 ? `+${shuttleRate}x` : `${shuttleRate}x`}
             </span>
           )}
         </div>
 
-        <div
-          className="mono"
-          style={{ fontSize: '0.76rem', fontWeight: 700, letterSpacing: '0.02em' }}
-        >
-          {fmtTimecode(playhead)}{' '}
-          <span style={{ opacity: 0.45 }}>/ {fmtTimecode(totalDuration)}</span>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-          {showPanelToggles && onToggleLeftPanel && (
-            <button
-              id="cut-toggle-left-panel-btn"
-              type="button"
-              className={`cut-dark-btn ${leftCollapsed ? 'primary' : ''}`}
-              title={leftCollapsed ? 'Show Media/Effects panel' : 'Collapse Media/Effects panel'}
-              onClick={onToggleLeftPanel}
+        <div className="vn-monitor-controls">
+          {onChangeAspectRatio && (
+            <select
+              id="vn-aspect-ratio-select"
+              className="vn-aspect-select mono"
+              aria-label="Monitor aspect ratio"
+              value={aspectRatio}
+              onChange={(e) =>
+                onChangeAspectRatio(e.target.value as AspectRatioPreset)
+              }
             >
-              {leftCollapsed ? <PanelLeftOpen size={13} /> : <PanelLeftClose size={13} />}
-            </button>
-          )}
-
-          {onToggleTransformMode && (
-            <button
-              id="cut-transform-box-btn"
-              type="button"
-              className={`cut-dark-btn ${transformMode ? 'primary' : ''}`}
-              title="Toggle On-Canvas V1 Transform Box (move & corner scale)"
-              onClick={onToggleTransformMode}
-              disabled={!activeV1Clip}
-            >
-              <Move size={12} /> Transform
-            </button>
+              <option value="16:9">16:9</option>
+              <option value="9:16">9:16</option>
+              <option value="1:1">1:1</option>
+              <option value="4:5">4:5</option>
+            </select>
           )}
 
           {onChangeViewerZoom && (
@@ -745,35 +817,130 @@ export function ProgramViewer({
             </div>
           )}
 
+          {onToggleTransformMode && (
+            <button
+              id="cut-transform-box-btn"
+              type="button"
+              className={`vn-strip-btn ${transformMode ? 'active' : ''}`}
+              title="Toggle On-Canvas Transform Box"
+              onClick={onToggleTransformMode}
+              disabled={!activeV1Clip}
+            >
+              <Move size={12} />
+            </button>
+          )}
+
           <button
             id="cut-safe-guides-btn"
             type="button"
-            className={`cut-dark-btn ${safeGuides ? 'primary' : ''}`}
-            title="Toggle Action/Title Safe Guides"
+            className={`vn-strip-btn ${safeGuides ? 'active' : ''}`}
+            title="Toggle Action & Title Safe Guides"
             onClick={onToggleSafeGuides}
           >
-            <Frame size={12} /> Safe
+            <Frame size={12} />
           </button>
-          <span
-            className="mono"
-            style={{ fontSize: '0.68rem', color: '#94a3b8', padding: '0 2px' }}
-          >
-            {aspect9x16 ? '9:16' : '16:9'}
-          </span>
 
-          {showPanelToggles && onToggleRightPanel && (
+          {onToggleLoop && (
             <button
-              id="cut-toggle-right-panel-btn"
+              id="vn-loop-toggle-btn"
               type="button"
-              className={`cut-dark-btn ${rightCollapsed ? 'primary' : ''}`}
-              title={rightCollapsed ? 'Show Inspector panel' : 'Collapse Inspector panel'}
-              onClick={onToggleRightPanel}
+              className={`vn-strip-btn ${loopPlayback ? 'active' : ''}`}
+              title="Loop Playback"
+              onClick={onToggleLoop}
             >
-              {rightCollapsed ? <PanelRightOpen size={13} /> : <PanelRightClose size={13} />}
+              <Repeat size={12} />
             </button>
           )}
+
+          <button
+            id="vn-fullscreen-btn"
+            type="button"
+            className={`vn-strip-btn ${isFullscreen ? 'active' : ''}`}
+            title="Toggle Fullscreen Monitor"
+            onClick={handleToggleFullscreen}
+          >
+            {isFullscreen ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
+          </button>
         </div>
       </div>
+
+      {/* Optional Transport Bar (shown on Color page; Edit page uses the Resolve Middle Action Toolbar) */}
+      {!hideTransport && (
+        <div className="cut-stage-transport">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <button
+              id="cut-jump-start-btn"
+              type="button"
+              className="cut-dark-btn"
+              title="Start of timeline"
+              onClick={() => onJump(0)}
+            >
+              <SkipBack size={12} />
+            </button>
+            <button
+              id="cut-step-back-btn"
+              type="button"
+              className="cut-dark-btn"
+              title="Step back 1 frame (←)"
+              onClick={() => onStepFrame(-1)}
+            >
+              <ChevronLeft size={13} />
+            </button>
+            <button
+              id="cut-shuttle-j-btn"
+              type="button"
+              className={`cut-dark-btn mono ${shuttleRate < 0 ? 'primary' : ''}`}
+              title="Reverse shuttle (J)"
+              onClick={() => onShuttle(-1)}
+            >
+              J
+            </button>
+            <button
+              id="cut-play-btn"
+              type="button"
+              className={`cut-dark-btn ${isPlaying ? 'primary' : ''}`}
+              title="Play / Pause (Space / K)"
+              onClick={onTogglePlay}
+            >
+              {isPlaying ? <Pause size={13} /> : <Play size={13} />}
+            </button>
+            <button
+              id="cut-shuttle-l-btn"
+              type="button"
+              className={`cut-dark-btn mono ${shuttleRate > 1 ? 'primary' : ''}`}
+              title="Forward shuttle (L)"
+              onClick={() => onShuttle(1)}
+            >
+              L
+            </button>
+            <button
+              id="cut-step-fwd-btn"
+              type="button"
+              className="cut-dark-btn"
+              title="Step forward 1 frame (→)"
+              onClick={() => onStepFrame(1)}
+            >
+              <ChevronRight size={13} />
+            </button>
+            <button
+              type="button"
+              className="cut-dark-btn"
+              title="End of timeline"
+              onClick={() => onJump(totalDuration)}
+            >
+              <SkipForward size={12} />
+            </button>
+          </div>
+
+          <div
+            className="mono"
+            style={{ fontSize: '0.74rem', fontWeight: 700, letterSpacing: '0.02em' }}
+          >
+            {fmtTimecode(playhead)}{' '}
+            <span style={{ opacity: 0.45 }}>/ {fmtTimecode(totalDuration)}</span>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

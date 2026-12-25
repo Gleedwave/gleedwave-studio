@@ -7,8 +7,10 @@ import {
   type ChangeEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
+import { useNavigate } from 'react-router-dom';
 import type { FFmpeg } from '@ffmpeg/ffmpeg';
 import {
+  ArrowLeft,
   FolderOpen,
   Scissors,
   Palette,
@@ -16,31 +18,19 @@ import {
   Rocket,
   Moon,
   Sun,
-  Undo2,
-  Redo2,
   Cpu,
-  Upload,
-  Sparkles,
-  Plus,
-  Film,
-  Music,
-  Image as ImageIcon,
-  Type,
-  Wand2,
   RotateCcw,
-  Loader2,
   Activity,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
-  Unlink2,
-  Link2,
   HelpCircle,
   X,
-  Move,
+  CloudUpload,
+  Check,
+  Loader2,
 } from 'lucide-react';
-import { EditorToolbar } from '../components/EditorToolbar';
 import { useStudioProject } from '../utils/projectStore';
 import {
   CUT_SCHEMA_VERSION,
@@ -50,6 +40,8 @@ import {
   DEFAULT_T1_CLIPS,
   DEFAULT_TRANSFORM,
   DELIVER_PRESETS,
+  OVERLAY_ELEMENT_PRESETS,
+  type AspectRatioPreset,
   type AudioChannelState,
   type AudioClip,
   type ClipColorGrade,
@@ -58,7 +50,9 @@ import {
   type CutPersistedState,
   type DeliverQueueItem,
   type DeliverSettings,
+  type InspectorTabId,
   type MediaAsset,
+  type OverlayClip,
   type SampleClipId,
   type ScopeMode,
   type TextClip,
@@ -69,6 +63,7 @@ import {
   type TransitionKind,
   type VideoClip,
   type ViewerZoomMode,
+  type VoiceEffectId,
   clipKey,
   computeFadeMultiplier,
   dbToGain,
@@ -83,19 +78,26 @@ import {
 } from '../cut/mediaUtils';
 import { renderVideoScope } from '../cut/colorUtils';
 import { loadSelfHostedFfmpeg, runDeliverExport } from '../cut/ffmpegExport';
+import { getVoiceEffectPreset, makeDistortionCurve } from '../cut/voiceEffects';
 import { ColorWheel } from '../cut/ColorWheel';
 import { MediaPoolView } from '../cut/MediaPoolView';
 import { AudioMixerView } from '../cut/AudioMixerView';
 import { DeliverView } from '../cut/DeliverView';
 import { ProgramViewer } from '../cut/ProgramViewer';
 import { MagneticTimeline, type ClipDragMode } from '../cut/MagneticTimeline';
-
-type EditBinTab = 'media' | 'titles' | 'transitions' | 'effects';
+import {
+  VnMediaLibrary,
+  type TitlePresetItem,
+  type TransitionPresetItem,
+  type VnLibraryTab,
+} from '../cut/VnMediaLibrary';
+import { VnInspectorPanel, type ColorLookPreset } from '../cut/VnInspectorPanel';
 
 const SHORTCUT_ITEMS: { keys: string; desc: string }[] = [
   { keys: 'Space', desc: 'Play / Pause timeline' },
   { keys: 'J / K / L', desc: 'Reverse / Stop / Forward shuttle (1x–4x)' },
   { keys: '← / →', desc: 'Step backward / forward 1 frame' },
+  { keys: '↑ / ↓', desc: 'Jump to previous / next cut point' },
   { keys: 'A', desc: 'Select tool' },
   { keys: 'B / S', desc: 'Blade tool / Split at playhead' },
   { keys: 'N', desc: 'Toggle magnetic snapping' },
@@ -107,18 +109,13 @@ const SHORTCUT_ITEMS: { keys: string; desc: string }[] = [
   { keys: '?', desc: 'Open / close keyboard cheatsheet' },
 ];
 
-const TITLE_PRESETS: {
-  id: string;
-  label: string;
-  desc: string;
-  clip: Omit<TextClip, 'id' | 'track' | 'start'>;
-}[] = [
+const TITLE_PRESETS: TitlePresetItem[] = [
   {
     id: 'clean-subtitle',
     label: 'Clean Subtitle',
     desc: 'Centered bottom caption bar',
     clip: {
-      text: 'Color graded in DaVinci-style scopes',
+      text: 'Edited in Gleedwave Cut',
       duration: 3.4,
       color: '#f8fafc',
       bgColor: 'rgba(2, 6, 23, 0.72)',
@@ -217,12 +214,7 @@ const TITLE_PRESETS: {
   },
 ];
 
-const TRANSITION_PRESETS: {
-  kind: TransitionKind;
-  label: string;
-  desc: string;
-  duration: number;
-}[] = [
+const TRANSITION_PRESETS: TransitionPresetItem[] = [
   {
     kind: 'cross-dissolve',
     label: 'Cross Dissolve',
@@ -249,11 +241,7 @@ const TRANSITION_PRESETS: {
   },
 ];
 
-const LOOK_PRESETS: {
-  name: string;
-  desc: string;
-  patch: Partial<ClipColorGrade>;
-}[] = [
+const LOOK_PRESETS: ColorLookPreset[] = [
   {
     name: 'Teal & Orange Cinema',
     desc: 'Warm highlights, cool shadows',
@@ -330,15 +318,26 @@ function isTrackAudible(
 }
 
 interface AudioStripNodes {
+  hpf: BiquadFilterNode;
+  lpf: BiquadFilterNode;
   low: BiquadFilterNode;
   mid: BiquadFilterNode;
   high: BiquadFilterNode;
+  shaper: WaveShaperNode;
+  modGain: GainNode;
+  lfo: OscillatorNode;
+  lfoDepth: GainNode;
+  delay: DelayNode;
+  delayFeedback: GainNode;
+  delayWet: GainNode;
   pan: StereoPannerNode;
   gain: GainNode;
   analyser: AnalyserNode;
 }
 
 export default function CutPage() {
+  const navigate = useNavigate();
+
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
   const audioA1Ref = useRef<HTMLAudioElement | null>(null);
@@ -355,8 +354,10 @@ export default function CutPage() {
   const pendingSeekRef = useRef<{ video: HTMLVideoElement; time: number } | null>(
     null,
   );
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recorderChunksRef = useRef<Blob[]>([]);
 
-  // Web Audio graph refs for Fairlight live peak meters & 3-band EQ
+  // Web Audio graph refs for Fairlight EQ + Voice Effect DSP + live peak meters
   const audioCtxRef = useRef<AudioContext | null>(null);
   const audioNodesRef = useRef<Partial<Record<'A1' | 'A2', AudioStripNodes>>>({});
 
@@ -374,23 +375,26 @@ export default function CutPage() {
     normalize: normalizeCutPersistedState,
     getSummary: (raw) => {
       const s = normalizeCutPersistedState(raw);
-      return `${s.t1Clips.length} titles · ${s.deliver.presetId}`;
+      return `${s.t1Clips.length} titles · ${s.aspectRatio} · ${s.deliver.presetId}`;
     },
   });
 
   const [activePage, setActivePage] = useState<CutPageTab>('edit');
-  const [editBinTab, setEditBinTab] = useState<EditBinTab>('media');
+  const [libraryTab, setLibraryTab] = useState<VnLibraryTab>('media');
+  const [inspectorTab, setInspectorTab] = useState<InspectorTabId>('voice');
   const [scopeMode, setScopeMode] = useState<ScopeMode>('parade');
   const [timelineTool, setTimelineTool] = useState<TimelineTool>('select');
 
-  // Resizable splitter sizes — compact side panels & timeline so Edit viewer gets maximum space
-  const [leftWidth, setLeftWidth] = useState(216);
-  const [rightWidth, setRightWidth] = useState(228);
-  const [timelineHeight, setTimelineHeight] = useState(184);
+  // Resizable panel dimensions tuned for sleek VN 3-column desktop proportions
+  const [leftWidth, setLeftWidth] = useState(244);
+  const [rightWidth, setRightWidth] = useState(242);
+  const [timelineHeight, setTimelineHeight] = useState(238);
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [rightCollapsed, setRightCollapsed] = useState(false);
   const [viewerZoom, setViewerZoom] = useState<ViewerZoomMode>('fit');
   const [transformMode, setTransformMode] = useState(false);
+  const [loopPlayback, setLoopPlayback] = useState(false);
+  const [isRecordingVoiceover, setIsRecordingVoiceover] = useState(false);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
 
   const [mediaBin, setMediaBin] = useState<MediaAsset[]>([]);
@@ -406,7 +410,7 @@ export default function CutPage() {
   const [future, setFuture] = useState<TimelineSnapshot[]>([]);
 
   const [playhead, setPlayhead] = useState(0);
-  const [shuttleRate, setShuttleRate] = useState(0); // 0 paused, +-1/2/4
+  const [shuttleRate, setShuttleRate] = useState(0);
   const [scopeRedrawTick, setScopeRedrawTick] = useState(0);
 
   const [meterLevels, setMeterLevels] = useState<
@@ -438,8 +442,11 @@ export default function CutPage() {
     snapEnabled,
     magneticRipple,
     safeGuides,
+    aspectRatio,
     t1Visible,
     t1Clips,
+    o1Visible,
+    o1Clips,
     markers,
     channels,
     deliver,
@@ -458,12 +465,14 @@ export default function CutPage() {
     [setPersisted],
   );
 
-  // Clean up object URLs, pending rAF seek, & Web Audio context on unmount
   useEffect(() => {
     const map = mediaBinMapRef.current;
     return () => {
       if (seekRafRef.current !== null) {
         cancelAnimationFrame(seekRafRef.current);
+      }
+      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+        recorderRef.current.stop();
       }
       map.forEach((asset) => URL.revokeObjectURL(asset.url));
       map.clear();
@@ -488,9 +497,10 @@ export default function CutPage() {
       a1Clips: a1Clips ?? [],
       a2Clips: a2Clips ?? [],
       t1Clips: t1Clips ?? [],
+      o1Clips: o1Clips ?? [],
       markers: markers ?? [],
     }),
-    [v1Clips, a1Clips, a2Clips, t1Clips, markers],
+    [v1Clips, a1Clips, a2Clips, t1Clips, o1Clips, markers],
   );
 
   const pushHistory = useCallback((snap: TimelineSnapshot) => {
@@ -505,6 +515,7 @@ export default function CutPage() {
       setA2Clips(snap.a2Clips ?? []);
       patchPersisted({
         t1Clips: snap.t1Clips ?? [],
+        o1Clips: snap.o1Clips ?? [],
         markers: snap.markers ?? [],
       });
     },
@@ -536,8 +547,9 @@ export default function CutPage() {
     const mA1 = (a1Clips ?? []).reduce((m, c) => Math.max(m, c.start + c.duration), 0);
     const mA2 = (a2Clips ?? []).reduce((m, c) => Math.max(m, c.start + c.duration), 0);
     const mT1 = (t1Clips ?? []).reduce((m, c) => Math.max(m, c.start + c.duration), 0);
-    return Math.max(8, Number(Math.max(mV1, mA1, mA2, mT1).toFixed(2)));
-  }, [v1Clips, a1Clips, a2Clips, t1Clips]);
+    const mO1 = (o1Clips ?? []).reduce((m, c) => Math.max(m, c.start + c.duration), 0);
+    return Math.max(8, Number(Math.max(mV1, mA1, mA2, mT1, mO1).toFixed(2)));
+  }, [v1Clips, a1Clips, a2Clips, t1Clips, o1Clips]);
 
   const activeV1Clip = useMemo(
     () =>
@@ -547,7 +559,6 @@ export default function CutPage() {
     [v1Clips, playhead],
   );
 
-  // Immediately preceding V1 clip for live Cross Dissolve / Dip to Black / Slide compositing
   const outgoingV1Clip = useMemo(() => {
     if (!activeV1Clip || activeV1Clip.transitionIn === 'none') return null;
     const sorted = [...(v1Clips ?? [])].sort((a, b) => a.start - b.start);
@@ -582,11 +593,17 @@ export default function CutPage() {
     );
   }, [t1Visible, t1Clips, playhead]);
 
+  const activeO1Clips = useMemo(() => {
+    if (!o1Visible) return [];
+    return (o1Clips ?? []).filter(
+      (c) => playhead >= c.start && playhead <= c.start + c.duration,
+    );
+  }, [o1Visible, o1Clips, playhead]);
+
   const activeV1Asset = activeV1Clip
     ? mediaBinById.get(activeV1Clip.mediaId) ?? null
     : null;
 
-  // Currently selected single clip for Edit / Color Inspector
   const singleSelectedKey = selectedKeys.length === 1 ? selectedKeys[0] : null;
   const selectedV1 =
     singleSelectedKey?.startsWith('V1:')
@@ -604,11 +621,36 @@ export default function CutPage() {
     singleSelectedKey?.startsWith('T1:')
       ? (t1Clips ?? []).find((c) => clipKey('T1', c.id) === singleSelectedKey) ?? null
       : null;
+  const selectedO1 =
+    singleSelectedKey?.startsWith('O1:')
+      ? (o1Clips ?? []).find((c) => clipKey('O1', c.id) === singleSelectedKey) ?? null
+      : null;
 
-  // Color grading target: selected V1 clip, or active V1 under playhead, or first V1 clip
   const gradingTargetV1 = selectedV1 ?? activeV1Clip ?? v1Clips[0] ?? null;
 
-  // Wire Web Audio 3-Band EQ + Pan + Gain + AnalyserNode lazily when audio plays
+  const selectedAudioPair = selectedA1
+    ? { track: 'A1' as const, clip: selectedA1 }
+    : selectedA2
+      ? { track: 'A2' as const, clip: selectedA2 }
+      : null;
+
+  const targetVoiceAudio = useMemo<{ track: 'A1' | 'A2'; clip: AudioClip } | null>(() => {
+    if (selectedA1) return { track: 'A1', clip: selectedA1 };
+    if (selectedA2) return { track: 'A2', clip: selectedA2 };
+    if (gradingTargetV1?.linkedGroupId) {
+      const linked = (a1Clips ?? []).find(
+        (a) => a.linkedGroupId === gradingTargetV1.linkedGroupId,
+      );
+      if (linked) return { track: 'A1', clip: linked };
+    }
+    if (activeA1Clip) return { track: 'A1', clip: activeA1Clip };
+    if (activeA2Clip) return { track: 'A2', clip: activeA2Clip };
+    if ((a1Clips ?? [])[0]) return { track: 'A1', clip: a1Clips[0] };
+    if ((a2Clips ?? [])[0]) return { track: 'A2', clip: a2Clips[0] };
+    return null;
+  }, [selectedA1, selectedA2, gradingTargetV1, activeA1Clip, activeA2Clip, a1Clips, a2Clips]);
+
+  // Wire Web Audio 3-Band EQ + Voice Effect DSP (HPF/LPF/WaveShaper/Delay/LFO) + Pan + Gain + Analyser
   const ensureAudioGraph = useCallback(() => {
     if (typeof window === 'undefined') return;
     if (!audioCtxRef.current) {
@@ -628,30 +670,92 @@ export default function CutPage() {
       if (!el || audioNodesRef.current[track]) return;
       try {
         const source = ctx.createMediaElementSource(el);
+        const hpf = ctx.createBiquadFilter();
+        hpf.type = 'highpass';
+        hpf.frequency.value = 20;
+
+        const lpf = ctx.createBiquadFilter();
+        lpf.type = 'lowpass';
+        lpf.frequency.value = 20000;
+
         const low = ctx.createBiquadFilter();
         low.type = 'lowshelf';
         low.frequency.value = 120;
+
         const mid = ctx.createBiquadFilter();
         mid.type = 'peaking';
         mid.frequency.value = 1000;
-        mid.Q.value = 1;
+        mid.Q.value = 1.1;
+
         const high = ctx.createBiquadFilter();
         high.type = 'highshelf';
         high.frequency.value = 8000;
+
+        const shaper = ctx.createWaveShaper();
+        shaper.curve = makeDistortionCurve(0);
+        shaper.oversample = '2x';
+
+        const modGain = ctx.createGain();
+        modGain.gain.value = 1;
+        const lfo = ctx.createOscillator();
+        lfo.type = 'sine';
+        lfo.frequency.value = 1;
+        const lfoDepth = ctx.createGain();
+        lfoDepth.gain.value = 0;
+        lfo.connect(lfoDepth);
+        lfoDepth.connect(modGain.gain);
+        lfo.start();
+
+        const delay = ctx.createDelay(1.0);
+        delay.delayTime.value = 0.001;
+        const delayFeedback = ctx.createGain();
+        delayFeedback.gain.value = 0;
+        const delayWet = ctx.createGain();
+        delayWet.gain.value = 0;
+
         const pan = ctx.createStereoPanner();
         const gain = ctx.createGain();
         const analyser = ctx.createAnalyser();
         analyser.fftSize = 256;
 
-        source.connect(low);
+        // Dry & DSP serial chain
+        source.connect(hpf);
+        hpf.connect(lpf);
+        lpf.connect(low);
         low.connect(mid);
         mid.connect(high);
-        high.connect(pan);
+        high.connect(shaper);
+        shaper.connect(modGain);
+        modGain.connect(pan);
+
+        // Parallel feedback delay bus for Robot / Cave / Echo / Ghost
+        modGain.connect(delay);
+        delay.connect(delayFeedback);
+        delayFeedback.connect(delay);
+        delay.connect(delayWet);
+        delayWet.connect(pan);
+
         pan.connect(gain);
         gain.connect(analyser);
         analyser.connect(ctx.destination);
 
-        audioNodesRef.current[track] = { low, mid, high, pan, gain, analyser };
+        audioNodesRef.current[track] = {
+          hpf,
+          lpf,
+          low,
+          mid,
+          high,
+          shaper,
+          modGain,
+          lfo,
+          lfoDepth,
+          delay,
+          delayFeedback,
+          delayWet,
+          pan,
+          gain,
+          analyser,
+        };
       } catch {
         // Ignore if element was already attached.
       }
@@ -661,23 +765,52 @@ export default function CutPage() {
     wireTrack('A2', audioA2Ref.current);
   }, []);
 
-  // Push Fairlight EQ / Pan / Gain parameters to live Web Audio nodes
+  // Push Fairlight EQ + active Voice Effect DSP parameters to Web Audio nodes
   useEffect(() => {
+    const activeByTrack: Record<'A1' | 'A2', AudioClip | null> = {
+      A1: activeA1Clip,
+      A2: activeA2Clip,
+    };
+
     for (const track of ['A1', 'A2'] as const) {
       const nodes = audioNodesRef.current[track];
       const ch = channels[track];
       if (!nodes || !ch) continue;
-      nodes.low.gain.value = ch.eqLow;
-      nodes.mid.gain.value = ch.eqMid;
-      nodes.high.gain.value = ch.eqHigh;
+      const fx = getVoiceEffectPreset(activeByTrack[track]?.voiceEffect);
+
+      nodes.hpf.frequency.value = fx.highpassHz;
+      nodes.lpf.frequency.value = fx.lowpassHz;
+      nodes.low.gain.value = Math.max(-18, Math.min(18, ch.eqLow + fx.lowGain));
+      nodes.mid.frequency.value = fx.midFreq;
+      nodes.mid.gain.value = Math.max(-18, Math.min(18, ch.eqMid + fx.midGain));
+      nodes.high.gain.value = Math.max(-18, Math.min(18, ch.eqHigh + fx.highGain));
+      nodes.shaper.curve = makeDistortionCurve(fx.distortion);
+
+      if (fx.modFreqHz > 0 && fx.modDepth > 0) {
+        nodes.lfo.frequency.value = fx.modFreqHz;
+        nodes.lfoDepth.gain.value = fx.modDepth * 0.48;
+        nodes.modGain.gain.value = Math.max(0.4, 1 - fx.modDepth * 0.42);
+      } else {
+        nodes.lfoDepth.gain.value = 0;
+        nodes.modGain.gain.value = 1;
+      }
+
+      if (fx.delaySec > 0.002 && fx.delayFeedback > 0) {
+        nodes.delay.delayTime.value = fx.delaySec;
+        nodes.delayFeedback.gain.value = Math.min(0.75, fx.delayFeedback);
+        nodes.delayWet.gain.value = 0.55;
+      } else {
+        nodes.delayFeedback.gain.value = 0;
+        nodes.delayWet.gain.value = 0;
+      }
+
       nodes.pan.pan.value = ch.pan;
       nodes.gain.gain.value = isTrackAudible(track, channels)
         ? Math.min(2.5, dbToGain(ch.gainDb))
         : 0;
     }
-  }, [channels]);
+  }, [channels, activeA1Clip, activeA2Clip]);
 
-  // Schedule <video> seeks through requestAnimationFrame so ruler/playhead scrubbing stays silky smooth
   const scheduleVideoSeek = useCallback((video: HTMLVideoElement, time: number) => {
     pendingSeekRef.current = { video, time };
     if (seekRafRef.current !== null) return;
@@ -696,7 +829,7 @@ export default function CutPage() {
     });
   }, []);
 
-  // Sync <video>, A1 <audio>, and A2 <audio> to playhead, shuttleRate, speed, reverse, activePage, and Fairlight mixer
+  // Sync <video>, A1 <audio>, and A2 <audio> to playhead, shuttleRate, speed, voice DSP pitch, and Fairlight mixer
   useEffect(() => {
     const isPlaying = shuttleRate !== 0;
     const isForwardNormal = shuttleRate > 0;
@@ -708,7 +841,6 @@ export default function CutPage() {
       ? (mediaBinById.get(viewerClip.mediaId) ?? null)
       : null;
 
-    // V1 video sync (runs across Edit <-> Color tab mounts reliably!)
     const video = videoRef.current;
     if (video) {
       const v1Audible =
@@ -744,7 +876,6 @@ export default function CutPage() {
               viewerClip.sourceDuration,
               viewerClip.sourceStart + localTime * viewerClip.speed,
             );
-        // Nudge frame 0 slightly forward (0.04s) when paused so Chromium/WebKit paints an immediate decoded frame
         const targetSrc = isForwardNormal
           ? rawTargetSrc
           : Math.min(
@@ -783,7 +914,6 @@ export default function CutPage() {
       }
     }
 
-    // A1 & A2 audio sync
     const syncAudioTrack = (
       track: 'A1' | 'A2',
       el: HTMLAudioElement | null,
@@ -809,12 +939,23 @@ export default function CutPage() {
           );
           const chGain = dbToGain(channels[track].gainDb);
           el.volume = Math.max(0, Math.min(1, clip.volume * chGain * fade));
-          el.playbackRate = Math.max(0.25, Math.min(4, clip.speed * Math.max(1, shuttleRate)));
+
+          const fx = getVoiceEffectPreset(clip.voiceEffect);
+          const rate = Math.max(
+            0.25,
+            Math.min(4, clip.speed * Math.max(1, shuttleRate) * fx.playbackRate),
+          );
+          el.playbackRate = rate;
+          const elPitch = el as HTMLAudioElement & { preservesPitch?: boolean };
+          if ('preservesPitch' in elPitch) {
+            elPitch.preservesPitch = fx.playbackRate === 1;
+          }
+
           const targetSrc = Math.min(
             clip.sourceDuration,
             clip.sourceStart + localTime * clip.speed,
           );
-          if (Math.abs(el.currentTime - targetSrc) > 0.22) {
+          if (Math.abs(el.currentTime - targetSrc) > 0.25) {
             try {
               el.currentTime = targetSrc;
             } catch {
@@ -852,7 +993,7 @@ export default function CutPage() {
     scheduleVideoSeek,
   ]);
 
-  // Master shuttle playback clock (supports forward +1/+2/+4 and reverse -1/-2/-4!)
+  // Master shuttle playback clock with Loop toggle
   useEffect(() => {
     if (shuttleRate === 0) return;
     let rafId = 0;
@@ -864,10 +1005,12 @@ export default function CutPage() {
       setPlayhead((prev) => {
         const next = prev + dt * shuttleRate;
         if (next >= totalDuration) {
+          if (loopPlayback) return 0;
           setShuttleRate(0);
           return totalDuration;
         }
         if (next <= 0) {
+          if (loopPlayback) return totalDuration;
           setShuttleRate(0);
           return 0;
         }
@@ -878,9 +1021,9 @@ export default function CutPage() {
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [shuttleRate, totalDuration]);
+  }, [shuttleRate, totalDuration, loopPlayback]);
 
-  // Live Color Scopes rendering loop (runs when Color page is active!)
+  // Live Color Scopes rendering loop
   useEffect(() => {
     if (activePage !== 'color') return;
     let rafId = 0;
@@ -899,7 +1042,6 @@ export default function CutPage() {
     };
 
     draw();
-    // Redraw once more after short delay for seeked video frames
     const settleTimer = window.setTimeout(draw, 160);
     return () => {
       cancelAnimationFrame(rafId);
@@ -915,7 +1057,7 @@ export default function CutPage() {
     scopeRedrawTick,
   ]);
 
-  // Fairlight Peak Meter polling loop (Web Audio AnalyserNode + waveform fallback)
+  // Fairlight Peak Meter polling loop
   useEffect(() => {
     if (activePage !== 'audio') return;
     const dataArr = new Uint8Array(128);
@@ -939,9 +1081,15 @@ export default function CutPage() {
         if (live > 0.02) return live;
         const asset = mediaBinById.get(clip.mediaId);
         if (!asset || asset.waveform.length === 0) return 0;
-        const rel = Math.max(0, Math.min(0.99, (playhead - clip.start) / Math.max(0.1, clip.duration)));
+        const rel = Math.max(
+          0,
+          Math.min(0.99, (playhead - clip.start) / Math.max(0.1, clip.duration)),
+        );
         const idx = Math.floor(rel * asset.waveform.length);
-        return Math.min(1, asset.waveform[idx] * clip.volume * dbToGain(channels[track].gainDb));
+        return Math.min(
+          1,
+          asset.waveform[idx] * clip.volume * dbToGain(channels[track].gainDb),
+        );
       };
 
       const a1Lvl = sampleWavePeak(activeA1Clip, 'A1');
@@ -952,16 +1100,29 @@ export default function CutPage() {
         activeV1Clip.kind === 'video' &&
         !activeV1Clip.audioDetached &&
         isTrackAudible('V1', channels)
-          ? Math.min(1, (0.28 + 0.16 * Math.abs(Math.sin(playhead * 9))) * activeV1Clip.volume * dbToGain(channels.V1.gainDb))
+          ? Math.min(
+              1,
+              (0.28 + 0.16 * Math.abs(Math.sin(playhead * 9))) *
+                activeV1Clip.volume *
+                dbToGain(channels.V1.gainDb),
+            )
           : 0;
       const masterLvl = Math.min(1, Math.max(v1Lvl, a1Lvl, a2Lvl) * 1.05);
 
       setMeterLevels({ V1: v1Lvl, A1: a1Lvl, A2: a2Lvl, MASTER: masterLvl });
     }, 80);
     return () => window.clearInterval(interval);
-  }, [activePage, shuttleRate, activeV1Clip, activeA1Clip, activeA2Clip, playhead, channels, mediaBinById]);
+  }, [
+    activePage,
+    shuttleRate,
+    activeV1Clip,
+    activeA1Clip,
+    activeA2Clip,
+    playhead,
+    channels,
+    mediaBinById,
+  ]);
 
-  // Add MediaAsset to timeline (auto-separates video with audio into linked V1 + A1 clips!)
   const addAssetToTimeline = useCallback(
     (
       asset: MediaAsset,
@@ -994,6 +1155,7 @@ export default function CutPage() {
           volume: 1,
           fadeIn: 0,
           fadeOut: 0,
+          voiceEffect: 'none',
         };
         if (targetTrack === 'A2') setA2Clips((p) => [...p, clip]);
         else setA1Clips((p) => [...p, clip]);
@@ -1037,6 +1199,12 @@ export default function CutPage() {
         color: structuredClone(DEFAULT_COLOR_GRADE),
         linkedGroupId,
         audioDetached: shouldSeparateAudio,
+        flipH: false,
+        flipV: false,
+        maskShape: 'none',
+        blendMode: 'normal',
+        keyframeZoom: false,
+        voiceEffect: 'none',
       };
 
       const nextV1 = magneticRipple
@@ -1062,6 +1230,7 @@ export default function CutPage() {
           fadeIn: 0,
           fadeOut: 0,
           linkedGroupId,
+          voiceEffect: 'none',
         };
         setA1Clips((prev) => [...(prev ?? []), a1Clip]);
         setStatusMessage(
@@ -1146,12 +1315,37 @@ export default function CutPage() {
       };
       patchPersisted({ t1Visible: true, t1Clips: [...t1Clips, clip] });
       setSelectedKeys([clipKey('T1', clip.id)]);
+      setInspectorTab('text');
       setStatusMessage(`Inserted "${clip.text}" on T1.`);
     },
     [playhead, t1Clips, currentSnapshot, pushHistory, patchPersisted],
   );
 
-  // Split at time (Blade tool click OR S / B shortcut) — splits linked A1 alongside V1
+  const handleAddOverlayPreset = useCallback(
+    (preset: (typeof OVERLAY_ELEMENT_PRESETS)[number]) => {
+      pushHistory(currentSnapshot());
+      const clip: OverlayClip = {
+        id: makeId('o1'),
+        track: 'O1',
+        kind: preset.kind,
+        label: preset.label,
+        start: Number(Math.max(0, playhead).toFixed(2)),
+        duration: preset.duration,
+        posX: preset.posX,
+        posY: preset.posY,
+        scale: 1,
+        opacity: 1,
+        accentColor: preset.accentColor,
+      };
+      patchPersisted({ o1Visible: true, o1Clips: [...o1Clips, clip] });
+      setSelectedKeys([clipKey('O1', clip.id)]);
+      setInspectorTab('text');
+      setStatusMessage(`Added "${clip.label}" overlay to O1.`);
+    },
+    [playhead, o1Clips, currentSnapshot, pushHistory, patchPersisted],
+  );
+
+  // Split at time (Blade tool OR Scissors button OR S shortcut)
   const handleSplitAtTime = useCallback(
     (splitTime: number, specific?: { track: TrackId; id: string }) => {
       const minSlice = 0.2;
@@ -1160,8 +1354,6 @@ export default function CutPage() {
         : new Set(selectedKeys);
       const hasSel = targets.size > 0;
       let didSplit = false;
-
-      // Track newly split linked groups so linked A1 splits cleanly with V1
       const splitLinkedRightGroups = new Map<string, string>();
 
       const splitV1 = (clips: VideoClip[]): VideoClip[] => {
@@ -1263,10 +1455,36 @@ export default function CutPage() {
         return out;
       };
 
+      const splitO1 = (clips: OverlayClip[]): OverlayClip[] => {
+        const out: OverlayClip[] = [];
+        for (const c of clips) {
+          const ok = hasSel
+            ? targets.has(clipKey('O1', c.id))
+            : splitTime > c.start + minSlice && splitTime < c.start + c.duration - minSlice;
+          const off = splitTime - c.start;
+          if (ok && off > minSlice && off < c.duration - minSlice) {
+            didSplit = true;
+            const leftDur = Number(off.toFixed(2));
+            const rightDur = Number((c.duration - leftDur).toFixed(2));
+            out.push({ ...c, duration: leftDur });
+            out.push({
+              ...c,
+              id: makeId('o1'),
+              start: Number(splitTime.toFixed(2)),
+              duration: rightDur,
+            });
+          } else {
+            out.push(c);
+          }
+        }
+        return out;
+      };
+
       const nextV1 = splitV1(v1Clips);
       const nextA1 = splitAudio(a1Clips, 'A1');
       const nextA2 = splitAudio(a2Clips, 'A2');
       const nextT1 = splitT1(t1Clips);
+      const nextO1 = splitO1(o1Clips);
 
       if (!didSplit) {
         setStatusMessage('Place playhead inside a clip to blade/split.');
@@ -1276,7 +1494,7 @@ export default function CutPage() {
       setV1Clips(nextV1);
       setA1Clips(nextA1);
       setA2Clips(nextA2);
-      patchPersisted({ t1Clips: nextT1 });
+      patchPersisted({ t1Clips: nextT1, o1Clips: nextO1 });
       setStatusMessage(`Bladed clip(s) at ${fmtShortTime(splitTime)}.`);
     },
     [
@@ -1285,13 +1503,14 @@ export default function CutPage() {
       a1Clips,
       a2Clips,
       t1Clips,
+      o1Clips,
       currentSnapshot,
       pushHistory,
       patchPersisted,
     ],
   );
 
-  // Determine whether current selection can Unlink a linked V1/A1 pair OR Link an unlinked V1/A1 pair
+  // Link / Unlink V1 + A1 detection
   const linkCandidate = useMemo(() => {
     const safeV1 = v1Clips ?? [];
     const safeA1 = a1Clips ?? [];
@@ -1305,7 +1524,6 @@ export default function CutPage() {
       return { state: 'unlink' as const, linkedGroups, pair: null };
     }
 
-    // Explicit multi-select of one unlinked V1 and one unlinked A1
     if (selV1.length === 1 && selA1.length === 1) {
       return {
         state: 'link' as const,
@@ -1314,7 +1532,6 @@ export default function CutPage() {
       };
     }
 
-    // Single unlinked V1 overlapping an unlinked A1
     if (selV1.length === 1) {
       const v = selV1[0];
       const matchA1 = safeA1.find(
@@ -1332,7 +1549,6 @@ export default function CutPage() {
       }
     }
 
-    // Single unlinked A1 overlapping an unlinked V1
     if (selA1.length === 1) {
       const a = selA1[0];
       const matchV1 = safeV1.find(
@@ -1355,7 +1571,6 @@ export default function CutPage() {
 
   const linkToggleState = linkCandidate.state;
 
-  // Toggle Link / Unlink (Cmd/Ctrl+L) for V1 + A1 pairs
   const handleToggleLinkSelected = useCallback(() => {
     if (linkCandidate.state === 'unlink') {
       const groupsToClear = linkCandidate.linkedGroups;
@@ -1374,7 +1589,7 @@ export default function CutPage() {
             : c,
         ),
       );
-      setStatusMessage('Unlinked V1 video and A1 audio clips (independent editing enabled).');
+      setStatusMessage('Unlinked V1 video and A1 audio clips.');
       return;
     }
 
@@ -1436,6 +1651,7 @@ export default function CutPage() {
     setA2Clips((prev) => (prev ?? []).filter((c) => !toRemove.has(clipKey('A2', c.id))));
     patchPersisted({
       t1Clips: (t1Clips ?? []).filter((c) => !toRemove.has(clipKey('T1', c.id))),
+      o1Clips: (o1Clips ?? []).filter((c) => !toRemove.has(clipKey('O1', c.id))),
     });
     setSelectedKeys([]);
     setStatusMessage(`Deleted ${toRemove.size} clip(s).`);
@@ -1445,6 +1661,7 @@ export default function CutPage() {
     a1Clips,
     magneticRipple,
     t1Clips,
+    o1Clips,
     currentSnapshot,
     pushHistory,
     patchPersisted,
@@ -1495,6 +1712,16 @@ export default function CutPage() {
       };
       patchPersisted({ t1Clips: [...(t1Clips ?? []), copy] });
       setSelectedKeys([clipKey('T1', copy.id)]);
+    } else if (track === 'O1') {
+      const orig = (o1Clips ?? []).find((c) => c.id === id);
+      if (!orig) return;
+      const copy: OverlayClip = {
+        ...orig,
+        id: makeId('o1'),
+        start: Number((orig.start + orig.duration + 0.2).toFixed(2)),
+      };
+      patchPersisted({ o1Clips: [...(o1Clips ?? []), copy] });
+      setSelectedKeys([clipKey('O1', copy.id)]);
     }
   }, [
     selectedKeys,
@@ -1502,6 +1729,7 @@ export default function CutPage() {
     a1Clips,
     a2Clips,
     t1Clips,
+    o1Clips,
     magneticRipple,
     currentSnapshot,
     pushHistory,
@@ -1519,6 +1747,35 @@ export default function CutPage() {
     patchPersisted({ markers: [...(markers ?? []), marker] });
     setStatusMessage(`Dropped marker at ${fmtShortTime(playhead)}.`);
   }, [playhead, markers, currentSnapshot, pushHistory, patchPersisted]);
+
+  // Previous / Next Cut jump points
+  const cutBoundaries = useMemo(() => {
+    const pts = new Set<number>([0, totalDuration]);
+    for (const c of v1Clips ?? []) {
+      pts.add(Number(c.start.toFixed(2)));
+      pts.add(Number((c.start + c.duration).toFixed(2)));
+    }
+    for (const c of a1Clips ?? []) {
+      pts.add(Number(c.start.toFixed(2)));
+      pts.add(Number((c.start + c.duration).toFixed(2)));
+    }
+    for (const m of markers ?? []) {
+      pts.add(Number(m.time.toFixed(2)));
+    }
+    return [...pts].sort((a, b) => a - b);
+  }, [v1Clips, a1Clips, markers, totalDuration]);
+
+  const handlePrevCut = useCallback(() => {
+    setShuttleRate(0);
+    const prev = [...cutBoundaries].reverse().find((t) => t < playhead - 0.04);
+    setPlayhead(prev ?? 0);
+  }, [cutBoundaries, playhead]);
+
+  const handleNextCut = useCallback(() => {
+    setShuttleRate(0);
+    const next = cutBoundaries.find((t) => t > playhead + 0.04);
+    setPlayhead(next ?? totalDuration);
+  }, [cutBoundaries, playhead, totalDuration]);
 
   const handleShuttle = useCallback(
     (dir: -1 | 0 | 1) => {
@@ -1573,7 +1830,7 @@ export default function CutPage() {
     [totalDuration, patchPersisted],
   );
 
-  // Full NLE Keyboard Shortcuts: Space, J/K/L, Left/Right, A, B, S, N, M, Cmd/Ctrl+L, Shift+Z, Del, Cmd/Ctrl+Z, ?
+  // Full NLE Keyboard Shortcuts
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && showShortcutsModal) {
@@ -1640,6 +1897,12 @@ export default function CutPage() {
       } else if (event.key === 'ArrowRight') {
         event.preventDefault();
         handleStepFrame(1);
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        handlePrevCut();
+      } else if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        handleNextCut();
       } else if (key === 'a') {
         event.preventDefault();
         setTimelineTool('select');
@@ -1673,6 +1936,8 @@ export default function CutPage() {
     handleTogglePlay,
     handleShuttle,
     handleStepFrame,
+    handlePrevCut,
+    handleNextCut,
     handleSplitAtTime,
     playhead,
     patchPersisted,
@@ -1682,7 +1947,7 @@ export default function CutPage() {
     handleDeleteSelected,
   ]);
 
-  // Clip mutators for Inspector & Color Grading
+  // Clip mutators
   const patchV1Clip = useCallback(
     (id: string, patch: Partial<VideoClip>, record = false) => {
       if (record) pushHistory(currentSnapshot());
@@ -1753,6 +2018,15 @@ export default function CutPage() {
     [t1Clips, patchPersisted],
   );
 
+  const patchO1Clip = useCallback(
+    (id: string, patch: Partial<OverlayClip>) => {
+      patchPersisted({
+        o1Clips: (o1Clips ?? []).map((c) => (c.id === id ? { ...c, ...patch } : c)),
+      });
+    },
+    [o1Clips, patchPersisted],
+  );
+
   const updateChannel = useCallback(
     (track: 'V1' | 'A1' | 'A2', patch: Partial<AudioChannelState>) => {
       patchPersisted({
@@ -1763,6 +2037,136 @@ export default function CutPage() {
       });
     },
     [channels, patchPersisted],
+  );
+
+  // Voice Effect preset application (updates A1/A2 Web Audio DSP + V1 metadata)
+  const handleApplyVoiceEffect = useCallback(
+    (effectId: VoiceEffectId) => {
+      ensureAudioGraph();
+      const preset = getVoiceEffectPreset(effectId);
+      if (targetVoiceAudio) {
+        patchAudioClip(targetVoiceAudio.track, targetVoiceAudio.clip.id, {
+          voiceEffect: effectId,
+        });
+      }
+      if (gradingTargetV1) {
+        patchV1Clip(gradingTargetV1.id, { voiceEffect: effectId });
+      }
+      setStatusMessage(
+        effectId === 'none'
+          ? 'Cleared Voice Effect (dry audio).'
+          : `Applied "${preset.label}" Web Audio voice DSP (${preset.shortDesc}).`,
+      );
+    },
+    [ensureAudioGraph, targetVoiceAudio, gradingTargetV1, patchAudioClip, patchV1Clip],
+  );
+
+  // Quick Middle Toolbar Actions: Freeze Frame, Voiceover/Mic, SRT Captions, Cut '+' Transition Cycle
+  const handleFreezeFrame = useCallback(async () => {
+    const vid = videoRef.current;
+    if (!vid || !activeV1Clip || vid.readyState < 2 || vid.videoWidth === 0) {
+      setStatusMessage('Move playhead onto a video clip to capture a Freeze Frame.');
+      return;
+    }
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = vid.videoWidth;
+      canvas.height = vid.videoHeight;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, 'image/png'),
+      );
+      if (!blob) return;
+      const asset = await createMediaAssetFromBlob(
+        blob,
+        `Freeze ${fmtShortTime(playhead)}.png`,
+      );
+      asset.duration = 2;
+      mediaBinMapRef.current.set(asset.id, asset);
+      setMediaBin((prev) => [asset, ...prev]);
+      addAssetToTimeline(asset, 'V1', playhead);
+      setStatusMessage(`Inserted 2.0s Freeze Frame at ${fmtShortTime(playhead)}.`);
+    } catch {
+      setStatusMessage('Unable to capture freeze frame from current video.');
+    }
+  }, [activeV1Clip, playhead, addAssetToTimeline]);
+
+  const handleToggleVoiceover = useCallback(async () => {
+    if (isRecordingVoiceover && recorderRef.current) {
+      recorderRef.current.stop();
+      setIsRecordingVoiceover(false);
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setStatusMessage('Microphone recording is unavailable in this browser context.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      recorderChunksRef.current = [];
+      const rec = new MediaRecorder(stream);
+      recorderRef.current = rec;
+      const startAt = playhead;
+      rec.ondataavailable = (ev) => {
+        if (ev.data.size > 0) recorderChunksRef.current.push(ev.data);
+      };
+      rec.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(recorderChunksRef.current, {
+          type: rec.mimeType || 'audio/webm',
+        });
+        if (blob.size > 0) {
+          void createMediaAssetFromBlob(
+            blob,
+            `Voiceover ${fmtShortTime(startAt)}.webm`,
+          ).then((asset) => {
+            mediaBinMapRef.current.set(asset.id, asset);
+            setMediaBin((prev) => [asset, ...prev]);
+            addAssetToTimeline(asset, 'A2', startAt);
+            setStatusMessage('Saved Voiceover take to A2 track.');
+          });
+        }
+      };
+      rec.start();
+      setIsRecordingVoiceover(true);
+      setStatusMessage('Recording Voiceover… click the red Stop button to save to A2.');
+    } catch {
+      setStatusMessage('Microphone permission denied — unable to start Voiceover.');
+    }
+  }, [isRecordingVoiceover, playhead, addAssetToTimeline]);
+
+  const handleSrtCaptions = useCallback(() => {
+    handleAddTitlePreset(TITLE_PRESETS[0].clip);
+  }, [handleAddTitlePreset]);
+
+  const handleCycleCutTransition = useCallback(
+    (v1ClipId: string) => {
+      const target = (v1Clips ?? []).find((c) => c.id === v1ClipId);
+      if (!target) return;
+      const order: TransitionKind[] = [
+        'none',
+        'cross-dissolve',
+        'dip-to-black',
+        'slide-left',
+      ];
+      const nextKind =
+        order[(order.indexOf(target.transitionIn) + 1) % order.length];
+      const preset =
+        TRANSITION_PRESETS.find((t) => t.kind === nextKind) ?? TRANSITION_PRESETS[0];
+      patchV1Clip(
+        v1ClipId,
+        { transitionIn: nextKind, transitionDuration: preset.duration },
+        true,
+      );
+      setStatusMessage(
+        nextKind === 'none'
+          ? `Removed transition on ${target.name}.`
+          : `Set ${preset.label} transition into ${target.name}.`,
+      );
+    },
+    [v1Clips, patchV1Clip],
   );
 
   // Resizable splitter drag helper
@@ -1778,11 +2182,11 @@ export default function CutPage() {
 
     const onMove = (mv: PointerEvent) => {
       if (kind === 'left') {
-        setLeftWidth(Math.max(190, Math.min(380, startVal + (mv.clientX - startX))));
+        setLeftWidth(Math.max(200, Math.min(360, startVal + (mv.clientX - startX))));
       } else if (kind === 'right') {
-        setRightWidth(Math.max(220, Math.min(420, startVal - (mv.clientX - startX))));
+        setRightWidth(Math.max(210, Math.min(360, startVal - (mv.clientX - startX))));
       } else {
-        setTimelineHeight(Math.max(168, Math.min(380, startVal - (mv.clientY - startY))));
+        setTimelineHeight(Math.max(176, Math.min(380, startVal - (mv.clientY - startY))));
       }
     };
     const onUp = () => {
@@ -1793,7 +2197,7 @@ export default function CutPage() {
     window.addEventListener('pointerup', onUp);
   };
 
-  // Self-hosted FFmpeg.wasm loader & Deliver job execution
+  // Self-hosted FFmpeg.wasm loader & Deliver execution
   const ensureFfmpegLoaded = useCallback(async (): Promise<FFmpeg> => {
     if (ffmpegRef.current && ffmpegRef.current.loaded) return ffmpegRef.current;
     setFfmpegStatus('loading');
@@ -1959,7 +2363,6 @@ export default function CutPage() {
   const showTimeline =
     activePage === 'edit' || activePage === 'color' || activePage === 'audio';
 
-  // Ensure Color tab immediately displays an active V1 frame & live scopes
   const handleSwitchPage = useCallback(
     (nextPage: CutPageTab) => {
       if (nextPage === 'color' && !activeV1Clip && gradingTargetV1) {
@@ -1974,7 +2377,14 @@ export default function CutPage() {
     [activeV1Clip, gradingTargetV1],
   );
 
-  // For Color tab, fall back to gradingTargetV1 if playhead sits over a gap so the viewer is never empty
+  const handleOpenInspectorTab = useCallback((tab: InspectorTabId) => {
+    setInspectorTab(tab);
+    setRightCollapsed(false);
+    if (tab === 'crop') {
+      setTransformMode(true);
+    }
+  }, []);
+
   const colorDisplayClip = activeV1Clip ?? gradingTargetV1;
   const colorDisplayAsset = colorDisplayClip
     ? (mediaBinById.get(colorDisplayClip.mediaId) ?? null)
@@ -1995,106 +2405,131 @@ export default function CutPage() {
       <audio ref={audioA1Ref} style={{ display: 'none' }} />
       <audio ref={audioA2Ref} style={{ display: 'none' }} />
 
-      {/* Compact Top NLE Toolbar */}
-      <EditorToolbar
-        toolId="cut"
-        toolLabel="Cut"
-        projectName={projectName}
-        onProjectNameChange={setProjectName}
-        saveStatus={saveStatus}
-        badge={
-          <span
-            className={`chip ${ffmpegStatus === 'ready' ? 'chip-live' : 'chip-shell'}`}
+      {/* 1. VN-Style Compact Top Project Bar */}
+      <header className="vn-top-bar" aria-label="Project Header">
+        <div className="vn-top-left">
+          <button
+            id="vn-back-home-btn"
+            type="button"
+            className="vn-top-icon-btn"
+            title="Back to Studio Home"
+            onClick={() => navigate('/')}
           >
-            <Cpu size={12} />
+            <ArrowLeft size={14} />
+          </button>
+          <div className="vn-breadcrumb">
+            <span className="vn-crumb-root">Cut</span>
+            <span className="vn-crumb-sep">/</span>
+            <span className="vn-crumb-name">{projectName || 'Untitled'}</span>
+          </div>
+          <span
+            className={`vn-ffmpeg-chip ${ffmpegStatus === 'ready' ? 'ready' : ''}`}
+            title={statusMessage}
+          >
+            <Cpu size={11} />
             {ffmpegStatus === 'ready'
               ? 'ffmpeg Ready'
               : ffmpegStatus === 'loading'
                 ? 'Loading WASM…'
                 : ffmpegStatus === 'processing'
-                  ? `Rendering ${progress}%`
-                  : 'ffmpeg Standby'}
+                  ? `Render ${progress}%`
+                  : 'ffmpeg Local'}
           </span>
-        }
-        actions={
-          <>
-            {activePage === 'edit' && (
-              <>
-                <button
-                  id="cut-toolbar-toggle-left"
-                  type="button"
-                  className={`btn btn-sm ${!leftCollapsed ? 'btn-active' : ''}`}
-                  title={leftCollapsed ? 'Show Media/Effects panel' : 'Collapse Media/Effects panel'}
-                  onClick={() => setLeftCollapsed((v) => !v)}
-                >
-                  {leftCollapsed ? <PanelLeftOpen size={13} /> : <PanelLeftClose size={13} />}
-                  Bin
-                </button>
-                <button
-                  id="cut-toolbar-toggle-right"
-                  type="button"
-                  className={`btn btn-sm ${!rightCollapsed ? 'btn-active' : ''}`}
-                  title={rightCollapsed ? 'Show Inspector panel' : 'Collapse Inspector panel'}
-                  onClick={() => setRightCollapsed((v) => !v)}
-                >
-                  {rightCollapsed ? <PanelRightOpen size={13} /> : <PanelRightClose size={13} />}
-                  Inspector
-                </button>
-              </>
+        </div>
+
+        <div className="vn-top-center">
+          <input
+            id="cut-project-name-input"
+            type="text"
+            className="vn-title-input"
+            value={projectName}
+            onChange={(e) => setProjectName(e.target.value)}
+            aria-label="Project Title"
+            placeholder="Untitled Project"
+          />
+          <span className="vn-save-pill" title="Auto-saved locally">
+            {saveStatus === 'saving' ? (
+              <Loader2 size={11} className="spin" />
+            ) : (
+              <Check size={11} color="#22c55e" />
             )}
-            <button
-              id="cut-dark-mode-toggle"
-              type="button"
-              className={`btn btn-sm ${darkMode ? 'btn-active' : ''}`}
-              title="Toggle Dark Grading Mode"
-              onClick={() => patchPersisted({ darkMode: !darkMode })}
-            >
-              {darkMode ? <Moon size={13} /> : <Sun size={13} />}
-              {darkMode ? 'Dark' : 'Light'}
-            </button>
-            <button
-              id="cut-undo-btn"
-              type="button"
-              className="btn btn-sm"
-              title="Undo (Cmd/Ctrl+Z)"
-              onClick={handleUndo}
-              disabled={past.length === 0}
-            >
-              <Undo2 size={13} /> Undo
-            </button>
-            <button
-              id="cut-redo-btn"
-              type="button"
-              className="btn btn-sm"
-              title="Redo (Cmd/Ctrl+Shift+Z)"
-              onClick={handleRedo}
-              disabled={future.length === 0}
-            >
-              <Redo2 size={13} /> Redo
-            </button>
-            <button
-              id="cut-shortcuts-btn"
-              type="button"
-              className={`btn btn-sm ${showShortcutsModal ? 'btn-active' : ''}`}
-              title="Keyboard Shortcuts (?)"
-              aria-label="Keyboard Shortcuts"
-              onClick={() => setShowShortcutsModal((v) => !v)}
-            >
-              <HelpCircle size={13} />
-            </button>
-          </>
-        }
-        exportId="cut-export-btn"
-        exportLabel={activePage === 'deliver' ? 'Render Now' : 'Deliver'}
-        onExport={() => {
-          if (activePage === 'deliver') {
-            void executeDeliverJob(deliver);
-          } else {
-            handleSwitchPage('deliver');
-          }
-        }}
-        exportDisabled={isBusy}
-      />
+            <span>{saveStatus === 'saving' ? 'Saving' : 'Saved'}</span>
+          </span>
+        </div>
+
+        <div className="vn-top-right">
+          {activePage === 'edit' && (
+            <>
+              <button
+                id="cut-toolbar-toggle-left"
+                type="button"
+                className={`vn-top-btn ${!leftCollapsed ? 'active' : ''}`}
+                title={leftCollapsed ? 'Show Media Library' : 'Hide Media Library'}
+                onClick={() => setLeftCollapsed((v) => !v)}
+              >
+                {leftCollapsed ? <PanelLeftOpen size={13} /> : <PanelLeftClose size={13} />}
+              </button>
+              <button
+                id="cut-toolbar-toggle-right"
+                type="button"
+                className={`vn-top-btn ${!rightCollapsed ? 'active' : ''}`}
+                title={rightCollapsed ? 'Show Inspector' : 'Hide Inspector'}
+                onClick={() => setRightCollapsed((v) => !v)}
+              >
+                {rightCollapsed ? <PanelRightOpen size={13} /> : <PanelRightClose size={13} />}
+              </button>
+            </>
+          )}
+          <button
+            id="cut-dark-mode-toggle"
+            type="button"
+            className="vn-top-btn"
+            title="Toggle Dark / Light Workspace"
+            onClick={() => patchPersisted({ darkMode: !darkMode })}
+          >
+            {darkMode ? <Moon size={13} /> : <Sun size={13} />}
+          </button>
+          <button
+            id="cut-shortcuts-btn"
+            type="button"
+            className={`vn-top-btn ${showShortcutsModal ? 'active' : ''}`}
+            title="Keyboard Shortcuts (?)"
+            aria-label="Keyboard Shortcuts"
+            onClick={() => setShowShortcutsModal((v) => !v)}
+          >
+            <HelpCircle size={13} />
+          </button>
+          <button
+            id="vn-save-drive-btn"
+            type="button"
+            className="vn-top-btn labeled"
+            title="Save rendered video to Gleedwave Drive"
+            onClick={() => {
+              setStatusMessage('Open Deliver to render and send directly to Gleedwave Drive.');
+              handleSwitchPage('deliver');
+            }}
+          >
+            <CloudUpload size={13} />
+            <span>Drive</span>
+          </button>
+          <button
+            id="cut-export-btn"
+            type="button"
+            className="vn-export-btn"
+            disabled={isBusy}
+            onClick={() => {
+              if (activePage === 'deliver') {
+                void executeDeliverJob(deliver);
+              } else {
+                handleSwitchPage('deliver');
+              }
+            }}
+          >
+            <Rocket size={13} />
+            <span>{activePage === 'deliver' ? 'Render Now' : 'Export'}</span>
+          </button>
+        </div>
+      </header>
 
       {/* Main Active Resolve Page Area */}
       <div className="cut-nle-root">
@@ -2121,274 +2556,44 @@ export default function CutPage() {
           />
         )}
 
+        {/* EDIT PAGE: VN-Style 3-Column Upper Workspace */}
         {activePage === 'edit' && (
           <div className="cut-upper-flex">
-            {/* Left Resizable & Collapsible Browser: Media / Titles / Transitions / Effects */}
             {!leftCollapsed && (
               <>
-                <aside
-                  className="cut-bin-panel"
-                  style={{ width: leftWidth }}
-                  aria-label="Edit Media, Titles, Transitions, and Effects Browser"
-                >
-                  <div className="cut-panel-tabs four" role="tablist">
-                    {(
-                      [
-                        ['media', 'Media', FolderOpen],
-                        ['titles', 'Titles', Type],
-                        ['transitions', 'Trans', Wand2],
-                        ['effects', 'Looks', Palette],
-                      ] as const
-                    ).map(([id, label, Icon]) => (
-                      <button
-                        key={id}
-                        id={`edit-bin-${id}`}
-                        type="button"
-                        role="tab"
-                        aria-selected={editBinTab === id}
-                        className={`cut-panel-tab ${editBinTab === id ? 'active' : ''}`}
-                        onClick={() => setEditBinTab(id)}
-                      >
-                        <Icon size={12} /> {label}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="cut-bin-body">
-                    {editBinTab === 'media' && (
-                      <>
-                        <div style={{ display: 'flex', gap: 5 }}>
-                          <button
-                            id="cut-import-btn"
-                            type="button"
-                            className="cut-nle-btn primary"
-                            style={{ flex: 1 }}
-                            onClick={() => mediaInputRef.current?.click()}
-                            disabled={importingMedia}
-                          >
-                            {importingMedia ? (
-                              <Loader2 size={12} className="spin" />
-                            ) : (
-                              <Upload size={12} />
-                            )}
-                            Import File
-                          </button>
-                        </div>
-
-                        <div className="cut-sample-drawer">
-                          <div className="cut-sample-drawer-title">
-                            Built-In Sample Clips
-                          </div>
-                          <div className="cut-sample-list compact">
-                            {SAMPLE_CLIP_CATALOG.map((sample) => (
-                              <button
-                                key={sample.id}
-                                id={`cut-sample-${sample.id}`}
-                                type="button"
-                                className="cut-sample-item compact"
-                                onClick={() => void handleGenerateSample(sample.id, true)}
-                                disabled={generatingSampleId !== null}
-                                title={sample.tagline}
-                              >
-                                <span
-                                  className="cut-sample-swatch"
-                                  style={{ background: sample.swatch }}
-                                >
-                                  {generatingSampleId === sample.id ? (
-                                    <Loader2 size={11} className="spin" color="#ffffff" />
-                                  ) : sample.kind === 'audio' ? (
-                                    <Music size={10} color="#ffffff" />
-                                  ) : (
-                                    <Sparkles size={10} color="#ffffff" />
-                                  )}
-                                </span>
-                                <span className="cut-sample-copy">
-                                  <span className="cut-sample-title">{sample.label}</span>
-                                  <span className="cut-sample-sub">
-                                    {sample.kind === 'video' ? 'V1 + A1 · 4s' : 'A1 Stereo · 5s'}
-                                  </span>
-                                </span>
-                                <Plus size={11} style={{ opacity: 0.7, flexShrink: 0 }} />
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-
-                        {mediaBin.length === 0 ? (
-                          <div className="cut-bin-empty">
-                            Click any sample above or import a video file — clips with
-                            audio auto-separate into linked <strong>V1 + A1</strong> tracks.
-                          </div>
-                        ) : (
-                          <div className="cut-bin-grid">
-                            {mediaBin.map((asset) => (
-                              <div
-                                key={asset.id}
-                                className="cut-bin-card"
-                                draggable
-                                onDragStart={(e) =>
-                                  e.dataTransfer.setData(
-                                    'text/gleedwave-asset-id',
-                                    asset.id,
-                                  )
-                                }
-                                title="Drag onto timeline or click + to insert"
-                              >
-                                <div className="cut-bin-thumb">
-                                  {asset.kind === 'audio' ? (
-                                    <div className="cut-media-wave-preview">
-                                      {(asset.waveform ?? []).slice(0, 26).map((pk, idx) => (
-                                        <span
-                                          key={idx}
-                                          style={{
-                                            flex: 1,
-                                            height: `${Math.max(14, Math.round(pk * 100))}%`,
-                                            background: '#2dd4bf',
-                                            borderRadius: 2,
-                                          }}
-                                        />
-                                      ))}
-                                    </div>
-                                  ) : (asset.thumbnails ?? [])[0] ? (
-                                    <img src={(asset.thumbnails ?? [])[0]} alt={asset.name} />
-                                  ) : (
-                                    <Film size={18} color="#64748b" />
-                                  )}
-                                  <button
-                                    type="button"
-                                    className="cut-bin-add"
-                                    onClick={() => addAssetToTimeline(asset)}
-                                    aria-label={`Add ${asset.name}`}
-                                  >
-                                    <Plus size={12} />
-                                  </button>
-                                  <span className="cut-bin-dur">
-                                    {asset.kind === 'video' && asset.hasAudio ? 'V+A · ' : ''}
-                                    {fmtShortTime(asset.duration)}
-                                  </span>
-                                </div>
-                                <div className="cut-bin-meta">
-                                  {asset.kind === 'video' ? (
-                                    <Film size={11} color="#3b82f6" />
-                                  ) : asset.kind === 'image' ? (
-                                    <ImageIcon size={11} color="#14b8a6" />
-                                  ) : (
-                                    <Music size={11} color="#2dd4bf" />
-                                  )}
-                                  <span className="cut-bin-name">{asset.name}</span>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </>
-                    )}
-
-                {editBinTab === 'titles' &&
-                  TITLE_PRESETS.map((tpl) => (
-                    <button
-                      key={tpl.label}
-                      type="button"
-                      className="cut-text-preset"
-                      onClick={() => handleAddTitlePreset(tpl.clip)}
-                    >
-                      <div>
-                        <div style={{ fontSize: '0.78rem', fontWeight: 650 }}>
-                          {tpl.label}
-                        </div>
-                        <div style={{ fontSize: '0.68rem', opacity: 0.7 }}>
-                          {tpl.desc}
-                        </div>
-                      </div>
-                      <Plus size={13} color="#3b82f6" />
-                    </button>
-                  ))}
-
-                {editBinTab === 'transitions' && (
-                  <>
-                    <div style={{ fontSize: '0.7rem', opacity: 0.72 }}>
-                      Select a V1 clip, then click to apply an entrance transition:
-                    </div>
-                    {TRANSITION_PRESETS.map((tr) => (
-                      <button
-                        key={tr.kind}
-                        id={`cut-trans-${tr.kind}`}
-                        type="button"
-                        className={`cut-text-preset ${gradingTargetV1?.transitionIn === tr.kind ? 'active-preset' : ''}`}
-                        disabled={!gradingTargetV1}
-                        onClick={() => {
-                          if (!gradingTargetV1) return;
-                          patchV1Clip(
-                            gradingTargetV1.id,
-                            {
-                              transitionIn: tr.kind,
-                              transitionDuration: tr.duration,
-                            },
-                            true,
-                          );
-                          setStatusMessage(`Applied ${tr.label} to ${gradingTargetV1.name}.`);
-                        }}
-                      >
-                        <div>
-                          <div style={{ fontSize: '0.78rem', fontWeight: 650 }}>
-                            {tr.label}
-                          </div>
-                          <div style={{ fontSize: '0.68rem', opacity: 0.7 }}>
-                            {tr.desc}
-                          </div>
-                        </div>
-                        <Wand2 size={13} color="#3b82f6" />
-                      </button>
-                    ))}
-                  </>
-                )}
-
-                {editBinTab === 'effects' && (
-                  <>
-                    <div style={{ fontSize: '0.7rem', opacity: 0.72 }}>
-                      One-click color looks applied live to selected V1 clip:
-                    </div>
-                    {LOOK_PRESETS.map((look) => (
-                      <button
-                        key={look.name}
-                        type="button"
-                        className="cut-text-preset"
-                        disabled={!gradingTargetV1}
-                        onClick={() => {
-                          if (!gradingTargetV1) return;
-                          pushHistory(currentSnapshot());
-                          patchV1Color(gradingTargetV1.id, {
-                            ...DEFAULT_COLOR_GRADE,
-                            ...look.patch,
-                          });
-                          setStatusMessage(`Applied "${look.name}" look.`);
-                        }}
-                      >
-                        <div>
-                          <div style={{ fontSize: '0.78rem', fontWeight: 650 }}>
-                            {look.name}
-                          </div>
-                          <div style={{ fontSize: '0.68rem', opacity: 0.7 }}>
-                            {look.desc}
-                          </div>
-                        </div>
-                        <Palette size={13} color="#3b82f6" />
-                      </button>
-                    ))}
-                  </>
-                )}
-                  </div>
-                </aside>
-
+                <VnMediaLibrary
+                  width={leftWidth}
+                  activeTab={libraryTab}
+                  onChangeTab={setLibraryTab}
+                  mediaBin={mediaBin}
+                  importingMedia={importingMedia}
+                  generatingSampleId={generatingSampleId}
+                  titlePresets={TITLE_PRESETS}
+                  transitionPresets={TRANSITION_PRESETS}
+                  activeTargetV1={gradingTargetV1}
+                  onTriggerImport={() => mediaInputRef.current?.click()}
+                  onGenerateSample={(id) => void handleGenerateSample(id, true)}
+                  onAddAssetToTimeline={addAssetToTimeline}
+                  onAddOverlayPreset={handleAddOverlayPreset}
+                  onAddTitlePreset={handleAddTitlePreset}
+                  onApplyTransition={(kind, duration, label) => {
+                    if (!gradingTargetV1) return;
+                    patchV1Clip(
+                      gradingTargetV1.id,
+                      { transitionIn: kind, transitionDuration: duration },
+                      true,
+                    );
+                    setStatusMessage(`Applied ${label} to ${gradingTargetV1.name}.`);
+                  }}
+                />
                 <div
                   className="cut-splitter-v"
                   onPointerDown={(e) => startSplitterDrag(e, 'left')}
-                  title="Drag to resize left browser"
+                  title="Drag to resize Media Library"
                 />
               </>
             )}
 
-            {/* Center Program Viewer */}
             <ProgramViewer
               videoRef={videoRef}
               imageRef={imageRef}
@@ -2397,24 +2602,30 @@ export default function CutPage() {
               outgoingV1Clip={outgoingV1Clip}
               outgoingV1Asset={outgoingV1Asset}
               activeT1Clips={activeT1Clips}
+              activeO1Clips={activeO1Clips}
               selectedT1Id={selectedT1?.id ?? null}
+              selectedO1Id={selectedO1?.id ?? null}
               v1ClipsCount={v1Clips.length}
-              v1Muted={!isTrackAudible('V1', channels) || Boolean(activeV1Clip?.audioDetached)}
+              v1Muted={
+                !isTrackAudible('V1', channels) ||
+                Boolean(activeV1Clip?.audioDetached)
+              }
               playhead={playhead}
               totalDuration={totalDuration}
               shuttleRate={shuttleRate}
               safeGuides={safeGuides}
-              aspect9x16={deliver.presetId === 'shorts-9x16'}
+              aspectRatio={aspectRatio}
+              onChangeAspectRatio={(nextRatio: AspectRatioPreset) =>
+                patchPersisted({ aspectRatio: nextRatio })
+              }
+              loopPlayback={loopPlayback}
+              onToggleLoop={() => setLoopPlayback((v) => !v)}
+              hideTransport
               viewerZoom={viewerZoom}
               onChangeViewerZoom={setViewerZoom}
               transformMode={transformMode}
               onToggleTransformMode={() => setTransformMode((v) => !v)}
               onUpdateV1Transform={patchV1Transform}
-              showPanelToggles
-              leftCollapsed={leftCollapsed}
-              rightCollapsed={rightCollapsed}
-              onToggleLeftPanel={() => setLeftCollapsed((v) => !v)}
-              onToggleRightPanel={() => setRightCollapsed((v) => !v)}
               onMediaFrameReady={() => setScopeRedrawTick((n) => n + 1)}
               onTogglePlay={handleTogglePlay}
               onShuttle={handleShuttle}
@@ -2426,7 +2637,10 @@ export default function CutPage() {
               onToggleSafeGuides={() =>
                 patchPersisted({ safeGuides: !safeGuides })
               }
-              onSelectTextOverlay={(id) => setSelectedKeys([clipKey('T1', id)])}
+              onSelectTextOverlay={(id) => {
+                setSelectedKeys([clipKey('T1', id)]);
+                setInspectorTab('text');
+              }}
               onDragTextOverlay={(id, posX, posY) =>
                 patchT1Clip(id, { posX, posY })
               }
@@ -2434,569 +2648,56 @@ export default function CutPage() {
                 patchT1Clip(id, { fontSize })
               }
               onEditTextOverlay={(id, text) => patchT1Clip(id, { text })}
+              onSelectOverlayElement={(id) => {
+                setSelectedKeys([clipKey('O1', id)]);
+                setInspectorTab('text');
+              }}
+              onDragOverlayElement={(id, posX, posY) =>
+                patchO1Clip(id, { posX, posY })
+              }
             />
 
             {!rightCollapsed && (
-              <>
-                <div
-                  className="cut-splitter-v"
-                  onPointerDown={(e) => startSplitterDrag(e, 'right')}
-                  title="Drag to resize inspector"
-                />
-
-                {/* Right Contextual Inspector (Transform, Speed/Reverse, Opacity, Fades, Crop, Titles) */}
-                <aside
-                  className="cut-inspector-panel"
-                  style={{ width: rightWidth }}
-                  aria-label="Clip Inspector"
-                >
-                  <div className="cut-inspector-head">
-                    <span>Inspector</span>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                      {linkToggleState !== 'disabled' && (
-                        <button
-                          id="insp-unlink-btn"
-                          type="button"
-                          className="cut-micro-btn"
-                          title="Link / Unlink V1 video & A1 audio (Cmd/Ctrl+L)"
-                          onClick={handleToggleLinkSelected}
-                        >
-                          {linkToggleState === 'link' ? (
-                            <>
-                              <Link2 size={11} /> Link
-                            </>
-                          ) : (
-                            <>
-                              <Unlink2 size={11} /> Unlink
-                            </>
-                          )}
-                        </button>
-                      )}
-                      {selectedV1 && (
-                        <>
-                          <button
-                            id="insp-transform-box-btn"
-                            type="button"
-                            className={`cut-micro-btn ${transformMode ? 'active' : ''}`}
-                            title="Toggle on-canvas Transform handles"
-                            onClick={() => setTransformMode((v) => !v)}
-                          >
-                            <Move size={11} />
-                          </button>
-                          <button
-                            type="button"
-                            className="cut-micro-btn"
-                            title="Reset transform & speed"
-                            onClick={() =>
-                              patchV1Clip(
-                                selectedV1.id,
-                                {
-                                  speed: 1,
-                                  reverse: false,
-                                  opacity: 1,
-                                  volume: 1,
-                                  fadeIn: 0,
-                                  fadeOut: 0,
-                                  transform: { ...DEFAULT_TRANSFORM },
-                                },
-                                true,
-                              )
-                            }
-                          >
-                            <RotateCcw size={11} />
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="cut-inspector-body">
-                    {selectedV1 ? (
-                      <>
-                        {selectedV1.linkedGroupId && (
-                          <div className="cut-link-banner">
-                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                              <Link2 size={12} color="#2dd4bf" /> Linked to A1 Audio
-                            </span>
-                            <button
-                              type="button"
-                              className="cut-micro-btn"
-                              onClick={handleToggleLinkSelected}
-                            >
-                              Unlink
-                            </button>
-                          </div>
-                        )}
-                    <section className="inspector-section">
-                      <h2 className="inspector-title">Transform &amp; Composite</h2>
-                      <label className="control-row">
-                        <span className="control-label-row">
-                          <span>Scale</span>
-                          <span className="mono">
-                            {Math.round(selectedV1.transform.scale * 100)}%
-                          </span>
-                        </span>
-                        <input
-                          id="insp-scale"
-                          type="range"
-                          min={0.25}
-                          max={2.5}
-                          step={0.05}
-                          value={selectedV1.transform.scale}
-                          onChange={(e) =>
-                            patchV1Transform(selectedV1.id, {
-                              scale: Number(e.target.value),
-                            })
-                          }
-                          className="range-input"
-                        />
-                      </label>
-
-                      <div className="segmented-grid">
-                        <label className="control-row">
-                          <span className="control-label-row">
-                            <span>Pos X</span>
-                            <span className="mono">{selectedV1.transform.posX}%</span>
-                          </span>
-                          <input
-                            type="range"
-                            min={-50}
-                            max={50}
-                            value={selectedV1.transform.posX}
-                            onChange={(e) =>
-                              patchV1Transform(selectedV1.id, {
-                                posX: Number(e.target.value),
-                              })
-                            }
-                            className="range-input"
-                          />
-                        </label>
-                        <label className="control-row">
-                          <span className="control-label-row">
-                            <span>Pos Y</span>
-                            <span className="mono">{selectedV1.transform.posY}%</span>
-                          </span>
-                          <input
-                            type="range"
-                            min={-50}
-                            max={50}
-                            value={selectedV1.transform.posY}
-                            onChange={(e) =>
-                              patchV1Transform(selectedV1.id, {
-                                posY: Number(e.target.value),
-                              })
-                            }
-                            className="range-input"
-                          />
-                        </label>
-                      </div>
-
-                      <div className="segmented-grid">
-                        <label className="control-row">
-                          <span className="control-label-row">
-                            <span>Rotation</span>
-                            <span className="mono">{selectedV1.transform.rotation}°</span>
-                          </span>
-                          <input
-                            type="range"
-                            min={-180}
-                            max={180}
-                            value={selectedV1.transform.rotation}
-                            onChange={(e) =>
-                              patchV1Transform(selectedV1.id, {
-                                rotation: Number(e.target.value),
-                              })
-                            }
-                            className="range-input"
-                          />
-                        </label>
-                        <label className="control-row">
-                          <span className="control-label-row">
-                            <span>Opacity</span>
-                            <span className="mono">
-                              {Math.round(selectedV1.opacity * 100)}%
-                            </span>
-                          </span>
-                          <input
-                            type="range"
-                            min={0}
-                            max={1}
-                            step={0.02}
-                            value={selectedV1.opacity}
-                            onChange={(e) =>
-                              patchV1Clip(selectedV1.id, {
-                                opacity: Number(e.target.value),
-                              })
-                            }
-                            className="range-input"
-                          />
-                        </label>
-                      </div>
-                    </section>
-
-                    <section className="inspector-section">
-                      <h2 className="inspector-title">Crop</h2>
-                      <div className="segmented-grid">
-                        {(
-                          [
-                            ['cropLeft', 'Left'],
-                            ['cropRight', 'Right'],
-                            ['cropTop', 'Top'],
-                            ['cropBottom', 'Bottom'],
-                          ] as const
-                        ).map(([field, label]) => (
-                          <label key={field} className="control-row">
-                            <span className="control-label-row">
-                              <span>{label}</span>
-                              <span className="mono">
-                                {selectedV1.transform[field]}%
-                              </span>
-                            </span>
-                            <input
-                              type="range"
-                              min={0}
-                              max={45}
-                              value={selectedV1.transform[field]}
-                              onChange={(e) =>
-                                patchV1Transform(selectedV1.id, {
-                                  [field]: Number(e.target.value),
-                                })
-                              }
-                              className="range-input"
-                            />
-                          </label>
-                        ))}
-                      </div>
-                    </section>
-
-                    <section className="inspector-section">
-                      <h2 className="inspector-title">Retime &amp; Fades</h2>
-                      <label className="control-row">
-                        <span className="control-label-row">
-                          <span>Speed</span>
-                          <span className="mono">{selectedV1.speed.toFixed(2)}x</span>
-                        </span>
-                        <input
-                          id="insp-speed"
-                          type="range"
-                          min={0.25}
-                          max={4}
-                          step={0.05}
-                          value={selectedV1.speed}
-                          onChange={(e) =>
-                            patchV1Clip(selectedV1.id, {
-                              speed: Number(e.target.value),
-                            })
-                          }
-                          className="range-input"
-                        />
-                      </label>
-
-                      {selectedV1.kind === 'video' && (
-                        <label
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 8,
-                            fontSize: '0.76rem',
-                            cursor: 'pointer',
-                          }}
-                        >
-                          <input
-                            id="insp-reverse"
-                            type="checkbox"
-                            checked={selectedV1.reverse}
-                            onChange={(e) =>
-                              patchV1Clip(
-                                selectedV1.id,
-                                { reverse: e.target.checked },
-                                true,
-                              )
-                            }
-                          />
-                          <span>Reverse Playback</span>
-                        </label>
-                      )}
-
-                      <div className="segmented-grid">
-                        <label className="control-row">
-                          <span className="control-label-row">
-                            <span>Fade In</span>
-                            <span className="mono">{selectedV1.fadeIn.toFixed(1)}s</span>
-                          </span>
-                          <input
-                            type="range"
-                            min={0}
-                            max={Math.min(3, selectedV1.duration / 2)}
-                            step={0.1}
-                            value={selectedV1.fadeIn}
-                            onChange={(e) =>
-                              patchV1Clip(selectedV1.id, {
-                                fadeIn: Number(e.target.value),
-                              })
-                            }
-                            className="range-input"
-                          />
-                        </label>
-                        <label className="control-row">
-                          <span className="control-label-row">
-                            <span>Fade Out</span>
-                            <span className="mono">{selectedV1.fadeOut.toFixed(1)}s</span>
-                          </span>
-                          <input
-                            type="range"
-                            min={0}
-                            max={Math.min(3, selectedV1.duration / 2)}
-                            step={0.1}
-                            value={selectedV1.fadeOut}
-                            onChange={(e) =>
-                              patchV1Clip(selectedV1.id, {
-                                fadeOut: Number(e.target.value),
-                              })
-                            }
-                            className="range-input"
-                          />
-                        </label>
-                      </div>
-                    </section>
-                  </>
-                ) : selectedA1 || selectedA2 ? (
-                  (() => {
-                    const clip = (selectedA1 ?? selectedA2)!;
-                    const trk = selectedA1 ? 'A1' : 'A2';
-                    return (
-                      <section className="inspector-section">
-                        <h2 className="inspector-title">
-                          {trk} Audio · {clip.name}
-                        </h2>
-                        {clip.linkedGroupId && (
-                          <div className="cut-link-banner">
-                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                              <Link2 size={12} color="#2dd4bf" /> Linked to V1 Video
-                            </span>
-                            <button
-                              type="button"
-                              className="cut-micro-btn"
-                              onClick={handleToggleLinkSelected}
-                            >
-                              Unlink
-                            </button>
-                          </div>
-                        )}
-                        <label className="control-row">
-                          <span className="control-label-row">
-                            <span>Clip Volume</span>
-                            <span className="mono">{Math.round(clip.volume * 100)}%</span>
-                          </span>
-                          <input
-                            type="range"
-                            min={0}
-                            max={2}
-                            step={0.05}
-                            value={clip.volume}
-                            onChange={(e) =>
-                              patchAudioClip(trk, clip.id, {
-                                volume: Number(e.target.value),
-                              })
-                            }
-                            className="range-input"
-                          />
-                        </label>
-                        <label className="control-row">
-                          <span className="control-label-row">
-                            <span>Speed</span>
-                            <span className="mono">{clip.speed.toFixed(2)}x</span>
-                          </span>
-                          <input
-                            type="range"
-                            min={0.5}
-                            max={2}
-                            step={0.05}
-                            value={clip.speed}
-                            onChange={(e) =>
-                              patchAudioClip(trk, clip.id, {
-                                speed: Number(e.target.value),
-                              })
-                            }
-                            className="range-input"
-                          />
-                        </label>
-                        <div className="segmented-grid">
-                          <label className="control-row">
-                            <span className="control-label-row">
-                              <span>Fade In</span>
-                              <span className="mono">{clip.fadeIn.toFixed(1)}s</span>
-                            </span>
-                            <input
-                              type="range"
-                              min={0}
-                              max={3}
-                              step={0.1}
-                              value={clip.fadeIn}
-                              onChange={(e) =>
-                                patchAudioClip(trk, clip.id, {
-                                  fadeIn: Number(e.target.value),
-                                })
-                              }
-                              className="range-input"
-                            />
-                          </label>
-                          <label className="control-row">
-                            <span className="control-label-row">
-                              <span>Fade Out</span>
-                              <span className="mono">{clip.fadeOut.toFixed(1)}s</span>
-                            </span>
-                            <input
-                              type="range"
-                              min={0}
-                              max={3}
-                              step={0.1}
-                              value={clip.fadeOut}
-                              onChange={(e) =>
-                                patchAudioClip(trk, clip.id, {
-                                  fadeOut: Number(e.target.value),
-                                })
-                              }
-                              className="range-input"
-                            />
-                          </label>
-                        </div>
-                        <div style={{ fontSize: '0.68rem', opacity: 0.68 }}>
-                          Tip: Drag A1 edges independently for J-cuts / L-cuts, or drag top corners to sculpt fade curves.
-                        </div>
-                      </section>
-                    );
-                  })()
-                ) : selectedT1 ? (
-                  <section className="inspector-section">
-                    <h2 className="inspector-title">T1 Title &amp; Lower Third</h2>
-                    <label className="control-row">
-                      <span className="control-label-row">Headline</span>
-                      <input
-                        id="cut-t1-text-input"
-                        type="text"
-                        className="cut-nle-input"
-                        value={selectedT1.text}
-                        onChange={(e) =>
-                          patchT1Clip(selectedT1.id, { text: e.target.value })
-                        }
-                      />
-                    </label>
-                    <label className="control-row">
-                      <span className="control-label-row">Subtitle (Optional)</span>
-                      <input
-                        type="text"
-                        className="cut-nle-input"
-                        value={selectedT1.subtitle ?? ''}
-                        onChange={(e) =>
-                          patchT1Clip(selectedT1.id, { subtitle: e.target.value })
-                        }
-                      />
-                    </label>
-                    <div style={{ fontSize: '0.68rem', opacity: 0.72 }}>
-                      Drag on viewer to move · Corner dot to resize · Double-click to edit inline.
-                    </div>
-
-                    {/* 5 One-Click Title Style Presets */}
-                    <div className="cut-title-style-grid">
-                      {TITLE_PRESETS.map((preset) => (
-                        <button
-                          key={preset.id}
-                          id={`insp-t1-preset-${preset.id}`}
-                          type="button"
-                          className="cut-title-style-chip"
-                          title={preset.desc}
-                          onClick={() => {
-                            pushHistory(currentSnapshot());
-                            patchT1Clip(selectedT1.id, {
-                              color: preset.clip.color,
-                              bgColor: preset.clip.bgColor,
-                              pillBg: preset.clip.pillBg,
-                              textShadow: preset.clip.textShadow,
-                              fontSize: preset.clip.fontSize,
-                              position: preset.clip.position,
-                              posX: preset.clip.posX,
-                              posY: preset.clip.posY,
-                              opacity: preset.clip.opacity,
-                            });
-                            setStatusMessage(`Applied "${preset.label}" title style.`);
-                          }}
-                        >
-                          {preset.label}
-                        </button>
-                      ))}
-                    </div>
-
-                    <div style={{ display: 'flex', gap: 10, fontSize: '0.72rem' }}>
-                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
-                        <input
-                          id="insp-t1-pill-bg"
-                          type="checkbox"
-                          checked={selectedT1.pillBg !== false}
-                          onChange={(e) =>
-                            patchT1Clip(selectedT1.id, { pillBg: e.target.checked })
-                          }
-                        />
-                        <span>Bg Pill</span>
-                      </label>
-                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
-                        <input
-                          id="insp-t1-shadow"
-                          type="checkbox"
-                          checked={selectedT1.textShadow !== false}
-                          onChange={(e) =>
-                            patchT1Clip(selectedT1.id, { textShadow: e.target.checked })
-                          }
-                        />
-                        <span>Drop Shadow</span>
-                      </label>
-                    </div>
-
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.74rem' }}>
-                        <span>Ink</span>
-                        <input
-                          type="color"
-                          value={selectedT1.color}
-                          onChange={(e) =>
-                            patchT1Clip(selectedT1.id, { color: e.target.value })
-                          }
-                        />
-                      </label>
-                      <label className="control-row" style={{ flex: 1 }}>
-                        <span className="control-label-row">
-                          <span>Size</span>
-                          <span className="mono">{selectedT1.fontSize}px</span>
-                        </span>
-                        <input
-                          type="range"
-                          min={14}
-                          max={72}
-                          value={selectedT1.fontSize}
-                          onChange={(e) =>
-                            patchT1Clip(selectedT1.id, {
-                              fontSize: Number(e.target.value),
-                            })
-                          }
-                          className="range-input"
-                        />
-                      </label>
-                    </div>
-                  </section>
-                ) : (
-                  <div className="cut-bin-empty">
-                    Select any clip on V1, A1, A2, or T1 to inspect Transform,
-                    Crop, Speed, Reverse, Transitions, or Title styling.
-                  </div>
-                )}
-                  </div>
-                </aside>
-              </>
+              <div
+                className="cut-splitter-v"
+                onPointerDown={(e) => startSplitterDrag(e, 'right')}
+                title="Drag to resize Context Inspector"
+              />
             )}
+
+            <VnInspectorPanel
+              width={rightWidth}
+              collapsed={rightCollapsed}
+              activeTab={inspectorTab}
+              onChangeTab={setInspectorTab}
+              onToggleCollapse={() => setRightCollapsed((v) => !v)}
+              selectedV1={selectedV1}
+              targetV1={gradingTargetV1}
+              selectedAudio={selectedAudioPair}
+              targetVoiceAudio={targetVoiceAudio}
+              selectedT1={selectedT1}
+              selectedO1={selectedO1}
+              linkToggleState={linkToggleState}
+              transformMode={transformMode}
+              lookPresets={LOOK_PRESETS}
+              titlePresets={TITLE_PRESETS}
+              onToggleLinkSelected={handleToggleLinkSelected}
+              onToggleTransformMode={() => setTransformMode((v) => !v)}
+              onPatchV1={patchV1Clip}
+              onPatchV1Color={patchV1Color}
+              onPatchV1Transform={patchV1Transform}
+              onPatchAudio={patchAudioClip}
+              onPatchT1={patchT1Clip}
+              onPatchO1={patchO1Clip}
+              onApplyVoiceEffect={handleApplyVoiceEffect}
+              onFreezeFrame={() => void handleFreezeFrame()}
+              onOpenColorPage={() => handleSwitchPage('color')}
+              onStatus={setStatusMessage}
+            />
           </div>
         )}
 
-        {/* COLOR PAGE: Live Viewer + Live Scopes + 3-Way Lift/Gamma/Gain Wheels + Grading Sliders */}
+        {/* COLOR PAGE: Live Viewer + Live Scopes + 3-Way Lift/Gamma/Gain Wheels */}
         {activePage === 'color' && (
           <div className="cut-color-page">
             <div className="cut-color-top">
@@ -3008,14 +2709,24 @@ export default function CutPage() {
                 outgoingV1Clip={outgoingV1Clip}
                 outgoingV1Asset={outgoingV1Asset}
                 activeT1Clips={activeT1Clips}
+                activeO1Clips={activeO1Clips}
                 selectedT1Id={selectedT1?.id ?? null}
+                selectedO1Id={selectedO1?.id ?? null}
                 v1ClipsCount={v1Clips.length}
-                v1Muted={!isTrackAudible('V1', channels) || Boolean(colorDisplayClip?.audioDetached)}
+                v1Muted={
+                  !isTrackAudible('V1', channels) ||
+                  Boolean(colorDisplayClip?.audioDetached)
+                }
                 playhead={playhead}
                 totalDuration={totalDuration}
                 shuttleRate={shuttleRate}
                 safeGuides={safeGuides}
-                aspect9x16={deliver.presetId === 'shorts-9x16'}
+                aspectRatio={aspectRatio}
+                onChangeAspectRatio={(nextRatio: AspectRatioPreset) =>
+                  patchPersisted({ aspectRatio: nextRatio })
+                }
+                loopPlayback={loopPlayback}
+                onToggleLoop={() => setLoopPlayback((v) => !v)}
                 viewerZoom={viewerZoom}
                 onChangeViewerZoom={setViewerZoom}
                 transformMode={transformMode}
@@ -3040,9 +2751,14 @@ export default function CutPage() {
                   patchT1Clip(id, { fontSize })
                 }
                 onEditTextOverlay={(id, text) => patchT1Clip(id, { text })}
+                onSelectOverlayElement={(id) =>
+                  setSelectedKeys([clipKey('O1', id)])
+                }
+                onDragOverlayElement={(id, posX, posY) =>
+                  patchO1Clip(id, { posX, posY })
+                }
               />
 
-              {/* Live Video Scopes Panel */}
               <aside className="cut-scopes-panel" aria-label="Live Video Scopes">
                 <div className="cut-inspector-head">
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -3079,7 +2795,16 @@ export default function CutPage() {
                   />
                 </div>
 
-                <div style={{ padding: '0 10px 10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.7rem', opacity: 0.72 }}>
+                <div
+                  style={{
+                    padding: '0 10px 10px',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    fontSize: '0.7rem',
+                    opacity: 0.72,
+                  }}
+                >
                   <span>
                     Target:{' '}
                     <strong>{gradingTargetV1 ? gradingTargetV1.name : 'Reference Bars'}</strong>
@@ -3104,7 +2829,6 @@ export default function CutPage() {
               </aside>
             </div>
 
-            {/* Bottom Color Grading Deck: Lift / Gamma / Gain Wheels + Primary Sliders */}
             <div className="cut-color-deck">
               <div className="cut-wheels-row">
                 <ColorWheel
@@ -3181,7 +2905,7 @@ export default function CutPage() {
           </div>
         )}
 
-        {/* AUDIO PAGE: Fairlight Vertical Channel Mixer */}
+        {/* AUDIO PAGE */}
         {activePage === 'audio' && (
           <AudioMixerView
             channels={channels}
@@ -3193,7 +2917,7 @@ export default function CutPage() {
           />
         )}
 
-        {/* DELIVER PAGE: Presets + Render Queue + Self-Hosted FFmpeg.wasm */}
+        {/* DELIVER PAGE */}
         {activePage === 'deliver' && (
           <DeliverView
             projectName={projectName}
@@ -3227,7 +2951,7 @@ export default function CutPage() {
           />
         )}
 
-        {/* Horizontal Resizable Splitter + Shared Magnetic Timeline */}
+        {/* DaVinci Resolve–Style Middle Action Toolbar + Multi-Track Timeline */}
         {showTimeline && (
           <>
             <div
@@ -3241,6 +2965,7 @@ export default function CutPage() {
               a1Clips={a1Clips}
               a2Clips={a2Clips}
               t1Clips={t1Clips}
+              o1Clips={o1Clips}
               markers={markers}
               mediaBinById={mediaBinById}
               selectedKeys={selectedKeys}
@@ -3251,8 +2976,21 @@ export default function CutPage() {
               snapEnabled={snapEnabled}
               magneticRipple={magneticRipple}
               t1Visible={t1Visible}
+              o1Visible={o1Visible}
               channels={channels}
+              isPlaying={shuttleRate !== 0}
+              canUndo={past.length > 0}
+              canRedo={future.length > 0}
+              isRecordingVoiceover={isRecordingVoiceover}
+              activeInspectorTab={inspectorTab}
+              activeV1Reverse={Boolean(gradingTargetV1?.reverse)}
+              activeV1Keyframe={Boolean(gradingTargetV1?.keyframeZoom)}
               linkToggleState={linkToggleState}
+              onUndo={handleUndo}
+              onRedo={handleRedo}
+              onTogglePlay={handleTogglePlay}
+              onPrevCut={handlePrevCut}
+              onNextCut={handleNextCut}
               onToggleLinkSelected={handleToggleLinkSelected}
               onSelectTool={setTimelineTool}
               onSetPlayhead={(t) => {
@@ -3301,15 +3039,68 @@ export default function CutPage() {
                 }
               }}
               onToggleT1Visible={() => patchPersisted({ t1Visible: !t1Visible })}
+              onToggleO1Visible={() => patchPersisted({ o1Visible: !o1Visible })}
               onToggleMuteTrack={(track) =>
                 updateChannel(track, { muted: !channels[track].muted })
               }
-              onSelectKeys={setSelectedKeys}
+              onSelectKeys={(keys) => {
+                setSelectedKeys(keys);
+                if (keys.length === 1) {
+                  if (keys[0].startsWith('T1:') || keys[0].startsWith('O1:')) {
+                    setInspectorTab('text');
+                  }
+                }
+              }}
               onSplitAtTime={handleSplitAtTime}
               onDeleteSelected={handleDeleteSelected}
               onDuplicateSelected={handleDuplicateSelected}
               onAddMarker={handleAddMarker}
               onAddQuickText={() => handleAddTitlePreset(TITLE_PRESETS[0].clip)}
+              onAddQuickOverlay={() =>
+                handleAddOverlayPreset(OVERLAY_ELEMENT_PRESETS[0])
+              }
+              onQuickAddVideo={() => {
+                setLibraryTab('media');
+                setLeftCollapsed(false);
+              }}
+              onQuickAddAudio={() => {
+                setLibraryTab('audio');
+                setLeftCollapsed(false);
+              }}
+              onToggleKeyframe={() => {
+                if (!gradingTargetV1) return;
+                patchV1Clip(
+                  gradingTargetV1.id,
+                  { keyframeZoom: !gradingTargetV1.keyframeZoom },
+                  true,
+                );
+                setStatusMessage(
+                  gradingTargetV1.keyframeZoom
+                    ? 'Removed Ken Burns zoom keyframe.'
+                    : 'Enabled smooth Ken Burns zoom keyframe.',
+                );
+              }}
+              onOpenInspectorTab={handleOpenInspectorTab}
+              onQuickRotateV1={() => {
+                if (!gradingTargetV1) return;
+                const nextRot =
+                  ((gradingTargetV1.transform.rotation + 90 + 180) % 360) - 180;
+                patchV1Transform(gradingTargetV1.id, { rotation: nextRot });
+                setInspectorTab('crop');
+                setRightCollapsed(false);
+              }}
+              onFreezeFrame={() => void handleFreezeFrame()}
+              onToggleReverseV1={() => {
+                if (!gradingTargetV1) return;
+                patchV1Clip(
+                  gradingTargetV1.id,
+                  { reverse: !gradingTargetV1.reverse },
+                  true,
+                );
+              }}
+              onToggleVoiceover={() => void handleToggleVoiceover()}
+              onSrtCaptions={handleSrtCaptions}
+              onCycleCutTransition={handleCycleCutTransition}
               onDropAssetOnLane={(assetId, track, time) => {
                 const asset = mediaBinMapRef.current.get(assetId);
                 if (!asset) return;
@@ -3326,8 +3117,6 @@ export default function CutPage() {
                   setV1Clips((prev) =>
                     (prev ?? []).map((c) => (c.id === clipId ? { ...c, ...patch } : c)),
                   );
-                  // Moving a linked V1 clip shifts its linked A1 clip by the same delta (preserving J-cut / L-cut offsets!)
-                  // Trimming V1 edges keeps A1 independent so editors can easily create J-cuts & L-cuts.
                   if (
                     dragMode === 'move' &&
                     targetV1?.linkedGroupId &&
@@ -3354,6 +3143,13 @@ export default function CutPage() {
                   setA2Clips((prev) =>
                     (prev ?? []).map((c) => (c.id === clipId ? { ...c, ...patch } : c)),
                   );
+                } else if (track === 'O1') {
+                  patchO1Clip(clipId, {
+                    ...(patch.start !== undefined ? { start: patch.start } : {}),
+                    ...(patch.duration !== undefined
+                      ? { duration: patch.duration }
+                      : {}),
+                  });
                 } else {
                   patchT1Clip(clipId, {
                     ...(patch.start !== undefined ? { start: patch.start } : {}),
@@ -3407,7 +3203,7 @@ export default function CutPage() {
           </>
         )}
 
-        {/* DaVinci Resolve-Style Bottom Page Switcher Bar */}
+        {/* DaVinci Resolve–Style Bottom Page Switcher */}
         <nav className="cut-resolve-switcher" aria-label="Workspace Pages">
           {(
             [
@@ -3442,10 +3238,7 @@ export default function CutPage() {
           aria-label="Keyboard Shortcuts Reference"
           onClick={() => setShowShortcutsModal(false)}
         >
-          <div
-            className="cut-modal-card"
-            onClick={(e) => e.stopPropagation()}
-          >
+          <div className="cut-modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="cut-modal-head">
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontWeight: 700 }}>
                 <HelpCircle size={15} color="#38bdf8" /> Keyboard Shortcuts

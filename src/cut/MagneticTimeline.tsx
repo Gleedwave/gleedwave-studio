@@ -7,27 +7,44 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {
+  Undo2,
+  Redo2,
   MousePointer2,
   Scissors,
   Magnet,
   Trash2,
   Copy,
-  Flag,
-  ZoomIn,
-  ZoomOut,
-  Maximize2,
+  SkipBack,
+  SkipForward,
+  Play,
+  Pause,
+  Diamond,
+  Sparkles,
+  Gauge,
   Volume2,
   VolumeX,
+  Crop,
+  RotateCw,
+  Snowflake,
+  ArrowLeftRight,
+  Mic,
+  Square,
+  Subtitles,
+  Minus,
+  Plus,
+  Maximize2,
   Eye,
   EyeOff,
-  Type,
   Link2,
   Unlink2,
+  Flag,
 } from 'lucide-react';
 import {
   type AudioChannelState,
   type AudioClip,
+  type InspectorTabId,
   type MediaAsset,
+  type OverlayClip,
   type TextClip,
   type TimelineMarker,
   type TimelineTool,
@@ -67,6 +84,7 @@ interface MagneticTimelineProps {
   a1Clips: AudioClip[];
   a2Clips: AudioClip[];
   t1Clips: TextClip[];
+  o1Clips: OverlayClip[];
   markers: TimelineMarker[];
   mediaBinById: Map<string, MediaAsset>;
   selectedKeys: string[];
@@ -77,8 +95,21 @@ interface MagneticTimelineProps {
   snapEnabled: boolean;
   magneticRipple: boolean;
   t1Visible: boolean;
+  o1Visible: boolean;
   channels: Record<'V1' | 'A1' | 'A2', AudioChannelState>;
+  isPlaying: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
+  isRecordingVoiceover: boolean;
+  activeInspectorTab: InspectorTabId;
+  activeV1Reverse?: boolean;
+  activeV1Keyframe?: boolean;
   linkToggleState?: 'unlink' | 'link' | 'disabled';
+  onUndo: () => void;
+  onRedo: () => void;
+  onTogglePlay: () => void;
+  onPrevCut: () => void;
+  onNextCut: () => void;
   onToggleLinkSelected?: () => void;
   onSelectTool: (tool: TimelineTool) => void;
   onSetPlayhead: (time: number) => void;
@@ -87,6 +118,7 @@ interface MagneticTimelineProps {
   onToggleSnap: () => void;
   onToggleMagnetic: () => void;
   onToggleT1Visible: () => void;
+  onToggleO1Visible: () => void;
   onToggleMuteTrack: (track: 'V1' | 'A1' | 'A2') => void;
   onSelectKeys: (keys: string[]) => void;
   onSplitAtTime: (time: number, specific?: { track: TrackId; id: string }) => void;
@@ -94,6 +126,17 @@ interface MagneticTimelineProps {
   onDuplicateSelected: () => void;
   onAddMarker: () => void;
   onAddQuickText: () => void;
+  onAddQuickOverlay: () => void;
+  onQuickAddVideo: () => void;
+  onQuickAddAudio: () => void;
+  onToggleKeyframe: () => void;
+  onOpenInspectorTab: (tab: InspectorTabId) => void;
+  onQuickRotateV1: () => void;
+  onFreezeFrame: () => void;
+  onToggleReverseV1: () => void;
+  onToggleVoiceover: () => void;
+  onSrtCaptions: () => void;
+  onCycleCutTransition: (v1ClipId: string) => void;
   onDropAssetOnLane: (assetId: string, track: 'V1' | 'A1' | 'A2', time: number) => void;
   onStartClipEditHistory: () => void;
   onUpdateClipTiming: (
@@ -117,6 +160,7 @@ export function MagneticTimeline({
   a1Clips = [],
   a2Clips = [],
   t1Clips = [],
+  o1Clips = [],
   markers = [],
   mediaBinById,
   selectedKeys = [],
@@ -127,8 +171,21 @@ export function MagneticTimeline({
   snapEnabled,
   magneticRipple,
   t1Visible,
+  o1Visible,
   channels,
+  isPlaying,
+  canUndo,
+  canRedo,
+  isRecordingVoiceover,
+  activeInspectorTab,
+  activeV1Reverse = false,
+  activeV1Keyframe = false,
   linkToggleState = 'disabled',
+  onUndo,
+  onRedo,
+  onTogglePlay,
+  onPrevCut,
+  onNextCut,
   onToggleLinkSelected,
   onSelectTool,
   onSetPlayhead,
@@ -137,6 +194,7 @@ export function MagneticTimeline({
   onToggleSnap,
   onToggleMagnetic,
   onToggleT1Visible,
+  onToggleO1Visible,
   onToggleMuteTrack,
   onSelectKeys,
   onSplitAtTime,
@@ -144,6 +202,17 @@ export function MagneticTimeline({
   onDuplicateSelected,
   onAddMarker,
   onAddQuickText,
+  onAddQuickOverlay,
+  onQuickAddVideo,
+  onQuickAddAudio,
+  onToggleKeyframe,
+  onOpenInspectorTab,
+  onQuickRotateV1,
+  onFreezeFrame,
+  onToggleReverseV1,
+  onToggleVoiceover,
+  onSrtCaptions,
+  onCycleCutTransition,
   onDropAssetOnLane,
   onStartClipEditHistory,
   onUpdateClipTiming,
@@ -169,12 +238,18 @@ export function MagneticTimeline({
   const safeA1 = a1Clips ?? [];
   const safeA2 = a2Clips ?? [];
   const safeT1 = t1Clips ?? [];
+  const safeO1 = o1Clips ?? [];
   const safeMarkers = markers ?? [];
   const safeSelected = selectedKeys ?? [];
 
+  const sortedV1 = useMemo(
+    () => [...(v1Clips ?? [])].sort((a, b) => a.start - b.start),
+    [v1Clips],
+  );
+
   const timelineWidthPx = Math.max(720, Math.ceil((totalDuration + 2) * zoom));
 
-  const rulerStepSec = zoom >= 130 ? 0.5 : zoom >= 65 ? 1 : 2;
+  const rulerStepSec = zoom >= 130 ? 1 : zoom >= 65 ? 2 : 5;
   const rulerTicks = useMemo(() => {
     const ticks: number[] = [];
     const maxSec = Math.ceil(totalDuration + 2);
@@ -225,6 +300,14 @@ export function MagneticTimeline({
         );
       }
     }
+    for (const c of safeO1) {
+      if (c.id !== excludeId) {
+        pts.push(
+          { time: c.start, label: 'O1 In' },
+          { time: c.start + c.duration, label: 'O1 Out' },
+        );
+      }
+    }
     return pts;
   };
 
@@ -268,7 +351,6 @@ export function MagneticTimeline({
   ) => {
     e.stopPropagation();
 
-    // Blade tool splits immediately at clicked timestamp!
     if (tool === 'blade' && mode === 'move') {
       const clickTime = clientXToTime(e.clientX);
       onSetPlayhead(clickTime);
@@ -295,7 +377,8 @@ export function MagneticTimeline({
           ? safeA2.find((c) => c.id === clipId)
           : null;
     const tClip = track === 'T1' ? safeT1.find((c) => c.id === clipId) : null;
-    const target = vClip ?? aClip ?? tClip;
+    const oClip = track === 'O1' ? safeO1.find((c) => c.id === clipId) : null;
+    const target = vClip ?? aClip ?? tClip ?? oClip;
     if (!target) return;
 
     onStartClipEditHistory();
@@ -381,7 +464,10 @@ export function MagneticTimeline({
           },
           'trim-left',
         );
-        setTrimTooltip({ x: nextStart * zoom, label: `In ${fmtShortTime(nextStart)} · ${nextDur.toFixed(1)}s` });
+        setTrimTooltip({
+          x: nextStart * zoom,
+          label: `In ${fmtShortTime(nextStart)} · ${nextDur.toFixed(1)}s`,
+        });
       } else {
         const nextDur = Number(Math.max(minDur, origEnd - nextStart).toFixed(2));
         onUpdateClipTiming(
@@ -429,6 +515,26 @@ export function MagneticTimeline({
     if (!assetId) return;
     const dropSec = clientXToTime(e.clientX);
     onDropAssetOnLane(assetId, track, dropSec);
+  };
+
+  const handleBladeOrSplitClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+    if (e.shiftKey) {
+      onSelectTool(tool === 'blade' ? 'select' : 'blade');
+      return;
+    }
+    // Check if playhead sits strictly inside any clip; if so split immediately, otherwise toggle Blade tool!
+    const minSlice = 0.2;
+    const hasSplitTarget =
+      safeV1.some((c) => playhead > c.start + minSlice && playhead < c.start + c.duration - minSlice) ||
+      safeA1.some((c) => playhead > c.start + minSlice && playhead < c.start + c.duration - minSlice) ||
+      safeA2.some((c) => playhead > c.start + minSlice && playhead < c.start + c.duration - minSlice) ||
+      safeT1.some((c) => playhead > c.start + minSlice && playhead < c.start + c.duration - minSlice);
+
+    if (hasSplitTarget) {
+      onSplitAtTime(playhead);
+    } else {
+      onSelectTool(tool === 'blade' ? 'select' : 'blade');
+    }
   };
 
   const renderAudioLane = (
@@ -479,41 +585,30 @@ export function MagneticTimeline({
               </div>
             )}
 
-            {/* Sloped Volume Envelope Fade In / Fade Out Curve Overlay */}
             {(fadeInPx > 1 || fadeOutPx > 1) && (
               <svg
                 className="cut-audio-fade-svg"
-                viewBox={`0 0 ${clipW} 40`}
+                viewBox={`0 0 ${clipW} 38`}
                 preserveAspectRatio="none"
                 aria-hidden="true"
               >
                 {fadeInPx > 1 && (
                   <>
-                    <polygon
-                      points={`0,0 ${fadeInPx},0 0,40`}
-                      fill="rgba(2, 6, 23, 0.56)"
-                    />
-                    <line
-                      x1="0"
-                      y1="40"
-                      x2={fadeInPx}
-                      y2="2"
-                      stroke="#5eead4"
-                      strokeWidth="1.6"
-                    />
+                    <polygon points={`0,0 ${fadeInPx},0 0,38`} fill="rgba(2, 6, 23, 0.56)" />
+                    <line x1="0" y1="38" x2={fadeInPx} y2="2" stroke="#5eead4" strokeWidth="1.6" />
                   </>
                 )}
                 {fadeOutPx > 1 && (
                   <>
                     <polygon
-                      points={`${clipW - fadeOutPx},0 ${clipW},0 ${clipW},40`}
+                      points={`${clipW - fadeOutPx},0 ${clipW},0 ${clipW},38`}
                       fill="rgba(2, 6, 23, 0.56)"
                     />
                     <line
                       x1={clipW - fadeOutPx}
                       y1="2"
                       x2={clipW}
-                      y2="40"
+                      y2="38"
                       stroke="#5eead4"
                       strokeWidth="1.6"
                     />
@@ -531,11 +626,13 @@ export function MagneticTimeline({
                   <Link2 size={10} style={{ flexShrink: 0, opacity: 0.92 }} />
                 )}
                 {clip.name}
+                {clip.voiceEffect && clip.voiceEffect !== 'none' && (
+                  <span className="vn-clip-fx-tag">{clip.voiceEffect}</span>
+                )}
               </span>
               <span className="cut-clip-dur">{clip.duration.toFixed(1)}s</span>
             </div>
 
-            {/* Draggable Audio Fade-In & Fade-Out Corner Handles */}
             <span
               className="cut-fade-handle in"
               style={{ left: `${Math.max(4, fadeInPx)}px` }}
@@ -549,7 +646,6 @@ export function MagneticTimeline({
               onPointerDown={(e) => handleClipPointerDown(e, track, clip.id, 'fade-out')}
             />
 
-            {/* Independent Trim Handles (supports J-cut / L-cut even when linked!) */}
             <span
               className="cut-trim-handle left"
               title="Trim audio In edge (J-cut)"
@@ -568,153 +664,310 @@ export function MagneticTimeline({
 
   return (
     <div className="cut-timeline-dock" style={{ height }}>
-      <div className="cut-timeline-toolbar">
-        <div className="cut-timeline-group">
+      {/* DaVinci Resolve–Style Middle Action Toolbar (BETWEEN Monitor & Tracks) */}
+      <div
+        id="vn-middle-toolbar"
+        className="vn-middle-toolbar"
+        role="toolbar"
+        aria-label="Timeline Editing Toolbar"
+      >
+        {/* LEFT GROUP: Undo, Redo, Select (A), Blade/Split, Duplicate, Delete, Magnet/Snap, Link */}
+        <div className="vn-tb-group left">
+          <button
+            id="cut-undo-btn"
+            type="button"
+            className="vn-tb-btn"
+            title="Undo (Cmd/Ctrl+Z)"
+            aria-label="Undo"
+            onClick={onUndo}
+            disabled={!canUndo}
+          >
+            <Undo2 size={13} />
+          </button>
+          <button
+            id="cut-redo-btn"
+            type="button"
+            className="vn-tb-btn"
+            title="Redo (Cmd/Ctrl+Shift+Z)"
+            aria-label="Redo"
+            onClick={onRedo}
+            disabled={!canRedo}
+          >
+            <Redo2 size={13} />
+          </button>
+
+          <span className="vn-tb-sep" aria-hidden="true" />
+
           <button
             id="cut-tool-select-btn"
             type="button"
-            className={`cut-nle-btn ${tool === 'select' ? 'active' : ''}`}
+            className={`vn-tb-btn ${tool === 'select' ? 'active' : ''}`}
             title="Select Tool (A)"
+            aria-label="Select tool"
             onClick={() => onSelectTool('select')}
           >
-            <MousePointer2 size={12} /> A
-          </button>
-          <button
-            id="cut-tool-blade-btn"
-            type="button"
-            className={`cut-nle-btn ${tool === 'blade' ? 'active' : ''}`}
-            title="Blade Tool (B)"
-            onClick={() => onSelectTool('blade')}
-          >
-            <Scissors size={12} /> B
+            <MousePointer2 size={13} />
           </button>
           <button
             id="cut-split-btn"
             type="button"
-            className="cut-nle-btn"
-            title="Split at playhead (S)"
-            onClick={() => onSplitAtTime(playhead)}
+            className={`vn-tb-btn ${tool === 'blade' ? 'active' : ''}`}
+            title="Blade / Split at playhead (S · Shift-click for Blade mode B)"
+            aria-label="Blade or split clip"
+            onClick={handleBladeOrSplitClick}
           >
-            Split (S)
+            <Scissors size={13} />
           </button>
           <button
-            id="cut-magnetic-btn"
+            id="cut-duplicate-btn"
             type="button"
-            className={`cut-nle-btn ${magneticRipple ? 'active' : ''}`}
-            title="Magnetic Ripple Timeline (closes V1 gaps automatically)"
-            onClick={onToggleMagnetic}
+            className="vn-tb-btn"
+            title="Duplicate selected clip"
+            aria-label="Duplicate clip"
+            onClick={onDuplicateSelected}
+            disabled={safeSelected.length !== 1}
           >
-            <Link2 size={12} /> Magnetic
+            <Copy size={13} />
+          </button>
+          <button
+            id="cut-delete-btn"
+            type="button"
+            className="vn-tb-btn danger"
+            title="Delete selected clip(s) (Del)"
+            aria-label="Delete clip"
+            onClick={onDeleteSelected}
+            disabled={safeSelected.length === 0}
+          >
+            <Trash2 size={13} />
           </button>
           <button
             id="cut-snap-btn"
             type="button"
-            className={`cut-nle-btn ${snapEnabled ? 'active' : ''}`}
-            title="Toggle Snapping (N)"
-            onClick={onToggleSnap}
+            className={`vn-tb-btn ${snapEnabled ? 'active' : ''}`}
+            title={`Magnet / Snap ${snapEnabled ? 'On' : 'Off'} (N) · Magnetic Ripple ${magneticRipple ? 'On' : 'Off'}`}
+            aria-label="Toggle magnetic snap"
+            onClick={(e) => {
+              if (e.shiftKey) onToggleMagnetic();
+              else onToggleSnap();
+            }}
           >
-            <Magnet size={12} /> Snap (N)
-          </button>
-          <button
-            id="cut-marker-btn"
-            type="button"
-            className="cut-nle-btn"
-            title="Add Timeline Marker (M)"
-            onClick={onAddMarker}
-          >
-            <Flag size={12} /> M
-          </button>
-          <button
-            id="cut-add-text-btn"
-            type="button"
-            className="cut-nle-btn"
-            onClick={onAddQuickText}
-          >
-            <Type size={12} /> + Title
+            <Magnet size={13} />
           </button>
           {onToggleLinkSelected && (
             <button
               id="cut-unlink-btn"
               type="button"
-              className={`cut-nle-btn ${linkToggleState === 'unlink' ? 'active' : ''}`}
-              title="Link / Unlink selected V1 & A1 pair (Cmd/Ctrl+L)"
+              className={`vn-tb-btn ${linkToggleState === 'unlink' ? 'active' : ''}`}
+              title="Link / Unlink V1 + A1 pair (Cmd/Ctrl+L)"
+              aria-label="Link or unlink audio"
               onClick={onToggleLinkSelected}
               disabled={linkToggleState === 'disabled'}
             >
-              {linkToggleState === 'link' ? (
-                <>
-                  <Link2 size={12} /> Link
-                </>
-              ) : (
-                <>
-                  <Unlink2 size={12} /> Unlink
-                </>
-              )}
+              {linkToggleState === 'link' ? <Link2 size={13} /> : <Unlink2 size={13} />}
             </button>
           )}
           <button
-            id="cut-duplicate-btn"
+            id="cut-marker-btn"
             type="button"
-            className="cut-nle-btn icon"
-            title="Duplicate selected clip"
-            onClick={onDuplicateSelected}
-            disabled={safeSelected.length !== 1}
+            className="vn-tb-btn"
+            title="Add Timeline Marker (M)"
+            aria-label="Add marker"
+            onClick={onAddMarker}
           >
-            <Copy size={12} />
-          </button>
-          <button
-            id="cut-delete-btn"
-            type="button"
-            className="cut-nle-btn icon"
-            title="Delete selected clip(s) (Del)"
-            onClick={onDeleteSelected}
-            disabled={safeSelected.length === 0}
-          >
-            <Trash2 size={12} />
+            <Flag size={12} />
           </button>
         </div>
 
-        <div className="cut-timeline-group">
+        {/* CENTER GROUP: Transport Controls (Previous Cut | Play / Pause | Next Cut) */}
+        <div className="vn-tb-group center">
           <button
-            id="cut-fit-zoom-btn"
+            id="cut-prev-cut-btn"
             type="button"
-            className="cut-nle-btn"
-            title="Fit timeline to window (Shift+Z)"
-            onClick={() => onFitZoom(scrollRef.current?.clientWidth ?? 760)}
+            className="vn-tb-btn"
+            title="Previous Cut / Clip Edge (↑)"
+            aria-label="Previous cut"
+            onClick={onPrevCut}
           >
-            <Maximize2 size={11} /> Fit
+            <SkipBack size={13} />
           </button>
           <button
-            id="cut-zoom-out-btn"
+            id="cut-play-btn"
             type="button"
-            className="cut-nle-btn icon"
-            onClick={() => onSetZoom(Math.max(30, zoom - 20))}
+            className={`vn-tb-play-btn ${isPlaying ? 'playing' : ''}`}
+            title="Play / Pause (Space)"
+            aria-label={isPlaying ? 'Pause' : 'Play'}
+            onClick={onTogglePlay}
           >
-            <ZoomOut size={12} />
+            {isPlaying ? <Pause size={14} /> : <Play size={14} />}
           </button>
-          <input
-            id="cut-zoom-slider"
-            type="range"
-            min={30}
-            max={220}
-            step={5}
-            value={zoom}
-            onChange={(e) => onSetZoom(Number(e.target.value))}
-            className="range-input"
-            style={{ width: 82 }}
-            aria-label="Timeline zoom"
-          />
           <button
-            id="cut-zoom-in-btn"
+            id="cut-next-cut-btn"
             type="button"
-            className="cut-nle-btn icon"
-            onClick={() => onSetZoom(Math.min(220, zoom + 20))}
+            className="vn-tb-btn"
+            title="Next Cut / Clip Edge (↓)"
+            aria-label="Next cut"
+            onClick={onNextCut}
           >
-            <ZoomIn size={12} />
+            <SkipForward size={13} />
           </button>
+        </div>
+
+        {/* RIGHT GROUP: Quick Clip Tools + Timeline Zoom (-, slider, +, Fit) */}
+        <div className="vn-tb-group right">
+          <button
+            id="vn-tool-keyframe"
+            type="button"
+            className={`vn-tb-btn ${activeV1Keyframe ? 'active-accent' : ''}`}
+            title="Keyframe — Toggle smooth Ken Burns zoom"
+            aria-label="Keyframe"
+            onClick={onToggleKeyframe}
+          >
+            <Diamond size={12} />
+          </button>
+          <button
+            id="vn-tool-filter"
+            type="button"
+            className={`vn-tb-btn ${activeInspectorTab === 'filters' ? 'active' : ''}`}
+            title="Filter & Color Looks"
+            aria-label="Filter"
+            onClick={() => onOpenInspectorTab('filters')}
+          >
+            <Sparkles size={13} />
+          </button>
+          <button
+            id="vn-tool-speed"
+            type="button"
+            className={`vn-tb-btn ${activeInspectorTab === 'speed' ? 'active' : ''}`}
+            title="Speed & Retime"
+            aria-label="Speed"
+            onClick={() => onOpenInspectorTab('speed')}
+          >
+            <Gauge size={13} />
+          </button>
+          <button
+            id="vn-tool-volume"
+            type="button"
+            className={`vn-tb-btn ${activeInspectorTab === 'volume' ? 'active' : ''}`}
+            title="Volume & Audio Fades"
+            aria-label="Volume"
+            onClick={() => onOpenInspectorTab('volume')}
+          >
+            <Volume2 size={13} />
+          </button>
+          <button
+            id="vn-tool-crop"
+            type="button"
+            className={`vn-tb-btn ${activeInspectorTab === 'crop' ? 'active' : ''}`}
+            title="Crop & Transform"
+            aria-label="Crop"
+            onClick={() => onOpenInspectorTab('crop')}
+          >
+            <Crop size={13} />
+          </button>
+          <button
+            id="vn-tool-rotate"
+            type="button"
+            className="vn-tb-btn"
+            title="Rotate +90° / Flip"
+            aria-label="Rotate or flip"
+            onClick={onQuickRotateV1}
+          >
+            <RotateCw size={13} />
+          </button>
+          <button
+            id="vn-tool-freeze"
+            type="button"
+            className="vn-tb-btn"
+            title="Freeze Frame (insert 2s still at playhead)"
+            aria-label="Freeze frame"
+            onClick={onFreezeFrame}
+          >
+            <Snowflake size={13} />
+          </button>
+          <button
+            id="vn-tool-reverse"
+            type="button"
+            className={`vn-tb-btn ${activeV1Reverse ? 'active-accent' : ''}`}
+            title="Reverse Playback"
+            aria-label="Reverse clip"
+            onClick={onToggleReverseV1}
+          >
+            <ArrowLeftRight size={13} />
+          </button>
+          <button
+            id="vn-tool-voiceover"
+            type="button"
+            className={`vn-tb-btn ${isRecordingVoiceover ? 'recording' : ''}`}
+            title={
+              isRecordingVoiceover
+                ? 'Stop Voiceover Recording (saves to A2)'
+                : 'Voiceover / Mic Record to A2'
+            }
+            aria-label="Voiceover microphone"
+            onClick={onToggleVoiceover}
+          >
+            {isRecordingVoiceover ? <Square size={11} /> : <Mic size={13} />}
+          </button>
+          <button
+            id="vn-tool-srt"
+            type="button"
+            className="vn-tb-btn"
+            title="SRT / Captions — Add subtitle at playhead (Shift-click to export .srt)"
+            aria-label="SRT Captions"
+            onClick={onSrtCaptions}
+          >
+            <Subtitles size={13} />
+          </button>
+
+          <span className="vn-tb-sep" aria-hidden="true" />
+
+          <div className="vn-tb-zoom">
+            <button
+              id="cut-zoom-out-btn"
+              type="button"
+              className="vn-tb-btn tiny"
+              title="Zoom Out"
+              aria-label="Zoom out timeline"
+              onClick={() => onSetZoom(Math.max(30, zoom - 20))}
+            >
+              <Minus size={11} />
+            </button>
+            <input
+              id="cut-zoom-slider"
+              type="range"
+              min={30}
+              max={220}
+              step={5}
+              value={zoom}
+              onChange={(e) => onSetZoom(Number(e.target.value))}
+              className="range-input vn-zoom-range"
+              aria-label="Timeline zoom"
+            />
+            <button
+              id="cut-zoom-in-btn"
+              type="button"
+              className="vn-tb-btn tiny"
+              title="Zoom In"
+              aria-label="Zoom in timeline"
+              onClick={() => onSetZoom(Math.min(220, zoom + 20))}
+            >
+              <Plus size={11} />
+            </button>
+            <button
+              id="cut-fit-zoom-btn"
+              type="button"
+              className="vn-tb-btn tiny"
+              title="Fit Timeline to Window (Shift+Z)"
+              aria-label="Fit timeline"
+              onClick={() => onFitZoom(scrollRef.current?.clientWidth ?? 760)}
+            >
+              <Maximize2 size={11} />
+            </button>
+          </div>
         </div>
       </div>
 
+      {/* Multi-Track Viewport */}
       <div className="cut-timeline-viewport">
         <div className="cut-track-headers">
           <div className="cut-ruler-corner">
@@ -727,47 +980,105 @@ export function MagneticTimeline({
               <span className="cut-track-code">T1 · Titles</span>
               <span className="cut-track-sub">{safeT1.length}</span>
             </div>
-            <button
-              id="cut-toggle-t1-btn"
-              type="button"
-              className={`cut-track-action ${!t1Visible ? 'muted' : ''}`}
-              onClick={onToggleT1Visible}
-              title="Toggle T1 visibility"
-            >
-              {t1Visible ? <Eye size={13} /> : <EyeOff size={13} />}
-            </button>
+            <div className="vn-track-btns">
+              <button
+                id="cut-add-text-btn"
+                type="button"
+                className="cut-track-action"
+                onClick={onAddQuickText}
+                title="Add Title to T1"
+              >
+                <Plus size={11} />
+              </button>
+              <button
+                id="cut-toggle-t1-btn"
+                type="button"
+                className={`cut-track-action ${!t1Visible ? 'muted' : ''}`}
+                onClick={onToggleT1Visible}
+                title="Toggle T1 visibility"
+              >
+                {t1Visible ? <Eye size={12} /> : <EyeOff size={12} />}
+              </button>
+            </div>
+          </div>
+
+          <div className="cut-track-header o1">
+            <div className="cut-track-name">
+              <span className="cut-track-code">O1 · Overlay</span>
+              <span className="cut-track-sub">{safeO1.length}</span>
+            </div>
+            <div className="vn-track-btns">
+              <button
+                id="cut-add-overlay-btn"
+                type="button"
+                className="cut-track-action"
+                onClick={onAddQuickOverlay}
+                title="Add Overlay Element to O1"
+              >
+                <Plus size={11} />
+              </button>
+              <button
+                id="cut-toggle-o1-btn"
+                type="button"
+                className={`cut-track-action ${!o1Visible ? 'muted' : ''}`}
+                onClick={onToggleO1Visible}
+                title="Toggle O1 visibility"
+              >
+                {o1Visible ? <Eye size={12} /> : <EyeOff size={12} />}
+              </button>
+            </div>
           </div>
 
           <div className="cut-track-header v1">
             <div className="cut-track-name">
-              <span className="cut-track-code">V1 · Primary</span>
+              <span className="cut-track-code">V1 · Video</span>
               <span className="cut-track-sub">{safeV1.length} clips</span>
             </div>
-            <button
-              id="cut-mute-v1-btn"
-              type="button"
-              className={`cut-track-action ${v1Muted ? 'muted' : ''}`}
-              onClick={() => onToggleMuteTrack('V1')}
-              title="Mute/Unmute V1"
-            >
-              {v1Muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
-            </button>
+            <div className="vn-track-btns">
+              <button
+                type="button"
+                className="cut-track-action"
+                onClick={onQuickAddVideo}
+                title="Import or add video to V1"
+              >
+                <Plus size={11} />
+              </button>
+              <button
+                id="cut-mute-v1-btn"
+                type="button"
+                className={`cut-track-action ${v1Muted ? 'muted' : ''}`}
+                onClick={() => onToggleMuteTrack('V1')}
+                title="Mute/Unmute V1"
+              >
+                {v1Muted ? <VolumeX size={12} /> : <Volume2 size={12} />}
+              </button>
+            </div>
           </div>
 
           <div className="cut-track-header a1">
             <div className="cut-track-name">
-              <span className="cut-track-code">A1 · Music</span>
+              <span className="cut-track-code">A1 · Audio</span>
               <span className="cut-track-sub">{safeA1.length} clips</span>
             </div>
-            <button
-              id="cut-mute-a1-btn"
-              type="button"
-              className={`cut-track-action ${a1Muted ? 'muted' : ''}`}
-              onClick={() => onToggleMuteTrack('A1')}
-              title="Mute/Unmute A1"
-            >
-              {a1Muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
-            </button>
+            <div className="vn-track-btns">
+              <button
+                type="button"
+                className="cut-track-action"
+                onClick={onQuickAddAudio}
+                title="Browse Music / Audio for A1"
+              >
+                <Plus size={11} />
+              </button>
+              <button
+                id="cut-mute-a1-btn"
+                type="button"
+                className={`cut-track-action ${a1Muted ? 'muted' : ''}`}
+                onClick={() => onToggleMuteTrack('A1')}
+                title="Mute/Unmute A1"
+              >
+                {a1Muted ? <VolumeX size={12} /> : <Volume2 size={12} />}
+              </button>
+            </div>
           </div>
 
           <div className="cut-track-header a1">
@@ -775,15 +1086,25 @@ export function MagneticTimeline({
               <span className="cut-track-code">A2 · SFX/VO</span>
               <span className="cut-track-sub">{safeA2.length} clips</span>
             </div>
-            <button
-              id="cut-mute-a2-btn"
-              type="button"
-              className={`cut-track-action ${a2Muted ? 'muted' : ''}`}
-              onClick={() => onToggleMuteTrack('A2')}
-              title="Mute/Unmute A2"
-            >
-              {a2Muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
-            </button>
+            <div className="vn-track-btns">
+              <button
+                type="button"
+                className="cut-track-action"
+                onClick={onToggleVoiceover}
+                title="Record Voiceover onto A2"
+              >
+                <Plus size={11} />
+              </button>
+              <button
+                id="cut-mute-a2-btn"
+                type="button"
+                className={`cut-track-action ${a2Muted ? 'muted' : ''}`}
+                onClick={() => onToggleMuteTrack('A2')}
+                title="Mute/Unmute A2"
+              >
+                {a2Muted ? <VolumeX size={12} /> : <Volume2 size={12} />}
+              </button>
+            </div>
           </div>
         </div>
 
@@ -877,7 +1198,49 @@ export function MagneticTimeline({
               })}
             </div>
 
-            {/* V1 Primary Video / Image Magnetic Lane */}
+            {/* O1 Overlay / Elements Track */}
+            <div
+              className={`cut-lane o1 ${!o1Visible ? 'muted-lane' : ''} ${tool === 'blade' ? 'blade-cursor' : ''}`}
+              onPointerDown={(e) => {
+                if (e.target === e.currentTarget) {
+                  onSelectKeys([]);
+                  onSetPlayhead(clientXToTime(e.clientX));
+                }
+              }}
+            >
+              {safeO1.map((oClip) => {
+                const key = clipKey('O1', oClip.id);
+                const isSel = safeSelected.includes(key);
+                return (
+                  <div
+                    key={oClip.id}
+                    data-clip-track="O1"
+                    data-clip-id={oClip.id}
+                    className={`cut-clip cut-clip-overlay ${isSel ? 'selected' : ''}`}
+                    style={{
+                      left: `${oClip.start * zoom}px`,
+                      width: `${Math.max(44, oClip.duration * zoom - 2)}px`,
+                    }}
+                    onPointerDown={(e) => handleClipPointerDown(e, 'O1', oClip.id, 'move')}
+                  >
+                    <div className="cut-clip-badge-bar">
+                      <span className="cut-clip-label">{oClip.label}</span>
+                      <span className="cut-clip-dur">{oClip.duration.toFixed(1)}s</span>
+                    </div>
+                    <span
+                      className="cut-trim-handle left"
+                      onPointerDown={(e) => handleClipPointerDown(e, 'O1', oClip.id, 'trim-left')}
+                    />
+                    <span
+                      className="cut-trim-handle right"
+                      onPointerDown={(e) => handleClipPointerDown(e, 'O1', oClip.id, 'trim-right')}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* V1 Primary Video Lane (Filmstrips + Clickable '+' Transition Squares Between Clips) */}
             <div
               className={`cut-lane v1 ${v1Muted ? 'muted-lane' : ''} ${tool === 'blade' ? 'blade-cursor' : ''}`}
               onDragOver={(e) => e.preventDefault()}
@@ -889,71 +1252,98 @@ export function MagneticTimeline({
                 }
               }}
             >
-              {safeV1.map((clip) => {
+              {sortedV1.map((clip, index) => {
                 const key = clipKey('V1', clip.id);
                 const isSel = safeSelected.includes(key);
                 const asset = mediaBinById.get(clip.mediaId);
                 const thumbs = asset?.thumbnails ?? [];
                 const clipW = Math.max(40, clip.duration * zoom - 2);
                 const tileCount = Math.max(1, Math.min(12, Math.ceil(clipW / 64)));
+                const prevClip = index > 0 ? sortedV1[index - 1] : null;
+                const isAdjacentToPrev =
+                  prevClip !== null &&
+                  Math.abs(clip.start - (prevClip.start + prevClip.duration)) <= 0.15;
+
                 return (
-                  <div
-                    key={clip.id}
-                    data-clip-track="V1"
-                    data-clip-id={clip.id}
-                    className={`cut-clip cut-clip-video ${isSel ? 'selected' : ''}`}
-                    style={{ left: `${clip.start * zoom}px`, width: `${clipW}px` }}
-                    onPointerDown={(e) => handleClipPointerDown(e, 'V1', clip.id, 'move')}
-                  >
-                    {thumbs.length > 0 && (
-                      <div className="cut-clip-filmstrip">
-                        {Array.from({ length: tileCount }, (_, idx) => {
-                          const tIdx = Math.min(
-                            thumbs.length - 1,
-                            Math.floor((idx / tileCount) * thumbs.length),
-                          );
-                          return (
-                            <img key={idx} src={thumbs[tIdx]} alt="" draggable={false} />
-                          );
-                        })}
+                  <div key={clip.id}>
+                    <div
+                      data-clip-track="V1"
+                      data-clip-id={clip.id}
+                      className={`cut-clip cut-clip-video ${isSel ? 'selected' : ''}`}
+                      style={{ left: `${clip.start * zoom}px`, width: `${clipW}px` }}
+                      onPointerDown={(e) => handleClipPointerDown(e, 'V1', clip.id, 'move')}
+                    >
+                      {thumbs.length > 0 && (
+                        <div className="cut-clip-filmstrip">
+                          {Array.from({ length: tileCount }, (_, idx) => {
+                            const tIdx = Math.min(
+                              thumbs.length - 1,
+                              Math.floor((idx / tileCount) * thumbs.length),
+                            );
+                            return (
+                              <img key={idx} src={thumbs[tIdx]} alt="" draggable={false} />
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {clip.transitionIn !== 'none' && (
+                        <span className="cut-transition-pill">
+                          {clip.transitionIn === 'cross-dissolve'
+                            ? 'Dissolve'
+                            : clip.transitionIn === 'dip-to-black'
+                              ? 'Dip'
+                              : 'Slide'}
+                        </span>
+                      )}
+
+                      <div className="cut-clip-badge-bar">
+                        <span
+                          className="cut-clip-label"
+                          style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                        >
+                          {clip.linkedGroupId && (
+                            <Link2 size={10} style={{ flexShrink: 0, opacity: 0.92 }} />
+                          )}
+                          {clip.name}
+                        </span>
+                        <span className="cut-clip-dur">
+                          {clip.speed !== 1 ? `${clip.speed}x · ` : ''}
+                          {clip.reverse ? 'REV · ' : ''}
+                          {clip.duration.toFixed(1)}s
+                        </span>
                       </div>
-                    )}
 
-                    {clip.transitionIn !== 'none' && (
-                      <span className="cut-transition-pill">
-                        {clip.transitionIn === 'cross-dissolve'
-                          ? 'Dissolve'
-                          : clip.transitionIn === 'dip-to-black'
-                            ? 'Dip'
-                            : 'Slide'}
-                      </span>
-                    )}
-
-                    <div className="cut-clip-badge-bar">
                       <span
-                        className="cut-clip-label"
-                        style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                      >
-                        {clip.linkedGroupId && (
-                          <Link2 size={10} style={{ flexShrink: 0, opacity: 0.92 }} />
-                        )}
-                        {clip.name}
-                      </span>
-                      <span className="cut-clip-dur">
-                        {clip.speed !== 1 ? `${clip.speed}x · ` : ''}
-                        {clip.reverse ? 'REV · ' : ''}
-                        {clip.duration.toFixed(1)}s
-                      </span>
+                        className="cut-trim-handle left"
+                        onPointerDown={(e) => handleClipPointerDown(e, 'V1', clip.id, 'trim-left')}
+                      />
+                      <span
+                        className="cut-trim-handle right"
+                        onPointerDown={(e) => handleClipPointerDown(e, 'V1', clip.id, 'trim-right')}
+                      />
                     </div>
 
-                    <span
-                      className="cut-trim-handle left"
-                      onPointerDown={(e) => handleClipPointerDown(e, 'V1', clip.id, 'trim-left')}
-                    />
-                    <span
-                      className="cut-trim-handle right"
-                      onPointerDown={(e) => handleClipPointerDown(e, 'V1', clip.id, 'trim-right')}
-                    />
+                    {/* VN-Style '+' Transition Square Button Between Adjacent V1 Clips */}
+                    {isAdjacentToPrev && (
+                      <button
+                        type="button"
+                        className={`vn-cut-trans-btn ${clip.transitionIn !== 'none' ? 'active' : ''}`}
+                        style={{ left: `${clip.start * zoom}px` }}
+                        title={
+                          clip.transitionIn === 'none'
+                            ? 'Add Transition (click to cycle Dissolve / Dip / Slide)'
+                            : `Transition: ${clip.transitionIn} (click to cycle)`
+                        }
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onCycleCutTransition(clip.id);
+                        }}
+                      >
+                        <Plus size={10} />
+                      </button>
+                    )}
                   </div>
                 );
               })}
@@ -973,7 +1363,7 @@ export function MagneticTimeline({
               </div>
             )}
 
-            {/* Crisp Golden Magnetic Snap Guide + Snap Target Badge */}
+            {/* Crisp Golden Magnetic Snap Guide */}
             {snapGuide !== null && (
               <div
                 className="cut-snap-guide"
@@ -983,7 +1373,7 @@ export function MagneticTimeline({
               </div>
             )}
 
-            {/* Playhead Needle + Live SMPTE Timecode Tooltip while Scrubbing */}
+            {/* Playhead Needle + Live SMPTE Tooltip */}
             <div
               className="cut-playhead"
               style={{ left: `${playhead * zoom}px` }}
