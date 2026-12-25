@@ -52,6 +52,7 @@ import {
   fetchTemplateDocument,
   fetchTemplatesIndex,
   instantiateTemplateDocument,
+  resolveTemplateAssetUrl,
   type TemplateCatalogCategory,
   type TemplateCatalogEntry,
 } from '../components/canvas/templateCatalog';
@@ -75,13 +76,14 @@ interface CollectionDef {
   ink: string;
   filterCategory: 'All' | TemplateCatalogCategory;
   searchHint?: string;
+  mediaType?: 'all' | 'static' | 'video';
 }
 
 const FEATURED_COLLECTIONS: CollectionDef[] = [
   {
     id: 'social-packs',
     title: 'Social Post Packs',
-    subtitle: 'Instagram & square layouts',
+    subtitle: 'Posts, carousels & stories',
     bg: 'linear-gradient(135deg, #e0f2fe 0%, #bae6fd 100%)',
     ink: '#0c4a6e',
     filterCategory: 'Social',
@@ -96,8 +98,8 @@ const FEATURED_COLLECTIONS: CollectionDef[] = [
   },
   {
     id: 'event-posters',
-    title: 'Event Posters',
-    subtitle: 'Bauhaus, tech & print',
+    title: 'Event Posters & Print',
+    subtitle: 'A4, flyers, menus & zines',
     bg: 'linear-gradient(135deg, #fef3c7 0%, #fde68a 100%)',
     ink: '#78350f',
     filterCategory: 'Posters',
@@ -112,10 +114,18 @@ const FEATURED_COLLECTIONS: CollectionDef[] = [
   },
   {
     id: 'minimal-quotes',
-    title: 'Minimal Quotes & Cards',
-    subtitle: 'Cards, invites & quotes',
+    title: 'Minimal Quotes',
+    subtitle: 'Editorial quotes & statements',
     bg: 'linear-gradient(135deg, #d1fae5 0%, #a7f3d0 100%)',
     ink: '#064e3b',
+    filterCategory: 'Quotes',
+  },
+  {
+    id: 'marketing-cards',
+    title: 'Marketing & Cards',
+    subtitle: 'Promos, invites, banners & docs',
+    bg: 'linear-gradient(135deg, #fce7f3 0%, #fbcfe8 100%)',
+    ink: '#831843',
     filterCategory: 'Cards',
   },
   {
@@ -125,21 +135,22 @@ const FEATURED_COLLECTIONS: CollectionDef[] = [
     bg: 'linear-gradient(135deg, #dbeafe 0%, #bfdbfe 100%)',
     ink: '#1e3a8a',
     filterCategory: 'All',
-    searchHint: 'video',
+    mediaType: 'video',
   },
 ];
 
 const GALLERY_CATEGORIES = [
   'All',
   'Social',
-  'Posters',
   'Thumbnails',
-  'Cards',
+  'Posters',
   'Decks',
+  'Quotes',
+  'Cards',
 ] as const;
 
 const GALLERY_FORMATS = ['All', '1:1', '4:5', '9:16', '16:9', '3:4', 'Letter'] as const;
-const GALLERY_PAGE_SIZE = 16;
+const GALLERY_PAGE_SIZE = 24;
 
 const AI_SUGGESTIONS = [
   'Tech startup launch social post',
@@ -214,7 +225,7 @@ export default function CanvasHomePage() {
   const recentsSectionRef = useRef<HTMLElement>(null);
   const galleryRef = useRef<HTMLDivElement>(null);
 
-  // Load templates catalog
+  // Load templates catalog from R2 index.json
   useEffect(() => {
     let active = true;
     void fetchTemplatesIndex().then((entries) => {
@@ -267,6 +278,14 @@ export default function CanvasHomePage() {
     window.addEventListener('pointerdown', close);
     return () => window.removeEventListener('pointerdown', close);
   }, [openMenuId]);
+
+  const categoryCounts = useMemo(() => {
+    const counts: Record<string, number> = { All: catalog.length };
+    for (const entry of catalog) {
+      counts[entry.category] = (counts[entry.category] ?? 0) + 1;
+    }
+    return counts;
+  }, [catalog]);
 
   const filteredTemplates = useMemo(() => {
     return catalog.filter((entry) => {
@@ -359,6 +378,7 @@ export default function CanvasHomePage() {
     if (heroMode === 'templates' && trimmed) {
       setGalleryOpen(true);
       setGallerySearch(trimmed);
+      setGalleryPage(1);
       galleryRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       return;
     }
@@ -394,7 +414,10 @@ export default function CanvasHomePage() {
     setActiveCollectionId(col.id);
     setGalleryOpen(true);
     setGalleryCategory(col.filterCategory);
+    setGalleryMediaType(col.mediaType ?? 'all');
+    setGalleryFormat('All');
     setGallerySearch(col.searchHint ?? '');
+    setGalleryPage(1);
     window.setTimeout(() => {
       galleryRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 40);
@@ -434,16 +457,24 @@ export default function CanvasHomePage() {
     await deleteProject(projId);
   };
 
-  const getCollectionSamples = (col: CollectionDef) => {
+  const getCollectionMeta = (col: CollectionDef) => {
     const matches = catalog.filter((entry) => {
       const catOk = col.filterCategory === 'All' || entry.category === col.filterCategory;
+      const typeOk = !col.mediaType || col.mediaType === 'all' || entry.type === col.mediaType;
       const hintOk =
         !col.searchHint ||
         entry.title.toLowerCase().includes(col.searchHint) ||
         (entry.tags ?? []).some((t) => t.toLowerCase().includes(col.searchHint!));
-      return catOk && hintOk;
+      return catOk && typeOk && hintOk;
     });
-    return matches.slice(0, 2);
+    // Pick visually distinct pair (preferring one OpenTempl + one Canvix when available)
+    const canvixSample = matches.find((m) => m.source === 'Canvix');
+    const otSample = matches.find((m) => m.source === 'OpenTempl');
+    const samples =
+      canvixSample && otSample
+        ? [canvixSample, otSample]
+        : matches.slice(0, 2);
+    return { count: matches.length, samples };
   };
 
   return (
@@ -527,6 +558,7 @@ export default function CanvasHomePage() {
                 if (heroMode === 'templates') {
                   setGalleryOpen(true);
                   setGallerySearch(e.target.value);
+                  setGalleryPage(1);
                 }
               }}
             />
@@ -734,14 +766,17 @@ export default function CanvasHomePage() {
               onClick={() => {
                 setActiveCollectionId(null);
                 setGalleryCategory('All');
+                setGalleryFormat('All');
+                setGalleryMediaType('all');
                 setGallerySearch('');
+                setGalleryPage(1);
                 setGalleryOpen((v) => !v);
               }}
             >
               <span>
                 {galleryOpen
                   ? 'Hide template gallery'
-                  : `Browse all ${catalog.length || 28} templates`}
+                  : `Browse all ${catalog.length || 319} templates`}
               </span>
               <ArrowRight size={13} />
             </button>
@@ -749,7 +784,7 @@ export default function CanvasHomePage() {
 
           <div className="cnvh-collections-track">
             {FEATURED_COLLECTIONS.map((col) => {
-              const samples = getCollectionSamples(col);
+              const { count, samples } = getCollectionMeta(col);
               const isSelected = activeCollectionId === col.id && galleryOpen;
               return (
                 <button
@@ -765,25 +800,48 @@ export default function CanvasHomePage() {
                     <span className="cnvh-collection-sub">{col.subtitle}</span>
                   </div>
 
+                  {count > 0 && (
+                    <span className="cnvh-collection-count">{count} templates</span>
+                  )}
+
                   <div className="cnvh-collection-fan" aria-hidden="true">
-                    {samples.map((s, idx) => (
-                      <div
-                        key={s.id}
-                        className={`cnvh-fan-card f${idx}`}
-                        style={{
-                          background: s.bgEnd
-                            ? `linear-gradient(135deg, ${s.bg ?? '#fff'}, ${s.bgEnd})`
-                            : (s.bg ?? '#ffffff'),
-                          color: s.ink ?? '#0f172a',
-                        }}
-                      >
-                        <span
-                          className="cnvh-fan-bar"
-                          style={{ background: s.accent ?? '#2563eb' }}
-                        />
-                        <span className="cnvh-fan-txt">{s.headline || s.title}</span>
-                      </div>
-                    ))}
+                    {samples.map((s, idx) => {
+                      const thumbSrc = resolveTemplateAssetUrl(s.thumb_url);
+                      return (
+                        <div
+                          key={s.id}
+                          className={`cnvh-fan-card f${idx}${thumbSrc ? ' has-img' : ''}`}
+                          style={
+                            thumbSrc
+                              ? undefined
+                              : {
+                                  background: s.bgEnd
+                                    ? `linear-gradient(135deg, ${s.bg ?? '#fff'}, ${s.bgEnd})`
+                                    : (s.bg ?? '#ffffff'),
+                                  color: s.ink ?? '#0f172a',
+                                }
+                          }
+                        >
+                          {thumbSrc ? (
+                            <img
+                              src={thumbSrc}
+                              alt=""
+                              className="cnvh-fan-img"
+                              loading="lazy"
+                              decoding="async"
+                            />
+                          ) : (
+                            <>
+                              <span
+                                className="cnvh-fan-bar"
+                                style={{ background: s.accent ?? '#2563eb' }}
+                              />
+                              <span className="cnvh-fan-txt">{s.headline || s.title}</span>
+                            </>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 </button>
               );
@@ -807,7 +865,12 @@ export default function CanvasHomePage() {
                         setActiveCollectionId(null);
                       }}
                     >
-                      {cat}
+                      <span>{cat}</span>
+                      {(categoryCounts[cat] ?? 0) > 0 && (
+                        <span className="cnvh-cat-chip-count">
+                          {categoryCounts[cat]}
+                        </span>
+                      )}
                     </button>
                   ))}
                 </div>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Undo2,
@@ -16,8 +16,16 @@ import {
   SlidersHorizontal,
   Moon,
   Sun,
+  Image as ImageIcon,
+  Scissors,
 } from 'lucide-react';
 import { useStudioProject } from '../utils/projectStore';
+import {
+  consumeStudioHandoff,
+  createStudioHandoff,
+  handoffPayloadToFile,
+  saveBlobToGleedwaveDrive,
+} from '../lib/studioHandoff';
 import {
   CANVAS_SIZE_PRESETS,
   DEFAULT_FILTERS,
@@ -75,6 +83,8 @@ const FEATURED_SIZE_IDS = new Set([
 
 export default function CanvasPage() {
   const { projectId: routeProjectId } = useParams<{ projectId?: string }>();
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const initialDoc = useMemo(() => createInitialCanvasDocument(), []);
 
   const normalize = useCallback(
@@ -112,6 +122,7 @@ export default function CanvasPage() {
   // Top bar dropdowns & modals
   const [resizeMenuOpen, setResizeMenuOpen] = useState(false);
   const [shareMenuOpen, setShareMenuOpen] = useState(false);
+  const [handoffBusy, setHandoffBusy] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [exportModalFormat, setExportModalFormat] = useState<ExportFormat>('png');
   const [customW, setCustomW] = useState(1080);
@@ -132,6 +143,7 @@ export default function CanvasPage() {
   const [future, setFuture] = useState<CanvasDocument[]>([]);
   const clipboardRef = useRef<CanvasLayer[]>([]);
   const liveSnapshotBeforeDragRef = useRef<CanvasDocument | null>(null);
+  const consumedHandoffIdRef = useRef<string | null>(null);
   const docRef = useRef(doc);
   useEffect(() => {
     docRef.current = doc;
@@ -143,6 +155,127 @@ export default function CanvasPage() {
       setQuickToast((cur) => (cur === msg ? null : cur));
     }, 3200);
   }, []);
+
+  // Consume incoming cross-app handoff (?handoff=<id>) from Cut or Photo
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  const handoffIdParam = searchParams.get('handoff');
+  useEffect(() => {
+    if (!handoffIdParam || consumedHandoffIdRef.current === handoffIdParam) return;
+    consumedHandoffIdRef.current = handoffIdParam;
+
+    void consumeStudioHandoff(handoffIdParam).then(async (payload) => {
+      if (!isMountedRef.current) return;
+      if (!payload) {
+        const nextParams = new URLSearchParams(window.location.search);
+        nextParams.delete('handoff');
+        setSearchParams(nextParams, { replace: true });
+        return;
+      }
+
+      const file = handoffPayloadToFile(payload);
+      const asset = await ingestImageFile(file, 'upload');
+      if (!isMountedRef.current) return;
+      setUploads((prev) => [asset, ...prev]);
+
+      const baseTitle = payload.name.replace(/\.[^.]+$/, '') || 'Studio Handoff';
+      const asBackground = payload.mode === 'background';
+      const currentPage =
+        docRef.current.pages.find((p) => p.id === docRef.current.activePageId) ??
+        docRef.current.pages[0];
+      const targetW = asBackground
+        ? Math.max(640, Math.min(1920, payload.width || asset.width || 1280))
+        : currentPage?.width ?? 1080;
+      const targetH = asBackground
+        ? Math.max(360, Math.min(1920, payload.height || asset.height || 720))
+        : currentPage?.height ?? 1080;
+
+      const layerId = createId('img');
+      if (asBackground) {
+        const bgLayer: CanvasLayer = {
+          id: layerId,
+          kind: 'image',
+          name: `${baseTitle} (Frame BG)`,
+          x: 0,
+          y: 0,
+          w: targetW,
+          h: targetH,
+          rotation: 0,
+          opacity: 1,
+          visible: true,
+          locked: false,
+          src: asset.dataUrl,
+          assetId: asset.id,
+          fit: 'cover',
+          radius: 0,
+          flipH: false,
+          flipV: false,
+          filters: { ...DEFAULT_FILTERS },
+        };
+        setDoc((prev) => ({
+          ...prev,
+          pages: prev.pages.map((p) =>
+            p.id === prev.activePageId
+              ? {
+                  ...p,
+                  width: targetW,
+                  height: targetH,
+                  layers: [bgLayer, ...p.layers.filter((l) => l.name !== bgLayer.name)],
+                }
+              : p,
+          ),
+        }));
+        setProjectName(`${baseTitle} Thumbnail`);
+        setSelectedIds([layerId]);
+        showToast(
+          `Placed ${payload.sourceTool.toUpperCase()} frame as Canvas background (${targetW}×${targetH}).`,
+        );
+      } else {
+        const ratio = asset.width > 0 && asset.height > 0 ? asset.width / asset.height : 1;
+        const maxDim = Math.round(Math.min(targetW, targetH) * 0.72);
+        const w = ratio >= 1 ? maxDim : Math.round(maxDim * ratio);
+        const h = ratio >= 1 ? Math.round(maxDim / ratio) : maxDim;
+        const imgLayer: CanvasLayer = {
+          id: layerId,
+          kind: 'image',
+          name: baseTitle,
+          x: Math.round((targetW - w) / 2),
+          y: Math.round((targetH - h) / 2),
+          w: Math.max(80, w),
+          h: Math.max(80, h),
+          rotation: 0,
+          opacity: 1,
+          visible: true,
+          locked: false,
+          src: asset.dataUrl,
+          assetId: asset.id,
+          fit: 'cover',
+          radius: 16,
+          flipH: false,
+          flipV: false,
+          filters: { ...DEFAULT_FILTERS },
+        };
+        setDoc((prev) => ({
+          ...prev,
+          pages: prev.pages.map((p) =>
+            p.id === prev.activePageId ? { ...p, layers: [...p.layers, imgLayer] } : p,
+          ),
+        }));
+        setSelectedIds([layerId]);
+        showToast(`Loaded "${baseTitle}" from ${payload.sourceTool.toUpperCase()} onto Canvas.`);
+      }
+
+      const nextParams = new URLSearchParams(window.location.search);
+      nextParams.delete('handoff');
+      setSearchParams(nextParams, { replace: true });
+    });
+  }, [handoffIdParam, setSearchParams, setDoc, setProjectName, showToast]);
 
   useEffect(() => {
     let mounted = true;
@@ -677,6 +810,183 @@ export default function CanvasPage() {
     showToast(`Exported ${slug}.${ext}`);
   };
 
+  // ---- Brand Kit Actions (Synced with Shared Brand Kit) ----
+
+  const handleInsertBrandLogo = (dataUrl: string, label: string, opacity = 1) => {
+    const id = createId('img');
+    const w = Math.round(Math.min(340, activePage.width * 0.28));
+    const h = Math.round(w * 0.42);
+    const logoLayer: CanvasLayer = {
+      id,
+      kind: 'image',
+      name: label,
+      x: Math.round((activePage.width - w) / 2),
+      y: Math.round(activePage.height * 0.08),
+      w,
+      h,
+      rotation: 0,
+      opacity,
+      visible: true,
+      locked: false,
+      src: dataUrl,
+      fit: 'contain',
+      radius: 0,
+      flipH: false,
+      flipV: false,
+      filters: { ...DEFAULT_FILTERS },
+    };
+    updateActivePage((p) => ({ ...p, layers: [...p.layers, logoLayer] }));
+    setSelectedIds([id]);
+    showToast(`Inserted ${label} onto artboard.`);
+  };
+
+  const handleApplyBrandColor = (hex: string) => {
+    if (selectedIds.length === 0) {
+      handleUpdateBackground({ mode: 'solid', colorA: hex });
+      showToast(`Applied ${hex} to page background.`);
+      return;
+    }
+    updateActivePage((p) => ({
+      ...p,
+      layers: p.layers.map((l) => {
+        if (!selectedIds.includes(l.id)) return l;
+        if (l.kind === 'text') return { ...l, color: hex };
+        if (l.kind === 'shape') return { ...l, fill: hex, fillEnd: undefined };
+        return l;
+      }),
+    }));
+    showToast(`Applied ${hex} to selected layer(s).`);
+  };
+
+  const handleApplyBrandFont = (fontStack: string, role: 'heading' | 'body' | 'mono') => {
+    const targetTextIds =
+      selectedIds.length > 0
+        ? selectedIds
+        : activePage.layers.filter((l) => l.kind === 'text').map((l) => l.id);
+    if (targetTextIds.length === 0) {
+      handleAddTextPreset(role === 'heading' ? 'heading' : 'body');
+      return;
+    }
+    updateActivePage((p) => ({
+      ...p,
+      layers: p.layers.map((l) =>
+        l.kind === 'text' && targetTextIds.includes(l.id)
+          ? { ...l, fontFamily: fontStack }
+          : l,
+      ),
+    }));
+    showToast(`Applied Brand ${role} font.`);
+  };
+
+  const handleApplyBrandTypography = (
+    scope: 'selected' | 'all',
+    headingFont: string,
+    bodyFont: string,
+    kitName: string,
+  ) => {
+    updateActivePage((p) => ({
+      ...p,
+      layers: p.layers.map((l) => {
+        if (l.kind !== 'text') return l;
+        if (scope === 'selected' && !selectedIds.includes(l.id)) return l;
+        const isHeading = (l.fontSize ?? 32) >= 42 || (l.fontWeight ?? 400) >= 700;
+        return {
+          ...l,
+          fontFamily: isHeading ? headingFont : bodyFont,
+        };
+      }),
+    }));
+    showToast(`Applied "${kitName}" typography.`);
+  };
+
+  const handleAddBrandText = (
+    role: 'heading' | 'body',
+    fontStack: string,
+    colorHex: string,
+    kitName: string,
+  ) => {
+    const id = createId('txt');
+    const isHeading = role === 'heading';
+    const w = Math.min(isHeading ? 680 : 540, activePage.width - 80);
+    const h = isHeading ? 116 : 92;
+    const newLayer: CanvasLayer = {
+      id,
+      kind: 'text',
+      name: isHeading ? `${kitName} Heading` : `${kitName} Body`,
+      x: Math.round((activePage.width - w) / 2),
+      y: Math.round((activePage.height - h) / 2),
+      w,
+      h,
+      rotation: 0,
+      opacity: 1,
+      visible: true,
+      locked: false,
+      text: isHeading ? kitName : 'Crafted with Gleedwave Studio.',
+      fontFamily: fontStack,
+      fontSize: isHeading ? 76 : 30,
+      fontWeight: isHeading ? 800 : 500,
+      fontStyle: 'normal',
+      textDecoration: 'none',
+      textAlign: 'left',
+      lineHeight: 1.18,
+      letterSpacing: isHeading ? -1.4 : 0,
+      color: colorHex,
+    };
+    updateActivePage((p) => ({ ...p, layers: [...p.layers, newLayer] }));
+    setSelectedIds([id]);
+  };
+
+  // ---- Cross-App Handoff (Zero Download/Re-upload) ----
+
+  const handleHandoffToTool = async (target: 'photo' | 'cut') => {
+    setShareMenuOpen(false);
+    setHandoffBusy(true);
+    try {
+      const { blob } = await renderPageToBlob(activePage, {
+        format: 'png',
+        scale: 1,
+        quality: 0.95,
+        transparentBg: false,
+      });
+      const baseName = (projectName.trim() || 'Canvas Design').slice(0, 48);
+      const id = await createStudioHandoff({
+        sourceTool: 'canvas',
+        targetTool: target,
+        mode: target === 'photo' ? 'replace' : 'media',
+        name: `${baseName}.png`,
+        blob,
+        width: activePage.width,
+        height: activePage.height,
+      });
+      navigate(`/${target}?handoff=${encodeURIComponent(id)}`);
+    } catch {
+      showToast(`Unable to hand off page to ${target}.`);
+    } finally {
+      setHandoffBusy(false);
+    }
+  };
+
+  const handleSaveCanvasToDrive = async () => {
+    setShareMenuOpen(false);
+    setHandoffBusy(true);
+    try {
+      const { blob } = await renderPageToBlob(activePage, {
+        format: 'png',
+        scale: 2,
+        quality: 0.95,
+        transparentBg: false,
+      });
+      const slug =
+        (projectName.trim() || 'gleedwave-canvas')
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-') || 'gleedwave-canvas';
+      const res = await saveBlobToGleedwaveDrive(blob, `${slug}.png`);
+      showToast(res.message);
+    } finally {
+      setHandoffBusy(false);
+    }
+  };
+
   // ---- Keyboard Shortcuts ----
 
   useEffect(() => {
@@ -1025,6 +1335,48 @@ export default function CanvasPage() {
 
             {shareMenuOpen && (
               <div className="cnv-dropdown-panel share-dropdown">
+                <div className="cnv-dropdown-head">Send to Studio Tool</div>
+                <div className="cnv-dropdown-list">
+                  <button
+                    id="canvas-handoff-photo-btn"
+                    type="button"
+                    className="cnv-dropdown-item"
+                    disabled={handoffBusy}
+                    onClick={() => void handleHandoffToTool('photo')}
+                  >
+                    <span className="cnv-dropdown-item-l">
+                      <ImageIcon size={14} color="#38bdf8" /> Touch Up in Photo
+                    </span>
+                    <span className="cnv-dropdown-meta">Grade &amp; retouch</span>
+                  </button>
+                  <button
+                    id="canvas-handoff-cut-btn"
+                    type="button"
+                    className="cnv-dropdown-item"
+                    disabled={handoffBusy}
+                    onClick={() => void handleHandoffToTool('cut')}
+                  >
+                    <span className="cnv-dropdown-item-l">
+                      <Scissors size={14} color="#facc15" /> Send to Cut
+                    </span>
+                    <span className="cnv-dropdown-meta">Title card / overlay</span>
+                  </button>
+                  <button
+                    id="canvas-handoff-drive-btn"
+                    type="button"
+                    className="cnv-dropdown-item"
+                    disabled={handoffBusy}
+                    onClick={() => void handleSaveCanvasToDrive()}
+                  >
+                    <span className="cnv-dropdown-item-l">
+                      <CloudUpload size={14} color="#22c55e" /> Save to Drive
+                    </span>
+                    <span className="cnv-dropdown-meta">
+                      {DRIVE_API_URL ? 'R2 Upload' : 'drive.gleedwave.ai'}
+                    </span>
+                  </button>
+                </div>
+                <div className="cnv-dropdown-divider" />
                 <div className="cnv-dropdown-head">Quick Download</div>
                 <div className="cnv-dropdown-list">
                   <button
@@ -1120,68 +1472,11 @@ export default function CanvasPage() {
           onAddElement={handleAddElement}
           onAddTextPreset={handleAddTextPreset}
           onAddFontPairing={handleAddFontPairing}
-          onApplyBrandColor={(hex) => {
-            if (selectedIds.length > 0) {
-              updateActivePage((p) => ({
-                ...p,
-                layers: p.layers.map((l) => {
-                  if (!selectedIds.includes(l.id)) return l;
-                  if (l.kind === 'text') return { ...l, color: hex };
-                  if (l.kind === 'shape') return { ...l, fill: hex };
-                  return l;
-                }),
-              }));
-              showToast(`Applied brand color ${hex} to selection.`);
-            } else {
-              handleUpdateBackground({ mode: 'solid', colorA: hex });
-              showToast(`Applied brand color ${hex} to canvas background.`);
-            }
-          }}
-          onApplyBrandFont={(fontStack, role) => {
-            const targetTextIds =
-              selectedIds.length > 0
-                ? selectedIds
-                : activePage.layers.filter((l) => l.kind === 'text').map((l) => l.id);
-            if (targetTextIds.length === 0) {
-              handleAddTextPreset(role === 'heading' ? 'heading' : 'body');
-              return;
-            }
-            updateActivePage((p) => ({
-              ...p,
-              layers: p.layers.map((l) =>
-                l.kind === 'text' && targetTextIds.includes(l.id)
-                  ? { ...l, fontFamily: fontStack }
-                  : l,
-              ),
-            }));
-            showToast(`Applied Brand ${role} font.`);
-          }}
-          onInsertBrandLogo={(dataUrl, label) => {
-            const w = Math.round(activePage.width * 0.24);
-            const h = Math.round(w * 0.5);
-            const layer: CanvasLayer = {
-              id: createId('img'),
-              kind: 'image',
-              name: label,
-              x: Math.round((activePage.width - w) / 2),
-              y: Math.round(activePage.height * 0.08),
-              w,
-              h,
-              rotation: 0,
-              opacity: 1,
-              visible: true,
-              locked: false,
-              src: dataUrl,
-              fit: 'contain',
-              radius: 0,
-              flipH: false,
-              flipV: false,
-              filters: { ...DEFAULT_FILTERS },
-            };
-            updateActivePage((p) => ({ ...p, layers: [...p.layers, layer] }));
-            setSelectedIds([layer.id]);
-            showToast(`Inserted ${label} onto artboard.`);
-          }}
+          onApplyBrandColor={handleApplyBrandColor}
+          onApplyBrandFont={handleApplyBrandFont}
+          onApplyBrandTypography={handleApplyBrandTypography}
+          onAddBrandText={handleAddBrandText}
+          onInsertBrandLogo={handleInsertBrandLogo}
           uploads={uploads}
           onUploadFiles={(files, kind) => {
             void handleUploadFiles(files, kind);

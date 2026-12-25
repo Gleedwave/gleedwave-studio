@@ -25,10 +25,11 @@ export const TEMPLATES_BASE_URL =
 
 export type TemplateCatalogCategory =
   | 'Social'
-  | 'Posters'
   | 'Thumbnails'
-  | 'Cards'
-  | 'Decks';
+  | 'Posters'
+  | 'Decks'
+  | 'Quotes'
+  | 'Cards';
 
 export type TemplateMediaType = 'static' | 'video';
 
@@ -44,6 +45,7 @@ export interface TemplateCatalogEntry {
   height: number;
   source: 'Canvix' | 'OpenTempl' | 'Studio';
   file?: string;
+  thumb?: string;
   video_url?: string;
   duration_sec?: number;
   accent?: string;
@@ -53,6 +55,26 @@ export interface TemplateCatalogEntry {
   headline?: string;
   swatches?: string[];
   pageCount?: number;
+}
+
+export function resolveTemplateAssetUrl(relOrAbsolute?: string): string | undefined {
+  if (!relOrAbsolute) return undefined;
+  if (
+    /^https?:\/\//i.test(relOrAbsolute) ||
+    relOrAbsolute.startsWith('data:') ||
+    relOrAbsolute.startsWith('blob:') ||
+    relOrAbsolute.startsWith('/')
+  ) {
+    return relOrAbsolute;
+  }
+  const clean = relOrAbsolute.replace(/^\/+/, '');
+  return `${TEMPLATES_BASE_URL}/${clean}`;
+}
+
+export function getTemplateThumbUrl(entry: TemplateCatalogEntry): string | null {
+  if (entry.thumb_url) return entry.thumb_url;
+  if (!entry.thumb) return null;
+  return `${TEMPLATES_BASE_URL}/${entry.thumb.replace(/^\//, '')}`;
 }
 
 interface TemplateItemFile {
@@ -69,15 +91,6 @@ let cachedIndex: TemplateCatalogEntry[] | null = null;
 let indexPromise: Promise<TemplateCatalogEntry[]> | null = null;
 const docCache = new Map<string, CanvasDocument>();
 const docInflight = new Map<string, Promise<CanvasDocument | null>>();
-
-export function resolveTemplateAssetUrl(relOrAbsolute?: string): string | undefined {
-  if (!relOrAbsolute) return undefined;
-  if (/^https?:\/\//i.test(relOrAbsolute) || relOrAbsolute.startsWith('data:') || relOrAbsolute.startsWith('blob:')) {
-    return relOrAbsolute;
-  }
-  const clean = relOrAbsolute.replace(/^\/+/, '');
-  return `${TEMPLATES_BASE_URL}/${clean}`;
-}
 
 function inferAspectLabel(w: number, h: number): string {
   const ratio = w / Math.max(1, h);
@@ -98,7 +111,9 @@ function normalizeEntry(raw: Record<string, unknown>): TemplateCatalogEntry {
   const thumbPath =
     typeof raw.thumb_url === 'string' && raw.thumb_url
       ? raw.thumb_url
-      : `thumbs/${id}.webp`;
+      : typeof raw.thumb === 'string' && raw.thumb
+        ? raw.thumb
+        : `thumbs/${id}.webp`;
   const filePath =
     typeof raw.file === 'string' && raw.file
       ? raw.file
@@ -114,6 +129,7 @@ function normalizeEntry(raw: Record<string, unknown>): TemplateCatalogEntry {
         ? raw.aspect_ratio
         : inferAspectLabel(width, height),
     thumb_url: resolveTemplateAssetUrl(thumbPath) ?? `${TEMPLATES_BASE_URL}/thumbs/${id}.webp`,
+    thumb: thumbPath,
     type,
     width,
     height,
@@ -134,6 +150,25 @@ function normalizeEntry(raw: Record<string, unknown>): TemplateCatalogEntry {
   };
 }
 
+const thumbCache = new Map<string, string>();
+const thumbListeners = new Set<() => void>();
+
+export function subscribeThumbCache(listener: () => void): () => void {
+  thumbListeners.add(listener);
+  return () => {
+    thumbListeners.delete(listener);
+  };
+}
+
+export function getCachedTemplateThumb(entryId: string): string | null {
+  return thumbCache.get(entryId) ?? null;
+}
+
+export async function ensureThumbPacksForEntries(
+  _entries: TemplateCatalogEntry[],
+): Promise<void> {
+  // Thumbnails are now served directly as lazy-loaded WebP images (`thumbs/{id}.webp`).
+}
 export async function fetchTemplatesIndex(): Promise<TemplateCatalogEntry[]> {
   if (cachedIndex) return cachedIndex;
   if (indexPromise) return indexPromise;

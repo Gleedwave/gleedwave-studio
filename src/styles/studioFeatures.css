@@ -188,9 +188,9 @@
   width: 100%;
   padding: 5px 7px;
   border-radius: 8px;
-  border: 1px solid var(--gsh-border-strong);
-  background: var(--gsh-surface);
-  color: var(--gsh-ink);
+  border: 1px solid var(--cnv-border-strong, var(--gsh-border-strong));
+  background: var(--cnv-surface-solid, var(--gsh-surface));
+  color: var(--cnv-ink, var(--gsh-ink));
   font-size: 0.72rem;
 }
 
@@ -201,20 +201,20 @@
   gap: 8px;
   padding: 10px;
   border-radius: 10px;
-  background: rgba(37, 99, 235, 0.08);
-  border: 1px solid rgba(37, 99, 235, 0.2);
+  background: var(--cnv-accent-soft, rgba(37, 99, 235, 0.08));
+  border: 1px solid rgba(59, 130, 246, 0.25);
 }
 
 .cnv-brand-kit-name {
   font-size: 0.82rem;
   font-weight: 700;
-  color: #0f172a;
+  color: var(--cnv-ink, #0f172a);
 }
 
 .cnv-brand-kit-sub {
   font-size: 0.7rem;
-  color: #475569;
-  margin-top: 2px;
+  color: var(--cnv-ink-sec, #475569);
+  margin-top: 4px;
 }
 
 .cnv-brand-edit-link {
@@ -223,7 +223,7 @@
   gap: 3px;
   font-size: 0.7rem;
   font-weight: 600;
-  color: #2563eb;
+  color: var(--cnv-accent, #2563eb);
   white-space: nowrap;
 }
 
@@ -239,16 +239,16 @@
   gap: 7px;
   padding: 6px 8px;
   border-radius: 8px;
-  border: 1px solid rgba(15, 23, 42, 0.1);
-  background: #ffffff;
-  color: #0f172a;
+  border: 1px solid var(--cnv-border, rgba(15, 23, 42, 0.1));
+  background: var(--cnv-surface-solid, #ffffff);
+  color: var(--cnv-ink, #0f172a);
   font-size: 0.72rem;
-  font-weight: 500;
+  font-weight: 550;
   cursor: pointer;
 }
 
 .cnv-brand-swatch-btn:hover {
-  border-color: #2563eb;
+  border-color: var(--cnv-accent, #2563eb);
 }
 
 .cnv-brand-dot {
@@ -272,20 +272,20 @@
   gap: 2px;
   padding: 8px 10px;
   border-radius: 9px;
-  border: 1px solid rgba(15, 23, 42, 0.1);
-  background: #ffffff;
-  color: #0f172a;
+  border: 1px solid var(--cnv-border, rgba(15, 23, 42, 0.1));
+  background: var(--cnv-surface-solid, #ffffff);
+  color: var(--cnv-ink, #0f172a);
   cursor: pointer;
   text-align: left;
 }
 
 .cnv-brand-font-btn:hover {
-  border-color: var(--gsh-accent-border);
+  border-color: var(--cnv-accent, #2563eb);
 }
 
 .cnv-brand-font-role {
   font-size: 0.66rem;
-  color: var(--gsh-ink-muted);
+  color: var(--cnv-ink-muted, #64748b);
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
@@ -293,6 +293,7 @@
 .cnv-brand-font-sample {
   font-size: 0.88rem;
   font-weight: 700;
+  color: var(--cnv-ink, #0f172a);
 }
 
 .cnv-brand-assets-grid {
@@ -305,7 +306,7 @@
   width: 100%;
   height: 60px;
   border-radius: 9px;
-  border: 1px solid var(--gsh-border);
+  border: 1px solid var(--cnv-border, rgba(15, 23, 42, 0.12));
   display: grid;
   place-items: center;
   padding: 8px;
@@ -313,7 +314,7 @@
 }
 
 .cnv-brand-logo-tile:disabled {
-  opacity: 0.65;
+  opacity: 0.88;
   cursor: default;
 }
 
@@ -325,7 +326,7 @@
 
 .cnv-brand-logo-empty {
   font-size: 0.69rem;
-  color: #94a3b8;
+  font-weight: 500;
 }
 
 .cnv-seg-7 {

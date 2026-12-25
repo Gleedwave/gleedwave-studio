@@ -1,5 +1,6 @@
 import { FFmpeg } from '@ffmpeg/ffmpeg';
 import { fetchFile } from '@ffmpeg/util';
+import { getColorPresetById } from '../lib/colorPresets';
 import {
   type AudioChannelState,
   type AudioClip,
@@ -473,6 +474,20 @@ export async function runDeliverExport({
         'setsar=1',
         `eq=brightness=${eqBright.toFixed(3)}:contrast=${eqContrast.toFixed(2)}:saturation=${eqSat.toFixed(2)}`,
       );
+
+      // Optional imported .cube 3D LUT staged into ffmpeg.wasm FS
+      const activeLutPreset = clip.colorPresetId
+        ? getColorPresetById(clip.colorPresetId)
+        : null;
+      if (activeLutPreset?.cubeLut?.rawText) {
+        const lutFile = `lut_${i}.cube`;
+        await ffmpeg.writeFile(
+          lutFile,
+          new TextEncoder().encode(activeLutPreset.cubeLut.rawText),
+        );
+        cleanupFiles.push(lutFile);
+        vChain.push(`lut3d=${lutFile}`);
+      }
 
       if (Math.abs(hueShift) > 1) {
         vChain.push(`hue=h=${hueShift}`);

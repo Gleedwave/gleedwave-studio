@@ -4,6 +4,16 @@ export type BrainHeadingStyle = 'sans' | 'geometric' | 'serif' | 'display';
 export type BrainBodyStyle = 'sans' | 'mono' | 'serif';
 export type BrainSnippetCategory = 'brand' | 'audience' | 'brief' | 'visual';
 
+export interface BrandKitLogos {
+  light?: string; // PNG or SVG data URL for dark backgrounds
+  dark?: string; // PNG or SVG data URL for light backgrounds
+}
+
+export interface BrandKitFonts {
+  heading: string;
+  body: string;
+}
+
 export interface BrandKit {
   id: string;
   name: string;
@@ -12,8 +22,13 @@ export interface BrandKit {
   secondaryColor: string;
   accentColor: string;
   surfaceColor: string;
+  textColor: string;
   headingStyle: BrainHeadingStyle;
   bodyStyle: BrainBodyStyle;
+  fonts: BrandKitFonts;
+  logos: BrandKitLogos;
+  watermarkText: string;
+  watermarkOpacity: number; // 0.1 .. 1
 }
 
 export interface ColorPalette {
@@ -58,32 +73,226 @@ export interface ActiveBrainContext {
   secondaryColor: string;
   accentColor: string;
   surfaceColor: string;
+  textColor: string;
   headingStyle: BrainHeadingStyle;
+  fonts: BrandKitFonts;
+  logos: BrandKitLogos;
+  watermarkText: string;
+  watermarkOpacity: number;
   aesthetic: string;
   tone: string;
   notes: string;
   snippetTitles: string[];
 }
 
+export const BRAND_FONT_CHOICES: { id: string; label: string; family: string }[] = [
+  {
+    id: 'inter',
+    label: 'Modern Sans (Inter / System)',
+    family: 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+  },
+  {
+    id: 'geometric',
+    label: 'Geometric Display (Plus Jakarta / Futura)',
+    family: '"Plus Jakarta Sans", "Avenir Next", "Century Gothic", sans-serif',
+  },
+  {
+    id: 'serif',
+    label: 'Editorial Serif (Georgia)',
+    family: 'Georgia, "Iowan Old Style", "Times New Roman", serif',
+  },
+  {
+    id: 'impact',
+    label: 'Bold Poster (Impact / Condensed)',
+    family: 'Impact, "Arial Narrow", "Helvetica Neue", sans-serif',
+  },
+  {
+    id: 'mono',
+    label: 'Technical Mono (JetBrains / Menlo)',
+    family: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
+  },
+];
+
+function buildSvgDataUrl(svg: string): string {
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+export const DEFAULT_LIGHT_LOGO_DATA_URL = buildSvgDataUrl(
+  `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="84" viewBox="0 0 320 84" fill="none">
+    <rect x="4" y="10" width="64" height="64" rx="16" fill="#2563EB"/>
+    <path d="M18 46C24 37 31 37 36 42C41 47 48 47 54 38" stroke="#FFFFFF" stroke-width="5.5" stroke-linecap="round"/>
+    <path d="M18 33C24 24 31 24 36 29C41 34 48 34 54 25" stroke="#BAE6FD" stroke-width="4" stroke-linecap="round" opacity="0.9"/>
+    <text x="84" y="47" fill="#FFFFFF" font-family="Inter, -apple-system, sans-serif" font-weight="800" font-size="28" letter-spacing="-0.6">GLEEDWAVE</text>
+    <text x="85" y="66" fill="#93C5FD" font-family="Inter, -apple-system, sans-serif" font-weight="700" font-size="11.5" letter-spacing="3.2">STUDIO</text>
+  </svg>`,
+);
+
+export const DEFAULT_DARK_LOGO_DATA_URL = buildSvgDataUrl(
+  `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="84" viewBox="0 0 320 84" fill="none">
+    <rect x="4" y="10" width="64" height="64" rx="16" fill="#0F172A"/>
+    <path d="M18 46C24 37 31 37 36 42C41 47 48 47 54 38" stroke="#38BDF8" stroke-width="5.5" stroke-linecap="round"/>
+    <path d="M18 33C24 24 31 24 36 29C41 34 48 34 54 25" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" opacity="0.9"/>
+    <text x="84" y="47" fill="#0F172A" font-family="Inter, -apple-system, sans-serif" font-weight="800" font-size="28" letter-spacing="-0.6">GLEEDWAVE</text>
+    <text x="85" y="66" fill="#2563EB" font-family="Inter, -apple-system, sans-serif" font-weight="700" font-size="11.5" letter-spacing="3.2">STUDIO</text>
+  </svg>`,
+);
+
+const EDITORIAL_LIGHT_LOGO_DATA_URL = buildSvgDataUrl(
+  `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="76" viewBox="0 0 300 76" fill="none">
+    <rect x="4" y="10" width="56" height="56" rx="28" stroke="#FDE68A" stroke-width="3.5"/>
+    <text x="23" y="46" fill="#FAF7F2" font-family="Georgia, serif" font-weight="700" font-size="26">E</text>
+    <text x="76" y="44" fill="#FAF7F2" font-family="Georgia, serif" font-weight="700" font-size="25" letter-spacing="1.2">EDITORIAL</text>
+    <text x="78" y="61" fill="#FDE68A" font-family="Inter, sans-serif" font-weight="600" font-size="10.5" letter-spacing="3">SAND STUDIO</text>
+  </svg>`,
+);
+
+const EDITORIAL_DARK_LOGO_DATA_URL = buildSvgDataUrl(
+  `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="76" viewBox="0 0 300 76" fill="none">
+    <rect x="4" y="10" width="56" height="56" rx="28" stroke="#D97706" stroke-width="3.5"/>
+    <text x="23" y="46" fill="#1C1917" font-family="Georgia, serif" font-weight="700" font-size="26">E</text>
+    <text x="76" y="44" fill="#1C1917" font-family="Georgia, serif" font-weight="700" font-size="25" letter-spacing="1.2">EDITORIAL</text>
+    <text x="78" y="61" fill="#D97706" font-family="Inter, sans-serif" font-weight="600" font-size="10.5" letter-spacing="3">SAND STUDIO</text>
+  </svg>`,
+);
+
+export function headingStyleToFontFamily(style: BrainHeadingStyle): string {
+  switch (style) {
+    case 'serif':
+      return BRAND_FONT_CHOICES[2].family;
+    case 'display':
+      return BRAND_FONT_CHOICES[3].family;
+    case 'geometric':
+      return BRAND_FONT_CHOICES[1].family;
+    case 'sans':
+    default:
+      return BRAND_FONT_CHOICES[0].family;
+  }
+}
+
+export function bodyStyleToFontFamily(style: BrainBodyStyle): string {
+  switch (style) {
+    case 'serif':
+      return BRAND_FONT_CHOICES[2].family;
+    case 'mono':
+      return BRAND_FONT_CHOICES[4].family;
+    case 'sans':
+    default:
+      return BRAND_FONT_CHOICES[0].family;
+  }
+}
+
+export function normalizeBrandKit(raw: unknown, fallback: BrandKit): BrandKit {
+  if (!raw || typeof raw !== 'object') return structuredClone(fallback);
+  const r = raw as Partial<BrandKit>;
+  const headingStyle: BrainHeadingStyle =
+    r.headingStyle === 'sans' ||
+    r.headingStyle === 'geometric' ||
+    r.headingStyle === 'serif' ||
+    r.headingStyle === 'display'
+      ? r.headingStyle
+      : fallback.headingStyle;
+  const bodyStyle: BrainBodyStyle =
+    r.bodyStyle === 'sans' || r.bodyStyle === 'mono' || r.bodyStyle === 'serif'
+      ? r.bodyStyle
+      : fallback.bodyStyle;
+
+  const fonts: BrandKitFonts = {
+    heading:
+      typeof r.fonts?.heading === 'string' && r.fonts.heading.trim()
+        ? r.fonts.heading
+        : headingStyleToFontFamily(headingStyle),
+    body:
+      typeof r.fonts?.body === 'string' && r.fonts.body.trim()
+        ? r.fonts.body
+        : bodyStyleToFontFamily(bodyStyle),
+  };
+
+  const logos: BrandKitLogos = {
+    light:
+      typeof r.logos?.light === 'string'
+        ? r.logos.light
+        : r.logos === undefined
+          ? fallback.logos.light
+          : undefined,
+    dark:
+      typeof r.logos?.dark === 'string'
+        ? r.logos.dark
+        : r.logos === undefined
+          ? fallback.logos.dark
+          : undefined,
+  };
+
+  return {
+    id: typeof r.id === 'string' && r.id ? r.id : fallback.id,
+    name: typeof r.name === 'string' && r.name.trim() ? r.name : fallback.name,
+    tagline: typeof r.tagline === 'string' ? r.tagline : fallback.tagline,
+    primaryColor:
+      typeof r.primaryColor === 'string' && r.primaryColor
+        ? r.primaryColor
+        : fallback.primaryColor,
+    secondaryColor:
+      typeof r.secondaryColor === 'string' && r.secondaryColor
+        ? r.secondaryColor
+        : fallback.secondaryColor,
+    accentColor:
+      typeof r.accentColor === 'string' && r.accentColor
+        ? r.accentColor
+        : fallback.accentColor,
+    surfaceColor:
+      typeof r.surfaceColor === 'string' && r.surfaceColor
+        ? r.surfaceColor
+        : fallback.surfaceColor,
+    textColor:
+      typeof r.textColor === 'string' && r.textColor
+        ? r.textColor
+        : fallback.textColor,
+    headingStyle,
+    bodyStyle,
+    fonts,
+    logos,
+    watermarkText:
+      typeof r.watermarkText === 'string'
+        ? r.watermarkText
+        : fallback.watermarkText,
+    watermarkOpacity:
+      typeof r.watermarkOpacity === 'number' && Number.isFinite(r.watermarkOpacity)
+        ? Math.max(0.1, Math.min(1, r.watermarkOpacity))
+        : fallback.watermarkOpacity,
+  };
+}
+
 const BRAIN_STORAGE_KEY = 'gleedwave_studio_brain_v1';
 const BRAIN_CHANGED_EVENT = 'gleedwave:brain-changed';
 
+export const DEFAULT_BRAND_KIT_SEED: BrandKit = {
+  id: 'kit-gleedwave-core',
+  name: 'Gleedwave Default',
+  tagline: 'Crisp ocean-slate clarity with glassy highlights',
+  primaryColor: '#2563eb',
+  secondaryColor: '#0f172a',
+  accentColor: '#38bdf8',
+  surfaceColor: '#0b1120',
+  textColor: '#f8fafc',
+  headingStyle: 'geometric',
+  bodyStyle: 'sans',
+  fonts: {
+    heading: BRAND_FONT_CHOICES[1].family,
+    body: BRAND_FONT_CHOICES[0].family,
+  },
+  logos: {
+    light: DEFAULT_LIGHT_LOGO_DATA_URL,
+    dark: DEFAULT_DARK_LOGO_DATA_URL,
+  },
+  watermarkText: 'studio.gleedwave.ai',
+  watermarkOpacity: 0.78,
+};
+
 export const DEFAULT_BRAIN_STATE: BrainState = {
-  version: 1,
+  version: 2,
   enabled: true,
   activeBrandKitId: 'kit-gleedwave-core',
   brandKits: [
-    {
-      id: 'kit-gleedwave-core',
-      name: 'Gleedwave Core',
-      tagline: 'Crisp ocean-slate clarity with glassy highlights',
-      primaryColor: '#2563eb',
-      secondaryColor: '#0f172a',
-      accentColor: '#38bdf8',
-      surfaceColor: '#0b1120',
-      headingStyle: 'geometric',
-      bodyStyle: 'sans',
-    },
+    DEFAULT_BRAND_KIT_SEED,
     {
       id: 'kit-editorial-sand',
       name: 'Editorial Sand',
@@ -92,15 +301,26 @@ export const DEFAULT_BRAIN_STATE: BrainState = {
       secondaryColor: '#57534e',
       accentColor: '#d97706',
       surfaceColor: '#faf7f2',
+      textColor: '#1c1917',
       headingStyle: 'serif',
       bodyStyle: 'sans',
+      fonts: {
+        heading: BRAND_FONT_CHOICES[2].family,
+        body: BRAND_FONT_CHOICES[0].family,
+      },
+      logos: {
+        light: EDITORIAL_LIGHT_LOGO_DATA_URL,
+        dark: EDITORIAL_DARK_LOGO_DATA_URL,
+      },
+      watermarkText: 'EDITORIAL SAND',
+      watermarkOpacity: 0.72,
     },
   ],
   palettes: [
     {
       id: 'pal-studio-slate',
       name: 'Studio Cobalt & Ice',
-      colors: ['#0b1120', '#1e293b', '#2563eb', '#38bdf8', '#e0f2fe'],
+      colors: ['#0b1120', '#1e293b', '#2563eb', '#38bdf8', '#f8fafc'],
     },
     {
       id: 'pal-coastal-teal',
@@ -162,15 +382,21 @@ function readBrainState(): BrainState {
     const raw = window.localStorage.getItem(BRAIN_STORAGE_KEY);
     if (!raw) return DEFAULT_BRAIN_STATE;
     const parsed = JSON.parse(raw) as Partial<BrainState>;
-    const brandKits =
+    const rawKits =
       Array.isArray(parsed.brandKits) && parsed.brandKits.length > 0
         ? parsed.brandKits
         : DEFAULT_BRAIN_STATE.brandKits;
+    const brandKits = rawKits.map((k, idx) =>
+      normalizeBrandKit(
+        k,
+        DEFAULT_BRAIN_STATE.brandKits[idx] ?? DEFAULT_BRAND_KIT_SEED,
+      ),
+    );
     const activeBrandKitId = brandKits.some((k) => k.id === parsed.activeBrandKitId)
       ? (parsed.activeBrandKitId as string)
       : brandKits[0].id;
     return {
-      version: 1,
+      version: 2,
       enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : DEFAULT_BRAIN_STATE.enabled,
       activeBrandKitId,
       brandKits,
@@ -212,6 +438,14 @@ export function getBrainState(): BrainState {
   return readBrainState();
 }
 
+export function getActiveBrandKit(state: BrainState = readBrainState()): BrandKit {
+  return (
+    state.brandKits.find((k) => k.id === state.activeBrandKitId) ??
+    state.brandKits[0] ??
+    DEFAULT_BRAND_KIT_SEED
+  );
+}
+
 export function updateBrainState(updater: (prev: BrainState) => BrainState): BrainState {
   const next = updater(readBrainState());
   writeBrainState(next);
@@ -220,9 +454,7 @@ export function updateBrainState(updater: (prev: BrainState) => BrainState): Bra
 
 export function getActiveBrainContext(state: BrainState = readBrainState()): ActiveBrainContext | null {
   if (!state.enabled) return null;
-  const kit =
-    state.brandKits.find((k) => k.id === state.activeBrandKitId) ?? state.brandKits[0];
-  if (!kit) return null;
+  const kit = getActiveBrandKit(state);
   const activeSnippets = state.contextSnippets.filter((s) => s.active);
   return {
     kitName: kit.name,
@@ -230,7 +462,12 @@ export function getActiveBrainContext(state: BrainState = readBrainState()): Act
     secondaryColor: kit.secondaryColor,
     accentColor: kit.accentColor,
     surfaceColor: kit.surfaceColor,
+    textColor: kit.textColor,
     headingStyle: kit.headingStyle,
+    fonts: kit.fonts,
+    logos: kit.logos,
+    watermarkText: kit.watermarkText,
+    watermarkOpacity: kit.watermarkOpacity,
     aesthetic: state.stylePreferences.aesthetic,
     tone: state.tone,
     notes: state.promptNotes,
@@ -259,19 +496,35 @@ export function useBrainStore() {
     updateBrainState((prev) => ({ ...prev, activeBrandKitId: id }));
   }, []);
 
-  const addBrandKit = useCallback((kit: Omit<BrandKit, 'id'>) => {
-    const id = makeBrainId('kit');
-    updateBrainState((prev) => ({
-      ...prev,
-      activeBrandKitId: id,
-      brandKits: [...prev.brandKits, { ...kit, id }],
-    }));
-  }, []);
+  const addBrandKit = useCallback(
+    (
+      kit: Partial<Omit<BrandKit, 'id'>> & {
+        name: string;
+      },
+    ) => {
+      const id = makeBrainId('kit');
+      const fullKit = normalizeBrandKit({ ...kit, id }, { ...DEFAULT_BRAND_KIT_SEED, id });
+      updateBrainState((prev) => ({
+        ...prev,
+        activeBrandKitId: id,
+        brandKits: [...prev.brandKits, fullKit],
+      }));
+    },
+    [],
+  );
 
   const updateBrandKit = useCallback((id: string, patch: Partial<Omit<BrandKit, 'id'>>) => {
     updateBrainState((prev) => ({
       ...prev,
-      brandKits: prev.brandKits.map((kit) => (kit.id === id ? { ...kit, ...patch } : kit)),
+      brandKits: prev.brandKits.map((kit) => {
+        if (kit.id !== id) return kit;
+        return {
+          ...kit,
+          ...patch,
+          fonts: patch.fonts ? { ...kit.fonts, ...patch.fonts } : kit.fonts,
+          logos: patch.logos ? { ...kit.logos, ...patch.logos } : kit.logos,
+        };
+      }),
     }));
   }, []);
 
@@ -293,7 +546,10 @@ export function useBrainStore() {
     if (clean.length === 0) return;
     updateBrainState((prev) => ({
       ...prev,
-      palettes: [...prev.palettes, { id: makeBrainId('pal'), name: name.trim() || 'Custom Palette', colors: clean }],
+      palettes: [
+        ...prev.palettes,
+        { id: makeBrainId('pal'), name: name.trim() || 'Custom Palette', colors: clean },
+      ],
     }));
   }, []);
 
@@ -315,6 +571,7 @@ export function useBrainStore() {
           secondaryColor: palette.colors[1] ?? kit.secondaryColor,
           primaryColor: palette.colors[2] ?? kit.primaryColor,
           accentColor: palette.colors[3] ?? palette.colors[2] ?? kit.accentColor,
+          textColor: palette.colors[4] ?? kit.textColor,
         };
       }),
     }));
@@ -379,8 +636,7 @@ export function useBrainStore() {
     }));
   }, []);
 
-  const activeKit =
-    brain.brandKits.find((k) => k.id === brain.activeBrandKitId) ?? brain.brandKits[0];
+  const activeKit = getActiveBrandKit(brain);
   const activeContext = getActiveBrainContext(brain);
 
   return {

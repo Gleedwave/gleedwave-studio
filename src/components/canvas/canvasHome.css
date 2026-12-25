@@ -446,6 +446,31 @@
   -webkit-box-orient: vertical;
 }
 
+.cnvh-fan-card.has-img {
+  padding: 0;
+  background: #ffffff;
+}
+
+.cnvh-fan-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.cnvh-collection-count {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.72);
+  font-size: 0.66rem;
+  font-weight: 700;
+}
+
 /* Searchable Template Gallery Panel */
 
 .cnvh-gallery-panel {
@@ -475,20 +500,33 @@
 
 .cnvh-cat-chip {
   height: 30px;
-  padding: 0 12px;
+  padding: 0 11px;
   border-radius: 999px;
   border: 1px solid rgba(15, 23, 42, 0.1);
   background: #ffffff;
   color: #475569;
-  font-size: 0.75rem;
+  font-size: 0.74rem;
   font-weight: 600;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.cnvh-cat-chip-count {
+  font-size: 0.66rem;
+  opacity: 0.68;
+  font-weight: 650;
 }
 
 .cnvh-cat-chip.active {
   background: #0f172a;
   border-color: #0f172a;
   color: #ffffff;
+}
+
+.cnvh-cat-chip.active .cnvh-cat-chip-count {
+  opacity: 0.82;
 }
 
 .cnvh-gallery-search {
@@ -541,13 +579,26 @@
 
 .cnvh-tpl-preview {
   position: relative;
-  height: 148px;
+  height: 152px;
   border-radius: 10px;
-  background: #f1f5f9;
+  background: #eef2f7;
   display: grid;
   place-items: center;
   overflow: hidden;
   padding: 8px;
+}
+
+.cnvh-tpl-thumb-img {
+  max-width: 100%;
+  max-height: 136px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: 5px;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  box-shadow: 0 4px 14px -4px rgba(15, 23, 42, 0.2);
+  background: #ffffff;
+  display: block;
 }
 
 .cnvh-tpl-poster {
@@ -622,6 +673,39 @@
   display: grid;
   place-items: center;
   color: #2563eb;
+}
+
+.cnvh-gallery-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding-top: 6px;
+  flex-wrap: wrap;
+}
+
+.cnvh-gallery-count-note {
+  font-size: 0.74rem;
+  color: #64748b;
+  font-weight: 500;
+}
+
+.cnvh-load-more-btn {
+  height: 34px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(37, 99, 235, 0.28);
+  background: #ffffff;
+  color: #2563eb;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.cnvh-load-more-btn:hover {
+  background: #eff6ff;
+  border-color: #2563eb;
 }
 
 .cnvh-tpl-meta {

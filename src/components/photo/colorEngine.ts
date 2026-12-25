@@ -1,4 +1,5 @@
-import type { ColorAdjustments, HistogramData } from './types';
+import type { BrandWatermarkConfig, ColorAdjustments, HistogramData } from './types';
+import { sampleCubeLutRgb, type CubeLutData } from '../../lib/colorPresets';
 
 export function isNeutralAdjustments(adj: ColorAdjustments): boolean {
   return (
@@ -245,14 +246,27 @@ export function applyColorGradingToImageData(
   void len;
 }
 
+export interface PhotoWatermarkDrawOptions {
+  config: BrandWatermarkConfig;
+  logoImage: HTMLImageElement | null;
+  text: string;
+  accentColor: string;
+  textColor: string;
+  fontFamily: string;
+}
+
 /**
  * Renders the graded version of sourceCanvas into targetCanvas.
- * Applies Gaussian blur first (when blur > 0) and then pixel-level color grading.
+ * Applies Gaussian blur first (when blur > 0), pixel-level color grading + optional 3D .cube LUT,
+ * and optional active Brand Kit watermark overlay.
  */
 export function renderGradedCanvas(
   sourceCanvas: HTMLCanvasElement,
   targetCanvas: HTMLCanvasElement,
   adj: ColorAdjustments,
+  cubeLut?: CubeLutData | null,
+  lutIntensityPct = 100,
+  watermark?: PhotoWatermarkDrawOptions | null,
 ): ImageData | null {
   const w = sourceCanvas.width;
   const h = sourceCanvas.height;
@@ -273,10 +287,94 @@ export function renderGradedCanvas(
   ctx.restore();
 
   const imgData = ctx.getImageData(0, 0, w, h);
-  if (!isNeutralAdjustments(adj)) {
+  const hasAdj = !isNeutralAdjustments(adj);
+  const lutStrength =
+    cubeLut && lutIntensityPct > 0 ? Math.max(0, Math.min(1, lutIntensityPct / 100)) : 0;
+
+  if (hasAdj) {
     applyColorGradingToImageData(imgData, adj);
+  }
+  if (cubeLut && lutStrength > 0) {
+    const data = imgData.data;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] === 0) continue;
+      const [rr, gg, bb] = sampleCubeLutRgb(
+        data[i] / 255,
+        data[i + 1] / 255,
+        data[i + 2] / 255,
+        cubeLut,
+        lutStrength,
+      );
+      data[i] = clamp255(rr * 255);
+      data[i + 1] = clamp255(gg * 255);
+      data[i + 2] = clamp255(bb * 255);
+    }
+  }
+  if (hasAdj || lutStrength > 0) {
     ctx.putImageData(imgData, 0, 0);
   }
+
+  // Optional active Brand Kit Watermark (drawn on top after grading so brand colors stay accurate)
+  if (watermark && watermark.config.enabled) {
+    const pad = Math.max(18, Math.round(Math.min(w, h) * 0.035));
+    const alpha = Math.max(0.1, Math.min(1, watermark.config.opacity));
+    ctx.save();
+    ctx.globalAlpha = alpha;
+
+    if (watermark.config.mode === 'logo' && watermark.logoImage) {
+      const img = watermark.logoImage;
+      const maxW = Math.max(100, Math.round(w * 0.22));
+      const ratio =
+        img.naturalWidth > 0 && img.naturalHeight > 0
+          ? img.naturalWidth / img.naturalHeight
+          : 3.6;
+      const drawW = maxW;
+      const drawH = Math.max(24, Math.round(drawW / ratio));
+      const x =
+        watermark.config.corner === 'top-left' || watermark.config.corner === 'bottom-left'
+          ? pad
+          : w - pad - drawW;
+      const y =
+        watermark.config.corner === 'top-left' || watermark.config.corner === 'top-right'
+          ? pad
+          : h - pad - drawH;
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
+      ctx.shadowBlur = 10;
+      ctx.drawImage(img, x, y, drawW, drawH);
+    } else {
+      const label = watermark.text.trim() || 'studio.gleedwave.ai';
+      const fontSize = Math.max(15, Math.round(Math.min(w, h) * 0.026));
+      ctx.font = `700 ${fontSize}px ${watermark.fontFamily || 'sans-serif'}`;
+      const metrics = ctx.measureText(label);
+      const boxPadX = Math.round(fontSize * 0.72);
+      const boxPadY = Math.round(fontSize * 0.38);
+      const boxW = Math.ceil(metrics.width + boxPadX * 2);
+      const boxH = Math.ceil(fontSize * 1.2 + boxPadY * 2);
+      const x =
+        watermark.config.corner === 'top-left' || watermark.config.corner === 'bottom-left'
+          ? pad
+          : w - pad - boxW;
+      const y =
+        watermark.config.corner === 'top-left' || watermark.config.corner === 'top-right'
+          ? pad
+          : h - pad - boxH;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.68)';
+      ctx.beginPath();
+      ctx.roundRect(x, y, boxW, boxH, Math.round(fontSize * 0.45));
+      ctx.fill();
+      ctx.strokeStyle = watermark.accentColor;
+      ctx.lineWidth = Math.max(1.5, Math.round(fontSize * 0.08));
+      ctx.stroke();
+
+      ctx.fillStyle = watermark.textColor || '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, x + boxW / 2, y + boxH / 2 + 1);
+    }
+
+    ctx.restore();
+  }
+
   return imgData;
 }
 
