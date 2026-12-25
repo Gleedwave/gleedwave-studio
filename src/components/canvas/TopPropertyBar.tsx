@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   AlignLeft,
   AlignCenter,
@@ -25,10 +25,10 @@ import {
   SlidersHorizontal,
   Sparkles,
   Grid,
-  Magnet,
-  Maximize2,
   Minus,
   Plus,
+  ImagePlus,
+  Palette,
 } from 'lucide-react';
 import {
   DEFAULT_FILTERS,
@@ -44,15 +44,12 @@ export type AlignEdge = 'left' | 'centerX' | 'right' | 'top' | 'centerY' | 'bott
 interface TopPropertyBarProps {
   selectedLayers: CanvasLayer[];
   background: PageBackground;
-  pageWidth: number;
-  pageHeight: number;
   showCheckerboard: boolean;
-  snapEnabled: boolean;
   onToggleCheckerboard: () => void;
-  onToggleSnap: () => void;
+  onUpdateBackground: (patch: Partial<PageBackground>) => void;
   onOpenBackgroundTab: () => void;
-  onOpenResizePopover: () => void;
   onUpdateSelected: (patch: Partial<CanvasLayer>) => void;
+  onReplaceSelectedImage: (file: File) => void;
   onAlign: (edge: AlignEdge) => void;
   onReorder: (dir: 'up' | 'down') => void;
   onToggleLock: () => void;
@@ -62,20 +59,17 @@ interface TopPropertyBarProps {
   onUngroup: () => void;
 }
 
-type OpenPopover = null | 'text-fx' | 'spacing' | 'shape-fx' | 'img-filters' | 'align';
+type OpenPopover = null | 'text-fx' | 'spacing' | 'shape-fx' | 'img-filters' | 'position';
 
 export function TopPropertyBar({
   selectedLayers,
   background,
-  pageWidth,
-  pageHeight,
   showCheckerboard,
-  snapEnabled,
   onToggleCheckerboard,
-  onToggleSnap,
+  onUpdateBackground,
   onOpenBackgroundTab,
-  onOpenResizePopover,
   onUpdateSelected,
+  onReplaceSelectedImage,
   onAlign,
   onReorder,
   onToggleLock,
@@ -85,6 +79,7 @@ export function TopPropertyBar({
   onUngroup,
 }: TopPropertyBarProps) {
   const [popover, setPopover] = useState<OpenPopover>(null);
+  const replaceImgRef = useRef<HTMLInputElement>(null);
 
   const togglePopover = (next: OpenPopover) => {
     setPopover((prev) => (prev === next ? null : next));
@@ -98,43 +93,64 @@ export function TopPropertyBar({
   return (
     <div className="cnv-propbar" role="toolbar" aria-label="Contextual properties">
       <div className="cnv-propbar-left">
-        {/* NO SELECTION: Page-level controls */}
+        {/* NOTHING SELECTED: Canvas background color / gradient picker */}
         {selectedLayers.length === 0 && (
           <>
-            <button
-              id="canvas-prop-resize-btn"
-              type="button"
-              className="cnv-prop-btn"
-              onClick={onOpenResizePopover}
-              title="Resize artboard or pick size preset"
-            >
-              <Maximize2 size={13} />
-              <span className="mono">
-                {pageWidth}×{pageHeight}px
-              </span>
-            </button>
-
-            <span className="cnv-prop-sep" />
-
-            <button
-              type="button"
-              className="cnv-prop-btn"
-              onClick={onOpenBackgroundTab}
-              title="Edit page background"
-            >
+            <label className="cnv-prop-color" title="Canvas background color">
               <span
-                className="cnv-prop-swatch"
+                className="cnv-color-dot"
                 style={{
                   background:
                     background.mode === 'transparent'
-                      ? 'repeating-conic-gradient(#cbd5e1 0% 25%, #ffffff 0% 50%) 50% / 8px 8px'
+                      ? 'repeating-conic-gradient(#cbd5e1 0% 25%, #ffffff 0% 50%) 50% / 6px 6px'
                       : background.mode === 'solid'
                         ? background.colorA
                         : `linear-gradient(${background.angle}deg, ${background.colorA}, ${background.colorB})`,
                 }}
               />
-              <span>Background</span>
+              <span className="cnv-prop-mini-lbl">Background Color</span>
+              <input
+                id="canvas-prop-bg-color"
+                type="color"
+                value={background.colorA}
+                onChange={(e) =>
+                  onUpdateBackground({
+                    mode: background.mode === 'transparent' ? 'solid' : background.mode,
+                    colorA: e.target.value,
+                  })
+                }
+                aria-label="Canvas background color"
+              />
+            </label>
+
+            {background.mode !== 'solid' && background.mode !== 'transparent' && (
+              <label className="cnv-prop-color" title="Gradient end color">
+                <span
+                  className="cnv-color-dot"
+                  style={{ background: background.colorB }}
+                />
+                <span className="cnv-prop-mini-lbl">End</span>
+                <input
+                  type="color"
+                  value={background.colorB}
+                  onChange={(e) => onUpdateBackground({ colorB: e.target.value })}
+                  aria-label="Background gradient end color"
+                />
+              </label>
+            )}
+
+            <button
+              id="canvas-prop-bg-panel-btn"
+              type="button"
+              className="cnv-prop-btn"
+              onClick={onOpenBackgroundTab}
+              title="Open gradients and textures"
+            >
+              <Palette size={13} />
+              <span>Gradients & Textures</span>
             </button>
+
+            <span className="cnv-prop-sep" />
 
             <button
               id="canvas-checkerboard-toggle"
@@ -144,18 +160,7 @@ export function TopPropertyBar({
               title="Toggle transparency checkerboard"
             >
               <Grid size={13} />
-              <span>Checkerboard</span>
-            </button>
-
-            <button
-              id="canvas-snap-toggle"
-              type="button"
-              className={`cnv-prop-btn ${snapEnabled ? 'active' : ''}`}
-              onClick={onToggleSnap}
-              title="Toggle smart alignment snapping"
-            >
-              <Magnet size={13} />
-              <span>Smart Snap</span>
+              <span>Transparency</span>
             </button>
           </>
         )}
@@ -163,8 +168,8 @@ export function TopPropertyBar({
         {/* MULTI-SELECTION SUMMARY */}
         {selectedLayers.length > 1 && (
           <div className="cnv-multi-badge">
-            <span>{selectedLayers.length} layers selected</span>
-            <label className="cnv-prop-inline-slider" title="Group Opacity">
+            <span>{selectedLayers.length} elements selected</span>
+            <label className="cnv-prop-inline-slider" title="Opacity">
               <span>Opacity</span>
               <input
                 type="range"
@@ -174,11 +179,12 @@ export function TopPropertyBar({
                 value={selectedLayers[0].opacity}
                 onChange={(e) => onUpdateSelected({ opacity: Number(e.target.value) })}
               />
+              <span className="mono">{Math.round(selectedLayers[0].opacity * 100)}%</span>
             </label>
           </div>
         )}
 
-        {/* SINGLE TEXT LAYER SELECTED */}
+        {/* TEXT SELECTED */}
         {single && single.kind === 'text' && (
           <>
             <select
@@ -210,12 +216,12 @@ export function TopPropertyBar({
                 id="canvas-font-size-input"
                 type="number"
                 min={8}
-                max={420}
+                max={600}
                 className="cnv-stepper-input mono"
                 value={Math.round(single.fontSize ?? 48)}
                 onChange={(e) => {
                   const v = Number(e.target.value);
-                  if (Number.isFinite(v) && v >= 8 && v <= 420) {
+                  if (Number.isFinite(v) && v >= 8 && v <= 600) {
                     onUpdateSelected({ fontSize: v });
                   }
                 }}
@@ -225,27 +231,13 @@ export function TopPropertyBar({
                 type="button"
                 className="cnv-stepper-btn"
                 onClick={() =>
-                  onUpdateSelected({ fontSize: Math.min(420, (single.fontSize ?? 48) + 2) })
+                  onUpdateSelected({ fontSize: Math.min(600, (single.fontSize ?? 48) + 2) })
                 }
                 aria-label="Increase font size"
               >
                 <Plus size={11} />
               </button>
             </div>
-
-            <select
-              id="canvas-font-weight-select"
-              className="cnv-prop-select compact"
-              aria-label="Font weight"
-              value={single.fontWeight ?? 700}
-              onChange={(e) => onUpdateSelected({ fontWeight: Number(e.target.value) })}
-            >
-              {[300, 400, 500, 600, 700, 800, 900].map((w) => (
-                <option key={w} value={w}>
-                  {w}
-                </option>
-              ))}
-            </select>
 
             <label className="cnv-prop-color" title="Text color">
               <span
@@ -308,9 +300,9 @@ export function TopPropertyBar({
 
             {(
               [
-                ['left', AlignLeft, 'Align text left'],
-                ['center', AlignCenter, 'Align text center'],
-                ['right', AlignRight, 'Align text right'],
+                ['left', AlignLeft, 'Align left'],
+                ['center', AlignCenter, 'Align center'],
+                ['right', AlignRight, 'Align right'],
               ] as const
             ).map(([align, Icon, title]) => (
               <button
@@ -328,6 +320,7 @@ export function TopPropertyBar({
 
             <div className="cnv-popover-anchor">
               <button
+                id="canvas-text-spacing-btn"
                 type="button"
                 className={`cnv-prop-btn ${popover === 'spacing' ? 'active' : ''}`}
                 onClick={() => togglePopover('spacing')}
@@ -338,7 +331,7 @@ export function TopPropertyBar({
                 <div className="cnv-popover-card" onPointerDown={(e) => e.stopPropagation()}>
                   <label className="cnv-slider-row">
                     <div className="cnv-slider-head">
-                      <span>Line Height</span>
+                      <span>Line Spacing</span>
                       <span className="mono">{(single.lineHeight ?? 1.18).toFixed(2)}</span>
                     </div>
                     <input
@@ -359,8 +352,8 @@ export function TopPropertyBar({
                     </div>
                     <input
                       type="range"
-                      min={-6}
-                      max={18}
+                      min={-12}
+                      max={24}
                       step={0.5}
                       value={single.letterSpacing ?? 0}
                       onChange={(e) =>
@@ -510,67 +503,71 @@ export function TopPropertyBar({
           </>
         )}
 
-        {/* SINGLE SHAPE LAYER SELECTED */}
+        {/* SHAPE SELECTED */}
         {single && single.kind === 'shape' && (
           <>
-            <label className="cnv-prop-color" title="Fill color">
-              <span
-                className="cnv-color-dot"
-                style={{
-                  background:
-                    single.fill === 'transparent'
-                      ? 'repeating-conic-gradient(#cbd5e1 0% 25%, #fff 0% 50%) 50% / 6px 6px'
-                      : (single.fill ?? '#2563eb'),
-                }}
-              />
-              <span className="cnv-prop-mini-lbl">Fill</span>
-              <input
-                type="color"
-                value={single.fill && single.fill !== 'transparent' ? single.fill : '#2563eb'}
-                onChange={(e) => onUpdateSelected({ fill: e.target.value, fillEnd: undefined })}
-                aria-label="Shape fill color"
-              />
-            </label>
+            {single.shapeType !== 'custom-svg' && (
+              <>
+                <label className="cnv-prop-color" title="Fill color">
+                  <span
+                    className="cnv-color-dot"
+                    style={{
+                      background:
+                        single.fill === 'transparent'
+                          ? 'repeating-conic-gradient(#cbd5e1 0% 25%, #fff 0% 50%) 50% / 6px 6px'
+                          : (single.fill ?? '#2563eb'),
+                    }}
+                  />
+                  <span className="cnv-prop-mini-lbl">Fill</span>
+                  <input
+                    type="color"
+                    value={single.fill && single.fill !== 'transparent' ? single.fill : '#2563eb'}
+                    onChange={(e) => onUpdateSelected({ fill: e.target.value, fillEnd: undefined })}
+                    aria-label="Shape fill color"
+                  />
+                </label>
 
-            <label className="cnv-prop-color" title="Stroke color">
-              <span
-                className="cnv-color-dot"
-                style={{
-                  background:
-                    single.stroke && single.stroke !== 'transparent'
-                      ? single.stroke
-                      : '#0f172a',
-                }}
-              />
-              <span className="cnv-prop-mini-lbl">Stroke</span>
-              <input
-                type="color"
-                value={
-                  single.stroke && single.stroke !== 'transparent'
-                    ? single.stroke
-                    : '#0f172a'
-                }
-                onChange={(e) =>
-                  onUpdateSelected({
-                    stroke: e.target.value,
-                    strokeWidth: Math.max(2, single.strokeWidth ?? 2),
-                  })
-                }
-                aria-label="Shape stroke color"
-              />
-            </label>
+                <label className="cnv-prop-color" title="Border color">
+                  <span
+                    className="cnv-color-dot"
+                    style={{
+                      background:
+                        single.stroke && single.stroke !== 'transparent'
+                          ? single.stroke
+                          : '#0f172a',
+                    }}
+                  />
+                  <span className="cnv-prop-mini-lbl">Border</span>
+                  <input
+                    type="color"
+                    value={
+                      single.stroke && single.stroke !== 'transparent'
+                        ? single.stroke
+                        : '#0f172a'
+                    }
+                    onChange={(e) =>
+                      onUpdateSelected({
+                        stroke: e.target.value,
+                        strokeWidth: Math.max(2, single.strokeWidth ?? 2),
+                      })
+                    }
+                    aria-label="Shape border color"
+                  />
+                </label>
 
-            <label className="cnv-prop-inline-slider" title="Stroke width">
-              <span>W</span>
-              <input
-                type="range"
-                min={0}
-                max={24}
-                value={single.strokeWidth ?? 0}
-                onChange={(e) => onUpdateSelected({ strokeWidth: Number(e.target.value) })}
-              />
-              <span className="mono">{single.strokeWidth ?? 0}</span>
-            </label>
+                <label className="cnv-prop-inline-slider" title="Border weight">
+                  <span>Weight</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={24}
+                    value={single.strokeWidth ?? 0}
+                    onChange={(e) => onUpdateSelected({ strokeWidth: Number(e.target.value) })}
+                  />
+                  <span className="mono">{single.strokeWidth ?? 0}</span>
+                </label>
+              </>
+            )}
 
             {(single.shapeType === 'rect' ||
               single.shapeType === 'frame-browser' ||
@@ -588,6 +585,23 @@ export function TopPropertyBar({
                 <span className="mono">{single.radius ?? 0}</span>
               </label>
             )}
+
+            <button
+              type="button"
+              className={`cnv-prop-icon ${single.flipH ? 'active' : ''}`}
+              title="Flip horizontal"
+              onClick={() => onUpdateSelected({ flipH: !single.flipH })}
+            >
+              <FlipHorizontal2 size={14} />
+            </button>
+            <button
+              type="button"
+              className={`cnv-prop-icon ${single.flipV ? 'active' : ''}`}
+              title="Flip vertical"
+              onClick={() => onUpdateSelected({ flipV: !single.flipV })}
+            >
+              <FlipVertical2 size={14} />
+            </button>
 
             <label className="cnv-prop-inline-slider" title="Opacity">
               <span>Opacity</span>
@@ -672,17 +686,40 @@ export function TopPropertyBar({
           </>
         )}
 
-        {/* SINGLE IMAGE LAYER SELECTED */}
+        {/* IMAGE SELECTED */}
         {single && single.kind === 'image' && (
           <>
+            <input
+              ref={replaceImgRef}
+              type="file"
+              accept="image/*,.svg"
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) {
+                  onReplaceSelectedImage(f);
+                  e.target.value = '';
+                }
+              }}
+            />
+            <button
+              type="button"
+              className="cnv-prop-btn"
+              onClick={() => replaceImgRef.current?.click()}
+              title="Replace image with a local file"
+            >
+              <ImagePlus size={13} />
+              <span>Replace</span>
+            </button>
+
             <select
               className="cnv-prop-select compact"
-              aria-label="Image fit mode"
+              aria-label="Image crop mode"
               value={single.fit ?? 'cover'}
               onChange={(e) => onUpdateSelected({ fit: e.target.value as ImageFit })}
             >
-              <option value="cover">Crop / Cover</option>
-              <option value="contain">Fit / Contain</option>
+              <option value="cover">Crop / Fill</option>
+              <option value="contain">Fit Inside</option>
               <option value="fill">Stretch</option>
             </select>
 
@@ -733,7 +770,7 @@ export function TopPropertyBar({
                 onClick={() => togglePopover('img-filters')}
               >
                 <SlidersHorizontal size={13} />
-                <span>Filters</span>
+                <span>Adjust</span>
               </button>
               {popover === 'img-filters' && (
                 <div className="cnv-popover-card wide" onPointerDown={(e) => e.stopPropagation()}>
@@ -774,7 +811,7 @@ export function TopPropertyBar({
                     className="cnv-mini-btn"
                     onClick={() => onUpdateSelected({ filters: { ...DEFAULT_FILTERS } })}
                   >
-                    Reset Filters
+                    Reset Adjustments
                   </button>
                 </div>
               )}
@@ -783,22 +820,44 @@ export function TopPropertyBar({
         )}
       </div>
 
-      {/* QUICK ACTIONS (Right side of contextual bar) */}
+      {/* RIGHT QUICK ACTIONS (Position / Layer Order / Group / Lock / Duplicate / Delete) */}
       {selectedLayers.length > 0 && (
         <div className="cnv-propbar-right">
           <div className="cnv-popover-anchor">
             <button
-              id="canvas-align-popover-btn"
+              id="canvas-position-popover-btn"
               type="button"
-              className={`cnv-prop-btn ${popover === 'align' ? 'active' : ''}`}
-              onClick={() => togglePopover('align')}
+              className={`cnv-prop-btn ${popover === 'position' ? 'active' : ''}`}
+              onClick={() => togglePopover('position')}
               title="Position & Align"
             >
               <AlignHorizontalJustifyCenter size={13} />
-              <span>Align</span>
+              <span>Position</span>
             </button>
-            {popover === 'align' && (
+            {popover === 'position' && (
               <div className="cnv-popover-card align-pop" onPointerDown={(e) => e.stopPropagation()}>
+                <div className="cnv-section-label" style={{ marginTop: 0 }}>
+                  Layer Order
+                </div>
+                <div className="cnv-seg-2">
+                  <button
+                    type="button"
+                    className="cnv-seg-btn"
+                    onClick={() => onReorder('up')}
+                  >
+                    <ArrowUp size={12} style={{ marginRight: 4, verticalAlign: '-1px' }} />
+                    Forward
+                  </button>
+                  <button
+                    type="button"
+                    className="cnv-seg-btn"
+                    onClick={() => onReorder('down')}
+                  >
+                    <ArrowDown size={12} style={{ marginRight: 4, verticalAlign: '-1px' }} />
+                    Backward
+                  </button>
+                </div>
+                <div className="cnv-section-label">Align to Page</div>
                 <div className="cnv-align-grid">
                   <button type="button" onClick={() => onAlign('left')} title="Align Left">
                     <AlignHorizontalJustifyStart size={14} /> Left
@@ -822,23 +881,6 @@ export function TopPropertyBar({
               </div>
             )}
           </div>
-
-          <button
-            type="button"
-            className="cnv-prop-icon"
-            title="Bring Forward"
-            onClick={() => onReorder('up')}
-          >
-            <ArrowUp size={14} />
-          </button>
-          <button
-            type="button"
-            className="cnv-prop-icon"
-            title="Send Backward"
-            onClick={() => onReorder('down')}
-          >
-            <ArrowDown size={14} />
-          </button>
 
           {canGroup && (
             <button
@@ -870,7 +912,7 @@ export function TopPropertyBar({
           <button
             type="button"
             className={`cnv-prop-icon ${anyLocked ? 'active' : ''}`}
-            title={anyLocked ? 'Unlock layer' : 'Lock layer'}
+            title={anyLocked ? 'Unlock' : 'Lock'}
             onClick={onToggleLock}
           >
             {anyLocked ? <Lock size={14} /> : <Unlock size={14} />}

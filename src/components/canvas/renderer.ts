@@ -174,12 +174,23 @@ async function renderShapeToCanvas(
     layer.stroke ?? 'transparent',
     layer.strokeWidth ?? 0,
     layer.radius ?? 0,
+    layer.pathData,
+    layer.customSvg,
   );
   const svgStr = `<svg xmlns="http://www.w3.org/2000/svg" width="${layer.w}" height="${layer.h}" viewBox="0 0 ${layer.w} ${layer.h}">${def ? `<defs>${def}</defs>` : ''}${inner}</svg>`;
   const dataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgStr)}`;
   const img = await loadImage(dataUrl);
   if (img) {
+    ctx.save();
+    if (layer.layerBlur && layer.layerBlur > 0) {
+      ctx.filter = `blur(${layer.layerBlur}px)`;
+    }
+    if (layer.flipH || layer.flipV) {
+      ctx.translate(layer.flipH ? layer.w : 0, layer.flipV ? layer.h : 0);
+      ctx.scale(layer.flipH ? -1 : 1, layer.flipV ? -1 : 1);
+    }
     ctx.drawImage(img, 0, 0, layer.w, layer.h);
+    ctx.restore();
   }
 }
 
@@ -466,6 +477,8 @@ export function buildPageSvg(page: CanvasPageData, transparentBg: boolean): stri
         layer.stroke ?? 'transparent',
         layer.strokeWidth ?? 0,
         layer.radius ?? 0,
+        layer.pathData,
+        layer.customSvg,
       );
       layersMarkup.push(
         `  <g opacity="${layer.opacity}" transform="${transform}"${filterAttr}>${inner}</g>`,
@@ -532,6 +545,101 @@ export function buildPageSvg(page: CanvasPageData, transparentBg: boolean): stri
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${page.width}" height="${page.height}" viewBox="0 0 ${page.width} ${page.height}">\n${defsBlock}${bgMarkup}\n${layersMarkup.join('\n')}\n</svg>`;
 }
 
+/**
+ * Pure client-side PDF 1.4 builder embedding high-resolution JPEG streams
+ * (zero third-party dependencies, 100% COOP/COEP-safe).
+ */
+export async function renderPagesToPdfBlob(
+  pages: CanvasPageData[],
+  scale: number,
+): Promise<Blob> {
+  const encoder = new TextEncoder();
+  const chunks: Uint8Array[] = [];
+  const offsets: number[] = [0];
+  let bytePos = 0;
+
+  const pushStr = (s: string) => {
+    const buf = encoder.encode(s);
+    chunks.push(buf);
+    bytePos += buf.byteLength;
+  };
+  const pushBytes = (b: Uint8Array) => {
+    chunks.push(b);
+    bytePos += b.byteLength;
+  };
+
+  pushStr('%PDF-1.4\n%\xFF\xFF\xFF\xFF\n');
+
+  const pageObjIds: number[] = [];
+  let nextObjId = 3; // 1 = Catalog, 2 = Pages
+
+  const rendered: { wPt: number; hPt: number; pxW: number; pxH: number; jpg: Uint8Array }[] = [];
+  for (const page of pages) {
+    const canvas = await renderPageToCanvas(page, scale, false);
+    const blob = await new Promise<Blob>((resolve) => {
+      canvas.toBlob((b) => resolve(b ?? new Blob([])), 'image/jpeg', 0.92);
+    });
+    const jpg = new Uint8Array(await blob.arrayBuffer());
+    rendered.push({
+      wPt: Math.round(page.width * 0.75),
+      hPt: Math.round(page.height * 0.75),
+      pxW: canvas.width,
+      pxH: canvas.height,
+      jpg,
+    });
+  }
+
+  // Reserve object numbers: per page -> [imgObj, contentObj, pageObj]
+  const pagePlans = rendered.map((r) => {
+    const imgId = nextObjId++;
+    const contentId = nextObjId++;
+    const pageId = nextObjId++;
+    pageObjIds.push(pageId);
+    return { ...r, imgId, contentId, pageId };
+  });
+
+  // Obj 1: Catalog
+  offsets[1] = bytePos;
+  pushStr('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
+
+  // Obj 2: Pages
+  offsets[2] = bytePos;
+  pushStr(
+    `2 0 obj\n<< /Type /Pages /Kids [${pageObjIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pageObjIds.length} >>\nendobj\n`,
+  );
+
+  for (const p of pagePlans) {
+    offsets[p.imgId] = bytePos;
+    pushStr(
+      `${p.imgId} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${p.pxW} /Height ${p.pxH} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.jpg.byteLength} >>\nstream\n`,
+    );
+    pushBytes(p.jpg);
+    pushStr('\nendstream\nendobj\n');
+
+    const content = `q\n${p.wPt} 0 0 ${p.hPt} 0 0 cm\n/Im0 Do\nQ\n`;
+    offsets[p.contentId] = bytePos;
+    pushStr(
+      `${p.contentId} 0 obj\n<< /Length ${content.length} >>\nstream\n${content}endstream\nendobj\n`,
+    );
+
+    offsets[p.pageId] = bytePos;
+    pushStr(
+      `${p.pageId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${p.wPt} ${p.hPt}] /Resources << /XObject << /Im0 ${p.imgId} 0 R >> >> /Contents ${p.contentId} 0 R >>\nendobj\n`,
+    );
+  }
+
+  const xrefOffset = bytePos;
+  pushStr(`xref\n0 ${nextObjId}\n0000000000 65535 f \n`);
+  for (let i = 1; i < nextObjId; i += 1) {
+    pushStr(`${String(offsets[i] ?? 0).padStart(10, '0')} 00000 n \n`);
+  }
+  pushStr(
+    `trailer\n<< /Size ${nextObjId} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`,
+  );
+
+  return new Blob(chunks as BlobPart[], { type: 'application/pdf' });
+}
+
 export async function renderPageToBlob(
   page: CanvasPageData,
   settings: Pick<ExportSettings, 'format' | 'scale' | 'quality' | 'transparentBg'>,
@@ -543,6 +651,18 @@ export async function renderPageToBlob(
       mimeType: 'image/svg+xml',
       ext: 'svg',
     };
+  }
+
+  if (settings.format === 'pdf') {
+    const blob = await renderPagesToPdfBlob([page], settings.scale);
+    return { blob, mimeType: 'application/pdf', ext: 'pdf' };
+  }
+
+  if (settings.format === 'json') {
+    const blob = new Blob([JSON.stringify(page, null, 2)], {
+      type: 'application/json;charset=utf-8',
+    });
+    return { blob, mimeType: 'application/json', ext: 'json' };
   }
 
   const allowTransparency = settings.format === 'png' && settings.transparentBg;

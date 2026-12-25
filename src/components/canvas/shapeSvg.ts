@@ -56,6 +56,8 @@ export function buildShapeInnerSvg(
   stroke: string,
   strokeWidth: number,
   radius: number,
+  pathData?: string,
+  customSvg?: string,
 ): string {
   const sw = Math.max(0, strokeWidth);
   const pad = sw / 2;
@@ -67,7 +69,7 @@ export function buildShapeInnerSvg(
       : safeFill !== 'transparent'
         ? safeFill
         : '#0f172a';
-  const lineSw = Math.max(2, sw || 6);
+  const lineSw = Math.max(1.5, sw || 4);
 
   switch (shapeType) {
     case 'rect': {
@@ -104,10 +106,16 @@ export function buildShapeInnerSvg(
       return `<polygon points="${pts}" fill="${safeFill}" stroke="${safeStroke}" stroke-width="${sw}" stroke-linejoin="round" />`;
     }
     case 'line': {
+      if (h > w * 1.5) {
+        return `<line x1="${w / 2}" y1="${lineSw / 2}" x2="${w / 2}" y2="${Math.max(lineSw, h - lineSw / 2)}" stroke="${lineColor}" stroke-width="${lineSw}" stroke-linecap="round" />`;
+      }
       return `<line x1="${lineSw / 2}" y1="${h / 2}" x2="${Math.max(lineSw, w - lineSw / 2)}" y2="${h / 2}" stroke="${lineColor}" stroke-width="${lineSw}" stroke-linecap="round" />`;
     }
     case 'dashed-line': {
       const dash = Math.max(8, lineSw * 2.4);
+      if (h > w * 1.5) {
+        return `<line x1="${w / 2}" y1="${lineSw / 2}" x2="${w / 2}" y2="${Math.max(lineSw, h - lineSw / 2)}" stroke="${lineColor}" stroke-width="${lineSw}" stroke-dasharray="${dash} ${dash * 0.8}" stroke-linecap="round" />`;
+      }
       return `<line x1="${lineSw / 2}" y1="${h / 2}" x2="${Math.max(lineSw, w - lineSw / 2)}" y2="${h / 2}" stroke="${lineColor}" stroke-width="${lineSw}" stroke-dasharray="${dash} ${dash * 0.8}" stroke-linecap="round" />`;
     }
     case 'arrow-right': {
@@ -291,6 +299,24 @@ export function buildShapeInnerSvg(
         return `<polygon points="${pts}" fill="${safeFill}" />`;
       }).join('');
       return `<g>${stars}</g>`;
+    }
+    case 'svg-path': {
+      if (!pathData) return '';
+      const sx = w / 100;
+      const sy = h / 100;
+      return `<g transform="scale(${sx.toFixed(4)} ${sy.toFixed(4)})"><path d="${escapeAttr(pathData)}" fill="${safeFill}" stroke="${safeStroke}" stroke-width="${sw}" /></g>`;
+    }
+    case 'custom-svg': {
+      if (!customSvg) return '';
+      // Strip any script tags or event handlers defensively
+      const cleaned = customSvg
+        .replace(/<script[\s\S]*?<\/script>/gi, '')
+        .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*')/gi, '');
+      const vbMatch = /viewBox\s*=\s*["']([^"']+)["']/i.exec(cleaned);
+      const innerMatch = /<svg[^>]*>([\s\S]*?)<\/svg>/i.exec(cleaned);
+      const vb = vbMatch ? vbMatch[1] : `0 0 ${w} ${h}`;
+      const inner = innerMatch ? innerMatch[1] : cleaned;
+      return `<svg x="0" y="0" width="${w}" height="${h}" viewBox="${escapeAttr(vb)}" preserveAspectRatio="none">${inner}</svg>`;
     }
     default: {
       return `<rect x="${pad}" y="${pad}" width="${Math.max(1, w - sw)}" height="${Math.max(1, h - sw)}" fill="${safeFill}" />`;

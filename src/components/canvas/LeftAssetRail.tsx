@@ -5,7 +5,7 @@ import {
   Type,
   Upload,
   Palette,
-  Sparkles,
+  Layers,
   Search,
   Plus,
   Trash2,
@@ -13,6 +13,15 @@ import {
   ChevronLeft,
   Check,
   Grid2x2,
+  Eye,
+  EyeOff,
+  Lock,
+  Unlock,
+  ArrowUp,
+  ArrowDown,
+  Image as ImageIcon,
+  Folder,
+  Loader2,
 } from 'lucide-react';
 import {
   BACKGROUND_GRADIENTS,
@@ -28,28 +37,33 @@ import { PageThumbnail } from './LayerContent';
 import { buildShapeInnerSvg } from './shapeSvg';
 import { formatBytes } from './canvasStorage';
 import {
-  FONT_OPTIONS,
-  createId,
-  type BrandKit,
-  type BrandTypographyPair,
-  type PageBackground,
-  type StarterTemplate,
-  type UploadedAsset,
+  getCachedTemplateDocument,
+  type TemplateCatalogEntry,
+} from './templateCatalog';
+import type {
+  CanvasLayer,
+  PageBackground,
+  StarterTemplate,
+  UploadedAsset,
 } from './types';
 
 export type LeftRailTab =
-  | 'templates'
+  | 'design'
   | 'elements'
   | 'text'
   | 'uploads'
   | 'background'
-  | 'brand';
+  | 'layers';
 
 interface LeftAssetRailProps {
   activeTab: LeftRailTab | null;
   onSelectTab: (tab: LeftRailTab | null) => void;
   activeTemplateId?: string;
-  onApplyTemplate: (tpl: StarterTemplate) => void;
+  catalogEntries: TemplateCatalogEntry[];
+  catalogLoading: boolean;
+  loadingTemplateId: string | null;
+  onSelectCatalogTemplate: (entry: TemplateCatalogEntry) => void;
+  onApplyBuiltInTemplate: (tpl: StarterTemplate) => void;
   onAddElement: (item: ElementCatalogItem) => void;
   onAddTextPreset: (variant: 'heading' | 'subheading' | 'body') => void;
   onAddFontPairing: (preset: FontPairingPreset) => void;
@@ -59,22 +73,34 @@ interface LeftAssetRailProps {
   onDeleteAsset: (id: string) => void;
   background: PageBackground;
   onUpdateBackground: (patch: Partial<PageBackground>) => void;
-  brandKit: BrandKit;
-  onUpdateBrandKit: (next: BrandKit) => void;
-  onApplyBrandColor: (color: string) => void;
-  onApplyBrandTypography: (pair: BrandTypographyPair) => void;
+  layers: CanvasLayer[];
+  selectedIds: string[];
+  onSelectLayer: (id: string, additive: boolean) => void;
+  onToggleLayerVisible: (id: string) => void;
+  onToggleLayerLock: (id: string) => void;
+  onRenameLayer: (id: string, name: string) => void;
+  onMoveLayerOrder: (id: string, dir: 'up' | 'down') => void;
+  onDeleteLayer: (id: string) => void;
 }
 
 const RAIL_TABS: { id: LeftRailTab; label: string; icon: typeof LayoutTemplate }[] = [
-  { id: 'templates', label: 'Templates', icon: LayoutTemplate },
+  { id: 'design', label: 'Design', icon: LayoutTemplate },
   { id: 'elements', label: 'Elements', icon: Shapes },
   { id: 'text', label: 'Text', icon: Type },
   { id: 'uploads', label: 'Uploads', icon: Upload },
   { id: 'background', label: 'Background', icon: Palette },
-  { id: 'brand', label: 'Brand Kit', icon: Sparkles },
+  { id: 'layers', label: 'Layers', icon: Layers },
 ];
 
-const TEMPLATE_CATEGORIES = ['All', 'Marketing', 'Social', 'Video', 'Presentation', 'Print'] as const;
+const DESIGN_CATEGORIES = [
+  'All',
+  'Social',
+  'Posters',
+  'Thumbnails',
+  'Cards',
+  'Decks',
+] as const;
+
 const ELEMENT_CATEGORIES = [
   'All',
   'Shapes',
@@ -84,11 +110,108 @@ const ELEMENT_CATEGORIES = [
   'Frames',
 ] as const;
 
+function CatalogTemplateCard({
+  entry,
+  isActive,
+  isLoading,
+  onClick,
+}: {
+  entry: TemplateCatalogEntry;
+  isActive: boolean;
+  isLoading: boolean;
+  onClick: () => void;
+}) {
+  const cachedDoc = getCachedTemplateDocument(entry.id);
+  const firstPage = cachedDoc?.pages[0];
+
+  const maxW = 112;
+  const maxH = 104;
+  const scale = Math.min(maxW / entry.width, maxH / entry.height);
+  const frameW = Math.max(44, Math.round(entry.width * scale));
+  const frameH = Math.max(36, Math.round(entry.height * scale));
+  const bgCss = entry.bgEnd
+    ? `linear-gradient(135deg, ${entry.bg ?? '#ffffff'} 0%, ${entry.bgEnd} 100%)`
+    : (entry.bg ?? '#f8fafc');
+  const accent = entry.accent ?? '#2563eb';
+  const ink = entry.ink ?? '#0f172a';
+  const swatches = entry.swatches ?? [];
+
+  return (
+    <button
+      id={`canvas-tpl-${entry.id}`}
+      type="button"
+      className={`cnv-template-card ${isActive ? 'active' : ''}`}
+      onClick={onClick}
+      title={`${entry.title} (${entry.width}×${entry.height} · ${entry.source})`}
+    >
+      <div className="cnv-template-preview">
+        {firstPage ? (
+          <PageThumbnail page={firstPage} maxWidth={112} maxHeight={104} />
+        ) : (
+          <div
+            className="cnv-mini-poster"
+            style={{
+              width: frameW,
+              height: frameH,
+              background: bgCss,
+              color: ink,
+            }}
+          >
+            <span
+              className="cnv-mini-poster-accent"
+              style={{ background: accent }}
+            />
+            <span className="cnv-mini-poster-title">
+              {entry.headline || entry.title}
+            </span>
+            {swatches.length > 0 && (
+              <span className="cnv-mini-poster-dots">
+                {swatches.map((c, idx) => (
+                  <span key={`${c}-${idx}`} style={{ background: c }} />
+                ))}
+              </span>
+            )}
+          </div>
+        )}
+
+        <span className="cnv-template-source-pill">{entry.source}</span>
+
+        {entry.pageCount && entry.pageCount > 1 && (
+          <span className="cnv-template-pages-pill mono">{entry.pageCount}p</span>
+        )}
+
+        {isLoading ? (
+          <span className="cnv-template-active-dot">
+            <Loader2 size={10} className="spin" />
+          </span>
+        ) : (
+          isActive && (
+            <span className="cnv-template-active-dot" title="Active template">
+              <Check size={10} />
+            </span>
+          )
+        )}
+      </div>
+
+      <div className="cnv-template-meta">
+        <span className="cnv-template-name">{entry.title}</span>
+        <span className="cnv-template-dim mono">
+          {entry.width}×{entry.height}
+        </span>
+      </div>
+    </button>
+  );
+}
+
 export function LeftAssetRail({
   activeTab,
   onSelectTab,
   activeTemplateId,
-  onApplyTemplate,
+  catalogEntries,
+  catalogLoading,
+  loadingTemplateId,
+  onSelectCatalogTemplate,
+  onApplyBuiltInTemplate,
   onAddElement,
   onAddTextPreset,
   onAddFontPairing,
@@ -98,30 +221,32 @@ export function LeftAssetRail({
   onDeleteAsset,
   background,
   onUpdateBackground,
-  brandKit,
-  onUpdateBrandKit,
-  onApplyBrandColor,
-  onApplyBrandTypography,
+  layers,
+  selectedIds,
+  onSelectLayer,
+  onToggleLayerVisible,
+  onToggleLayerLock,
+  onRenameLayer,
+  onMoveLayerOrder,
+  onDeleteLayer,
 }: LeftAssetRailProps) {
   const [tplSearch, setTplSearch] = useState('');
   const [tplCategory, setTplCategory] = useState<string>('All');
   const [elCategory, setElCategory] = useState<string>('All');
   const [elSearch, setElSearch] = useState('');
   const [dropActive, setDropActive] = useState(false);
-  const [newPaletteName, setNewPaletteName] = useState('');
-  const [addingPalette, setAddingPalette] = useState(false);
-  const [newColorHex, setNewColorHex] = useState('#2563eb');
+  const [renamingId, setRenamingId] = useState<string | null>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
-  const logoInputRef = useRef<HTMLInputElement>(null);
 
-  const filteredTemplates = STARTER_TEMPLATES.filter((t) => {
-    const matchesCat = tplCategory === 'All' || t.category === tplCategory;
+  const filteredCatalog = catalogEntries.filter((entry) => {
+    const matchesCat = tplCategory === 'All' || entry.category === tplCategory;
     const q = tplSearch.trim().toLowerCase();
     const matchesQuery =
       !q ||
-      t.name.toLowerCase().includes(q) ||
-      t.category.toLowerCase().includes(q) ||
-      t.tags.some((tag) => tag.includes(q));
+      entry.title.toLowerCase().includes(q) ||
+      entry.category.toLowerCase().includes(q) ||
+      entry.source.toLowerCase().includes(q) ||
+      (entry.tags ?? []).some((tag) => tag.toLowerCase().includes(q));
     return matchesCat && matchesQuery;
   });
 
@@ -135,55 +260,25 @@ export function LeftAssetRail({
     return matchesCat && matchesQuery;
   });
 
-  const regularUploads = uploads.filter((u) => u.kind === 'upload');
-  const brandLogos = uploads.filter((u) => u.kind === 'logo');
+  const reversedLayers = [...layers].reverse();
 
-  const handleDrop = (e: DragEvent<HTMLDivElement>, kind: 'upload' | 'logo') => {
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setDropActive(false);
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      onUploadFiles(e.dataTransfer.files, kind);
+      onUploadFiles(e.dataTransfer.files, 'upload');
     }
   };
 
-  const handleAddPaletteColor = (paletteId: string, color: string) => {
-    onUpdateBrandKit({
-      ...brandKit,
-      palettes: brandKit.palettes.map((p) =>
-        p.id === paletteId && !p.colors.includes(color)
-          ? { ...p, colors: [...p.colors, color] }
-          : p,
-      ),
-    });
-  };
-
-  const handleRemovePaletteColor = (paletteId: string, idx: number) => {
-    onUpdateBrandKit({
-      ...brandKit,
-      palettes: brandKit.palettes.map((p) =>
-        p.id === paletteId
-          ? { ...p, colors: p.colors.filter((_, i) => i !== idx) }
-          : p,
-      ),
-    });
-  };
-
-  const handleCreatePalette = () => {
-    const name = newPaletteName.trim() || `Palette ${brandKit.palettes.length + 1}`;
-    onUpdateBrandKit({
-      ...brandKit,
-      palettes: [
-        ...brandKit.palettes,
-        { id: createId('pal'), name, colors: ['#0f172a', newColorHex, '#f8fafc'] },
-      ],
-    });
-    setNewPaletteName('');
-    setAddingPalette(false);
+  const renderLayerIcon = (layer: CanvasLayer) => {
+    if (layer.kind === 'text') return <Type size={13} />;
+    if (layer.kind === 'image') return <ImageIcon size={13} />;
+    return <Shapes size={13} />;
   };
 
   return (
     <div className="cnv-left-shell">
-      <nav className="cnv-icon-rail" aria-label="Design assets">
+      <nav className="cnv-icon-rail" aria-label="Canvas tools">
         {RAIL_TABS.map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
@@ -196,7 +291,7 @@ export function LeftAssetRail({
               onClick={() => onSelectTab(isActive ? null : tab.id)}
               title={tab.label}
             >
-              <Icon size={18} strokeWidth={isActive ? 2.2 : 1.9} />
+              <Icon size={18} strokeWidth={isActive ? 2.2 : 1.85} />
               <span>{tab.label}</span>
             </button>
           );
@@ -208,21 +303,31 @@ export function LeftAssetRail({
           <div className="cnv-drawer-header">
             <span className="cnv-drawer-title">
               {RAIL_TABS.find((t) => t.id === activeTab)?.label}
+              {activeTab === 'layers' && (
+                <span className="cnv-count-pill" style={{ marginLeft: 6 }}>
+                  {layers.length}
+                </span>
+              )}
+              {activeTab === 'design' && catalogEntries.length > 0 && (
+                <span className="cnv-count-pill" style={{ marginLeft: 6 }}>
+                  {filteredCatalog.length}
+                </span>
+              )}
             </span>
             <button
               type="button"
               className="cnv-icon-btn"
               onClick={() => onSelectTab(null)}
-              title="Collapse panel"
-              aria-label="Collapse asset panel"
+              title="Collapse drawer"
+              aria-label="Collapse side drawer"
             >
               <ChevronLeft size={15} />
             </button>
           </div>
 
           <div className="cnv-drawer-scroll">
-            {/* TEMPLATES TAB */}
-            {activeTab === 'templates' && (
+            {/* DESIGN (TEMPLATES) TAB */}
+            {activeTab === 'design' && (
               <div className="cnv-drawer-stack">
                 <div className="cnv-search-box">
                   <Search size={13} />
@@ -236,9 +341,10 @@ export function LeftAssetRail({
                 </div>
 
                 <div className="cnv-pill-row">
-                  {TEMPLATE_CATEGORIES.map((cat) => (
+                  {DESIGN_CATEGORIES.map((cat) => (
                     <button
                       key={cat}
+                      id={`canvas-cat-${cat.toLowerCase()}`}
                       type="button"
                       className={`cnv-filter-pill ${tplCategory === cat ? 'active' : ''}`}
                       onClick={() => setTplCategory(cat)}
@@ -248,24 +354,35 @@ export function LeftAssetRail({
                   ))}
                 </div>
 
-                <div className="cnv-template-grid">
-                  {filteredTemplates.map((tpl) => {
-                    const isActive = activeTemplateId === tpl.id;
-                    return (
+                {catalogLoading ? (
+                  <div className="cnv-empty-hint">
+                    <Loader2 size={16} className="spin" style={{ marginBottom: 6 }} />
+                    <div>Loading template catalog…</div>
+                  </div>
+                ) : filteredCatalog.length > 0 ? (
+                  <div className="cnv-template-grid">
+                    {filteredCatalog.map((entry) => (
+                      <CatalogTemplateCard
+                        key={entry.id}
+                        entry={entry}
+                        isActive={activeTemplateId === entry.id}
+                        isLoading={loadingTemplateId === entry.id}
+                        onClick={() => onSelectCatalogTemplate(entry)}
+                      />
+                    ))}
+                  </div>
+                ) : catalogEntries.length === 0 ? (
+                  <div className="cnv-template-grid">
+                    {STARTER_TEMPLATES.map((tpl) => (
                       <button
                         key={tpl.id}
                         id={`canvas-tpl-${tpl.id}`}
                         type="button"
-                        className={`cnv-template-card ${isActive ? 'active' : ''}`}
-                        onClick={() => onApplyTemplate(tpl)}
+                        className={`cnv-template-card ${activeTemplateId === tpl.id ? 'active' : ''}`}
+                        onClick={() => onApplyBuiltInTemplate(tpl)}
                       >
                         <div className="cnv-template-preview">
-                          <PageThumbnail page={tpl.page} maxWidth={110} maxHeight={104} />
-                          {isActive && (
-                            <span className="cnv-template-active-dot" title="Active template">
-                              <Check size={10} />
-                            </span>
-                          )}
+                          <PageThumbnail page={tpl.page} maxWidth={112} maxHeight={106} />
                         </div>
                         <div className="cnv-template-meta">
                           <span className="cnv-template-name">{tpl.name}</span>
@@ -274,12 +391,13 @@ export function LeftAssetRail({
                           </span>
                         </div>
                       </button>
-                    );
-                  })}
-                  {filteredTemplates.length === 0 && (
-                    <div className="cnv-empty-hint">No templates match “{tplSearch}”.</div>
-                  )}
-                </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="cnv-empty-hint">
+                    No templates match “{tplSearch}” in {tplCategory}.
+                  </div>
+                )}
               </div>
             )}
 
@@ -332,8 +450,8 @@ export function LeftAssetRail({
                       >
                         <div className="cnv-element-glyph">
                           <svg
-                            width="44"
-                            height="44"
+                            width="42"
+                            height="42"
                             viewBox="0 0 64 64"
                             dangerouslySetInnerHTML={{ __html: previewSvg }}
                           />
@@ -373,11 +491,11 @@ export function LeftAssetRail({
                   className="cnv-text-starter cnv-text-starter-body"
                   onClick={() => onAddTextPreset('body')}
                 >
-                  <span>Add body text</span>
+                  <span>Add a little bit of body text</span>
                   <Plus size={14} />
                 </button>
 
-                <div className="cnv-section-label">Font-Pairing Callouts</div>
+                <div className="cnv-section-label">Font Combinations</div>
                 <div className="cnv-pair-list">
                   {FONT_PAIRING_CALLOUTS.map((pair) => (
                     <button
@@ -434,21 +552,20 @@ export function LeftAssetRail({
                     setDropActive(true);
                   }}
                   onDragLeave={() => setDropActive(false)}
-                  onDrop={(e) => handleDrop(e, 'upload')}
+                  onDrop={handleDrop}
                 >
                   <ImagePlus size={20} />
                   <strong>Upload images or SVGs</strong>
-                  <span>Drag & drop or click · cached in IndexedDB</span>
+                  <span>Drag & drop or click · stored in IndexedDB</span>
                 </div>
 
-                {regularUploads.length === 0 ? (
+                {uploads.length === 0 ? (
                   <div className="cnv-empty-hint">
-                    Uploaded photos, PNGs, and SVG logos stay stored locally in your
-                    browser across refreshes.
+                    Uploaded PNGs, JPGs, WebPs, and SVGs stay cached locally across refreshes.
                   </div>
                 ) : (
                   <div className="cnv-upload-grid">
-                    {regularUploads.map((asset) => (
+                    {uploads.map((asset) => (
                       <div key={asset.id} className="cnv-upload-card">
                         <button
                           type="button"
@@ -566,7 +683,7 @@ export function LeftAssetRail({
                   ))}
                 </div>
 
-                <div className="cnv-section-label">Curated Gradients</div>
+                <div className="cnv-section-label">Gradients</div>
                 <div className="cnv-gradient-grid">
                   {BACKGROUND_GRADIENTS.map((g) => (
                     <button
@@ -632,173 +749,106 @@ export function LeftAssetRail({
               </div>
             )}
 
-            {/* BRAND KIT TAB */}
-            {activeTab === 'brand' && (
-              <div className="cnv-drawer-stack">
-                <div className="cnv-section-head-row">
-                  <span className="cnv-section-label" style={{ margin: 0 }}>
-                    Color Palettes
-                  </span>
-                  <button
-                    type="button"
-                    className="cnv-mini-btn"
-                    onClick={() => setAddingPalette((v) => !v)}
-                  >
-                    <Plus size={11} /> New
-                  </button>
-                </div>
-
-                {addingPalette && (
-                  <div className="cnv-inline-form">
-                    <input
-                      type="text"
-                      placeholder="Palette name"
-                      value={newPaletteName}
-                      onChange={(e) => setNewPaletteName(e.target.value)}
-                    />
-                    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                      <input
-                        type="color"
-                        value={newColorHex}
-                        onChange={(e) => setNewColorHex(e.target.value)}
-                      />
-                      <button
-                        type="button"
-                        className="cnv-mini-btn accent"
-                        onClick={handleCreatePalette}
-                      >
-                        Create
-                      </button>
-                    </div>
+            {/* LAYERS TAB */}
+            {activeTab === 'layers' && (
+              <div className="cnv-layer-stack">
+                {reversedLayers.length === 0 ? (
+                  <div className="cnv-empty-hint">
+                    No layers on this page yet. Pick a template from Design or add text and elements.
                   </div>
-                )}
+                ) : (
+                  reversedLayers.map((layer) => {
+                    const isSelected = selectedIds.includes(layer.id);
+                    return (
+                      <div
+                        key={layer.id}
+                        className={`cnv-layer-item ${isSelected ? 'active' : ''} ${!layer.visible ? 'dimmed' : ''}`}
+                        onClick={(e) =>
+                          onSelectLayer(layer.id, e.shiftKey || e.metaKey || e.ctrlKey)
+                        }
+                      >
+                        <span className="cnv-layer-ico">{renderLayerIcon(layer)}</span>
 
-                {brandKit.palettes.map((palette) => (
-                  <div key={palette.id} className="cnv-brand-block">
-                    <div className="cnv-brand-block-head">
-                      <span>{palette.name}</span>
-                      <label className="cnv-add-swatch-btn" title="Add color to palette">
-                        <Plus size={11} />
-                        <input
-                          type="color"
-                          value={newColorHex}
-                          onChange={(e) => {
-                            setNewColorHex(e.target.value);
-                            handleAddPaletteColor(palette.id, e.target.value);
-                          }}
-                        />
-                      </label>
-                    </div>
-                    <div className="cnv-brand-swatches">
-                      {palette.colors.map((hex, idx) => (
-                        <div key={`${palette.id}-${hex}-${idx}`} className="cnv-brand-swatch-wrap">
+                        {renamingId === layer.id ? (
+                          <input
+                            className="cnv-layer-rename-input"
+                            autoFocus
+                            value={layer.name}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) => onRenameLayer(layer.id, e.target.value)}
+                            onBlur={() => setRenamingId(null)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === 'Escape') {
+                                setRenamingId(null);
+                              }
+                            }}
+                          />
+                        ) : (
+                          <span
+                            className="cnv-layer-name"
+                            title="Double-click to rename"
+                            onDoubleClick={(e) => {
+                              e.stopPropagation();
+                              setRenamingId(layer.id);
+                            }}
+                          >
+                            {layer.name}
+                            {layer.groupId && (
+                              <span className="cnv-group-tag" title="Grouped">
+                                <Folder size={9} />
+                              </span>
+                            )}
+                          </span>
+                        )}
+
+                        <div
+                          className="cnv-layer-actions"
+                          onClick={(e) => e.stopPropagation()}
+                        >
                           <button
                             type="button"
-                            className="cnv-swatch"
-                            style={{ background: hex }}
-                            title={`Apply ${hex} to selection or background`}
-                            onClick={() => onApplyBrandColor(hex)}
-                          />
-                          {palette.colors.length > 1 && (
-                            <button
-                              type="button"
-                              className="cnv-swatch-x"
-                              onClick={() => handleRemovePaletteColor(palette.id, idx)}
-                              aria-label={`Remove ${hex}`}
-                            >
-                              ×
-                            </button>
-                          )}
+                            className="cnv-icon-btn sm"
+                            title="Bring forward"
+                            onClick={() => onMoveLayerOrder(layer.id, 'up')}
+                          >
+                            <ArrowUp size={11} />
+                          </button>
+                          <button
+                            type="button"
+                            className="cnv-icon-btn sm"
+                            title="Send backward"
+                            onClick={() => onMoveLayerOrder(layer.id, 'down')}
+                          >
+                            <ArrowDown size={11} />
+                          </button>
+                          <button
+                            type="button"
+                            className="cnv-icon-btn sm"
+                            title={layer.visible ? 'Hide layer' : 'Show layer'}
+                            onClick={() => onToggleLayerVisible(layer.id)}
+                          >
+                            {layer.visible ? <Eye size={11} /> : <EyeOff size={11} />}
+                          </button>
+                          <button
+                            type="button"
+                            className="cnv-icon-btn sm"
+                            title={layer.locked ? 'Unlock layer' : 'Lock layer'}
+                            onClick={() => onToggleLayerLock(layer.id)}
+                          >
+                            {layer.locked ? <Lock size={11} /> : <Unlock size={11} />}
+                          </button>
+                          <button
+                            type="button"
+                            className="cnv-icon-btn sm danger"
+                            title="Delete layer"
+                            onClick={() => onDeleteLayer(layer.id)}
+                          >
+                            <Trash2 size={11} />
+                          </button>
                         </div>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-
-                <div className="cnv-section-label">Typography Pairs</div>
-                <div className="cnv-brand-typo-list">
-                  {brandKit.typographyPairs.map((pair) => {
-                    const headingLabel =
-                      FONT_OPTIONS.find((f) => f.family === pair.headingFont)?.label ?? 'Sans';
-                    const bodyLabel =
-                      FONT_OPTIONS.find((f) => f.family === pair.bodyFont)?.label ?? 'Sans';
-                    return (
-                      <button
-                        key={pair.id}
-                        type="button"
-                        className="cnv-brand-typo-card"
-                        onClick={() => onApplyBrandTypography(pair)}
-                        title="Apply font pair to text layers on this page"
-                      >
-                        <strong style={{ fontFamily: pair.headingFont, fontWeight: pair.headingWeight }}>
-                          {pair.name}
-                        </strong>
-                        <span style={{ fontFamily: pair.bodyFont }}>
-                          {headingLabel} + {bodyLabel}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="cnv-section-head-row">
-                  <span className="cnv-section-label" style={{ margin: 0 }}>
-                    Brand Logo Slots
-                  </span>
-                  <button
-                    type="button"
-                    className="cnv-mini-btn"
-                    onClick={() => logoInputRef.current?.click()}
-                  >
-                    <Plus size={11} /> Add Logo
-                  </button>
-                </div>
-                <input
-                  ref={logoInputRef}
-                  type="file"
-                  accept="image/*,.svg"
-                  multiple
-                  style={{ display: 'none' }}
-                  onChange={(e) => {
-                    if (e.target.files && e.target.files.length > 0) {
-                      onUploadFiles(e.target.files, 'logo');
-                      e.target.value = '';
-                    }
-                  }}
-                />
-
-                {brandLogos.length === 0 ? (
-                  <button
-                    type="button"
-                    className="cnv-logo-empty-slot"
-                    onClick={() => logoInputRef.current?.click()}
-                  >
-                    <ImagePlus size={16} />
-                    <span>Upload SVG or PNG logo slot</span>
-                  </button>
-                ) : (
-                  <div className="cnv-logo-grid">
-                    {brandLogos.map((logo) => (
-                      <div key={logo.id} className="cnv-logo-slot">
-                        <button
-                          type="button"
-                          className="cnv-logo-btn"
-                          onClick={() => onInsertAsset(logo)}
-                          title={`Place ${logo.name} on canvas`}
-                        >
-                          <img src={logo.dataUrl} alt={logo.name} />
-                        </button>
-                        <button
-                          type="button"
-                          className="cnv-logo-del"
-                          onClick={() => onDeleteAsset(logo.id)}
-                          aria-label={`Delete ${logo.name}`}
-                        >
-                          <Trash2 size={11} />
-                        </button>
                       </div>
-                    ))}
-                  </div>
+                    );
+                  })
                 )}
               </div>
             )}

@@ -29,7 +29,9 @@ export type ShapeType =
   | 'icon-award'
   | 'icon-rocket'
   | 'icon-quote'
-  | 'icon-stars5';
+  | 'icon-stars5'
+  | 'svg-path'
+  | 'custom-svg';
 
 export type TextAlign = 'left' | 'center' | 'right';
 export type ImageFit = 'cover' | 'contain' | 'fill';
@@ -80,7 +82,7 @@ export interface CanvasLayer {
   textDecoration?: 'none' | 'underline';
   textAlign?: TextAlign;
   lineHeight?: number;
-  letterSpacing?: number; // em or px (stored in px for precision)
+  letterSpacing?: number; // px
   color?: string;
   textOutlineColor?: string;
   textOutlineWidth?: number;
@@ -98,6 +100,9 @@ export interface CanvasLayer {
   stroke?: string;
   strokeWidth?: number;
   radius?: number;
+  pathData?: string; // 0..100 SVG path (e.g. Canvix graphics)
+  customSvg?: string; // Full inline <svg> markup (e.g. OpenTempl vector art)
+  layerBlur?: number; // Soft shape blur in px (e.g. gradient aura orbs)
 
   // Image properties
   src?: string;
@@ -192,7 +197,7 @@ export interface SnapGuide {
   kind: 'center' | 'edge' | 'layer';
 }
 
-export type ExportFormat = 'png' | 'jpg' | 'webp' | 'svg';
+export type ExportFormat = 'png' | 'jpg' | 'webp' | 'svg' | 'pdf' | 'json';
 
 export interface ExportSettings {
   format: ExportFormat;
@@ -565,6 +570,11 @@ function normalizeLayer(l: Record<string, unknown>): CanvasLayer {
     base.stroke = typeof l.stroke === 'string' ? l.stroke : 'transparent';
     base.strokeWidth = typeof l.strokeWidth === 'number' ? l.strokeWidth : 0;
     base.radius = typeof l.radius === 'number' ? l.radius : 0;
+    base.pathData = typeof l.pathData === 'string' ? l.pathData : undefined;
+    base.customSvg = typeof l.customSvg === 'string' ? l.customSvg : undefined;
+    base.layerBlur = typeof l.layerBlur === 'number' ? l.layerBlur : undefined;
+    base.flipH = Boolean(l.flipH);
+    base.flipV = Boolean(l.flipV);
   } else if (kind === 'image') {
     base.src = typeof l.src === 'string' ? l.src : '';
     base.assetId = typeof l.assetId === 'string' ? l.assetId : undefined;

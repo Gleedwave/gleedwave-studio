@@ -40,7 +40,19 @@ export function LayerVisual({
       layer.stroke ?? 'transparent',
       layer.strokeWidth ?? 0,
       layer.radius ?? 0,
+      layer.pathData,
+      layer.customSvg,
     );
+    const filterParts = [
+      shadowCss ? `drop-shadow(${shadowCss})` : '',
+      layer.layerBlur && layer.layerBlur > 0 ? `blur(${layer.layerBlur * scale}px)` : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    const flipTransform =
+      layer.flipH || layer.flipV
+        ? `scale(${layer.flipH ? -1 : 1}, ${layer.flipV ? -1 : 1})`
+        : undefined;
     return (
       <svg
         width="100%"
@@ -50,7 +62,8 @@ export function LayerVisual({
         style={{
           display: 'block',
           overflow: 'visible',
-          filter: shadowCss ? `drop-shadow(${shadowCss})` : undefined,
+          filter: filterParts || undefined,
+          transform: flipTransform,
         }}
         dangerouslySetInnerHTML={{
           __html: `${def ? `<defs>${def}</defs>` : ''}${inner}`,

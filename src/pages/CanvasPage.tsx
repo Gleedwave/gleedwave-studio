@@ -2,27 +2,28 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Undo2,
   Redo2,
-  Download,
-  Moon,
-  Sun,
-  Layers,
+  Share2,
+  ChevronDown,
   Maximize2,
   Check,
   Loader2,
   CloudUpload,
+  FileImage,
+  FileCode2,
+  FileText,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { useStudioProject } from '../utils/projectStore';
 import {
-  DEFAULT_BRAND_KIT,
+  CANVAS_SIZE_PRESETS,
   DEFAULT_FILTERS,
   FONT_OPTIONS,
   createId,
   normalizeCanvasDocument,
-  type BrandKit,
-  type BrandTypographyPair,
   type CanvasDocument,
   type CanvasLayer,
   type CanvasPageData,
+  type ExportFormat,
   type PageBackground,
   type StarterTemplate,
   type UploadedAsset,
@@ -34,22 +35,39 @@ import {
   type FontPairingPreset,
 } from '../components/canvas/templates';
 import {
+  fetchTemplateDocument,
+  fetchTemplatesIndex,
+  instantiateTemplateDocument,
+  type TemplateCatalogEntry,
+} from '../components/canvas/templateCatalog';
+import {
   deleteCanvasAsset,
   ingestImageFile,
-  loadBrandKit,
   loadCanvasAssets,
-  saveBrandKit,
 } from '../components/canvas/canvasStorage';
+import {
+  renderPagesToPdfBlob,
+  renderPageToBlob,
+  triggerBlobDownload,
+} from '../components/canvas/renderer';
 import { LeftAssetRail, type LeftRailTab } from '../components/canvas/LeftAssetRail';
 import { TopPropertyBar, type AlignEdge } from '../components/canvas/TopPropertyBar';
 import { ArtboardStage } from '../components/canvas/ArtboardStage';
-import { RightDrawer } from '../components/canvas/RightDrawer';
 import { ExportModal } from '../components/canvas/ExportModal';
-import { SizePresetModal } from '../components/canvas/SizePresetModal';
 import '../components/canvas/canvas.css';
 
 const MAX_HISTORY = 50;
 const DRIVE_API_URL = (import.meta.env.VITE_DRIVE_API_URL as string | undefined)?.trim() ?? '';
+
+const FEATURED_SIZE_IDS = new Set([
+  'ig-post',
+  'story-reel',
+  'yt-thumb',
+  'slide-deck',
+  'a4',
+  'ig-portrait',
+  'poster',
+]);
 
 export default function CanvasPage() {
   const initialDoc = useMemo(() => createInitialCanvasDocument(), []);
@@ -67,7 +85,7 @@ export default function CanvasPage() {
     saveStatus,
   } = useStudioProject<CanvasDocument>({
     toolId: 'canvas',
-    defaultName: 'Bold Product Launch',
+    defaultName: 'Untitled Design',
     initialData: initialDoc,
     schemaVersion: 2,
     normalize,
@@ -79,18 +97,28 @@ export default function CanvasPage() {
     },
   });
 
-  const [leftTab, setLeftTab] = useState<LeftRailTab | null>('templates');
-  const [rightOpen, setRightOpen] = useState(true);
-  const [darkSurround, setDarkSurround] = useState(false);
+  const [leftTab, setLeftTab] = useState<LeftRailTab | null>('design');
   const [showCheckerboard, setShowCheckerboard] = useState(false);
-  const [snapEnabled, setSnapEnabled] = useState(true);
+  const [showGuides, setShowGuides] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [exportOpen, setExportOpen] = useState(false);
-  const [sizeModalOpen, setSizeModalOpen] = useState(false);
 
-  // IndexedDB assets + Brand Kit
+  // Top bar dropdowns & modals
+  const [resizeMenuOpen, setResizeMenuOpen] = useState(false);
+  const [shareMenuOpen, setShareMenuOpen] = useState(false);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [exportModalFormat, setExportModalFormat] = useState<ExportFormat>('png');
+  const [customW, setCustomW] = useState(1080);
+  const [customH, setCustomH] = useState(1080);
+  const [scaleLayersOnResize, setScaleLayersOnResize] = useState(true);
+  const [quickToast, setQuickToast] = useState<string | null>(null);
+
+  // External R2-ready template catalog (Canvix + OpenTempl)
+  const [catalogEntries, setCatalogEntries] = useState<TemplateCatalogEntry[]>([]);
+  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [loadingTemplateId, setLoadingTemplateId] = useState<string | null>(null);
+
+  // IndexedDB uploads
   const [uploads, setUploads] = useState<UploadedAsset[]>([]);
-  const [brandKit, setBrandKit] = useState<BrandKit>(DEFAULT_BRAND_KIT);
 
   // History (Undo / Redo) + Clipboard
   const [past, setPast] = useState<CanvasDocument[]>([]);
@@ -102,17 +130,38 @@ export default function CanvasPage() {
     docRef.current = doc;
   }, [doc]);
 
+  const showToast = useCallback((msg: string) => {
+    setQuickToast(msg);
+    window.setTimeout(() => {
+      setQuickToast((cur) => (cur === msg ? null : cur));
+    }, 3200);
+  }, []);
+
   useEffect(() => {
     let mounted = true;
-    void Promise.all([loadCanvasAssets(), loadBrandKit()]).then(([assets, kit]) => {
+    void loadCanvasAssets().then((assets) => {
+      if (mounted) setUploads(assets);
+    });
+    void fetchTemplatesIndex().then((entries) => {
       if (!mounted) return;
-      setUploads(assets);
-      setBrandKit(kit);
+      setCatalogEntries(entries);
+      setCatalogLoading(false);
     });
     return () => {
       mounted = false;
     };
   }, []);
+
+  // Close top dropdowns on outside click
+  useEffect(() => {
+    if (!resizeMenuOpen && !shareMenuOpen) return;
+    const onDown = () => {
+      setResizeMenuOpen(false);
+      setShareMenuOpen(false);
+    };
+    window.addEventListener('pointerdown', onDown);
+    return () => window.removeEventListener('pointerdown', onDown);
+  }, [resizeMenuOpen, shareMenuOpen]);
 
   const activePage: CanvasPageData =
     doc.pages.find((p) => p.id === doc.activePageId) ?? doc.pages[0];
@@ -122,7 +171,6 @@ export default function CanvasPage() {
     [activePage.layers, selectedIds],
   );
 
-  // Commit a discrete document mutation onto the undo stack
   const commitDocChange = useCallback(
     (updater: (prev: CanvasDocument) => CanvasDocument) => {
       setDoc((prev) => {
@@ -136,7 +184,6 @@ export default function CanvasPage() {
     [setDoc],
   );
 
-  // Live drag/resize/typing updates without flooding undo history
   const updateActivePageLayersLive = useCallback(
     (updater: (layers: CanvasLayer[]) => CanvasLayer[]) => {
       if (!liveSnapshotBeforeDragRef.current) {
@@ -183,7 +230,6 @@ export default function CanvasPage() {
     });
   }, [setDoc]);
 
-  // Helper to update active page
   const updateActivePage = useCallback(
     (updater: (page: CanvasPageData) => CanvasPageData) => {
       commitDocChange((prev) => ({
@@ -194,14 +240,33 @@ export default function CanvasPage() {
     [commitDocChange],
   );
 
-  // ---- Templates & Elements ----
+  // ---- Templates (Catalog + Built-in) ----
 
-  const handleApplyTemplate = (tpl: StarterTemplate) => {
+  const handleSelectCatalogTemplate = async (entry: TemplateCatalogEntry) => {
+    setLoadingTemplateId(entry.id);
+    try {
+      const loaded = await fetchTemplateDocument(entry);
+      if (!loaded) {
+        showToast(`Could not load template "${entry.title}".`);
+        return;
+      }
+      const instantiated = instantiateTemplateDocument(loaded, entry.id);
+      commitDocChange(() => instantiated);
+      setProjectName(entry.title);
+      setSelectedIds([]);
+    } finally {
+      setLoadingTemplateId(null);
+    }
+  };
+
+  const handleApplyBuiltInTemplate = (tpl: StarterTemplate) => {
     const nextDoc = createDocumentFromTemplate(tpl);
     commitDocChange(() => nextDoc);
     setProjectName(tpl.name);
     setSelectedIds([]);
   };
+
+  // ---- Elements & Text ----
 
   const handleAddElement = (item: ElementCatalogItem) => {
     const id = createId('shape');
@@ -233,15 +298,15 @@ export default function CanvasPage() {
     const id = createId('txt');
     const isDarkBg =
       activePage.background.mode !== 'transparent' &&
-      activePage.background.colorA.startsWith('#0');
+      /^#[0-3]/i.test(activePage.background.colorA);
     const color = isDarkBg ? '#ffffff' : '#0f172a';
     const spec =
       variant === 'heading'
-        ? { text: 'Add a bold heading', size: 84, weight: 800, w: 680, h: 120, name: 'Heading' }
+        ? { text: 'Add a heading', size: 84, weight: 800, w: 680, h: 120, name: 'Heading' }
         : variant === 'subheading'
-          ? { text: 'Add a crisp subheading', size: 46, weight: 700, w: 560, h: 74, name: 'Subheading' }
+          ? { text: 'Add a subheading', size: 46, weight: 700, w: 560, h: 74, name: 'Subheading' }
           : {
-              text: 'Add a short paragraph of body copy to highlight your message.',
+              text: 'Add a little bit of body text to highlight your story.',
               size: 28,
               weight: 500,
               w: 540,
@@ -282,10 +347,12 @@ export default function CanvasPage() {
     setSelectedIds(created.map((l) => l.id));
   };
 
-  // ---- Uploads & Brand Kit ----
+  // ---- Uploads & Image Replace ----
 
   const handleUploadFiles = async (files: FileList | File[], kind: 'upload' | 'logo') => {
-    const list = Array.from(files).filter((f) => f.type.startsWith('image/') || f.name.endsWith('.svg'));
+    const list = Array.from(files).filter(
+      (f) => f.type.startsWith('image/') || f.name.endsWith('.svg'),
+    );
     if (list.length === 0) return;
     const ingested: UploadedAsset[] = [];
     for (const file of list) {
@@ -315,8 +382,8 @@ export default function CanvasPage() {
       locked: false,
       src: asset.dataUrl,
       assetId: asset.id,
-      fit: asset.kind === 'logo' ? 'contain' : 'cover',
-      radius: asset.kind === 'logo' ? 0 : 12,
+      fit: 'cover',
+      radius: 12,
       flipH: false,
       flipV: false,
       filters: { ...DEFAULT_FILTERS },
@@ -325,48 +392,23 @@ export default function CanvasPage() {
     setSelectedIds([id]);
   };
 
+  const handleReplaceSelectedImage = async (file: File) => {
+    if (selectedIds.length !== 1) return;
+    const asset = await ingestImageFile(file, 'upload');
+    setUploads((prev) => [asset, ...prev]);
+    updateActivePage((p) => ({
+      ...p,
+      layers: p.layers.map((l) =>
+        l.id === selectedIds[0] && l.kind === 'image'
+          ? { ...l, src: asset.dataUrl, assetId: asset.id, name: asset.name.replace(/\.[^.]+$/, '') }
+          : l,
+      ),
+    }));
+  };
+
   const handleDeleteAsset = async (id: string) => {
     await deleteCanvasAsset(id);
     setUploads((prev) => prev.filter((a) => a.id !== id));
-  };
-
-  const handleUpdateBrandKit = (next: BrandKit) => {
-    setBrandKit(next);
-    void saveBrandKit(next);
-  };
-
-  const handleApplyBrandColor = (color: string) => {
-    if (selectedIds.length === 0) {
-      updateActivePage((p) => ({
-        ...p,
-        background: { ...p.background, mode: 'solid', colorA: color },
-      }));
-      return;
-    }
-    updateActivePage((p) => ({
-      ...p,
-      layers: p.layers.map((l) => {
-        if (!selectedIds.includes(l.id)) return l;
-        if (l.kind === 'text') return { ...l, color };
-        if (l.kind === 'shape') return { ...l, fill: color, fillEnd: undefined };
-        return l;
-      }),
-    }));
-  };
-
-  const handleApplyBrandTypography = (pair: BrandTypographyPair) => {
-    updateActivePage((p) => ({
-      ...p,
-      layers: p.layers.map((l) => {
-        if (l.kind !== 'text') return l;
-        const isHeading = (l.fontSize ?? 32) >= 44;
-        return {
-          ...l,
-          fontFamily: isHeading ? pair.headingFont : pair.bodyFont,
-          fontWeight: isHeading ? pair.headingWeight : pair.bodyWeight,
-        };
-      }),
-    }));
   };
 
   // ---- Selection & Layer Operations ----
@@ -558,17 +600,19 @@ export default function CanvasPage() {
   };
 
   const handleApplyPageSize = (width: number, height: number, scaleLayers: boolean) => {
+    const nextW = Math.max(120, Math.min(4096, Math.round(width || 1080)));
+    const nextH = Math.max(120, Math.min(4096, Math.round(height || 1080)));
     updateActivePage((p) => {
       if (!scaleLayers || p.layers.length === 0) {
-        return { ...p, width, height };
+        return { ...p, width: nextW, height: nextH };
       }
-      const scale = Math.min(width / p.width, height / p.height);
-      const offsetX = (width - p.width * scale) / 2;
-      const offsetY = (height - p.height * scale) / 2;
+      const scale = Math.min(nextW / p.width, nextH / p.height);
+      const offsetX = (nextW - p.width * scale) / 2;
+      const offsetY = (nextH - p.height * scale) / 2;
       return {
         ...p,
-        width,
-        height,
+        width: nextW,
+        height: nextH,
         layers: p.layers.map((l) => ({
           ...l,
           x: Math.round(l.x * scale + offsetX),
@@ -579,6 +623,8 @@ export default function CanvasPage() {
         })),
       };
     });
+    setResizeMenuOpen(false);
+    showToast(`Resized canvas to ${nextW}×${nextH}px`);
   };
 
   const handleUpdateBackground = (patch: Partial<PageBackground>) => {
@@ -586,6 +632,42 @@ export default function CanvasPage() {
       ...p,
       background: { ...p.background, ...patch },
     }));
+  };
+
+  // ---- Quick Export from Share Dropdown ----
+
+  const handleQuickExport = async (fmt: ExportFormat) => {
+    setShareMenuOpen(false);
+    const slug =
+      (projectName.trim() || 'gleedwave-canvas')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') || 'gleedwave-canvas';
+
+    if (fmt === 'json') {
+      const blob = new Blob([JSON.stringify(doc, null, 2)], {
+        type: 'application/json;charset=utf-8',
+      });
+      triggerBlobDownload(blob, `${slug}.canvas.json`);
+      showToast(`Exported ${slug}.canvas.json`);
+      return;
+    }
+
+    if (fmt === 'pdf') {
+      const blob = await renderPagesToPdfBlob(doc.pages, 2);
+      triggerBlobDownload(blob, `${slug}.pdf`);
+      showToast(`Exported ${doc.pages.length}-page PDF`);
+      return;
+    }
+
+    const { blob, ext } = await renderPageToBlob(activePage, {
+      format: fmt,
+      scale: 2,
+      quality: 0.92,
+      transparentBg: false,
+    });
+    triggerBlobDownload(blob, `${slug}.${ext}`);
+    showToast(`Exported ${slug}.${ext}`);
   };
 
   // ---- Keyboard Shortcuts ----
@@ -667,10 +749,11 @@ export default function CanvasPage() {
       }
       if (e.key === 'Escape') {
         setSelectedIds([]);
+        setResizeMenuOpen(false);
+        setShareMenuOpen(false);
         return;
       }
 
-      // Arrow nudging (1px, Shift+Arrow = 10px)
       if (
         selectedIds.length > 0 &&
         (e.key === 'ArrowLeft' ||
@@ -708,10 +791,16 @@ export default function CanvasPage() {
     updateActivePage,
   ]);
 
+  const currentPresetLabel =
+    CANVAS_SIZE_PRESETS.find(
+      (p) => p.width === activePage.width && p.height === activePage.height,
+    )?.label ?? 'Custom Size';
+
   return (
-    <div className={`cnv-root ${darkSurround ? 'dark-surround' : ''}`}>
-      {/* Studio Top Bar */}
+    <div className="cnv-root">
+      {/* 1. Compact Canva-Style Single-Row Top Toolbar */}
       <header className="cnv-topbar">
+        {/* Left: Project Name, Undo/Redo, Saved status */}
         <div className="cnv-topbar-left">
           <input
             id="project-name-canvas"
@@ -719,9 +808,34 @@ export default function CanvasPage() {
             className="cnv-title-input"
             value={projectName}
             onChange={(e) => setProjectName(e.target.value)}
-            aria-label="Design title"
+            aria-label="Design name"
             placeholder="Untitled Design"
           />
+
+          <div className="cnv-undo-cluster">
+            <button
+              id="canvas-undo-btn"
+              type="button"
+              className="cnv-top-icon-btn"
+              disabled={past.length === 0}
+              onClick={handleUndo}
+              title="Undo (Cmd/Ctrl+Z)"
+              aria-label="Undo"
+            >
+              <Undo2 size={14} />
+            </button>
+            <button
+              id="canvas-redo-btn"
+              type="button"
+              className="cnv-top-icon-btn"
+              disabled={future.length === 0}
+              onClick={handleRedo}
+              title="Redo (Cmd/Ctrl+Shift+Z)"
+              aria-label="Redo"
+            >
+              <Redo2 size={14} />
+            </button>
+          </div>
 
           {saveStatus === 'saving' && (
             <span className="cnv-save-badge">
@@ -733,121 +847,242 @@ export default function CanvasPage() {
               <Check size={11} /> Saved
             </span>
           )}
-
-          <span className="cnv-prop-sep" />
-
-          <button
-            id="canvas-undo-btn"
-            type="button"
-            className="cnv-top-icon-btn"
-            disabled={past.length === 0}
-            onClick={handleUndo}
-            title="Undo (Cmd/Ctrl+Z)"
-            aria-label="Undo"
-          >
-            <Undo2 size={14} />
-          </button>
-          <button
-            id="canvas-redo-btn"
-            type="button"
-            className="cnv-top-icon-btn"
-            disabled={future.length === 0}
-            onClick={handleRedo}
-            title="Redo (Cmd/Ctrl+Shift+Z)"
-            aria-label="Redo"
-          >
-            <Redo2 size={14} />
-          </button>
-
-          <button
-            id="canvas-resize-btn"
-            type="button"
-            className="cnv-top-btn"
-            onClick={() => setSizeModalOpen(true)}
-            title="Resize canvas & presets"
-          >
-            <Maximize2 size={13} />
-            <span className="mono">
-              {activePage.width}×{activePage.height}
-            </span>
-          </button>
         </div>
 
-        <div className="cnv-topbar-right">
+        {/* Center: Resize / Canvas Dimensions Preset Dropdown */}
+        <div
+          className="cnv-topbar-center cnv-dropdown-anchor"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
           <button
-            id="canvas-theme-toggle-btn"
+            id="canvas-resize-dropdown-btn"
             type="button"
-            className="cnv-top-icon-btn"
-            onClick={() => setDarkSurround((v) => !v)}
-            title={darkSurround ? 'Switch to light canvas surround' : 'Switch to dark canvas surround'}
-            aria-label="Toggle dark canvas surround"
+            className={`cnv-resize-pill ${resizeMenuOpen ? 'active' : ''}`}
+            onClick={() => {
+              setShareMenuOpen(false);
+              setCustomW(activePage.width);
+              setCustomH(activePage.height);
+              setResizeMenuOpen((v) => !v);
+            }}
+            title="Resize canvas dimensions"
           >
-            {darkSurround ? <Sun size={14} /> : <Moon size={14} />}
+            <Maximize2 size={12} />
+            <span className="cnv-resize-label">{currentPresetLabel}</span>
+            <span className="cnv-resize-dim mono">
+              {activePage.width}×{activePage.height}
+            </span>
+            <ChevronDown size={13} />
           </button>
 
-          <button
-            id="canvas-right-drawer-toggle"
-            type="button"
-            className={`cnv-top-btn ${rightOpen ? 'active' : ''}`}
-            onClick={() => setRightOpen((v) => !v)}
-            title="Toggle Layers & Pages drawer"
-          >
-            <Layers size={13} />
-            <span>Layers</span>
-          </button>
+          {resizeMenuOpen && (
+            <div className="cnv-dropdown-panel resize-dropdown">
+              <div className="cnv-dropdown-head">Resize Canvas</div>
 
+              <div className="cnv-size-custom-row">
+                <label>
+                  <span>Width</span>
+                  <input
+                    id="canvas-custom-w-input"
+                    type="number"
+                    min={120}
+                    max={4096}
+                    className="mono"
+                    value={customW}
+                    onChange={(e) => setCustomW(Number(e.target.value))}
+                  />
+                </label>
+                <span className="cnv-size-times">×</span>
+                <label>
+                  <span>Height</span>
+                  <input
+                    id="canvas-custom-h-input"
+                    type="number"
+                    min={120}
+                    max={4096}
+                    className="mono"
+                    value={customH}
+                    onChange={(e) => setCustomH(Number(e.target.value))}
+                  />
+                </label>
+                <button
+                  id="canvas-apply-custom-size-btn"
+                  type="button"
+                  className="cnv-top-btn accent"
+                  onClick={() =>
+                    handleApplyPageSize(customW, customH, scaleLayersOnResize)
+                  }
+                >
+                  Apply
+                </button>
+              </div>
+
+              <label className="cnv-pop-check" style={{ padding: '2px 0 4px' }}>
+                <input
+                  type="checkbox"
+                  checked={scaleLayersOnResize}
+                  onChange={(e) => setScaleLayersOnResize(e.target.checked)}
+                />
+                <span>Scale existing layers proportionally</span>
+              </label>
+
+              <div className="cnv-dropdown-list">
+                {CANVAS_SIZE_PRESETS.filter((p) => FEATURED_SIZE_IDS.has(p.id)).map((p) => {
+                  const isCurrent =
+                    p.width === activePage.width && p.height === activePage.height;
+                  return (
+                    <button
+                      key={p.id}
+                      id={`canvas-size-${p.id}`}
+                      type="button"
+                      className={`cnv-dropdown-item ${isCurrent ? 'active' : ''}`}
+                      onClick={() =>
+                        handleApplyPageSize(p.width, p.height, scaleLayersOnResize)
+                      }
+                    >
+                      <span>{p.label}</span>
+                      <span className="mono cnv-dropdown-meta">
+                        {p.width}×{p.height}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Right: Save to Drive + Export / Share Dropdown */}
+        <div
+          className="cnv-topbar-right"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
           <button
             id="canvas-topbar-drive-btn"
             type="button"
             className="cnv-top-btn"
-            onClick={() => setExportOpen(true)}
-            title={DRIVE_API_URL ? 'Send design to Gleedwave Drive' : 'Connect Drive R2'}
+            onClick={() => {
+              setExportModalFormat('png');
+              setExportModalOpen(true);
+            }}
+            title={
+              DRIVE_API_URL
+                ? 'Save design to Gleedwave Drive'
+                : 'Connect Drive R2'
+            }
           >
             <CloudUpload size={13} />
-            <span>{DRIVE_API_URL ? 'Send to Drive' : 'Connect Drive R2'}</span>
+            <span>{DRIVE_API_URL ? 'Save to Drive' : 'Save to Drive'}</span>
           </button>
 
-          <button
-            id="canvas-export-open-btn"
-            type="button"
-            className="cnv-top-btn accent"
-            onClick={() => setExportOpen(true)}
-          >
-            <Download size={13} />
-            <span>Export</span>
-          </button>
+          <div className="cnv-dropdown-anchor">
+            <button
+              id="canvas-share-dropdown-btn"
+              type="button"
+              className="cnv-top-btn accent"
+              onClick={() => {
+                setResizeMenuOpen(false);
+                setShareMenuOpen((v) => !v);
+              }}
+            >
+              <Share2 size={13} />
+              <span>Export / Share</span>
+              <ChevronDown size={13} />
+            </button>
+
+            {shareMenuOpen && (
+              <div className="cnv-dropdown-panel share-dropdown">
+                <div className="cnv-dropdown-head">Quick Download</div>
+                <div className="cnv-dropdown-list">
+                  <button
+                    id="canvas-quick-export-png"
+                    type="button"
+                    className="cnv-dropdown-item"
+                    onClick={() => void handleQuickExport('png')}
+                  >
+                    <span className="cnv-dropdown-item-l">
+                      <FileImage size={14} /> PNG Image (2× HD)
+                    </span>
+                    <span className="cnv-dropdown-meta">Best for web</span>
+                  </button>
+                  <button
+                    id="canvas-quick-export-jpg"
+                    type="button"
+                    className="cnv-dropdown-item"
+                    onClick={() => void handleQuickExport('jpg')}
+                  >
+                    <span className="cnv-dropdown-item-l">
+                      <FileImage size={14} /> JPG Image
+                    </span>
+                    <span className="cnv-dropdown-meta">Small file</span>
+                  </button>
+                  <button
+                    id="canvas-quick-export-svg"
+                    type="button"
+                    className="cnv-dropdown-item"
+                    onClick={() => void handleQuickExport('svg')}
+                  >
+                    <span className="cnv-dropdown-item-l">
+                      <FileCode2 size={14} /> SVG Vector
+                    </span>
+                    <span className="cnv-dropdown-meta">Scalable</span>
+                  </button>
+                  <button
+                    id="canvas-quick-export-pdf"
+                    type="button"
+                    className="cnv-dropdown-item"
+                    onClick={() => void handleQuickExport('pdf')}
+                  >
+                    <span className="cnv-dropdown-item-l">
+                      <FileText size={14} /> PDF Document
+                    </span>
+                    <span className="cnv-dropdown-meta">All pages</span>
+                  </button>
+                  <button
+                    id="canvas-quick-export-json"
+                    type="button"
+                    className="cnv-dropdown-item"
+                    onClick={() => void handleQuickExport('json')}
+                  >
+                    <span className="cnv-dropdown-item-l">
+                      <FileCode2 size={14} /> Canvas JSON
+                    </span>
+                    <span className="cnv-dropdown-meta">Project schema</span>
+                  </button>
+                </div>
+                <div className="cnv-dropdown-divider" />
+                <button
+                  id="canvas-export-open-btn"
+                  type="button"
+                  className="cnv-dropdown-item"
+                  onClick={() => {
+                    setShareMenuOpen(false);
+                    setExportModalFormat('png');
+                    setExportModalOpen(true);
+                  }}
+                >
+                  <span className="cnv-dropdown-item-l">
+                    <SlidersHorizontal size={14} /> Export options & Drive R2…
+                  </span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
-      {/* Contextual Property Bar */}
-      <TopPropertyBar
-        selectedLayers={selectedLayers}
-        background={activePage.background}
-        pageWidth={activePage.width}
-        pageHeight={activePage.height}
-        showCheckerboard={showCheckerboard}
-        snapEnabled={snapEnabled}
-        onToggleCheckerboard={() => setShowCheckerboard((v) => !v)}
-        onToggleSnap={() => setSnapEnabled((v) => !v)}
-        onOpenBackgroundTab={() => setLeftTab('background')}
-        onOpenResizePopover={() => setSizeModalOpen(true)}
-        onUpdateSelected={handleUpdateSelected}
-        onAlign={handleAlign}
-        onReorder={handleReorderSelected}
-        onToggleLock={handleToggleLockSelected}
-        onDuplicate={handleDuplicateSelected}
-        onDelete={handleDeleteSelected}
-        onGroup={handleGroupSelected}
-        onUngroup={handleUngroupSelected}
-      />
-
-      {/* Main 3-Column Studio Body */}
+      {/* Main 2-Region Body: Canva Left Rail/Drawer + Right Canvas Column */}
       <div className="cnv-workspace-body">
         <LeftAssetRail
           activeTab={leftTab}
           onSelectTab={setLeftTab}
           activeTemplateId={doc.templateId}
-          onApplyTemplate={handleApplyTemplate}
+          catalogEntries={catalogEntries}
+          catalogLoading={catalogLoading}
+          loadingTemplateId={loadingTemplateId}
+          onSelectCatalogTemplate={(entry) => {
+            void handleSelectCatalogTemplate(entry);
+          }}
+          onApplyBuiltInTemplate={handleApplyBuiltInTemplate}
           onAddElement={handleAddElement}
           onAddTextPreset={handleAddTextPreset}
           onAddFontPairing={handleAddFontPairing}
@@ -861,33 +1096,7 @@ export default function CanvasPage() {
           }}
           background={activePage.background}
           onUpdateBackground={handleUpdateBackground}
-          brandKit={brandKit}
-          onUpdateBrandKit={handleUpdateBrandKit}
-          onApplyBrandColor={handleApplyBrandColor}
-          onApplyBrandTypography={handleApplyBrandTypography}
-        />
-
-        <ArtboardStage
-          pages={doc.pages}
-          activePage={activePage}
-          selectedIds={selectedIds}
-          showCheckerboard={showCheckerboard}
-          snapEnabled={snapEnabled}
-          onSelectIds={setSelectedIds}
-          onLiveUpdateLayers={updateActivePageLayersLive}
-          onCommitLayersChange={finalizeLiveLayersChange}
-          onSelectPage={handleSelectPage}
-          onAddPage={handleAddPage}
-          onDuplicatePage={handleDuplicatePage}
-          onMovePage={handleMovePage}
-          onDeletePage={handleDeletePage}
-        />
-
-        <RightDrawer
-          open={rightOpen}
-          onClose={() => setRightOpen(false)}
-          pages={doc.pages}
-          activePage={activePage}
+          layers={activePage.layers}
           selectedIds={selectedIds}
           onSelectLayer={(id, additive) => {
             if (additive) {
@@ -924,28 +1133,66 @@ export default function CanvasPage() {
             }));
             setSelectedIds((prev) => prev.filter((x) => x !== id));
           }}
-          onSelectPage={handleSelectPage}
-          onAddPage={handleAddPage}
-          onDuplicatePage={handleDuplicatePage}
-          onMovePage={handleMovePage}
-          onDeletePage={handleDeletePage}
         />
+
+        {/* Right Canvas Column: Contextual Property Bar directly above Artboard Stage & Bottom Bar */}
+        <div className="cnv-stage-column">
+          <TopPropertyBar
+            selectedLayers={selectedLayers}
+            background={activePage.background}
+            showCheckerboard={showCheckerboard}
+            onToggleCheckerboard={() => setShowCheckerboard((v) => !v)}
+            onUpdateBackground={handleUpdateBackground}
+            onOpenBackgroundTab={() => setLeftTab('background')}
+            onUpdateSelected={handleUpdateSelected}
+            onReplaceSelectedImage={(file) => {
+              void handleReplaceSelectedImage(file);
+            }}
+            onAlign={handleAlign}
+            onReorder={handleReorderSelected}
+            onToggleLock={handleToggleLockSelected}
+            onDuplicate={handleDuplicateSelected}
+            onDelete={handleDeleteSelected}
+            onGroup={handleGroupSelected}
+            onUngroup={handleUngroupSelected}
+          />
+
+          <ArtboardStage
+            pages={doc.pages}
+            activePage={activePage}
+            selectedIds={selectedIds}
+            showCheckerboard={showCheckerboard}
+            showGuides={showGuides}
+            snapEnabled
+            onToggleGuides={() => setShowGuides((v) => !v)}
+            onSelectIds={setSelectedIds}
+            onLiveUpdateLayers={updateActivePageLayersLive}
+            onCommitLayersChange={finalizeLiveLayersChange}
+            onSelectPage={handleSelectPage}
+            onAddPage={handleAddPage}
+            onDuplicatePage={handleDuplicatePage}
+            onMovePage={handleMovePage}
+            onDeletePage={handleDeletePage}
+          />
+        </div>
       </div>
 
+      {quickToast && (
+        <div className="cnv-toast" role="status">
+          <Check size={13} />
+          <span>{quickToast}</span>
+        </div>
+      )}
+
       <ExportModal
-        open={exportOpen}
-        onClose={() => setExportOpen(false)}
+        key={exportModalOpen ? exportModalFormat : 'closed'}
+        open={exportModalOpen}
+        onClose={() => setExportModalOpen(false)}
+        initialFormat={exportModalFormat}
         projectName={projectName}
+        doc={doc}
         pages={doc.pages}
         activePage={activePage}
-      />
-
-      <SizePresetModal
-        open={sizeModalOpen}
-        onClose={() => setSizeModalOpen(false)}
-        currentWidth={activePage.width}
-        currentHeight={activePage.height}
-        onApplySize={handleApplyPageSize}
       />
     </div>
   );

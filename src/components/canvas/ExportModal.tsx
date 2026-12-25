@@ -9,15 +9,27 @@ import {
   AlertCircle,
   FileImage,
   FileCode2,
+  FileText,
 } from 'lucide-react';
 import { formatBytes } from './canvasStorage';
-import { renderPageToBlob, triggerBlobDownload } from './renderer';
-import type { CanvasPageData, ExportFormat, ExportSettings } from './types';
+import {
+  renderPagesToPdfBlob,
+  renderPageToBlob,
+  triggerBlobDownload,
+} from './renderer';
+import type {
+  CanvasDocument,
+  CanvasPageData,
+  ExportFormat,
+  ExportSettings,
+} from './types';
 
 interface ExportModalProps {
   open: boolean;
   onClose: () => void;
+  initialFormat?: ExportFormat;
   projectName: string;
+  doc: CanvasDocument;
   pages: CanvasPageData[];
   activePage: CanvasPageData;
 }
@@ -27,12 +39,14 @@ const DRIVE_API_URL = (import.meta.env.VITE_DRIVE_API_URL as string | undefined)
 export function ExportModal({
   open,
   onClose,
+  initialFormat = 'png',
   projectName,
+  doc,
   pages,
   activePage,
 }: ExportModalProps) {
   const [settings, setSettings] = useState<ExportSettings>({
-    format: 'png',
+    format: initialFormat,
     scale: 2,
     quality: 0.92,
     transparentBg: false,
@@ -41,7 +55,9 @@ export function ExportModal({
   const [estimate, setEstimate] = useState<{ key: string; bytes: number } | null>(null);
   const [exporting, setExporting] = useState(false);
   const [exportSuccess, setExportSuccess] = useState<string | null>(null);
-  const [driveState, setDriveState] = useState<'idle' | 'uploading' | 'done' | 'error' | 'unconfigured'>('idle');
+  const [driveState, setDriveState] = useState<
+    'idle' | 'uploading' | 'done' | 'error' | 'unconfigured'
+  >('idle');
   const [driveMessage, setDriveMessage] = useState<string | null>(null);
 
   const estimateKey = `${activePage.id}:${activePage.width}x${activePage.height}:${activePage.layers.length}:${pages.length}:${settings.format}:${settings.scale}:${settings.quality}:${settings.transparentBg}:${settings.scope}`;
@@ -57,6 +73,11 @@ export function ExportModal({
     if (!open) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
+      if (settings.format === 'json') {
+        const bytes = new Blob([JSON.stringify(doc, null, 2)]).size;
+        if (!cancelled) setEstimate({ key: estimateKey, bytes });
+        return;
+      }
       void renderPageToBlob(activePage, settings).then(({ blob }) => {
         if (cancelled) return;
         const multiplier = settings.scope === 'all' ? pages.length : 1;
@@ -68,7 +89,7 @@ export function ExportModal({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [open, activePage, pages.length, settings, estimateKey]);
+  }, [open, activePage, pages.length, settings, estimateKey, doc]);
 
   const estimating = !estimate || estimate.key !== estimateKey;
   const estimatedBytes = estimate && estimate.key === estimateKey ? estimate.bytes : null;
@@ -87,6 +108,24 @@ export function ExportModal({
     setExporting(true);
     setExportSuccess(null);
     try {
+      if (settings.format === 'json') {
+        const blob = new Blob([JSON.stringify(doc, null, 2)], {
+          type: 'application/json;charset=utf-8',
+        });
+        triggerBlobDownload(blob, `${slug}.canvas.json`);
+        setExportSuccess(`Exported full project JSON (${pages.length} ${pages.length === 1 ? 'page' : 'pages'}).`);
+        return;
+      }
+
+      if (settings.format === 'pdf') {
+        const blob = await renderPagesToPdfBlob(targetPages, settings.scale);
+        triggerBlobDownload(blob, `${slug}.pdf`);
+        setExportSuccess(
+          `Exported ${targetPages.length}-page PDF (${settings.scale}×).`,
+        );
+        return;
+      }
+
       for (let i = 0; i < targetPages.length; i += 1) {
         const p = targetPages[i];
         const { blob, ext } = await renderPageToBlob(p, settings);
@@ -123,11 +162,9 @@ export function ExportModal({
         method: 'POST',
         body: form,
       });
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       setDriveState('done');
-      setDriveMessage(`Uploaded ${slug}.${ext} to Gleedwave Drive R2.`);
+      setDriveMessage(`Saved ${slug}.${ext} to Gleedwave Drive R2.`);
     } catch (err) {
       setDriveState('error');
       setDriveMessage(
@@ -136,14 +173,13 @@ export function ExportModal({
     }
   };
 
-  const outW =
-    settings.format === 'svg'
-      ? activePage.width
-      : Math.round(activePage.width * settings.scale);
-  const outH =
-    settings.format === 'svg'
-      ? activePage.height
-      : Math.round(activePage.height * settings.scale);
+  const isVectorOrJson = settings.format === 'svg' || settings.format === 'json';
+  const outW = isVectorOrJson
+    ? activePage.width
+    : Math.round(activePage.width * settings.scale);
+  const outH = isVectorOrJson
+    ? activePage.height
+    : Math.round(activePage.height * settings.scale);
 
   return (
     <div
@@ -153,17 +189,20 @@ export function ExportModal({
       aria-labelledby="canvas-export-modal-title"
       onClick={onClose}
     >
-      <div
-        className="cnv-export-modal"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="cnv-export-modal" onClick={(e) => e.stopPropagation()}>
         <div className="cnv-export-head">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <div className="cnv-export-icon-badge">
-              {settings.format === 'svg' ? <FileCode2 size={18} /> : <FileImage size={18} />}
+              {settings.format === 'svg' || settings.format === 'json' ? (
+                <FileCode2 size={18} />
+              ) : settings.format === 'pdf' ? (
+                <FileText size={18} />
+              ) : (
+                <FileImage size={18} />
+              )}
             </div>
             <div>
-              <h2 id="canvas-export-modal-title">Export Design</h2>
+              <h2 id="canvas-export-modal-title">Export & Share Design</h2>
               <p>
                 {outW}×{outH}px · {targetPages.length}{' '}
                 {targetPages.length === 1 ? 'page' : 'pages'}
@@ -184,8 +223,8 @@ export function ExportModal({
         <div className="cnv-export-body">
           <div className="cnv-export-field">
             <label>Format</label>
-            <div className="cnv-seg-4">
-              {(['png', 'jpg', 'webp', 'svg'] as ExportFormat[]).map((fmt) => (
+            <div className="cnv-seg-6">
+              {(['png', 'jpg', 'webp', 'svg', 'pdf', 'json'] as ExportFormat[]).map((fmt) => (
                 <button
                   key={fmt}
                   id={`canvas-export-fmt-${fmt}`}
@@ -199,7 +238,7 @@ export function ExportModal({
             </div>
           </div>
 
-          {settings.format !== 'svg' && (
+          {!isVectorOrJson && (
             <div className="cnv-export-field">
               <label>Resolution Scale</label>
               <div className="cnv-seg-3">
@@ -251,7 +290,7 @@ export function ExportModal({
             </label>
           )}
 
-          {pages.length > 1 && (
+          {pages.length > 1 && settings.format !== 'json' && (
             <div className="cnv-export-field">
               <label>Pages</label>
               <div className="cnv-seg-2">
@@ -313,25 +352,19 @@ export function ExportModal({
               className="btn btn-sm"
               onClick={handleSendToDrive}
               disabled={driveState === 'uploading'}
-              title={
-                DRIVE_API_URL
-                  ? `Upload directly to ${DRIVE_API_URL}`
-                  : 'Configure VITE_DRIVE_API_URL to enable R2 uploads'
-              }
             >
               {driveState === 'uploading' ? (
                 <Loader2 size={14} className="spin" />
               ) : (
                 <CloudUpload size={14} />
               )}
-              {DRIVE_API_URL ? 'Send to Drive' : 'Connect Drive R2'}
+              {DRIVE_API_URL ? 'Save to Drive' : 'Connect Drive R2'}
             </button>
             <a
               href="https://drive.gleedwave.ai"
               target="_blank"
               rel="noopener noreferrer"
               className="cnv-drive-link"
-              title="Open Gleedwave Drive"
             >
               Drive <ExternalLink size={11} />
             </a>

@@ -18,6 +18,8 @@ import {
   Hand,
   RotateCw,
   Lock,
+  Grid3x3,
+  Maximize2,
 } from 'lucide-react';
 import { LayerVisual, PageThumbnail } from './LayerContent';
 import { buildBackgroundCss, buildTextureOverlayCss } from './shapeSvg';
@@ -30,7 +32,9 @@ interface ArtboardStageProps {
   activePage: CanvasPageData;
   selectedIds: string[];
   showCheckerboard: boolean;
+  showGuides: boolean;
   snapEnabled: boolean;
+  onToggleGuides: () => void;
   onSelectIds: (ids: string[]) => void;
   onLiveUpdateLayers: (updater: (layers: CanvasLayer[]) => CanvasLayer[]) => void;
   onCommitLayersChange: () => void;
@@ -55,6 +59,7 @@ interface InteractionState {
   startAngle?: number;
   marqueeStart?: { x: number; y: number };
   moved?: boolean;
+  clickedAlreadySelectedTextId?: string;
 }
 
 const RESIZE_HANDLES: ResizeHandle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
@@ -64,7 +69,9 @@ export function ArtboardStage({
   activePage,
   selectedIds,
   showCheckerboard,
+  showGuides,
   snapEnabled,
+  onToggleGuides,
   onSelectIds,
   onLiveUpdateLayers,
   onCommitLayersChange,
@@ -76,7 +83,7 @@ export function ArtboardStage({
 }: ArtboardStageProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const artboardRef = useRef<HTMLDivElement>(null);
-  const [viewportSize, setViewportSize] = useState({ w: 900, h: 620 });
+  const [viewportSize, setViewportSize] = useState({ w: 960, h: 640 });
   const [zoomMode, setZoomMode] = useState<'fit' | 'manual'>('fit');
   const [manualZoom, setManualZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
@@ -128,9 +135,9 @@ export function ArtboardStage({
   }, []);
 
   const fitScale = useMemo(() => {
-    const padX = 76;
-    const padY = 76;
-    const availW = Math.max(200, viewportSize.w - padX);
+    const padX = 96;
+    const padY = 88;
+    const availW = Math.max(220, viewportSize.w - padX);
     const availH = Math.max(180, viewportSize.h - padY);
     return Math.min(availW / activePage.width, availH / activePage.height, 1.25);
   }, [viewportSize.w, viewportSize.h, activePage.width, activePage.height]);
@@ -139,7 +146,7 @@ export function ArtboardStage({
   const zoomPercent = Math.round(effectiveScale * 100);
 
   const handleSetZoom = useCallback((nextScale: number) => {
-    const clamped = Math.min(3, Math.max(0.25, nextScale));
+    const clamped = Math.min(3, Math.max(0.2, nextScale));
     setZoomMode('manual');
     setManualZoom(clamped);
   }, []);
@@ -157,7 +164,6 @@ export function ArtboardStage({
     }
   };
 
-  // Compute smart snap lines and snapped delta for move
   const computeMoveSnap = (
     movingIds: string[],
     rawDx: number,
@@ -217,9 +223,8 @@ export function ArtboardStage({
     let bestSnapX = 0;
     let bestDistX = tol;
     let matchedV: SnapGuide | null = null;
-    const xEdges = [minX, midX, maxX];
     for (const target of vTargets) {
-      for (const edge of xEdges) {
+      for (const edge of [minX, midX, maxX]) {
         const diff = target.pos - edge;
         if (Math.abs(diff) < bestDistX) {
           bestDistX = Math.abs(diff);
@@ -238,9 +243,8 @@ export function ArtboardStage({
     let bestSnapY = 0;
     let bestDistY = tol;
     let matchedH: SnapGuide | null = null;
-    const yEdges = [minY, midY, maxY];
     for (const target of hTargets) {
-      for (const edge of yEdges) {
+      for (const edge of [minY, midY, maxY]) {
         const diff = target.pos - edge;
         if (Math.abs(diff) < bestDistY) {
           bestDistY = Math.abs(diff);
@@ -268,9 +272,7 @@ export function ArtboardStage({
   };
 
   const handleStagePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (editingLayerId) {
-      setEditingLayerId(null);
-    }
+    if (editingLayerId) setEditingLayerId(null);
 
     if (panTool || spacePressed || e.button === 1) {
       e.preventDefault();
@@ -287,7 +289,6 @@ export function ArtboardStage({
       return;
     }
 
-    // Start marquee multi-select on empty stage / artboard background
     const artRect = artboardRef.current?.getBoundingClientRect();
     if (!artRect) {
       onSelectIds([]);
@@ -319,7 +320,15 @@ export function ArtboardStage({
     e.stopPropagation();
     setEditingLayerId(null);
 
-    // Resolve group members unless Alt-clicked
+    const wasSoleSelectedText =
+      layer.kind === 'text' &&
+      !layer.locked &&
+      selectedIds.length === 1 &&
+      selectedIds[0] === layer.id &&
+      !e.shiftKey &&
+      !e.metaKey &&
+      !e.ctrlKey;
+
     const groupIds =
       layer.groupId && !e.altKey
         ? activePage.layers
@@ -330,11 +339,9 @@ export function ArtboardStage({
     let nextSelected: string[];
     if (e.shiftKey || e.metaKey || e.ctrlKey) {
       const already = selectedIds.includes(layer.id);
-      if (already) {
-        nextSelected = selectedIds.filter((id) => !groupIds.includes(id));
-      } else {
-        nextSelected = Array.from(new Set([...selectedIds, ...groupIds]));
-      }
+      nextSelected = already
+        ? selectedIds.filter((id) => !groupIds.includes(id))
+        : Array.from(new Set([...selectedIds, ...groupIds]));
     } else if (selectedIds.includes(layer.id) && selectedIds.length > 1) {
       nextSelected = selectedIds;
     } else {
@@ -373,6 +380,7 @@ export function ArtboardStage({
       layerIds: unlockedMoving,
       origins,
       moved: false,
+      clickedAlreadySelectedTextId: wasSoleSelectedText ? layer.id : undefined,
     };
   };
 
@@ -484,7 +492,11 @@ export function ArtboardStage({
     const rawDy = (e.clientY - active.startClientY) / effectiveScale;
 
     if (active.kind === 'move') {
-      if (Math.abs(rawDx) > 1 || Math.abs(rawDy) > 1) active.moved = true;
+      if (Math.abs(e.clientX - active.startClientX) > 3 || Math.abs(e.clientY - active.startClientY) > 3) {
+        active.moved = true;
+      }
+      if (!active.moved) return;
+
       const { dx, dy, guides } = computeMoveSnap(
         active.layerIds,
         rawDx,
@@ -511,7 +523,7 @@ export function ArtboardStage({
       const orig = active.origins[id];
       if (!orig) return;
       active.moved = true;
-      const minSize = 24;
+      const minSize = 20;
       let nextX = orig.x;
       let nextY = orig.y;
       let nextW = orig.w;
@@ -529,14 +541,12 @@ export function ArtboardStage({
         nextY = orig.y + (orig.h - nextH);
       }
 
-      // Proportional lock when Shift is held on corners
       if (e.shiftKey && h.length === 2 && orig.h > 0) {
         const aspect = orig.w / orig.h;
         nextH = Math.max(minSize, nextW / aspect);
         if (h.includes('n')) nextY = orig.y + (orig.h - nextH);
       }
 
-      // Edge snapping for resize
       const guides: SnapGuide[] = [];
       if (snapEnabled) {
         const tol = Math.max(5, 8 / effectiveScale);
@@ -598,7 +608,6 @@ export function ArtboardStage({
       if (e.shiftKey) {
         nextRot = Math.round(nextRot / 15) * 15;
       } else {
-        // Gentle snap near cardinal angles
         const nearest90 = Math.round(nextRot / 90) * 90;
         if (Math.abs(nextRot - nearest90) < 3) nextRot = nearest90;
       }
@@ -618,6 +627,9 @@ export function ArtboardStage({
     setMarqueeRect(null);
     if (active?.moved) {
       onCommitLayersChange();
+    } else if (active?.clickedAlreadySelectedTextId) {
+      // Canva-style click-to-edit on already-selected text
+      setEditingLayerId(active.clickedAlreadySelectedTextId);
     }
   };
 
@@ -647,7 +659,7 @@ export function ArtboardStage({
         >
           <div className="cnv-artboard-meta-bar">
             <span>
-              {activePage.name} ·{' '}
+              Page {activePageIdx + 1} — {activePage.name} ·{' '}
               <span className="mono">
                 {activePage.width}×{activePage.height}
               </span>
@@ -664,7 +676,6 @@ export function ArtboardStage({
               height: artH,
             }}
           >
-            {/* Background fill layer (allows checkerboard underneath when transparent) */}
             {activePage.background.mode !== 'transparent' && (
               <div
                 className="cnv-artboard-bg"
@@ -675,7 +686,6 @@ export function ArtboardStage({
               />
             )}
 
-            {/* Texture overlay */}
             {textureCss.opacity > 0 && (
               <div
                 className="cnv-artboard-texture"
@@ -739,7 +749,6 @@ export function ArtboardStage({
                     </span>
                   )}
 
-                  {/* 8-point resize handles + rotation handle for single unlocked selection */}
                   {isSingleSelected && !layer.locked && !isEditing && (
                     <>
                       {RESIZE_HANDLES.map((h) => (
@@ -765,6 +774,15 @@ export function ArtboardStage({
                 </div>
               );
             })}
+
+            {/* Optional Grid & Safe-Margin Guides Overlay */}
+            {showGuides && (
+              <div className="cnv-guides-overlay" aria-hidden="true">
+                <span className="cnv-guide-center-v" />
+                <span className="cnv-guide-center-h" />
+                <span className="cnv-guide-margin-box" />
+              </div>
+            )}
 
             {/* Smart alignment snap guides */}
             {snapGuides.map((g, i) =>
@@ -807,8 +825,8 @@ export function ArtboardStage({
         </div>
       </div>
 
-      {/* Bottom Multi-Page Strip & Zoom Controls */}
-      <footer className="cnv-bottom-bar" aria-label="Pages and zoom controls">
+      {/* Bottom Status Bar: Page Thumbnails + Add Page | Grid/Guides + Zoom */}
+      <footer className="cnv-bottom-bar" aria-label="Pages and zoom status bar">
         <div className="cnv-pages-strip">
           {pages.map((p, idx) => {
             const isActive = p.id === activePage.id;
@@ -820,7 +838,7 @@ export function ArtboardStage({
                 onClick={() => onSelectPage(p.id)}
               >
                 <div className="cnv-page-pill-thumb">
-                  <PageThumbnail page={p} maxWidth={44} maxHeight={30} />
+                  <PageThumbnail page={p} maxWidth={42} maxHeight={28} />
                 </div>
                 <span className="cnv-page-pill-num mono">{idx + 1}</span>
                 {isActive && (
@@ -875,14 +893,21 @@ export function ArtboardStage({
             title="Add new page"
           >
             <Plus size={13} />
-            <span>Add Page</span>
+            <span>Add page</span>
           </button>
         </div>
 
         <div className="cnv-zoom-bar">
-          <span className="cnv-page-counter mono">
-            Page {activePageIdx + 1}/{pages.length}
-          </span>
+          <button
+            id="canvas-guides-toggle-btn"
+            type="button"
+            className={`cnv-zoom-pill-btn ${showGuides ? 'active' : ''}`}
+            onClick={onToggleGuides}
+            title="Toggle Grid & Safe-Margin Guides"
+          >
+            <Grid3x3 size={13} />
+            <span>Grid / Guides</span>
+          </button>
 
           <button
             type="button"
@@ -905,13 +930,15 @@ export function ArtboardStage({
           <input
             type="range"
             className="cnv-zoom-slider"
-            min={25}
+            min={20}
             max={300}
             step={5}
-            value={Math.min(300, Math.max(25, zoomPercent))}
+            value={Math.min(300, Math.max(20, zoomPercent))}
             onChange={(e) => handleSetZoom(Number(e.target.value) / 100)}
             aria-label="Zoom level"
           />
+
+          <span className="cnv-zoom-pct mono">{zoomPercent}%</span>
 
           <button
             type="button"
@@ -927,9 +954,10 @@ export function ArtboardStage({
             type="button"
             className={`cnv-zoom-fit ${zoomMode === 'fit' ? 'active' : ''}`}
             onClick={handleFitZoom}
-            title="Fit artboard to screen"
+            title="Fit to screen"
           >
-            {zoomMode === 'fit' ? `Fit (${zoomPercent}%)` : `${zoomPercent}%`}
+            <Maximize2 size={11} />
+            <span>Fit</span>
           </button>
         </div>
       </footer>
