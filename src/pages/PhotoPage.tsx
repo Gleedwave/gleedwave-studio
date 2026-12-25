@@ -15,22 +15,41 @@ import {
   Moon,
   PanelRightClose,
   PanelRightOpen,
+  Send,
+  ChevronDown,
+  LayoutTemplate,
+  Scissors,
+  CloudUpload,
 } from 'lucide-react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { EditorToolbar } from '../components/EditorToolbar';
 import { useStudioProject } from '../utils/projectStore';
+import { useBrainStore } from '../utils/brainStore';
+import {
+  scalePhotoAdjustments,
+  useColorPresetsStore,
+  type SharedColorPreset,
+} from '../lib/colorPresets';
+import {
+  DRIVE_API_ENDPOINT,
+  consumeStudioHandoff,
+  createStudioHandoff,
+  handoffPayloadToFile,
+  saveBlobToGleedwaveDrive,
+} from '../lib/studioHandoff';
 import type { StudioHandoffState } from '../utils/studioRouter';
 import {
   DEFAULT_ADJUSTMENTS,
+  DEFAULT_BRAND_WATERMARK,
   aspectRatioNumber,
   createLayerId,
   mimeToExt,
+  type BrandWatermarkConfig,
   type BrushSettings,
   type ColorAdjustments,
   type CropAspectPreset,
   type CropRect,
   type HistogramData,
-  type LookPreset,
   type PhotoDocumentSnapshot,
   type PhotoLayer,
   type PhotoProjectState,
@@ -80,6 +99,8 @@ function getInitialPhotoProjectState(): PhotoProjectState {
     exportFormat: 'image/webp',
     exportQuality: 0.9,
     exportResampling: 'smooth',
+    presetIntensity: 100,
+    brandWatermark: { ...DEFAULT_BRAND_WATERMARK },
   };
   return cachedInitialProject;
 }
@@ -138,6 +159,16 @@ function normalizePhotoProject(raw: unknown): PhotoProjectState {
         ? Math.max(0.1, Math.min(1, rec.exportQuality))
         : 0.9,
     exportResampling: rec.exportResampling === 'pixelated' ? 'pixelated' : 'smooth',
+    presetIntensity:
+      typeof rec.presetIntensity === 'number' && Number.isFinite(rec.presetIntensity)
+        ? Math.max(0, Math.min(100, Math.round(rec.presetIntensity)))
+        : 100,
+    brandWatermark: {
+      ...DEFAULT_BRAND_WATERMARK,
+      ...(rec.brandWatermark && typeof rec.brandWatermark === 'object'
+        ? rec.brandWatermark
+        : {}),
+    },
   };
 }
 
@@ -169,6 +200,16 @@ function makeCenteredCropForAspect(
 }
 
 export default function PhotoPage() {
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { activeKit } = useBrainStore();
+  const {
+    presets: colorPresets,
+    savePreset: saveSharedPreset,
+    importCube: importCubePreset,
+    removePreset: deleteSharedPreset,
+  } = useColorPresetsStore();
+
   const initialData = useMemo(() => getInitialPhotoProjectState(), []);
   const [imageCache] = useState(() => new RasterImageCache());
   const [ungradedCanvas] = useState(() => document.createElement('canvas'));
@@ -177,6 +218,7 @@ export default function PhotoPage() {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const interactionSnapshotRef = useRef<PhotoDocumentSnapshot | null>(null);
+  const consumedHandoffIdRef = useRef<string | null>(null);
 
   const {
     projectName,
@@ -206,6 +248,23 @@ export default function PhotoPage() {
 
   const [modalOpen, setModalOpen] = useState(false);
   const [modalTab, setModalTab] = useState<'resize' | 'export'>('export');
+  const [sendMenuOpen, setSendMenuOpen] = useState(false);
+  const [handoffBusy, setHandoffBusy] = useState(false);
+  const [photoToast, setPhotoToast] = useState<string | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setPhotoToast(msg);
+    window.setTimeout(() => {
+      setPhotoToast((cur) => (cur === msg ? null : cur));
+    }, 3200);
+  }, []);
+
+  useEffect(() => {
+    if (!sendMenuOpen) return;
+    const onDown = () => setSendMenuOpen(false);
+    window.addEventListener('pointerdown', onDown);
+    return () => window.removeEventListener('pointerdown', onDown);
+  }, [sendMenuOpen]);
 
   const [cropRect, setCropRect] = useState<CropRect | null>(null);
   const [foregroundColor, setForegroundColor] = useState('#38bdf8');
@@ -379,7 +438,12 @@ export default function PhotoPage() {
     setActiveTool('select');
   }, []);
 
-  // Offscreen Compositor + Lightroom Color Grader + Live RGB Histogram
+  const activePresetObj = useMemo(
+    () => colorPresets.find((p) => p.id === state.activePresetId) ?? null,
+    [colorPresets, state.activePresetId],
+  );
+
+  // Offscreen Compositor + Lightroom Color Grader + 3D .cube LUT + Brand Watermark + Live RGB Histogram
   useEffect(() => {
     const rafId = window.requestAnimationFrame(() => {
       compositeLayers(
@@ -392,7 +456,29 @@ export default function PhotoPage() {
         state.exportResampling,
       );
 
-      const gradedData = renderGradedCanvas(ungradedCanvas, gradedCanvas, state.adjustments);
+      const wmLogoSrc = activeKit.logos?.light ?? activeKit.logos?.dark ?? '';
+      const wmLogoImg =
+        state.brandWatermark.enabled &&
+        state.brandWatermark.mode === 'logo' &&
+        wmLogoSrc
+          ? imageCache.get(wmLogoSrc, () => setImageReadyTick((t) => t + 1))
+          : null;
+
+      const gradedData = renderGradedCanvas(
+        ungradedCanvas,
+        gradedCanvas,
+        state.adjustments,
+        activePresetObj?.cubeLut ?? null,
+        state.presetIntensity,
+        {
+          config: state.brandWatermark,
+          logoImage: wmLogoImg,
+          text: activeKit.watermarkText || activeKit.name,
+          accentColor: activeKit.accentColor,
+          textColor: activeKit.textColor,
+          fontFamily: activeKit.fonts.heading,
+        },
+      );
       if (gradedData) {
         setHistogram(computeHistogram(gradedData));
       }
@@ -406,7 +492,11 @@ export default function PhotoPage() {
     state.docHeight,
     state.layers,
     state.adjustments,
+    state.presetIntensity,
+    state.brandWatermark,
     state.exportResampling,
+    activePresetObj,
+    activeKit,
     imageCache,
     imageReadyTick,
   ]);
@@ -769,36 +859,87 @@ export default function PhotoPage() {
     const handoff = photoLocation.state as StudioHandoffState | null;
     if (!handoff) return;
     photoHandoffRef.current = true;
-    if (handoff.studioFile) {
-      const file = handoff.studioFile;
-      const baseName = file.name.replace(/\.[^.]+$/, '') || 'Studio Photo';
+    queueMicrotask(() => {
+      if (handoff.studioFile) {
+        const file = handoff.studioFile;
+        const baseName = file.name.replace(/\.[^.]+$/, '') || 'Studio Photo';
+        setProjectName(baseName.slice(0, 40));
+        void importImageFileAsRasterLayer(file, imageCache).then(({ layer, width, height }) => {
+          setProjectState((prev) => ({
+            ...prev,
+            docWidth: width,
+            docHeight: height,
+            layers: [layer],
+            selectedLayerId: layer.id,
+          }));
+          window.requestAnimationFrame(() => fitToScreen(width, height));
+        });
+        return;
+      }
+      if (handoff.studioStarter === 'retouch' || handoff.studioPrompt) {
+        setRightDockCollapsed(false);
+        setAdjustmentsCollapsed(false);
+        if (handoff.studioPrompt && handoff.studioStarter === 'prompt') {
+          setProjectName(handoff.studioPrompt.trim().slice(0, 40));
+        }
+      }
+    });
+  }, [photoLocation.state, imageCache, setProjectName, setProjectState, fitToScreen]);
+
+  // Consume incoming cross-app handoff (?handoff=<id>) from Cut or Canvas
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  const handoffIdParam = searchParams.get('handoff');
+  useEffect(() => {
+    if (!handoffIdParam || consumedHandoffIdRef.current === handoffIdParam) return;
+    consumedHandoffIdRef.current = handoffIdParam;
+
+    void consumeStudioHandoff(handoffIdParam).then(async (payload) => {
+      if (!isMountedRef.current) return;
+      if (!payload) {
+        const nextParams = new URLSearchParams(window.location.search);
+        nextParams.delete('handoff');
+        setSearchParams(nextParams, { replace: true });
+        return;
+      }
+
+      const file = handoffPayloadToFile(payload);
+      const baseName = payload.name.replace(/\.[^.]+$/, '') || 'Studio Handoff';
       setProjectName(baseName.slice(0, 40));
-      void importImageFileAsRasterLayer(file, imageCache).then(({ layer, width, height }) => {
-        setProjectState((prev) => ({
-          ...prev,
-          docWidth: width,
-          docHeight: height,
-          layers: [layer],
-          selectedLayerId: layer.id,
-        }));
-        window.requestAnimationFrame(() => fitToScreen(width, height));
-      });
-      return;
-    }
-    if (handoff.studioStarter === 'retouch' || handoff.studioPrompt) {
+      const { layer, width, height } = await importImageFileAsRasterLayer(
+        file,
+        imageCache,
+      );
+      if (!isMountedRef.current) return;
+      setProjectState((prev) => ({
+        ...prev,
+        docWidth: width,
+        docHeight: height,
+        layers: [layer],
+        selectedLayerId: layer.id,
+      }));
       setRightDockCollapsed(false);
       setAdjustmentsCollapsed(false);
-      if (handoff.studioPrompt && handoff.studioStarter === 'prompt') {
-        setProjectName(handoff.studioPrompt.trim().slice(0, 40));
-      }
-    }
-  }, [photoLocation.state, imageCache, setProjectName, setProjectState, fitToScreen]);
+      showToast(`Loaded "${baseName}" from ${payload.sourceTool.toUpperCase()} — ready to grade!`);
+      window.requestAnimationFrame(() => fitToScreen(width, height));
+
+      const nextParams = new URLSearchParams(window.location.search);
+      nextParams.delete('handoff');
+      setSearchParams(nextParams, { replace: true });
+    });
+  }, [handoffIdParam, setSearchParams, imageCache, setProjectName, setProjectState, fitToScreen, showToast]);
 
   // Adjustment mutations
   const handleAdjustmentChange = (key: keyof ColorAdjustments, value: number) => {
     setProjectState((prev) => ({
       ...prev,
-      activePresetId: null,
+      activePresetId: activePresetObj?.cubeLut ? prev.activePresetId : null,
       adjustments: {
         ...prev.adjustments,
         [key]: value,
@@ -815,14 +956,57 @@ export default function PhotoPage() {
     return () => window.removeEventListener('pointerup', handleAdjustmentPointerUp);
   }, [handleAdjustmentPointerUp]);
 
-  const handleApplyPreset = (preset: LookPreset) => {
+  const handleApplyPreset = (preset: SharedColorPreset, intensityPct = 100) => {
     commitDocChange((prev) => ({
       ...prev,
       activePresetId: preset.id,
-      adjustments: {
-        ...DEFAULT_ADJUSTMENTS,
-        ...preset.adjustments,
-      },
+      presetIntensity: intensityPct,
+      adjustments: preset.cubeLut
+        ? { ...DEFAULT_ADJUSTMENTS }
+        : scalePhotoAdjustments(preset.photoAdjustments, intensityPct),
+    }));
+    showToast(`Applied "${preset.name}" (${intensityPct}%).`);
+  };
+
+  const handleChangePresetIntensity = (intensityPct: number) => {
+    const preset = colorPresets.find((p) => p.id === state.activePresetId) ?? null;
+    setProjectState((prev) => ({
+      ...prev,
+      presetIntensity: intensityPct,
+      adjustments:
+        preset && !preset.cubeLut
+          ? scalePhotoAdjustments(preset.photoAdjustments, intensityPct)
+          : prev.adjustments,
+    }));
+  };
+
+  const handleImportCubeFile = async (file: File) => {
+    try {
+      const preset = await importCubePreset(file);
+      handleApplyPreset(preset, 100);
+      showToast(`Imported .cube LUT "${preset.name}" (now available in Photo & Cut).`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to parse .cube LUT file.');
+    }
+  };
+
+  const handleSaveCurrentPreset = (name: string) => {
+    const saved = saveSharedPreset({
+      name,
+      photoAdjustments: state.adjustments,
+    });
+    setProjectState((prev) => ({
+      ...prev,
+      activePresetId: saved.id,
+      presetIntensity: 100,
+    }));
+    showToast(`Saved "${saved.name}" to shared Photo + Cut presets.`);
+  };
+
+  const handleChangeBrandWatermark = (patch: Partial<BrandWatermarkConfig>) => {
+    setProjectState((prev) => ({
+      ...prev,
+      brandWatermark: { ...prev.brandWatermark, ...patch },
     }));
   };
 
@@ -830,8 +1014,60 @@ export default function PhotoPage() {
     commitDocChange((prev) => ({
       ...prev,
       activePresetId: null,
+      presetIntensity: 100,
       adjustments: { ...DEFAULT_ADJUSTMENTS },
     }));
+  };
+
+  const exportFlattenedPngBlob = (): Promise<Blob | null> =>
+    new Promise((resolve) => {
+      gradedCanvas.toBlob((blob) => resolve(blob), 'image/png', 0.95);
+    });
+
+  const handlePhotoHandoff = async (target: 'canvas' | 'cut') => {
+    setSendMenuOpen(false);
+    setHandoffBusy(true);
+    try {
+      const blob = await exportFlattenedPngBlob();
+      if (!blob) {
+        showToast('Could not flatten photo canvas.');
+        return;
+      }
+      const baseName = (projectName.trim() || 'Photo Edit').slice(0, 48);
+      const id = await createStudioHandoff({
+        sourceTool: 'photo',
+        targetTool: target,
+        mode: target === 'canvas' ? 'layer' : 'media',
+        name: `${baseName}.png`,
+        blob,
+        width: state.docWidth,
+        height: state.docHeight,
+      });
+      const dest =
+        target === 'canvas'
+          ? `/canvas/edit?handoff=${encodeURIComponent(id)}`
+          : `/cut?handoff=${encodeURIComponent(id)}`;
+      navigate(dest);
+    } finally {
+      setHandoffBusy(false);
+    }
+  };
+
+  const handlePhotoSaveDrive = async () => {
+    setSendMenuOpen(false);
+    setHandoffBusy(true);
+    try {
+      const blob = await exportFlattenedPngBlob();
+      if (!blob) return;
+      const slug =
+        (projectName.trim() || 'studio-photo')
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-') || 'studio-photo';
+      const res = await saveBlobToGleedwaveDrive(blob, `${slug}.png`);
+      showToast(res.message);
+    } finally {
+      setHandoffBusy(false);
+    }
   };
 
   const handleApplyDocumentResize = async (
@@ -928,6 +1164,68 @@ export default function PhotoPage() {
               {state.theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
               {state.theme === 'dark' ? 'Light' : 'Dark'}
             </button>
+
+            <div
+              className="studio-handoff-anchor"
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              <button
+                id="photo-send-to-btn"
+                type="button"
+                className="btn btn-sm"
+                disabled={handoffBusy}
+                onClick={() => setSendMenuOpen((v) => !v)}
+                title="Send edited photo directly to Canvas, Cut, or Drive"
+              >
+                <Send size={13} /> Send to <ChevronDown size={12} />
+              </button>
+              {sendMenuOpen && (
+                <div className="studio-handoff-menu" role="menu">
+                  <button
+                    id="photo-handoff-canvas-btn"
+                    type="button"
+                    role="menuitem"
+                    className="studio-handoff-item"
+                    onClick={() => void handlePhotoHandoff('canvas')}
+                  >
+                    <LayoutTemplate size={14} color="#38bdf8" />
+                    <div>
+                      <strong>Open in Canvas</strong>
+                      <span>Place in poster / social post</span>
+                    </div>
+                  </button>
+                  <button
+                    id="photo-handoff-cut-btn"
+                    type="button"
+                    role="menuitem"
+                    className="studio-handoff-item"
+                    onClick={() => void handlePhotoHandoff('cut')}
+                  >
+                    <Scissors size={14} color="#facc15" />
+                    <div>
+                      <strong>Send to Cut</strong>
+                      <span>Drop into video Media Library</span>
+                    </div>
+                  </button>
+                  <div className="studio-handoff-sep" />
+                  <button
+                    id="photo-handoff-drive-btn"
+                    type="button"
+                    role="menuitem"
+                    className="studio-handoff-item"
+                    onClick={() => void handlePhotoSaveDrive()}
+                  >
+                    <CloudUpload size={14} color="#22c55e" />
+                    <div>
+                      <strong>Save to Drive</strong>
+                      <span>
+                        {DRIVE_API_ENDPOINT ? 'Upload to R2' : 'drive.gleedwave.ai'}
+                      </span>
+                    </div>
+                  </button>
+                </div>
+              )}
+            </div>
           </>
         }
         exportId="photo-export-btn"
@@ -1078,6 +1376,10 @@ export default function PhotoPage() {
                 <AdjustmentsPanel
                   adjustments={state.adjustments}
                   activePresetId={state.activePresetId}
+                  presetIntensity={state.presetIntensity}
+                  presets={colorPresets}
+                  activeBrandKit={activeKit}
+                  brandWatermark={state.brandWatermark}
                   histogram={histogram}
                   theme={state.theme}
                   collapsed={adjustmentsCollapsed}
@@ -1085,6 +1387,11 @@ export default function PhotoPage() {
                   onChangeAdjustment={handleAdjustmentChange}
                   onCommitAdjustmentStart={beginContinuousEdit}
                   onApplyPreset={handleApplyPreset}
+                  onChangePresetIntensity={handleChangePresetIntensity}
+                  onImportCubeFile={(file) => void handleImportCubeFile(file)}
+                  onSaveCurrentPreset={handleSaveCurrentPreset}
+                  onDeleteCustomPreset={deleteSharedPreset}
+                  onChangeBrandWatermark={handleChangeBrandWatermark}
                   onResetAdjustments={handleResetAdjustments}
                 />
 
@@ -1114,6 +1421,12 @@ export default function PhotoPage() {
           )}
         </aside>
       </div>
+
+      {photoToast && (
+        <div className="studio-handoff-toast" role="status" aria-live="polite">
+          {photoToast}
+        </div>
+      )}
 
       {/* Image Resize & Export / Drive Modal */}
       {modalOpen && (

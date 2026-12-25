@@ -18,6 +18,8 @@ import {
   Bell,
   RectangleHorizontal,
   ArrowUpRight,
+  Stamp,
+  Palette,
 } from 'lucide-react';
 import {
   OVERLAY_ELEMENT_PRESETS,
@@ -30,6 +32,7 @@ import {
   fmtBadgeDuration,
 } from './types';
 import { SAMPLE_CLIP_CATALOG } from './mediaUtils';
+import type { BrandKit } from '../utils/brainStore';
 
 export type VnLibraryTab = 'media' | 'elements' | 'text' | 'audio' | 'transitions';
 type MediaSubFilter = 'default' | 'favorites' | 'stocks';
@@ -60,11 +63,14 @@ interface VnMediaLibraryProps {
   titlePresets: TitlePresetItem[];
   transitionPresets: TransitionPresetItem[];
   activeTargetV1: VideoClip | null;
+  activeBrandKit: BrandKit;
   onTriggerImport: () => void;
   onGenerateSample: (sampleId: SampleClipId) => void;
   onAddAssetToTimeline: (asset: MediaAsset, explicitTrack?: 'V1' | 'A1' | 'A2') => void;
   onAddOverlayPreset: (preset: (typeof OVERLAY_ELEMENT_PRESETS)[number]) => void;
   onAddTitlePreset: (preset: Omit<TextClip, 'id' | 'track' | 'start'>) => void;
+  onDropBrandLogo: () => void;
+  onAddBrandIntroCard: () => void;
   onApplyTransition: (kind: TransitionKind, duration: number, label: string) => void;
 }
 
@@ -86,11 +92,14 @@ export function VnMediaLibrary({
   titlePresets,
   transitionPresets,
   activeTargetV1,
+  activeBrandKit,
   onTriggerImport,
   onGenerateSample,
   onAddAssetToTimeline,
   onAddOverlayPreset,
   onAddTitlePreset,
+  onDropBrandLogo,
+  onAddBrandIntroCard,
   onApplyTransition,
 }: VnMediaLibraryProps) {
   const [subFilter, setSubFilter] = useState<MediaSubFilter>('default');
@@ -466,6 +475,42 @@ export function VnMediaLibrary({
 
         {activeTab === 'elements' && (
           <div className="vn-lib-section">
+            <div className="vn-brand-quick-card" id="cut-lib-brand-card">
+              <div className="vn-brand-quick-head">
+                <span className="vn-brand-quick-title">
+                  <Palette size={12} />
+                  <span>{activeBrandKit.name}</span>
+                </span>
+                <span className="vn-brand-dots">
+                  <i style={{ background: activeBrandKit.primaryColor }} />
+                  <i style={{ background: activeBrandKit.secondaryColor }} />
+                  <i style={{ background: activeBrandKit.accentColor }} />
+                </span>
+              </div>
+              <div className="vn-brand-quick-actions">
+                <button
+                  id="cut-lib-drop-brand-logo"
+                  type="button"
+                  className="vn-brand-quick-btn"
+                  onClick={onDropBrandLogo}
+                  title="Drop active Brand Kit logo watermark onto O1"
+                >
+                  <Stamp size={12} />
+                  <span>+ Brand Logo</span>
+                </button>
+                <button
+                  id="cut-lib-add-brand-intro"
+                  type="button"
+                  className="vn-brand-quick-btn accent"
+                  onClick={onAddBrandIntroCard}
+                  title="Insert brand-colored intro title card onto T1"
+                >
+                  <Sparkles size={12} />
+                  <span>+ Intro Colors</span>
+                </button>
+              </div>
+            </div>
+
             <div className="vn-lib-section-label">
               <span>Overlay Elements (O1)</span>
               <span className="mono">{OVERLAY_ELEMENT_PRESETS.length}</span>

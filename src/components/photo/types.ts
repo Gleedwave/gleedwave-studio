@@ -285,6 +285,22 @@ export interface TextToolSettings {
   shadow: boolean;
 }
 
+export type WatermarkCorner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+
+export interface BrandWatermarkConfig {
+  enabled: boolean;
+  mode: 'logo' | 'text';
+  corner: WatermarkCorner;
+  opacity: number; // 0.1 .. 1
+}
+
+export const DEFAULT_BRAND_WATERMARK: BrandWatermarkConfig = {
+  enabled: false,
+  mode: 'logo',
+  corner: 'bottom-right',
+  opacity: 0.78,
+};
+
 export interface PhotoDocumentSnapshot {
   docWidth: number;
   docHeight: number;
@@ -302,6 +318,8 @@ export interface PhotoProjectState extends PhotoDocumentSnapshot {
   exportFormat: ExportMime;
   exportQuality: number; // 0.1..1
   exportResampling: ResamplingQuality;
+  presetIntensity: number; // 0..100
+  brandWatermark: BrandWatermarkConfig;
 }
 
 export interface HistogramData {

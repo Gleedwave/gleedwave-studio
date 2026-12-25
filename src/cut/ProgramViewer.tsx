@@ -652,6 +652,22 @@ export function ProgramViewer({
                       <ArrowUpRight size={13} /> {oClip.label}
                     </span>
                   )}
+                  {oClip.kind === 'brand-logo' &&
+                    (oClip.imageUrl ? (
+                      <img
+                        src={oClip.imageUrl}
+                        alt={oClip.label}
+                        className="vn-ov-brand-logo"
+                        draggable={false}
+                      />
+                    ) : (
+                      <span
+                        className="vn-ov-sparkle"
+                        style={{ borderColor: oClip.accentColor, color: '#f8fafc' }}
+                      >
+                        {oClip.label}
+                      </span>
+                    ))}
                 </div>
               );
             })}

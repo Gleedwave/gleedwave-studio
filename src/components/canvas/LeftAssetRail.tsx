@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type DragEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import {
   LayoutTemplate,
   Shapes,
@@ -22,7 +22,11 @@ import {
   Image as ImageIcon,
   Folder,
   Loader2,
+  Sparkles,
+  ExternalLink,
 } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import type { BrandKit } from '../../utils/brainStore';
 import {
   BACKGROUND_GRADIENTS,
   ELEMENT_CATALOG,
@@ -52,6 +56,7 @@ import type {
 
 export type LeftRailTab =
   | 'design'
+  | 'brand'
   | 'elements'
   | 'text'
   | 'uploads'
@@ -61,6 +66,13 @@ export type LeftRailTab =
 interface LeftAssetRailProps {
   activeTab: LeftRailTab | null;
   onSelectTab: (tab: LeftRailTab | null) => void;
+  activeBrandKit: BrandKit;
+  brandKits: BrandKit[];
+  onSelectBrandKit: (id: string) => void;
+  onInsertBrandLogo: (variant: 'light' | 'dark') => void;
+  onApplyBrandColor: (hex: string) => void;
+  onApplyBrandTypography: (scope: 'selected' | 'all') => void;
+  onAddBrandText: (role: 'heading' | 'body') => void;
   activeTemplateId?: string;
   catalogEntries: TemplateCatalogEntry[];
   catalogLoading: boolean;
@@ -88,6 +100,7 @@ interface LeftAssetRailProps {
 
 const RAIL_TABS: { id: LeftRailTab; label: string; icon: typeof LayoutTemplate }[] = [
   { id: 'design', label: 'Design', icon: LayoutTemplate },
+  { id: 'brand', label: 'Brand Kit', icon: Sparkles },
   { id: 'elements', label: 'Elements', icon: Shapes },
   { id: 'text', label: 'Text', icon: Type },
   { id: 'uploads', label: 'Uploads', icon: Upload },
@@ -221,6 +234,13 @@ function CatalogTemplateCard({
 export function LeftAssetRail({
   activeTab,
   onSelectTab,
+  activeBrandKit,
+  brandKits,
+  onSelectBrandKit,
+  onInsertBrandLogo,
+  onApplyBrandColor,
+  onApplyBrandTypography,
+  onAddBrandText,
   activeTemplateId,
   catalogEntries,
   catalogLoading,
@@ -261,24 +281,31 @@ export function LeftAssetRail({
     });
   }, []);
 
-  const filteredCatalog = catalogEntries.filter((entry) => {
-    const matchesCat = tplCategory === 'All' || entry.category === tplCategory;
-    const q = tplSearch.trim().toLowerCase();
-    const matchesQuery =
-      !q ||
-      entry.title.toLowerCase().includes(q) ||
-      entry.category.toLowerCase().includes(q) ||
-      entry.source.toLowerCase().includes(q) ||
-      (entry.tags ?? []).some((tag) => tag.toLowerCase().includes(q));
-    return matchesCat && matchesQuery;
-  });
+  const filteredCatalog = useMemo(
+    () =>
+      catalogEntries.filter((entry) => {
+        const matchesCat = tplCategory === 'All' || entry.category === tplCategory;
+        const q = tplSearch.trim().toLowerCase();
+        const matchesQuery =
+          !q ||
+          entry.title.toLowerCase().includes(q) ||
+          entry.category.toLowerCase().includes(q) ||
+          entry.source.toLowerCase().includes(q) ||
+          (entry.tags ?? []).some((tag) => tag.toLowerCase().includes(q));
+        return matchesCat && matchesQuery;
+      }),
+    [catalogEntries, tplCategory, tplSearch],
+  );
 
-  const visibleCatalog = filteredCatalog.slice(0, tplLimit);
+  const visibleCatalog = useMemo(
+    () => filteredCatalog.slice(0, tplLimit),
+    [filteredCatalog, tplLimit],
+  );
 
   useEffect(() => {
     if (activeTab !== 'design' || visibleCatalog.length === 0) return;
     void ensureThumbPacksForEntries(visibleCatalog);
-  }, [activeTab, tplCategory, tplSearch, tplLimit, catalogEntries.length]);
+  }, [activeTab, visibleCatalog]);
 
   const filteredElements = ELEMENT_CATALOG.filter((el) => {
     const matchesCat = elCategory === 'All' || el.category === elCategory;
@@ -447,6 +474,152 @@ export function LeftAssetRail({
                     No templates match “{tplSearch}” in {tplCategory}.
                   </div>
                 )}
+              </div>
+            )}
+
+            {/* BRAND KIT TAB (Synced live with Brain) */}
+            {activeTab === 'brand' && (
+              <div className="cnv-drawer-stack">
+                <div className="cnv-brand-kit-header">
+                  <select
+                    id="canvas-brand-kit-select"
+                    className="cnv-brand-select"
+                    aria-label="Active Brand Kit"
+                    value={activeBrandKit.id}
+                    onChange={(e) => onSelectBrandKit(e.target.value)}
+                  >
+                    {brandKits.map((kit) => (
+                      <option key={kit.id} value={kit.id}>
+                        {kit.name}
+                      </option>
+                    ))}
+                  </select>
+                  <Link
+                    id="canvas-manage-brand-link"
+                    to="/brain"
+                    className="cnv-brand-edit-link"
+                    title="Edit brand kits in Brain"
+                  >
+                    <span>Brain</span>
+                    <ExternalLink size={11} />
+                  </Link>
+                </div>
+
+                <div className="cnv-section-label">Brand Logos</div>
+                <div className="cnv-brand-logo-grid">
+                  {(
+                    [
+                      ['light', 'Light Logo', 'dark-bg'],
+                      ['dark', 'Dark Logo', 'light-bg'],
+                    ] as const
+                  ).map(([variant, label, bgClass]) => {
+                    const src = activeBrandKit.logos?.[variant];
+                    return (
+                      <button
+                        key={variant}
+                        id={`canvas-insert-logo-${variant}`}
+                        type="button"
+                        className={`cnv-brand-logo-card ${bgClass}`}
+                        disabled={!src}
+                        onClick={() => onInsertBrandLogo(variant)}
+                        title={
+                          src
+                            ? `Insert ${label} onto canvas`
+                            : `Upload a ${label} in Brain first`
+                        }
+                      >
+                        {src ? (
+                          <img src={src} alt={label} />
+                        ) : (
+                          <span className="cnv-brand-logo-missing">No {label}</span>
+                        )}
+                        <span className="cnv-brand-logo-cap">{label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="cnv-section-label">
+                  Brand Palette{' '}
+                  <span style={{ fontWeight: 500, opacity: 0.7 }}>
+                    ({selectedIds.length > 0 ? 'Applies to selection' : 'Sets background'})
+                  </span>
+                </div>
+                <div className="cnv-brand-swatch-grid">
+                  {(
+                    [
+                      ['primary', 'Primary', activeBrandKit.primaryColor],
+                      ['secondary', 'Secondary', activeBrandKit.secondaryColor],
+                      ['accent', 'Accent', activeBrandKit.accentColor],
+                      ['background', 'BG', activeBrandKit.surfaceColor],
+                      ['text', 'Text', activeBrandKit.textColor],
+                    ] as const
+                  ).map(([key, label, hex]) => (
+                    <button
+                      key={key}
+                      id={`canvas-brand-swatch-${key}`}
+                      type="button"
+                      className="cnv-brand-swatch-btn"
+                      onClick={() => onApplyBrandColor(hex)}
+                      title={`Apply ${label} (${hex})`}
+                    >
+                      <span
+                        className="cnv-brand-swatch-dot"
+                        style={{ background: hex }}
+                      />
+                      <span className="cnv-brand-swatch-lbl">{label}</span>
+                      <span className="cnv-brand-swatch-hex mono">{hex}</span>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="cnv-section-label">Brand Typography</div>
+                <div className="cnv-brand-type-box">
+                  <div
+                    className="cnv-brand-type-sample"
+                    style={{ fontFamily: activeBrandKit.fonts.heading }}
+                  >
+                    Heading · {activeBrandKit.name}
+                  </div>
+                  <div
+                    className="cnv-brand-type-body"
+                    style={{ fontFamily: activeBrandKit.fonts.body }}
+                  >
+                    Body text preview paired from your active Brain kit.
+                  </div>
+                  <div className="cnv-brand-type-actions">
+                    <button
+                      id="canvas-apply-brand-fonts-btn"
+                      type="button"
+                      className="cnv-load-more-btn"
+                      onClick={() =>
+                        onApplyBrandTypography(selectedIds.length > 0 ? 'selected' : 'all')
+                      }
+                    >
+                      {selectedIds.length > 0
+                        ? 'Apply Brand Fonts to Selection'
+                        : 'Apply Brand Fonts to Page'}
+                    </button>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                      <button
+                        id="canvas-add-brand-heading-btn"
+                        type="button"
+                        className="cnv-filter-pill"
+                        onClick={() => onAddBrandText('heading')}
+                      >
+                        + Brand Heading
+                      </button>
+                      <button
+                        id="canvas-add-brand-body-btn"
+                        type="button"
+                        className="cnv-filter-pill"
+                        onClick={() => onAddBrandText('body')}
+                      >
+                        + Brand Body
+                      </button>
+                    </div>
+                  </div>
+                </div>
               </div>
             )}
 

@@ -7,7 +7,7 @@ import {
   type ChangeEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import type { StudioHandoffState } from '../utils/studioRouter';
 import type { FFmpeg } from '@ffmpeg/ffmpeg';
 import {
@@ -31,8 +31,25 @@ import {
   CloudUpload,
   Check,
   Loader2,
+  Send,
+  ChevronDown,
+  Image as ImageIcon,
+  LayoutTemplate,
 } from 'lucide-react';
 import { useStudioProject } from '../utils/projectStore';
+import { getActiveBrandKit, useBrainStore } from '../utils/brainStore';
+import {
+  scaleCutGrade,
+  useColorPresetsStore,
+  type SharedColorPreset,
+} from '../lib/colorPresets';
+import {
+  DRIVE_API_ENDPOINT,
+  consumeStudioHandoff,
+  createStudioHandoff,
+  handoffPayloadToFile,
+  saveBlobToGleedwaveDrive,
+} from '../lib/studioHandoff';
 import {
   CUT_SCHEMA_VERSION,
   DEFAULT_AUDIO_CHANNELS,
@@ -77,7 +94,7 @@ import {
   createMediaAssetFromBlob,
   generateSampleClipBundle,
 } from '../cut/mediaUtils';
-import { renderVideoScope } from '../cut/colorUtils';
+import { buildLiveGradeCss, renderVideoScope } from '../cut/colorUtils';
 import { loadSelfHostedFfmpeg, runDeliverExport } from '../cut/ffmpegExport';
 import { getVoiceEffectPreset, makeDistortionCurve } from '../cut/voiceEffects';
 import { ColorWheel } from '../cut/ColorWheel';
@@ -92,7 +109,7 @@ import {
   type TransitionPresetItem,
   type VnLibraryTab,
 } from '../cut/VnMediaLibrary';
-import { VnInspectorPanel, type ColorLookPreset } from '../cut/VnInspectorPanel';
+import { VnInspectorPanel } from '../cut/VnInspectorPanel';
 
 const SHORTCUT_ITEMS: { keys: string; desc: string }[] = [
   { keys: 'Space', desc: 'Play / Pause timeline' },
@@ -242,57 +259,6 @@ const TRANSITION_PRESETS: TransitionPresetItem[] = [
   },
 ];
 
-const LOOK_PRESETS: ColorLookPreset[] = [
-  {
-    name: 'Teal & Orange Cinema',
-    desc: 'Warm highlights, cool shadows',
-    patch: {
-      lift: { r: -0.25, g: 0.04, b: 0.3, y: -0.05 },
-      gamma: { r: 0.05, g: 0, b: -0.04, y: 0 },
-      gain: { r: 0.28, g: 0.08, b: -0.22, y: 0.05 },
-      contrast: 114,
-      saturation: 115,
-      vignette: 26,
-    },
-  },
-  {
-    name: 'Crisp Studio Rec.709',
-    desc: 'Balanced punchy daylight',
-    patch: {
-      lift: { r: 0, g: 0, b: 0, y: -0.02 },
-      gamma: { r: 0, g: 0, b: 0, y: 0.04 },
-      gain: { r: 0.04, g: 0.04, b: 0.04, y: 0.06 },
-      contrast: 108,
-      saturation: 108,
-      vignette: 8,
-    },
-  },
-  {
-    name: 'Noir Monochrome',
-    desc: 'High-contrast B&W film look',
-    patch: {
-      lift: { r: 0, g: 0, b: 0, y: -0.1 },
-      gamma: { r: 0, g: 0, b: 0, y: 0 },
-      gain: { r: 0, g: 0, b: 0, y: 0.14 },
-      contrast: 132,
-      saturation: 0,
-      vignette: 42,
-    },
-  },
-  {
-    name: 'Warm Golden Hour',
-    desc: 'Soft sunset glow',
-    patch: {
-      temperature: 42,
-      tint: 8,
-      exposure: 0.15,
-      contrast: 106,
-      saturation: 118,
-      vignette: 18,
-    },
-  },
-];
-
 function packMagneticV1(clips: VideoClip[]): VideoClip[] {
   const sorted = [...clips].sort((a, b) => a.start - b.start);
   let cursor = 0;
@@ -338,6 +304,24 @@ interface AudioStripNodes {
 
 export default function CutPage() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { brain } = useBrainStore();
+  const activeBrandKit = useMemo(() => getActiveBrandKit(brain), [brain]);
+  const {
+    presets: sharedColorPresets,
+    savePreset: saveSharedColorPreset,
+    importCube: importSharedCubeFile,
+    removePreset: deleteSharedColorPreset,
+  } = useColorPresetsStore();
+
+  const [handoffMenuOpen, setHandoffMenuOpen] = useState(false);
+  const [cutToast, setCutToast] = useState<string | null>(null);
+  const cutToastTimerRef = useRef<number | null>(null);
+  const showCutToast = useCallback((msg: string) => {
+    setCutToast(msg);
+    if (cutToastTimerRef.current) window.clearTimeout(cutToastTimerRef.current);
+    cutToastTimerRef.current = window.setTimeout(() => setCutToast(null), 3200);
+  }, []);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
@@ -1281,19 +1265,56 @@ export default function CutPage() {
     const handoff = cutLocation.state as StudioHandoffState | null;
     if (!handoff) return;
     cutHandoffRef.current = true;
-    if (handoff.studioFile) {
-      const baseName = handoff.studioFile.name.replace(/\.[^.]+$/, '') || 'Imported Cut';
-      setProjectName(baseName.slice(0, 40));
-      void registerFilesToBin([handoff.studioFile], true);
-      return;
-    }
-    if (handoff.studioPrompt) {
-      const cleanTitle = handoff.studioPrompt.trim().slice(0, 40);
-      if (cleanTitle) setProjectName(cleanTitle);
-      const brainSuffix = handoff.brainContext ? ` · Brain: ${handoff.brainContext.kitName}` : '';
-      setStatusMessage(`Starter ready: "${handoff.studioPrompt}"${brainSuffix}`);
-    }
+    queueMicrotask(() => {
+      if (handoff.studioFile) {
+        const baseName = handoff.studioFile.name.replace(/\.[^.]+$/, '') || 'Imported Cut';
+        setProjectName(baseName.slice(0, 40));
+        void registerFilesToBin([handoff.studioFile], true);
+        return;
+      }
+      if (handoff.studioPrompt) {
+        const cleanTitle = handoff.studioPrompt.trim().slice(0, 40);
+        if (cleanTitle) setProjectName(cleanTitle);
+        const brainSuffix = handoff.brainContext ? ` · Brain: ${handoff.brainContext.kitName}` : '';
+        setStatusMessage(`Starter ready: "${handoff.studioPrompt}"${brainSuffix}`);
+      }
+    });
   }, [cutLocation.state, registerFilesToBin, setProjectName]);
+
+  // Cross-App Handoff receiver (?handoff=<id> from Photo or Canvas)
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  const consumedHandoffIdRef = useRef<string | null>(null);
+  const handoffIdParam = searchParams.get('handoff');
+  useEffect(() => {
+    if (!handoffIdParam || consumedHandoffIdRef.current === handoffIdParam) return;
+    consumedHandoffIdRef.current = handoffIdParam;
+    void (async () => {
+      const payload = await consumeStudioHandoff(handoffIdParam);
+      if (!isMountedRef.current) return;
+      if (payload) {
+        const file = handoffPayloadToFile(payload);
+        setActivePage('edit');
+        setLibraryTab('media');
+        setLeftCollapsed(false);
+        await registerFilesToBin([file], true);
+        if (!isMountedRef.current) return;
+        const sourceLabel = payload.sourceTool === 'photo' ? 'Photo' : 'Canvas';
+        const msg = `Loaded "${payload.name}" from ${sourceLabel} into Media Library & V1.`;
+        setStatusMessage(msg);
+        showCutToast(msg);
+      }
+      const next = new URLSearchParams(window.location.search);
+      next.delete('handoff');
+      setSearchParams(next, { replace: true });
+    })();
+  }, [handoffIdParam, setSearchParams, registerFilesToBin, showCutToast]);
 
   const handleGenerateSample = useCallback(
     async (sampleId: SampleClipId, autoAdd = true) => {
@@ -2191,6 +2212,332 @@ export default function CutPage() {
     [v1Clips, patchV1Clip],
   );
 
+  // Brand Kit quick actions (O1 Logo Watermark & T1 Brand Intro Colors)
+  const handleDropBrandLogo = useCallback(() => {
+    pushHistory(currentSnapshot());
+    const logoUrl = activeBrandKit.logos?.light || activeBrandKit.logos?.dark;
+    const clip: OverlayClip = {
+      id: makeId('o1'),
+      track: 'O1',
+      kind: 'brand-logo',
+      label: activeBrandKit.watermarkText || activeBrandKit.name,
+      imageUrl: logoUrl,
+      start: Number(Math.max(0, playhead).toFixed(2)),
+      duration: Math.max(4, Math.min(8, totalDuration - playhead || 5)),
+      posX: 84,
+      posY: 14,
+      scale: 1,
+      opacity: Math.max(0.25, Math.min(1, activeBrandKit.watermarkOpacity ?? 0.85)),
+      accentColor: activeBrandKit.accentColor,
+    };
+    patchPersisted({ o1Visible: true, o1Clips: [...o1Clips, clip] });
+    setSelectedKeys([clipKey('O1', clip.id)]);
+    setInspectorTab('text');
+    const msg = `Dropped "${activeBrandKit.name}" Brand Logo onto O1.`;
+    setStatusMessage(msg);
+    showCutToast(msg);
+  }, [
+    activeBrandKit,
+    playhead,
+    totalDuration,
+    o1Clips,
+    currentSnapshot,
+    pushHistory,
+    patchPersisted,
+    showCutToast,
+  ]);
+
+  const handleAddBrandIntroCard = useCallback(() => {
+    pushHistory(currentSnapshot());
+    const safeT1 = t1Clips ?? [];
+    const isUntouchedDefault =
+      safeT1.length === 1 &&
+      safeT1[0].id === DEFAULT_T1_CLIPS[0].id &&
+      safeT1[0].text === DEFAULT_T1_CLIPS[0].text &&
+      playhead < 3;
+
+    let start = Number(Math.max(0, playhead).toFixed(2));
+    let baseList = safeT1;
+    if (isUntouchedDefault) {
+      start = 0;
+      baseList = [];
+    } else {
+      const overlapping = safeT1.filter(
+        (c) => start < c.start + c.duration && start + 3.5 > c.start,
+      );
+      if (overlapping.length > 0) {
+        start = Number(
+          Math.max(...overlapping.map((c) => c.start + c.duration)).toFixed(2),
+        );
+      }
+    }
+
+    const clip: TextClip = {
+      id: makeId('t1'),
+      track: 'T1',
+      text: activeBrandKit.name.toUpperCase(),
+      subtitle: activeBrandKit.tagline || activeBrandKit.watermarkText || 'Brand Intro',
+      start,
+      duration: 3.5,
+      color: activeBrandKit.surfaceColor || '#ffffff',
+      bgColor: activeBrandKit.primaryColor || '#2563eb',
+      pillBg: true,
+      textShadow: true,
+      fontSize: 32,
+      position: 'center',
+      posX: 50,
+      posY: 50,
+      opacity: 1,
+      fadeIn: 0.3,
+      fadeOut: 0.3,
+    };
+    patchPersisted({ t1Visible: true, t1Clips: [...baseList, clip] });
+    setSelectedKeys([clipKey('T1', clip.id)]);
+    setPlayhead(Number((start + 0.1).toFixed(2)));
+    setInspectorTab('text');
+    const msg = `Inserted "${activeBrandKit.name}" Brand Intro card on T1.`;
+    setStatusMessage(msg);
+    showCutToast(msg);
+  }, [
+    activeBrandKit,
+    playhead,
+    t1Clips,
+    currentSnapshot,
+    pushHistory,
+    patchPersisted,
+    showCutToast,
+  ]);
+
+  // Shared LUTs & Presets Pack (synced with Photo)
+  const handleApplySharedColorPreset = useCallback(
+    (preset: SharedColorPreset, intensityPct = 100) => {
+      if (!gradingTargetV1) return;
+      const pct = Math.max(0, Math.min(100, Math.round(intensityPct)));
+      const nextColor = scaleCutGrade(preset.cutGrade, pct / 100);
+      patchV1Clip(
+        gradingTargetV1.id,
+        {
+          color: nextColor,
+          colorPresetId: preset.id,
+          colorPresetIntensity: pct,
+        },
+        true,
+      );
+      setScopeRedrawTick((n) => n + 1);
+      setStatusMessage(`Applied "${preset.name}" (${pct}%) to ${gradingTargetV1.name}.`);
+    },
+    [gradingTargetV1, patchV1Clip],
+  );
+
+  const handleChangePresetIntensity = useCallback(
+    (intensityPct: number) => {
+      if (!gradingTargetV1) return;
+      const pct = Math.max(0, Math.min(100, Math.round(intensityPct)));
+      const preset = sharedColorPresets.find(
+        (p) => p.id === gradingTargetV1.colorPresetId,
+      );
+      if (!preset) {
+        patchV1Clip(gradingTargetV1.id, { colorPresetIntensity: pct }, false);
+        return;
+      }
+      const nextColor = scaleCutGrade(preset.cutGrade, pct / 100);
+      patchV1Clip(
+        gradingTargetV1.id,
+        { color: nextColor, colorPresetIntensity: pct },
+        false,
+      );
+      setScopeRedrawTick((n) => n + 1);
+    },
+    [gradingTargetV1, sharedColorPresets, patchV1Clip],
+  );
+
+  const handleImportCubeFile = useCallback(
+    async (file: File) => {
+      try {
+        const imported = await importSharedCubeFile(file);
+        const msg = `Imported .cube LUT "${imported.name}" (shared with Photo & Cut).`;
+        setStatusMessage(msg);
+        showCutToast(msg);
+        if (gradingTargetV1) {
+          handleApplySharedColorPreset(imported, 100);
+        }
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'Unable to parse .cube LUT file.';
+        setStatusMessage(msg);
+        showCutToast(msg);
+      }
+    },
+    [importSharedCubeFile, gradingTargetV1, handleApplySharedColorPreset, showCutToast],
+  );
+
+  const handleSaveCurrentColorPreset = useCallback(
+    (name: string) => {
+      if (!gradingTargetV1) return;
+      const saved = saveSharedColorPreset({
+        name,
+        cutGrade: gradingTargetV1.color,
+      });
+      patchV1Clip(
+        gradingTargetV1.id,
+        { colorPresetId: saved.id, colorPresetIntensity: 100 },
+        false,
+      );
+      const msg = `Saved look "${saved.name}" (available in Photo & Cut).`;
+      setStatusMessage(msg);
+      showCutToast(msg);
+    },
+    [gradingTargetV1, saveSharedColorPreset, patchV1Clip, showCutToast],
+  );
+
+  const handleDeleteCustomColorPreset = useCallback(
+    (id: string) => {
+      deleteSharedColorPreset(id);
+      if (gradingTargetV1?.colorPresetId === id) {
+        patchV1Clip(gradingTargetV1.id, { colorPresetId: undefined }, false);
+      }
+      setStatusMessage('Removed custom look preset.');
+    },
+    [deleteSharedColorPreset, gradingTargetV1, patchV1Clip],
+  );
+
+  // Cross-App Handoff (Zero Download/Re-upload): Capture current playhead frame as PNG
+  const captureCurrentPlayheadFramePng = useCallback(async (): Promise<{
+    blob: Blob;
+    width: number;
+    height: number;
+    title: string;
+  }> => {
+    const canvas = document.createElement('canvas');
+    const vid = videoRef.current;
+    const img = imageRef.current;
+    const hasVideoFrame =
+      Boolean(activeV1Clip && activeV1Asset?.kind === 'video' && vid && vid.videoWidth > 0 && vid.readyState >= 2);
+    const hasImageFrame =
+      Boolean(activeV1Clip && activeV1Asset?.kind === 'image' && img && img.naturalWidth > 0);
+
+    const w = hasVideoFrame
+      ? vid!.videoWidth
+      : hasImageFrame
+        ? img!.naturalWidth
+        : 1280;
+    const h = hasVideoFrame
+      ? vid!.videoHeight
+      : hasImageFrame
+        ? img!.naturalHeight
+        : 720;
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D context unavailable.');
+
+    const grade = activeV1Clip?.color ?? DEFAULT_COLOR_GRADE;
+    const liveCss = buildLiveGradeCss(grade);
+
+    if (hasVideoFrame && vid) {
+      ctx.save();
+      ctx.filter = liveCss.filter;
+      ctx.drawImage(vid, 0, 0, w, h);
+      ctx.restore();
+    } else if (hasImageFrame && img) {
+      ctx.save();
+      ctx.filter = liveCss.filter;
+      ctx.drawImage(img, 0, 0, w, h);
+      ctx.restore();
+    } else {
+      // Branded slate fallback when timeline has no active video frame
+      const grad = ctx.createLinearGradient(0, 0, w, h);
+      grad.addColorStop(0, activeBrandKit.primaryColor || '#2563eb');
+      grad.addColorStop(1, activeBrandKit.secondaryColor || '#0f172a');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 44px Inter, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(projectName.trim() || activeBrandKit.name, w / 2, h / 2 - 14);
+      ctx.fillStyle = 'rgba(255,255,255,0.78)';
+      ctx.font = '500 20px Inter, system-ui, sans-serif';
+      ctx.fillText(`Frame @ ${fmtShortTime(playhead)}`, w / 2, h / 2 + 30);
+    }
+
+    if (liveCss.tintOverlay !== 'transparent') {
+      ctx.save();
+      ctx.globalCompositeOperation = 'soft-light';
+      ctx.fillStyle = liveCss.tintOverlay;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    }
+
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(
+        (b) => (b ? resolve(b) : reject(new Error('Failed to encode frame PNG.'))),
+        'image/png',
+      );
+    });
+    const baseTitle = `${projectName.trim() || 'Cut Frame'} (${fmtShortTime(playhead)})`;
+    return { blob, width: w, height: h, title: baseTitle };
+  }, [activeV1Clip, activeV1Asset, activeBrandKit, projectName, playhead]);
+
+  const handleSendFrameToPhoto = useCallback(async () => {
+    setHandoffMenuOpen(false);
+    try {
+      const frame = await captureCurrentPlayheadFramePng();
+      const id = await createStudioHandoff({
+        sourceTool: 'cut',
+        targetTool: 'photo',
+        mode: 'replace',
+        name: frame.title,
+        blob: frame.blob,
+        width: frame.width,
+        height: frame.height,
+      });
+      navigate(`/photo?handoff=${encodeURIComponent(id)}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to capture playhead frame.';
+      setStatusMessage(msg);
+      showCutToast(msg);
+    }
+  }, [captureCurrentPlayheadFramePng, navigate, showCutToast]);
+
+  const handleUseFrameInCanvas = useCallback(async () => {
+    setHandoffMenuOpen(false);
+    try {
+      const frame = await captureCurrentPlayheadFramePng();
+      const id = await createStudioHandoff({
+        sourceTool: 'cut',
+        targetTool: 'canvas',
+        mode: 'background',
+        name: frame.title,
+        blob: frame.blob,
+        width: frame.width,
+        height: frame.height,
+      });
+      navigate(`/canvas/edit?handoff=${encodeURIComponent(id)}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to capture playhead frame.';
+      setStatusMessage(msg);
+      showCutToast(msg);
+    }
+  }, [captureCurrentPlayheadFramePng, navigate, showCutToast]);
+
+  const handleSaveFrameToDrive = useCallback(async () => {
+    setHandoffMenuOpen(false);
+    try {
+      const frame = await captureCurrentPlayheadFramePng();
+      const res = await saveBlobToGleedwaveDrive(
+        frame.blob,
+        `${(projectName.trim() || 'cut-frame').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.png`,
+      );
+      setStatusMessage(res.message);
+      showCutToast(res.message);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to capture frame for Drive.';
+      setStatusMessage(msg);
+      showCutToast(msg);
+    }
+  }, [captureCurrentPlayheadFramePng, projectName, showCutToast]);
+
   // Resizable splitter drag helper
   const startSplitterDrag = (
     e: ReactPointerEvent<HTMLDivElement>,
@@ -2521,19 +2868,73 @@ export default function CutPage() {
           >
             <HelpCircle size={13} />
           </button>
-          <button
-            id="vn-save-drive-btn"
-            type="button"
-            className="vn-top-btn labeled"
-            title="Save rendered video to Gleedwave Drive"
-            onClick={() => {
-              setStatusMessage('Open Deliver to render and send directly to Gleedwave Drive.');
-              handleSwitchPage('deliver');
-            }}
-          >
-            <CloudUpload size={13} />
-            <span>Drive</span>
-          </button>
+          <div className="studio-handoff-anchor">
+            <button
+              id="cut-handoff-menu-btn"
+              type="button"
+              className={`vn-top-btn labeled ${handoffMenuOpen ? 'active' : ''}`}
+              title="Send current frame to Photo, Canvas, or Drive"
+              aria-expanded={handoffMenuOpen}
+              onClick={() => setHandoffMenuOpen((v) => !v)}
+            >
+              <Send size={12} />
+              <span>Send to</span>
+              <ChevronDown size={11} />
+            </button>
+            {handoffMenuOpen && (
+              <div
+                className="studio-handoff-menu"
+                role="menu"
+                onMouseLeave={() => setHandoffMenuOpen(false)}
+              >
+                <div className="studio-handoff-menu-head">
+                  Cross-App Handoff (Zero Download)
+                </div>
+                <button
+                  id="cut-handoff-photo-btn"
+                  type="button"
+                  role="menuitem"
+                  className="studio-handoff-item"
+                  onClick={() => void handleSendFrameToPhoto()}
+                >
+                  <ImageIcon size={14} />
+                  <span>
+                    <strong>Send Frame to Photo</strong>
+                    <small>Capture playhead frame as PNG for retouching</small>
+                  </span>
+                </button>
+                <button
+                  id="cut-handoff-canvas-btn"
+                  type="button"
+                  role="menuitem"
+                  className="studio-handoff-item"
+                  onClick={() => void handleUseFrameInCanvas()}
+                >
+                  <LayoutTemplate size={14} />
+                  <span>
+                    <strong>Use Frame in Canvas</strong>
+                    <small>Set playhead frame as thumbnail background</small>
+                  </span>
+                </button>
+                <div className="studio-handoff-sep" />
+                <button
+                  id="cut-handoff-drive-btn"
+                  type="button"
+                  role="menuitem"
+                  className="studio-handoff-item"
+                  onClick={() => void handleSaveFrameToDrive()}
+                >
+                  <CloudUpload size={14} />
+                  <span>
+                    <strong>Save to Drive</strong>
+                    <small>
+                      {DRIVE_API_ENDPOINT ? 'Upload frame to R2' : 'drive.gleedwave.ai hook'}
+                    </small>
+                  </span>
+                </button>
+              </div>
+            )}
+          </div>
           <button
             id="cut-export-btn"
             type="button"
@@ -2593,11 +2994,14 @@ export default function CutPage() {
                   titlePresets={TITLE_PRESETS}
                   transitionPresets={TRANSITION_PRESETS}
                   activeTargetV1={gradingTargetV1}
+                  activeBrandKit={activeBrandKit}
                   onTriggerImport={() => mediaInputRef.current?.click()}
                   onGenerateSample={(id) => void handleGenerateSample(id, true)}
                   onAddAssetToTimeline={addAssetToTimeline}
                   onAddOverlayPreset={handleAddOverlayPreset}
                   onAddTitlePreset={handleAddTitlePreset}
+                  onDropBrandLogo={handleDropBrandLogo}
+                  onAddBrandIntroCard={handleAddBrandIntroCard}
                   onApplyTransition={(kind, duration, label) => {
                     if (!gradingTargetV1) return;
                     patchV1Clip(
@@ -2701,7 +3105,8 @@ export default function CutPage() {
               selectedO1={selectedO1}
               linkToggleState={linkToggleState}
               transformMode={transformMode}
-              lookPresets={LOOK_PRESETS}
+              sharedColorPresets={sharedColorPresets}
+              activeBrandKit={activeBrandKit}
               titlePresets={TITLE_PRESETS}
               onToggleLinkSelected={handleToggleLinkSelected}
               onToggleTransformMode={() => setTransformMode((v) => !v)}
@@ -2712,6 +3117,13 @@ export default function CutPage() {
               onPatchT1={patchT1Clip}
               onPatchO1={patchO1Clip}
               onApplyVoiceEffect={handleApplyVoiceEffect}
+              onApplySharedColorPreset={handleApplySharedColorPreset}
+              onChangePresetIntensity={handleChangePresetIntensity}
+              onImportCubeFile={(file) => void handleImportCubeFile(file)}
+              onSaveCurrentColorPreset={handleSaveCurrentColorPreset}
+              onDeleteCustomColorPreset={handleDeleteCustomColorPreset}
+              onDropBrandLogo={handleDropBrandLogo}
+              onAddBrandIntroCard={handleAddBrandIntroCard}
               onFreezeFrame={() => void handleFreezeFrame()}
               onOpenColorPage={() => handleSwitchPage('color')}
               onStatus={setStatusMessage}
@@ -3284,6 +3696,12 @@ export default function CutPage() {
               ))}
             </div>
           </div>
+        </div>
+      )}
+
+      {cutToast && (
+        <div className="studio-handoff-toast" role="status">
+          {cutToast}
         </div>
       )}
     </div>

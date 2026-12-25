@@ -7,27 +7,42 @@ import {
   Sun,
   Palette,
   Wand2,
+  Upload,
+  BookmarkPlus,
+  Trash2,
+  Stamp,
 } from 'lucide-react';
 import {
   DEFAULT_ADJUSTMENTS,
-  LOOK_PRESETS,
+  type BrandWatermarkConfig,
   type CanvasTheme,
   type ColorAdjustments,
   type HistogramData,
-  type LookPreset,
+  type WatermarkCorner,
 } from './types';
 import { drawHistogramToCanvas, isNeutralAdjustments } from './colorEngine';
+import type { SharedColorPreset } from '../../lib/colorPresets';
+import type { BrandKit } from '../../utils/brainStore';
 
 interface AdjustmentsPanelProps {
   adjustments: ColorAdjustments;
   activePresetId: string | null;
+  presetIntensity: number;
+  presets: SharedColorPreset[];
+  activeBrandKit: BrandKit;
+  brandWatermark: BrandWatermarkConfig;
   histogram: HistogramData | null;
   theme: CanvasTheme;
   collapsed: boolean;
   onToggleCollapse: () => void;
   onChangeAdjustment: (key: keyof ColorAdjustments, value: number) => void;
   onCommitAdjustmentStart: () => void;
-  onApplyPreset: (preset: LookPreset) => void;
+  onApplyPreset: (preset: SharedColorPreset, intensityPct?: number) => void;
+  onChangePresetIntensity: (intensityPct: number) => void;
+  onImportCubeFile: (file: File) => void;
+  onSaveCurrentPreset: (name: string) => void;
+  onDeleteCustomPreset: (id: string) => void;
+  onChangeBrandWatermark: (patch: Partial<BrandWatermarkConfig>) => void;
   onResetAdjustments: () => void;
 }
 
@@ -67,6 +82,10 @@ const EFFECTS_SLIDERS: SliderSpec[] = [
 export function AdjustmentsPanel({
   adjustments,
   activePresetId,
+  presetIntensity,
+  presets,
+  activeBrandKit,
+  brandWatermark,
   histogram,
   theme,
   collapsed,
@@ -74,14 +93,23 @@ export function AdjustmentsPanel({
   onChangeAdjustment,
   onCommitAdjustmentStart,
   onApplyPreset,
+  onChangePresetIntensity,
+  onImportCubeFile,
+  onSaveCurrentPreset,
+  onDeleteCustomPreset,
+  onChangeBrandWatermark,
   onResetAdjustments,
 }: AdjustmentsPanelProps) {
   const histCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const cubeInputRef = useRef<HTMLInputElement | null>(null);
+  const [savingPreset, setSavingPreset] = useState(false);
+  const [customPresetName, setCustomPresetName] = useState('');
   const [openGroups, setOpenGroups] = useState({
     presets: true,
+    watermark: true,
     light: true,
     color: true,
-    effects: true,
+    effects: false,
   });
 
   useEffect(() => {
@@ -90,7 +118,15 @@ export function AdjustmentsPanel({
     drawHistogramToCanvas(canvas, histogram, theme);
   }, [histogram, theme, collapsed]);
 
-  const neutral = isNeutralAdjustments(adjustments);
+  const neutral = isNeutralAdjustments(adjustments) && !activePresetId;
+
+  const handleConfirmSavePreset = () => {
+    const name = customPresetName.trim();
+    if (!name) return;
+    onSaveCurrentPreset(name);
+    setCustomPresetName('');
+    setSavingPreset(false);
+  };
 
   const renderSliderGroup = (sliders: SliderSpec[]) => (
     <div className="photo-slider-list">
@@ -138,7 +174,7 @@ export function AdjustmentsPanel({
   );
 
   return (
-    <section className="photo-panel-section" aria-label="Color grading adjustments">
+    <section className="photo-panel-section" aria-label="Develop and Color Grading">
       <div className="photo-panel-header">
         <button
           type="button"
@@ -147,7 +183,7 @@ export function AdjustmentsPanel({
           aria-expanded={!collapsed}
         >
           {collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
-          <span>Adjustments</span>
+          <span>Develop</span>
         </button>
         <button
           id="photo-reset-adjustments-btn"
@@ -183,7 +219,7 @@ export function AdjustmentsPanel({
             />
           </div>
 
-          {/* One-click Look Presets */}
+          {/* Shared LUTs & Presets Strip (Synced Live with Cut) */}
           <div className="photo-sub-group">
             <button
               type="button"
@@ -191,28 +227,230 @@ export function AdjustmentsPanel({
               onClick={() => setOpenGroups((g) => ({ ...g, presets: !g.presets }))}
             >
               <Sparkles size={12} />
-              <span>Look Presets</span>
+              <span>LUTs &amp; Presets ({presets.length})</span>
               {openGroups.presets ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
             </button>
             {openGroups.presets && (
-              <div className="photo-preset-grid">
-                {LOOK_PRESETS.map((preset) => (
+              <div className="photo-preset-section">
+                <div className="photo-preset-actions-row">
+                  <input
+                    ref={cubeInputRef}
+                    id="photo-import-cube-input"
+                    type="file"
+                    accept=".cube"
+                    style={{ display: 'none' }}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) {
+                        onImportCubeFile(f);
+                        e.target.value = '';
+                      }
+                    }}
+                  />
                   <button
-                    key={preset.id}
-                    id={`photo-preset-${preset.id}`}
+                    id="photo-import-cube-btn"
                     type="button"
-                    className={`photo-preset-chip ${activePresetId === preset.id ? 'active' : ''}`}
-                    onClick={() => onApplyPreset(preset)}
+                    className="photo-mini-btn"
+                    onClick={() => cubeInputRef.current?.click()}
+                    title="Import a 3D .cube LUT (shared with Cut)"
                   >
-                    <span
-                      className="photo-preset-swatch"
-                      style={{
-                        background: `linear-gradient(135deg, ${preset.swatch[0]} 0%, ${preset.swatch[1]} 52%, ${preset.swatch[2]} 100%)`,
+                    <Upload size={11} /> Import .cube
+                  </button>
+                  <button
+                    id="photo-save-preset-toggle-btn"
+                    type="button"
+                    className="photo-mini-btn"
+                    onClick={() => setSavingPreset((v) => !v)}
+                    title="Save current sliders as a shared Photo + Cut preset"
+                  >
+                    <BookmarkPlus size={11} /> Save Preset
+                  </button>
+                </div>
+
+                {savingPreset && (
+                  <div className="photo-save-preset-bar">
+                    <input
+                      id="photo-save-preset-name-input"
+                      type="text"
+                      className="photo-inline-input"
+                      placeholder="Preset name…"
+                      value={customPresetName}
+                      onChange={(e) => setCustomPresetName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleConfirmSavePreset();
                       }}
                     />
-                    <span className="photo-preset-name">{preset.name}</span>
-                  </button>
-                ))}
+                    <button
+                      id="photo-save-preset-confirm-btn"
+                      type="button"
+                      className="photo-mini-btn primary"
+                      onClick={handleConfirmSavePreset}
+                    >
+                      Save
+                    </button>
+                  </div>
+                )}
+
+                <div className="photo-preset-grid">
+                  {presets.map((preset) => (
+                    <div
+                      key={preset.id}
+                      className={`photo-preset-chip-wrap ${activePresetId === preset.id ? 'active' : ''}`}
+                    >
+                      <button
+                        id={`photo-preset-${preset.id}`}
+                        type="button"
+                        className={`photo-preset-chip ${activePresetId === preset.id ? 'active' : ''}`}
+                        onClick={() => onApplyPreset(preset)}
+                        title={preset.description}
+                      >
+                        <span
+                          className="photo-preset-swatch"
+                          style={{
+                            background: `linear-gradient(135deg, ${preset.swatch[0]} 0%, ${preset.swatch[1]} 52%, ${preset.swatch[2]} 100%)`,
+                          }}
+                        />
+                        <span className="photo-preset-name">
+                          {preset.cubeLut ? `LUT · ${preset.name}` : preset.name}
+                        </span>
+                      </button>
+                      {!preset.isBuiltIn && (
+                        <button
+                          type="button"
+                          className="photo-preset-del"
+                          aria-label={`Delete ${preset.name}`}
+                          title="Delete custom preset"
+                          onClick={() => onDeleteCustomPreset(preset.id)}
+                        >
+                          <Trash2 size={10} />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                {/* Preset / LUT Intensity Slider (0-100%) */}
+                <div className="photo-adj-row" style={{ marginTop: 6 }}>
+                  <div className="photo-adj-label-row">
+                    <span className="photo-adj-name">Preset Intensity</span>
+                    <span className="photo-adj-val mono modified">{presetIntensity}%</span>
+                  </div>
+                  <input
+                    id="photo-preset-intensity-slider"
+                    type="range"
+                    className="photo-range"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={presetIntensity}
+                    disabled={!activePresetId}
+                    onChange={(e) => onChangePresetIntensity(Number(e.target.value))}
+                    aria-label="Preset Intensity"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Active Brand Kit Watermark Control */}
+          <div className="photo-sub-group">
+            <button
+              type="button"
+              className="photo-sub-toggle"
+              onClick={() => setOpenGroups((g) => ({ ...g, watermark: !g.watermark }))}
+            >
+              <Stamp size={12} />
+              <span>Brand Watermark</span>
+              {openGroups.watermark ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+            </button>
+            {openGroups.watermark && (
+              <div className="photo-watermark-card">
+                <div className="photo-wm-kit-row">
+                  <span className="photo-wm-kit-badge">
+                    <i style={{ background: activeBrandKit.primaryColor }} />
+                    <i style={{ background: activeBrandKit.accentColor }} />
+                    <span id="photo-active-brand-name">{activeBrandKit.name}</span>
+                  </span>
+                  <label className="photo-wm-toggle">
+                    <input
+                      id="photo-watermark-toggle"
+                      type="checkbox"
+                      checked={brandWatermark.enabled}
+                      onChange={(e) =>
+                        onChangeBrandWatermark({ enabled: e.target.checked })
+                      }
+                    />
+                    <span>{brandWatermark.enabled ? 'On' : 'Off'}</span>
+                  </label>
+                </div>
+
+                <div className="photo-wm-controls">
+                  <div className="photo-wm-seg">
+                    <button
+                      id="photo-wm-mode-logo"
+                      type="button"
+                      className={`photo-mini-btn ${brandWatermark.mode === 'logo' ? 'primary' : ''}`}
+                      onClick={() =>
+                        onChangeBrandWatermark({ mode: 'logo', enabled: true })
+                      }
+                    >
+                      Logo
+                    </button>
+                    <button
+                      id="photo-wm-mode-text"
+                      type="button"
+                      className={`photo-mini-btn ${brandWatermark.mode === 'text' ? 'primary' : ''}`}
+                      onClick={() =>
+                        onChangeBrandWatermark({ mode: 'text', enabled: true })
+                      }
+                    >
+                      Text
+                    </button>
+                  </div>
+
+                  <div className="photo-wm-corners" role="group" aria-label="Watermark corner">
+                    {(
+                      [
+                        ['top-left', 'TL'],
+                        ['top-right', 'TR'],
+                        ['bottom-left', 'BL'],
+                        ['bottom-right', 'BR'],
+                      ] as [WatermarkCorner, string][]
+                    ).map(([corner, label]) => (
+                      <button
+                        key={corner}
+                        id={`photo-wm-corner-${corner}`}
+                        type="button"
+                        className={`photo-mini-btn ${brandWatermark.corner === corner ? 'primary' : ''}`}
+                        onClick={() => onChangeBrandWatermark({ corner })}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="photo-adj-row">
+                  <div className="photo-adj-label-row">
+                    <span className="photo-adj-name">Watermark Opacity</span>
+                    <span className="photo-adj-val mono">
+                      {Math.round(brandWatermark.opacity * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    id="photo-wm-opacity-slider"
+                    type="range"
+                    className="photo-range"
+                    min={0.1}
+                    max={1}
+                    step={0.05}
+                    value={brandWatermark.opacity}
+                    onChange={(e) =>
+                      onChangeBrandWatermark({ opacity: Number(e.target.value) })
+                    }
+                    aria-label="Watermark Opacity"
+                  />
+                </div>
               </div>
             )}
           </div>

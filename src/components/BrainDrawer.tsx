@@ -15,10 +15,12 @@ import {
   FileText,
   Layers,
   Maximize2,
+  Upload,
+  Image as ImageIcon,
 } from 'lucide-react';
 import {
+  BRAND_FONT_CHOICES,
   useBrainStore,
-  type BrainHeadingStyle,
   type BrainSnippetCategory,
 } from '../utils/brainStore';
 import { formatRelativeTime } from '../utils/projectStore';
@@ -96,6 +98,28 @@ export function BrainWorkspaceContent({ mode, onClose }: BrainWorkspaceContentPr
     window.setTimeout(() => setSyncToast(null), 2800);
   };
 
+  const handleLogoFileUpload = (
+    variant: 'light' | 'dark',
+    file: File | undefined,
+  ) => {
+    if (!file || !activeKit) return;
+    if (!file.type.startsWith('image/') && !file.name.toLowerCase().endsWith('.svg')) {
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        updateBrandKit(activeKit.id, {
+          logos: {
+            ...activeKit.logos,
+            [variant]: reader.result,
+          },
+        });
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
   const handleCreateKit = () => {
     if (!newKitName.trim()) return;
     addBrandKit({
@@ -105,8 +129,13 @@ export function BrainWorkspaceContent({ mode, onClose }: BrainWorkspaceContentPr
       secondaryColor: activeKit?.secondaryColor ?? '#0f172a',
       accentColor: activeKit?.accentColor ?? '#38bdf8',
       surfaceColor: activeKit?.surfaceColor ?? '#0b1120',
+      textColor: activeKit?.textColor ?? '#f8fafc',
       headingStyle: activeKit?.headingStyle ?? 'geometric',
-      bodyStyle: 'sans',
+      bodyStyle: activeKit?.bodyStyle ?? 'sans',
+      fonts: activeKit?.fonts ? { ...activeKit.fonts } : undefined,
+      logos: activeKit?.logos ? { ...activeKit.logos } : undefined,
+      watermarkText: newKitName.trim(),
+      watermarkOpacity: activeKit?.watermarkOpacity ?? 0.78,
     });
     setNewKitName('');
     setNewKitTagline('');
@@ -150,7 +179,7 @@ export function BrainWorkspaceContent({ mode, onClose }: BrainWorkspaceContentPr
               </span>
             </div>
             <p className="brain-subtitle">
-              Saved brand kits, palettes, style rules &amp; reusable context across Studio.
+              Saved brand kits, logos, palettes, fonts &amp; reusable context across Studio.
             </p>
           </div>
           <div className="brain-header-actions">
@@ -188,7 +217,7 @@ export function BrainWorkspaceContent({ mode, onClose }: BrainWorkspaceContentPr
               checked={brain.enabled}
               onChange={(e) => setEnabled(e.target.checked)}
             />
-            <span>Apply active Brain context when launching prompts &amp; starters</span>
+            <span>Apply active Brain kit &amp; context across Canvas, Photo &amp; Cut</span>
           </label>
         </div>
 
@@ -237,7 +266,7 @@ export function BrainWorkspaceContent({ mode, onClose }: BrainWorkspaceContentPr
               <div>
                 <h3 className="brain-section-title">Saved Brand Kits</h3>
                 <p className="brain-section-desc">
-                  Select an active kit to shape generated Canvas layouts and Stage materials.
+                  Active kit logos, swatches, fonts, and watermark sync instantly into Canvas, Photo, and Cut.
                 </p>
               </div>
               <button
@@ -253,6 +282,7 @@ export function BrainWorkspaceContent({ mode, onClose }: BrainWorkspaceContentPr
             {addingKit && (
               <div className="brain-inline-form">
                 <input
+                  id="brain-new-kit-name"
                   type="text"
                   className="brain-input"
                   placeholder="Brand kit name (e.g. Launch 2026)"
@@ -275,6 +305,7 @@ export function BrainWorkspaceContent({ mode, onClose }: BrainWorkspaceContentPr
                     Cancel
                   </button>
                   <button
+                    id="brain-save-new-kit-btn"
                     type="button"
                     className="brain-primary-btn"
                     onClick={handleCreateKit}
@@ -294,14 +325,16 @@ export function BrainWorkspaceContent({ mode, onClose }: BrainWorkspaceContentPr
                     className={`brain-kit-card ${isSelected ? 'selected' : ''}`}
                   >
                     <button
+                      id={`brain-select-kit-${kit.id}`}
                       type="button"
                       className="brain-kit-select"
                       onClick={() => selectBrandKit(kit.id)}
                     >
                       <div className="brain-kit-swatches" aria-hidden="true">
-                        <span style={{ background: kit.surfaceColor }} />
                         <span style={{ background: kit.primaryColor }} />
+                        <span style={{ background: kit.secondaryColor }} />
                         <span style={{ background: kit.accentColor }} />
+                        <span style={{ background: kit.surfaceColor }} />
                       </div>
                       <div className="brain-kit-meta">
                         <span className="brain-kit-name">
@@ -330,22 +363,106 @@ export function BrainWorkspaceContent({ mode, onClose }: BrainWorkspaceContentPr
               <div className="brain-editor-card">
                 <div className="brain-editor-card-title">
                   <SlidersHorizontal size={14} />
-                  <span>Active Kit Tokens — {activeKit.name}</span>
+                  <span>Active Kit — {activeKit.name}</span>
                 </div>
 
-                <div className="brain-color-grid">
+                {/* Kit Name & Tagline */}
+                <div className="brain-field-row">
+                  <label className="brain-field">
+                    <span className="brain-field-label">Kit Name</span>
+                    <input
+                      id="brain-kit-name-input"
+                      type="text"
+                      className="brain-input"
+                      value={activeKit.name}
+                      onChange={(e) =>
+                        updateBrandKit(activeKit.id, { name: e.target.value })
+                      }
+                    />
+                  </label>
+                  <label className="brain-field">
+                    <span className="brain-field-label">Tagline</span>
+                    <input
+                      type="text"
+                      className="brain-input"
+                      value={activeKit.tagline}
+                      onChange={(e) =>
+                        updateBrandKit(activeKit.id, { tagline: e.target.value })
+                      }
+                    />
+                  </label>
+                </div>
+
+                {/* Brand Logos (Light & Dark PNG/SVG Data URLs) */}
+                <div className="brain-logo-grid">
+                  {(
+                    [
+                      ['light', 'Light Logo (for dark BG)', 'dark-bg'],
+                      ['dark', 'Dark Logo (for light BG)', 'light-bg'],
+                    ] as const
+                  ).map(([variant, label, bgClass]) => {
+                    const src = activeKit.logos?.[variant];
+                    return (
+                      <div key={variant} className="brain-logo-slot">
+                        <span className="brain-field-label">{label}</span>
+                        <div className={`brain-logo-preview ${bgClass}`}>
+                          {src ? (
+                            <img src={src} alt={`${activeKit.name} ${variant} logo`} />
+                          ) : (
+                            <span className="brain-logo-empty">
+                              <ImageIcon size={14} /> No logo
+                            </span>
+                          )}
+                        </div>
+                        <div className="brain-logo-actions">
+                          <label className="brain-mini-btn" style={{ cursor: 'pointer' }}>
+                            <Upload size={11} /> Upload
+                            <input
+                              id={`brain-logo-upload-${variant}`}
+                              type="file"
+                              accept="image/png,image/svg+xml,image/webp,.png,.svg,.webp"
+                              style={{ display: 'none' }}
+                              onChange={(e) => {
+                                handleLogoFileUpload(variant, e.target.files?.[0]);
+                                e.target.value = '';
+                              }}
+                            />
+                          </label>
+                          {src && (
+                            <button
+                              type="button"
+                              className="brain-mini-btn"
+                              onClick={() =>
+                                updateBrandKit(activeKit.id, {
+                                  logos: { ...activeKit.logos, [variant]: undefined },
+                                })
+                              }
+                            >
+                              Clear
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* 5 Palette Swatches: Primary, Secondary, Accent, Background, Text */}
+                <div className="brain-color-grid five">
                   {(
                     [
                       ['primaryColor', 'Primary'],
-                      ['accentColor', 'Accent'],
-                      ['surfaceColor', 'Surface'],
                       ['secondaryColor', 'Secondary'],
+                      ['accentColor', 'Accent'],
+                      ['surfaceColor', 'Background'],
+                      ['textColor', 'Text'],
                     ] as const
                   ).map(([field, label]) => (
                     <label key={field} className="brain-color-field">
                       <span className="brain-field-label">{label}</span>
                       <div className="brain-color-input-row">
                         <input
+                          id={`brain-color-${field}`}
                           type="color"
                           value={activeKit[field]}
                           onChange={(e) =>
@@ -358,32 +475,78 @@ export function BrainWorkspaceContent({ mode, onClose }: BrainWorkspaceContentPr
                   ))}
                 </div>
 
+                {/* Heading & Body Font Pair */}
                 <div className="brain-field-row">
                   <label className="brain-field">
-                    <span className="brain-field-label">Heading Typography</span>
+                    <span className="brain-field-label">Heading Font</span>
                     <select
+                      id="brain-heading-font-select"
                       className="brain-select"
-                      value={activeKit.headingStyle}
+                      value={activeKit.fonts.heading}
                       onChange={(e) =>
                         updateBrandKit(activeKit.id, {
-                          headingStyle: e.target.value as BrainHeadingStyle,
+                          fonts: { ...activeKit.fonts, heading: e.target.value },
                         })
                       }
                     >
-                      <option value="geometric">Geometric Sans</option>
-                      <option value="sans">Modern Sans</option>
-                      <option value="serif">Editorial Serif</option>
-                      <option value="display">Bold Display</option>
+                      {BRAND_FONT_CHOICES.map((f) => (
+                        <option key={f.id} value={f.family}>
+                          {f.label}
+                        </option>
+                      ))}
                     </select>
                   </label>
                   <label className="brain-field">
-                    <span className="brain-field-label">Kit Tagline</span>
+                    <span className="brain-field-label">Body Font</span>
+                    <select
+                      id="brain-body-font-select"
+                      className="brain-select"
+                      value={activeKit.fonts.body}
+                      onChange={(e) =>
+                        updateBrandKit(activeKit.id, {
+                          fonts: { ...activeKit.fonts, body: e.target.value },
+                        })
+                      }
+                    >
+                      {BRAND_FONT_CHOICES.map((f) => (
+                        <option key={f.id} value={f.family}>
+                          {f.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+
+                {/* Optional Watermark Text & Opacity */}
+                <div className="brain-field-row">
+                  <label className="brain-field">
+                    <span className="brain-field-label">Watermark Text</span>
                     <input
+                      id="brain-watermark-text-input"
                       type="text"
                       className="brain-input"
-                      value={activeKit.tagline}
+                      value={activeKit.watermarkText}
+                      placeholder="e.g. studio.gleedwave.ai"
                       onChange={(e) =>
-                        updateBrandKit(activeKit.id, { tagline: e.target.value })
+                        updateBrandKit(activeKit.id, { watermarkText: e.target.value })
+                      }
+                    />
+                  </label>
+                  <label className="brain-field">
+                    <span className="brain-field-label">
+                      Watermark Opacity ({Math.round(activeKit.watermarkOpacity * 100)}%)
+                    </span>
+                    <input
+                      id="brain-watermark-opacity-input"
+                      type="range"
+                      min={0.1}
+                      max={1}
+                      step={0.05}
+                      value={activeKit.watermarkOpacity}
+                      onChange={(e) =>
+                        updateBrandKit(activeKit.id, {
+                          watermarkOpacity: Number(e.target.value),
+                        })
                       }
                     />
                   </label>

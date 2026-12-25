@@ -33,7 +33,12 @@ import {
   Mountain,
   Waves,
   Disc3,
+  Upload,
+  BookmarkPlus,
+  Trash2,
+  Stamp,
 } from 'lucide-react';
+import { useRef, useState } from 'react';
 import {
   DEFAULT_COLOR_GRADE,
   DEFAULT_TRANSFORM,
@@ -50,6 +55,8 @@ import {
 } from './types';
 import { VOICE_EFFECT_PRESETS, getVoiceEffectPreset } from './voiceEffects';
 import type { TitlePresetItem } from './VnMediaLibrary';
+import type { SharedColorPreset } from '../lib/colorPresets';
+import type { BrandKit } from '../utils/brainStore';
 
 export interface ColorLookPreset {
   name: string;
@@ -71,7 +78,8 @@ interface VnInspectorPanelProps {
   selectedO1: OverlayClip | null;
   linkToggleState: 'unlink' | 'link' | 'disabled';
   transformMode: boolean;
-  lookPresets: ColorLookPreset[];
+  sharedColorPresets: SharedColorPreset[];
+  activeBrandKit: BrandKit;
   titlePresets: TitlePresetItem[];
   onToggleLinkSelected: () => void;
   onToggleTransformMode: () => void;
@@ -82,6 +90,13 @@ interface VnInspectorPanelProps {
   onPatchT1: (id: string, patch: Partial<TextClip>) => void;
   onPatchO1: (id: string, patch: Partial<OverlayClip>) => void;
   onApplyVoiceEffect: (effectId: VoiceEffectId) => void;
+  onApplySharedColorPreset: (preset: SharedColorPreset, intensityPct?: number) => void;
+  onChangePresetIntensity: (intensityPct: number) => void;
+  onImportCubeFile: (file: File) => void;
+  onSaveCurrentColorPreset: (name: string) => void;
+  onDeleteCustomColorPreset: (id: string) => void;
+  onDropBrandLogo: () => void;
+  onAddBrandIntroCard: () => void;
   onFreezeFrame: () => void;
   onOpenColorPage: () => void;
   onStatus: (msg: string) => void;
@@ -165,7 +180,8 @@ export function VnInspectorPanel({
   selectedO1,
   linkToggleState,
   transformMode,
-  lookPresets,
+  sharedColorPresets,
+  activeBrandKit,
   titlePresets,
   onToggleLinkSelected,
   onToggleTransformMode,
@@ -176,16 +192,35 @@ export function VnInspectorPanel({
   onPatchT1,
   onPatchO1,
   onApplyVoiceEffect,
+  onApplySharedColorPreset,
+  onChangePresetIntensity,
+  onImportCubeFile,
+  onSaveCurrentColorPreset,
+  onDeleteCustomColorPreset,
+  onDropBrandLogo,
+  onAddBrandIntroCard,
   onFreezeFrame,
   onOpenColorPage,
   onStatus,
 }: VnInspectorPanelProps) {
+  const cubeInputRef = useRef<HTMLInputElement | null>(null);
+  const [savingPreset, setSavingPreset] = useState(false);
+  const [presetDraftName, setPresetDraftName] = useState('');
+
   const activeV1 = selectedV1 ?? targetV1;
   const activeVoiceEffect: VoiceEffectId =
     targetVoiceAudio?.clip.voiceEffect ?? activeV1?.voiceEffect ?? 'none';
   const activeVoiceMeta = getVoiceEffectPreset(activeVoiceEffect);
   const tabTitle =
     RAIL_ITEMS.find((item) => item.id === activeTab)?.label ?? 'Inspector';
+
+  const handleConfirmSavePreset = () => {
+    const trimmed = presetDraftName.trim();
+    if (!trimmed) return;
+    onSaveCurrentColorPreset(trimmed);
+    setPresetDraftName('');
+    setSavingPreset(false);
+  };
 
   return (
     <div className="vn-inspector-shell">
@@ -237,6 +272,8 @@ export function VnInspectorPanel({
                         maskShape: 'none',
                         blendMode: 'normal',
                         keyframeZoom: false,
+                        colorPresetId: null,
+                        colorPresetIntensity: 100,
                         transform: { ...DEFAULT_TRANSFORM },
                         color: structuredClone(DEFAULT_COLOR_GRADE),
                       },
@@ -305,34 +342,166 @@ export function VnInspectorPanel({
               </section>
             )}
 
-            {/* 2. FILTERS / COLOR */}
+            {/* 2. SHARED LUTs & PRESETS + FILTERS / COLOR + BRAND KIT QUICK ACTIONS */}
             {activeTab === 'filters' && (
               <section className="inspector-section">
-                {!activeV1 ? (
-                  <div className="cut-bin-empty">
-                    Add or select a V1 video clip to apply color looks and filters.
+                {/* Active Brand Kit Quick Drop */}
+                <div className="vn-brand-quick-card">
+                  <div className="vn-brand-quick-head">
+                    <span className="vn-brand-dots">
+                      <i style={{ background: activeBrandKit.primaryColor }} />
+                      <i style={{ background: activeBrandKit.accentColor }} />
+                      <strong id="cut-inspector-brand-name">{activeBrandKit.name}</strong>
+                    </span>
+                    <Stamp size={11} style={{ opacity: 0.7 }} />
                   </div>
-                ) : (
-                  <>
-                    <div className="vn-look-grid">
-                      {lookPresets.map((look) => (
+                  <div className="vn-brand-quick-btns">
+                    <button
+                      id="cut-insp-drop-brand-logo"
+                      type="button"
+                      className="cut-micro-btn"
+                      onClick={onDropBrandLogo}
+                      title="Drop active Brand Kit logo watermark onto O1"
+                    >
+                      + Brand Logo
+                    </button>
+                    <button
+                      id="cut-insp-add-brand-intro"
+                      type="button"
+                      className="cut-micro-btn"
+                      onClick={onAddBrandIntroCard}
+                      title="Drop brand-colored Intro Title Card onto T1"
+                    >
+                      + Intro Colors
+                    </button>
+                  </div>
+                </div>
+
+                {/* Shared LUTs & Presets Toolbar */}
+                <div className="vn-lut-toolbar">
+                  <input
+                    ref={cubeInputRef}
+                    id="cut-import-cube-input"
+                    type="file"
+                    accept=".cube"
+                    style={{ display: 'none' }}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) {
+                        onImportCubeFile(f);
+                        e.target.value = '';
+                      }
+                    }}
+                  />
+                  <button
+                    id="cut-import-cube-btn"
+                    type="button"
+                    className="cut-micro-btn"
+                    onClick={() => cubeInputRef.current?.click()}
+                    title="Import 3D .cube LUT (shared with Photo)"
+                  >
+                    <Upload size={10} /> .cube LUT
+                  </button>
+                  <button
+                    id="cut-save-preset-btn"
+                    type="button"
+                    className="cut-micro-btn"
+                    disabled={!activeV1}
+                    onClick={() => setSavingPreset((v) => !v)}
+                    title="Save current grade as shared Photo + Cut preset"
+                  >
+                    <BookmarkPlus size={10} /> Save Look
+                  </button>
+                </div>
+
+                {savingPreset && (
+                  <div className="vn-save-look-row">
+                    <input
+                      id="cut-save-preset-name"
+                      type="text"
+                      className="cut-nle-input"
+                      placeholder="Look name…"
+                      value={presetDraftName}
+                      onChange={(e) => setPresetDraftName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleConfirmSavePreset();
+                      }}
+                    />
+                    <button
+                      id="cut-save-preset-confirm"
+                      type="button"
+                      className="cut-micro-btn active"
+                      onClick={handleConfirmSavePreset}
+                    >
+                      Save
+                    </button>
+                  </div>
+                )}
+
+                <div id="cut-shared-preset-grid" className="vn-look-grid">
+                  {sharedColorPresets.map((preset) => {
+                    const isActive = activeV1?.colorPresetId === preset.id;
+                    return (
+                      <div
+                        key={preset.id}
+                        className={`vn-look-card-wrap ${isActive ? 'active' : ''}`}
+                      >
                         <button
-                          key={look.name}
+                          id={`cut-preset-${preset.id}`}
                           type="button"
-                          className="vn-look-card"
-                          onClick={() => {
-                            onPatchV1Color(activeV1.id, {
-                              ...DEFAULT_COLOR_GRADE,
-                              ...look.patch,
-                            });
-                            onStatus(`Applied "${look.name}" look.`);
-                          }}
+                          className={`vn-look-card ${isActive ? 'active' : ''}`}
+                          disabled={!activeV1}
+                          title={preset.description}
+                          onClick={() => onApplySharedColorPreset(preset)}
                         >
-                          <span className="vn-look-name">{look.name}</span>
-                          <span className="vn-look-desc">{look.desc}</span>
+                          <span
+                            className="vn-look-swatch"
+                            style={{
+                              background: `linear-gradient(135deg, ${preset.swatch[0]} 0%, ${preset.swatch[1]} 52%, ${preset.swatch[2]} 100%)`,
+                            }}
+                          />
+                          <span className="vn-look-name">
+                            {preset.cubeLut ? `LUT · ${preset.name}` : preset.name}
+                          </span>
                         </button>
-                      ))}
-                    </div>
+                        {!preset.isBuiltIn && (
+                          <button
+                            type="button"
+                            className="vn-look-del"
+                            aria-label={`Delete ${preset.name}`}
+                            onClick={() => onDeleteCustomColorPreset(preset.id)}
+                          >
+                            <Trash2 size={9} />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {activeV1 ? (
+                  <>
+                    <label className="control-row">
+                      <span className="control-label-row">
+                        <span>LUT / Preset Intensity</span>
+                        <span className="mono">
+                          {activeV1.colorPresetIntensity ?? 100}%
+                        </span>
+                      </span>
+                      <input
+                        id="cut-preset-intensity-slider"
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={1}
+                        disabled={!activeV1.colorPresetId}
+                        value={activeV1.colorPresetIntensity ?? 100}
+                        onChange={(e) =>
+                          onChangePresetIntensity(Number(e.target.value))
+                        }
+                        className="range-input"
+                      />
+                    </label>
 
                     {(
                       [
@@ -379,6 +548,10 @@ export function VnInspectorPanel({
                       <Palette size={12} /> Open Full Color Wheels &amp; Scopes
                     </button>
                   </>
+                ) : (
+                  <div className="cut-bin-empty">
+                    Add a V1 video clip to apply shared LUTs &amp; color looks.
+                  </div>
                 )}
               </section>
             )}

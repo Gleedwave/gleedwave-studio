@@ -5521,6 +5521,189 @@ a {
   text-transform: capitalize;
 }
 
+/* ---- Batch 1: Cut Brand Kit Quick Cards, Shared LUTs & O1 Brand Logo ---- */
+
+.vn-ov-brand-logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 10px;
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(6px);
+  max-width: 160px;
+}
+
+.vn-ov-brand-logo img {
+  display: block;
+  max-height: 30px;
+  max-width: 136px;
+  object-fit: contain;
+}
+
+.vn-brand-quick-card {
+  padding: 8px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--nle-border);
+  background: var(--nle-panel-elev);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-bottom: 8px;
+}
+
+.vn-brand-quick-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--nle-ink);
+}
+
+.vn-brand-quick-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vn-brand-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.vn-brand-dots i {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  flex-shrink: 0;
+}
+
+.vn-brand-quick-actions,
+.vn-brand-quick-btns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+
+.vn-brand-quick-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px 6px;
+  border-radius: 7px;
+  border: 1px solid var(--nle-border);
+  background: var(--nle-btn-bg);
+  color: var(--nle-ink);
+  font-size: 0.67rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.vn-brand-quick-btn:hover {
+  border-color: #facc15;
+}
+
+.vn-brand-quick-btn.accent {
+  border-color: rgba(59, 130, 246, 0.45);
+  background: rgba(37, 99, 235, 0.2);
+  color: #93c5fd;
+}
+
+.cut-pro-shell.cut-light .vn-brand-quick-btn.accent {
+  background: rgba(37, 99, 235, 0.12);
+  color: #1d4ed8;
+}
+
+.vn-lut-toolbar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+  margin-bottom: 6px;
+}
+
+.vn-lut-toolbar .cut-micro-btn {
+  justify-content: center;
+}
+
+.vn-save-look-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 7px;
+}
+
+.vn-look-card-wrap {
+  position: relative;
+  display: flex;
+  min-width: 0;
+}
+
+.vn-look-card-wrap .vn-look-card {
+  flex: 1;
+  min-width: 0;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 7px;
+}
+
+.vn-look-card-wrap:has(.vn-look-del) .vn-look-card {
+  padding-right: 22px;
+}
+
+.vn-look-card.active {
+  border-color: #facc15;
+  background: rgba(250, 204, 21, 0.12);
+}
+
+.cut-pro-shell.cut-light .vn-look-card.active {
+  border-color: #2563eb;
+  background: rgba(37, 99, 235, 0.1);
+}
+
+.vn-look-swatch {
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+}
+
+.vn-look-del {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--nle-muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.vn-look-del:hover {
+  color: #ef4444;
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(239, 68, 68, 0.4);
+}
+
+
 
 
 

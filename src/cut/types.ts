@@ -126,6 +126,8 @@ export interface VideoClip {
   blendMode?: VideoBlendMode;
   keyframeZoom?: boolean;
   voiceEffect?: VoiceEffectId;
+  colorPresetId?: string | null;
+  colorPresetIntensity?: number;
 }
 
 export interface AudioClip {
@@ -170,7 +172,13 @@ export interface TextClip {
 export interface OverlayClip {
   id: string;
   track: 'O1';
-  kind: 'rec-dot' | 'subscribe-pill' | 'cinema-bars' | 'sparkle-badge' | 'arrow-tag';
+  kind:
+    | 'rec-dot'
+    | 'subscribe-pill'
+    | 'cinema-bars'
+    | 'sparkle-badge'
+    | 'arrow-tag'
+    | 'brand-logo';
   label: string;
   start: number;
   duration: number;
@@ -179,6 +187,7 @@ export interface OverlayClip {
   scale: number;
   opacity: number;
   accentColor: string;
+  imageUrl?: string;
 }
 
 export interface TimelineMarker {
@@ -598,7 +607,8 @@ function normalizeOverlayClip(raw: unknown, idx: number): OverlayClip | null {
     k === 'subscribe-pill' ||
     k === 'cinema-bars' ||
     k === 'sparkle-badge' ||
-    k === 'arrow-tag'
+    k === 'arrow-tag' ||
+    k === 'brand-logo'
       ? k
       : 'rec-dot';
   return {
@@ -614,6 +624,7 @@ function normalizeOverlayClip(raw: unknown, idx: number): OverlayClip | null {
     opacity: Math.max(0.05, Math.min(1, asFiniteNumber(r.opacity, 1))),
     accentColor:
       typeof r.accentColor === 'string' && r.accentColor ? r.accentColor : '#facc15',
+    imageUrl: typeof r.imageUrl === 'string' && r.imageUrl ? r.imageUrl : undefined,
   };
 }
 
