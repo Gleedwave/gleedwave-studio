@@ -37,6 +37,8 @@ export interface DeliverExportOptions {
   reframeMode?: ReframeMode;
   reframeFocusX?: number;
   reframeFocusY?: number;
+  inPoint?: number | null;
+  outPoint?: number | null;
   channels: Record<'V1' | 'A1' | 'A2', AudioChannelState>;
   settings: DeliverSettings;
   selectedV1Clip: VideoClip | null;
@@ -351,6 +353,8 @@ export async function runDeliverExport({
   reframeMode = 'fit',
   reframeFocusX = 50,
   reframeFocusY = 50,
+  inPoint = null,
+  outPoint = null,
   channels,
   settings,
   selectedV1Clip,
@@ -359,6 +363,8 @@ export async function runDeliverExport({
 }: DeliverExportOptions): Promise<{ blob: Blob; ext: string }> {
   const cleanupFiles: string[] = [];
   const writtenAssets = new Map<string, string>();
+  const targetFormat =
+    settings.format ?? (settings.presetId === 'wav-audio' ? 'wav' : 'mp4');
 
   const stageAsset = async (asset: MediaAsset): Promise<string> => {
     const existing = writtenAssets.get(asset.id);
@@ -373,7 +379,7 @@ export async function runDeliverExport({
 
   try {
     // 1. Fast Stream Copy preset
-    if (settings.presetId === 'fast-copy') {
+    if (settings.presetId === 'fast-copy' && targetFormat === 'mp4') {
       const target = selectedV1Clip ?? v1Clips[0] ?? null;
       if (!target || target.kind === 'image') {
         throw new Error(
@@ -419,8 +425,8 @@ export async function runDeliverExport({
       };
     }
 
-    // 2. WAV Audio Only preset (mixes A1 + A2 audio tracks, or extracts V1 audio)
-    if (settings.presetId === 'wav-audio') {
+    // 2. Audio-Only Export (WAV or MP3)
+    if (settings.presetId === 'wav-audio' || targetFormat === 'wav' || targetFormat === 'mp3') {
       const activeAudioClips: { clip: AudioClip; channel: AudioChannelState }[] = [];
       if (isChannelAudible('A1', channels)) {
         for (const c of a1Clips) activeAudioClips.push({ clip: c, channel: channels.A1 });
@@ -429,7 +435,12 @@ export async function runDeliverExport({
         for (const c of a2Clips) activeAudioClips.push({ clip: c, channel: channels.A2 });
       }
 
-      const outName = 'deliver_mixdown.wav';
+      const wantMp3 = targetFormat === 'mp3';
+      const outExt = wantMp3 ? 'mp3' : 'wav';
+      const outName = `deliver_mixdown.${outExt}`;
+      const audioCodecArgs = wantMp3
+        ? ['-c:a', 'libmp3lame', '-b:a', '320k']
+        : ['-c:a', 'pcm_s16le'];
       cleanupFiles.push(outName);
 
       if (activeAudioClips.length > 0) {
@@ -449,6 +460,7 @@ export async function runDeliverExport({
             ...buildAtempoChain(clip.speed),
             `volume=${gain.toFixed(3)}`,
           ];
+          if (channel.humCut) chain.push('highpass=f=60');
           if (clip.fadeIn > 0.05) chain.push(`afade=t=in:st=0:d=${clip.fadeIn.toFixed(2)}`);
           if (clip.fadeOut > 0.05) {
             chain.push(
@@ -466,7 +478,7 @@ export async function runDeliverExport({
           filters.push(`${labels.join('')}amix=inputs=${labels.length}:duration=longest[amix]`);
           mapTarget = '[amix]';
         }
-        onStatus('Mixing audio tracks to 48kHz PCM WAV…');
+        onStatus(`Mixing audio tracks to ${outExt.toUpperCase()}…`);
         const code = await ffmpeg.exec([
           ...inArgs,
           '-filter_complex',
@@ -475,16 +487,15 @@ export async function runDeliverExport({
           mapTarget,
           '-ar',
           '48000',
-          '-c:a',
-          'pcm_s16le',
+          ...audioCodecArgs,
           outName,
         ]);
-        if (code !== 0) throw new Error(`WAV export failed (exit ${code}).`);
+        if (code !== 0) throw new Error(`${outExt.toUpperCase()} export failed (exit ${code}).`);
       } else if (v1Clips.length > 0 && v1Clips[0].kind === 'video') {
         const asset = mediaBin.get(v1Clips[0].mediaId);
-        if (!asset) throw new Error('No audio or video clips found to export WAV.');
+        if (!asset) throw new Error('No audio or video clips found to export audio.');
         const fsName = await stageAsset(asset);
-        onStatus('Extracting V1 audio to WAV…');
+        onStatus(`Extracting V1 audio to ${outExt.toUpperCase()}…`);
         const code = await ffmpeg.exec([
           '-ss',
           v1Clips[0].sourceStart.toFixed(2),
@@ -495,15 +506,14 @@ export async function runDeliverExport({
           '-vn',
           '-ar',
           '48000',
-          '-c:a',
-          'pcm_s16le',
+          ...audioCodecArgs,
           outName,
         ]);
         if (code !== 0) {
-          throw new Error('Selected V1 clip has no audio stream. Add an A1/A2 audio clip to export WAV.');
+          throw new Error('Selected V1 clip has no audio stream. Add an A1/A2 audio clip.');
         }
       } else {
-        throw new Error('Add an audio clip on A1/A2 to export WAV.');
+        throw new Error(`Add an audio clip on A1/A2 to export ${outExt.toUpperCase()}.`);
       }
 
       const raw = await ffmpeg.readFile(outName);
@@ -511,10 +521,13 @@ export async function runDeliverExport({
         raw instanceof Uint8Array
           ? new Uint8Array(raw)
           : new TextEncoder().encode(raw);
-      return { blob: new Blob([bytes], { type: 'audio/wav' }), ext: 'wav' };
+      return {
+        blob: new Blob([bytes], { type: wantMp3 ? 'audio/mpeg' : 'audio/wav' }),
+        ext: outExt,
+      };
     }
 
-    // 3. Full Multi-Clip Sequence MP4 (YouTube 1080p, Shorts 9:16, ProRes-style HQ)
+    // 3. Full Multi-Clip Sequence Video (MP4 H.264 / WebM VP9 / Animated GIF)
     const sortedV1 = [...v1Clips].sort((a, b) => a.start - b.start);
     if (sortedV1.length === 0) {
       throw new Error('Add at least one video or image clip to V1 before delivering.');
@@ -522,8 +535,15 @@ export async function runDeliverExport({
 
     const outW = settings.width || 1920;
     const outH = settings.height || 1080;
-    const outFps = settings.fps || 30;
-    const crf = settings.presetId === 'prores-hq' ? '16' : '23';
+    const outFps = targetFormat === 'gif' ? Math.min(15, settings.fps || 15) : settings.fps || 30;
+    const crf =
+      settings.qualityPreset === 'master' || settings.presetId === 'prores-hq'
+        ? '16'
+        : settings.qualityPreset === 'high'
+          ? '19'
+          : settings.qualityPreset === 'draft'
+            ? '28'
+            : '23';
 
     const inputArgs: string[] = [];
     const filterSteps: string[] = [];
@@ -560,7 +580,9 @@ export async function runDeliverExport({
       }
 
       const g = clip.color;
-      const wheelLuma = g.lift.y * 0.16 + g.gamma.y * 0.22 + g.gain.y * 0.24;
+      const offY = g.offset?.y ?? 0;
+      const wheelLuma =
+        g.lift.y * 0.16 + g.gamma.y * 0.22 + g.gain.y * 0.24 + offY * 0.2;
       const eqBright = Math.max(
         -0.65,
         Math.min(
@@ -569,7 +591,10 @@ export async function runDeliverExport({
         ),
       );
       const eqContrast = Math.max(0.3, Math.min(2.2, g.contrast / 100));
-      const eqSat = Math.max(0, Math.min(2.5, g.saturation / 100));
+      const eqSat = Math.max(
+        0,
+        Math.min(2.5, (g.saturation + (g.vibrance ?? 0) * 0.45) / 100),
+      );
       const hueShift = Math.round(
         g.tint * 0.35 + (g.gamma.b - g.gamma.r) * 18 + (g.gain.b - g.gain.r) * 14,
       );
@@ -603,6 +628,14 @@ export async function runDeliverExport({
         'setsar=1',
         `eq=brightness=${eqBright.toFixed(3)}:contrast=${eqContrast.toFixed(2)}:saturation=${eqSat.toFixed(2)}`,
       );
+
+      // Optional Chroma Key (Green Screen)
+      if (g.chromaKey?.enabled) {
+        const hex = (g.chromaKey.color || '#00b140').replace('#', '0x');
+        const sim = Math.max(0.02, Math.min(0.8, (g.chromaKey.threshold ?? 35) / 100)).toFixed(2);
+        const blend = Math.max(0, Math.min(0.6, (g.chromaKey.feather ?? 15) / 100)).toFixed(2);
+        vChain.push(`colorkey=${hex}:${sim}:${blend}`);
+      }
 
       // Optional imported .cube 3D LUT staged into ffmpeg.wasm FS
       const activeLutPreset = clip.colorPresetId
@@ -734,6 +767,41 @@ export async function runDeliverExport({
       currentVideoLabel = outLabel;
     }
 
+    // Optional In/Out Range Trim
+    const rangeArgs: string[] = [];
+    if (settings.rangeMode === 'inout' && (inPoint !== null || outPoint !== null)) {
+      const rStart = Math.max(0, inPoint ?? 0);
+      const rEnd = Math.max(rStart + 0.25, outPoint ?? totalDur);
+      rangeArgs.push('-ss', rStart.toFixed(2), '-t', (rEnd - rStart).toFixed(2));
+    }
+
+    // Animated GIF Export
+    if (targetFormat === 'gif') {
+      const outName = 'deliver_sequence.gif';
+      cleanupFiles.push(outName);
+      onStatus(`Rendering Animated GIF (${Math.min(720, outW)}px @ ${outFps}fps)…`);
+      const code = await ffmpeg.exec([
+        ...inputArgs,
+        '-filter_complex',
+        filterSteps.join(';'),
+        '-map',
+        currentVideoLabel,
+        ...rangeArgs,
+        '-vf',
+        `scale=${Math.min(720, outW)}:-1:flags=lanczos`,
+        '-loop',
+        '0',
+        outName,
+      ]);
+      if (code !== 0) throw new Error(`GIF render failed (exit code ${code}).`);
+      const raw = await ffmpeg.readFile(outName);
+      const bytes =
+        raw instanceof Uint8Array
+          ? new Uint8Array(raw)
+          : new TextEncoder().encode(raw);
+      return { blob: new Blob([bytes], { type: 'image/gif' }), ext: 'gif' };
+    }
+
     // Mix A1 + A2 audio tracks respecting Fairlight Mute / Solo / dB Gain
     const audioQueue: { clip: AudioClip; channel: AudioChannelState }[] = [];
     if (isChannelAudible('A1', channels)) {
@@ -760,6 +828,7 @@ export async function runDeliverExport({
         ...buildAtempoChain(clip.speed),
         `volume=${gain.toFixed(3)}`,
       ];
+      if (channel.humCut) aFilters.push('highpass=f=60');
       if (clip.fadeIn > 0.05) {
         aFilters.push(`afade=t=in:st=0:d=${Math.min(clip.fadeIn, clip.duration / 2).toFixed(2)}`);
       }
@@ -776,9 +845,12 @@ export async function runDeliverExport({
       audioLabels.push(`[aud${i}]`);
     }
 
+    const isWebm = targetFormat === 'webm';
+    const audioEnc = isWebm ? ['libopus', '160k'] : ['aac', '192k'];
+
     let mapAudioArgs: string[];
     if (audioLabels.length === 1) {
-      mapAudioArgs = ['-map', audioLabels[0], '-c:a', 'aac', '-b:a', '192k', '-shortest'];
+      mapAudioArgs = ['-map', audioLabels[0], '-c:a', audioEnc[0], '-b:a', audioEnc[1], '-shortest'];
     } else if (audioLabels.length > 1) {
       filterSteps.push(
         `${audioLabels.join('')}amix=inputs=${audioLabels.length}:duration=longest:dropout_transition=0[amixout]`,
@@ -787,9 +859,9 @@ export async function runDeliverExport({
         '-map',
         '[amixout]',
         '-c:a',
-        'aac',
+        audioEnc[0],
         '-b:a',
-        '192k',
+        audioEnc[1],
         '-t',
         totalDur.toFixed(2),
       ];
@@ -799,17 +871,23 @@ export async function runDeliverExport({
       sortedV1[0].kind === 'video' &&
       !sortedV1[0].audioDetached
     ) {
-      mapAudioArgs = ['-map', '0:a?', '-c:a', 'aac', '-b:a', '192k'];
+      mapAudioArgs = ['-map', '0:a?', '-c:a', audioEnc[0], '-b:a', audioEnc[1]];
     } else {
       mapAudioArgs = ['-an'];
     }
 
-    const outName = 'deliver_sequence.mp4';
+    const outExt = isWebm ? 'webm' : 'mp4';
+    const outName = `deliver_sequence.${outExt}`;
     cleanupFiles.push(outName);
 
     onStatus(
-      `Delivering ${outW}×${outH} @ ${outFps}fps (${sortedV1.length} V1 clip${sortedV1.length === 1 ? '' : 's'})…`,
+      `Delivering ${outExt.toUpperCase()} ${outW}×${outH} @ ${outFps}fps (${sortedV1.length} V1 clip${sortedV1.length === 1 ? '' : 's'})…`,
     );
+
+    const videoCodecArgs = isWebm
+      ? ['-c:v', 'libvpx-vp9', '-crf', crf, '-b:v', '0', '-deadline', 'realtime']
+      : ['-c:v', 'libx264', '-preset', 'ultrafast', '-crf', crf, '-pix_fmt', 'yuv420p', '-movflags', '+faststart'];
+
     const code = await ffmpeg.exec([
       ...inputArgs,
       '-filter_complex',
@@ -817,16 +895,8 @@ export async function runDeliverExport({
       '-map',
       currentVideoLabel,
       ...mapAudioArgs,
-      '-c:v',
-      'libx264',
-      '-preset',
-      'ultrafast',
-      '-crf',
-      crf,
-      '-pix_fmt',
-      'yuv420p',
-      '-movflags',
-      '+faststart',
+      ...rangeArgs,
+      ...videoCodecArgs,
       outName,
     ]);
 
@@ -839,7 +909,10 @@ export async function runDeliverExport({
       raw instanceof Uint8Array
         ? new Uint8Array(raw)
         : new TextEncoder().encode(raw);
-    return { blob: new Blob([bytes], { type: 'video/mp4' }), ext: 'mp4' };
+    return {
+      blob: new Blob([bytes], { type: isWebm ? 'video/webm' : 'video/mp4' }),
+      ext: outExt,
+    };
   } finally {
     for (const file of cleanupFiles) {
       await ffmpeg.deleteFile(file).catch(() => {});

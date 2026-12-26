@@ -22,6 +22,8 @@ import {
   ArrowUpRight,
   Crosshair,
   RotateCcw,
+  Grid3x3,
+  SplitSquareHorizontal,
 } from 'lucide-react';
 import {
   DEFAULT_CAPTION_STYLE,
@@ -33,6 +35,7 @@ import {
   type ClipTransform,
   type MediaAsset,
   type OverlayClip,
+  type ProxyQuality,
   type ReframeMode,
   type TextClip,
   type VideoClip,
@@ -42,12 +45,16 @@ import {
   fmtTimecode,
 } from './types';
 import { buildLiveGradeCss } from './colorUtils';
+import { evaluateClipMotionAtTime } from './keyframeEngine';
 
 interface ProgramViewerProps {
   videoRef: RefObject<HTMLVideoElement | null>;
   imageRef: RefObject<HTMLImageElement | null>;
   activeV1Clip: VideoClip | null;
   activeV1Asset: MediaAsset | null;
+  activeV2Clip?: VideoClip | null;
+  activeV2Asset?: MediaAsset | null;
+  v2Visible?: boolean;
   outgoingV1Clip?: VideoClip | null;
   outgoingV1Asset?: MediaAsset | null;
   activeT1Clips: TextClip[];
@@ -63,6 +70,13 @@ interface ProgramViewerProps {
   totalDuration: number;
   shuttleRate: number; // 0 = paused, +1/+2/+4 forward, -1/-2/-4 reverse
   safeGuides: boolean;
+  ruleOfThirds?: boolean;
+  onToggleRuleOfThirds?: () => void;
+  splitWipeEnabled?: boolean;
+  splitWipePos?: number;
+  onToggleSplitWipe?: () => void;
+  onChangeSplitWipePos?: (pct: number) => void;
+  proxyQuality?: ProxyQuality;
   aspectRatio?: AspectRatioPreset;
   onChangeAspectRatio?: (ratio: AspectRatioPreset) => void;
   reframeMode?: ReframeMode;
@@ -95,6 +109,7 @@ interface ProgramViewerProps {
 type CanvasInteraction =
   | { kind: 'title-move'; clipId: string }
   | { kind: 'overlay-move'; clipId: string }
+  | { kind: 'split-wipe' }
   | {
       kind: 'title-resize';
       clipId: string;
@@ -123,6 +138,7 @@ function aspectClassName(ratio: AspectRatioPreset): string {
   if (ratio === '9:16') return 'ratio-9x16';
   if (ratio === '1:1') return 'ratio-1x1';
   if (ratio === '4:5') return 'ratio-4x5';
+  if (ratio === '21:9') return 'ratio-21x9';
   return 'ratio-16x9';
 }
 
@@ -131,6 +147,9 @@ export function ProgramViewer({
   imageRef,
   activeV1Clip,
   activeV1Asset,
+  activeV2Clip = null,
+  activeV2Asset = null,
+  v2Visible = true,
   outgoingV1Clip = null,
   outgoingV1Asset = null,
   activeT1Clips = [],
@@ -146,6 +165,13 @@ export function ProgramViewer({
   totalDuration,
   shuttleRate,
   safeGuides,
+  ruleOfThirds = false,
+  onToggleRuleOfThirds,
+  splitWipeEnabled = false,
+  splitWipePos = 50,
+  onToggleSplitWipe,
+  onChangeSplitWipePos,
+  proxyQuality = 'full',
   aspectRatio = '16:9',
   onChangeAspectRatio,
   reframeMode = 'fit',
@@ -199,14 +225,17 @@ export function ProgramViewer({
     }
   };
 
-  // Compute live visual style: Transform + Flip + Keyframe Zoom + Mask + Blend + Crop + Color Grade + Fades + Transitions
+  // Compute live visual style: Keyframes + Transform + Flip + Mask + Blend + Crop + Color Grade + Fades + Transitions
   let mediaStyle: React.CSSProperties | undefined;
+  let ungradedMediaStyle: React.CSSProperties | undefined;
   let outgoingStyle: React.CSSProperties | undefined;
   let outgoingSrc: string | null = null;
   let tintOverlay = 'transparent';
   let vignetteOpacity = 0;
-  let dipBlackOpacity = 0;
+  let grainOpacity = 0;
+  let dipVeilColor = 'rgba(0, 0, 0, 0)';
   let activeTransitionLabel: string | null = null;
+  let liveTransform: ClipTransform = activeV1Clip?.transform ?? DEFAULT_TRANSFORM;
 
   if (activeV1Clip) {
     const localTime = Math.max(0, playhead - activeV1Clip.start);
@@ -216,13 +245,20 @@ export function ProgramViewer({
       activeV1Clip.fadeIn,
       activeV1Clip.fadeOut,
     );
+    const evaluated = evaluateClipMotionAtTime(activeV1Clip, localTime);
+    liveTransform = evaluated.transform;
+
     const gradeCss = buildLiveGradeCss(activeV1Clip.color ?? DEFAULT_COLOR_GRADE);
     tintOverlay = gradeCss.tintOverlay;
     vignetteOpacity = gradeCss.vignetteOpacity;
+    grainOpacity = gradeCss.grainOpacity;
 
-    // Live Transition In envelope (Cross Dissolve / Dip to Black / Slide Push)
+    // Live Transition In envelope (8 Resolve/VN transitions)
     let transOpacity = 1;
     let transSlideX = 0;
+    let transScaleExtra = 1;
+    let transRotExtra = 0;
+    let transBlurPx = 0;
     const inTransition =
       activeV1Clip.transitionIn !== 'none' &&
       activeV1Clip.transitionDuration > 0.05 &&
@@ -244,79 +280,127 @@ export function ProgramViewer({
         activeTransitionLabel = `Cross Dissolve · ${pct}%`;
         transOpacity = p;
         if (outgoingSrc && outgoingV1Clip) {
-          const outGrade = buildLiveGradeCss(
-            outgoingV1Clip.color ?? DEFAULT_COLOR_GRADE,
-          );
-          outgoingStyle = {
-            opacity: Math.max(0, 1 - p),
-            filter: outGrade.filter,
-          };
+          const outGrade = buildLiveGradeCss(outgoingV1Clip.color ?? DEFAULT_COLOR_GRADE);
+          outgoingStyle = { opacity: Math.max(0, 1 - p), filter: outGrade.filter };
         }
-      } else if (activeV1Clip.transitionIn === 'dip-to-black') {
-        activeTransitionLabel = `Dip to Black · ${pct}%`;
+      } else if (
+        activeV1Clip.transitionIn === 'dip-to-black' ||
+        activeV1Clip.transitionIn === 'dip-to-white'
+      ) {
+        const isWhite = activeV1Clip.transitionIn === 'dip-to-white';
+        activeTransitionLabel = `${isWhite ? 'Dip to White' : 'Dip to Black'} · ${pct}%`;
+        const rgb = isWhite ? '255, 255, 255' : '0, 0, 0';
         if (p < 0.5) {
           const outP = 1 - p * 2;
           transOpacity = 0;
-          dipBlackOpacity = 1 - outP;
+          dipVeilColor = `rgba(${rgb}, ${(1 - outP).toFixed(3)})`;
           if (outgoingSrc && outgoingV1Clip) {
-            const outGrade = buildLiveGradeCss(
-              outgoingV1Clip.color ?? DEFAULT_COLOR_GRADE,
-            );
-            outgoingStyle = {
-              opacity: Math.max(0, outP),
-              filter: outGrade.filter,
-            };
+            const outGrade = buildLiveGradeCss(outgoingV1Clip.color ?? DEFAULT_COLOR_GRADE);
+            outgoingStyle = { opacity: Math.max(0, outP), filter: outGrade.filter };
           }
         } else {
           const inP = (p - 0.5) * 2;
           transOpacity = inP;
-          dipBlackOpacity = 1 - inP;
+          dipVeilColor = `rgba(${rgb}, ${(1 - inP).toFixed(3)})`;
         }
       } else if (activeV1Clip.transitionIn === 'slide-left') {
         activeTransitionLabel = `Slide Push · ${pct}%`;
         transSlideX = (1 - p) * 100;
         if (outgoingSrc && outgoingV1Clip) {
-          const outGrade = buildLiveGradeCss(
-            outgoingV1Clip.color ?? DEFAULT_COLOR_GRADE,
-          );
+          const outGrade = buildLiveGradeCss(outgoingV1Clip.color ?? DEFAULT_COLOR_GRADE);
           outgoingStyle = {
             opacity: Math.max(0.15, 1 - p * 0.4),
             filter: outGrade.filter,
             transform: `translateX(${(-p * 35).toFixed(2)}%)`,
           };
         }
+      } else if (activeV1Clip.transitionIn === 'whip-pan') {
+        activeTransitionLabel = `Whip Pan · ${pct}%`;
+        transSlideX = (1 - p) * 120;
+        transBlurPx = Math.round((1 - p) * 10);
+      } else if (activeV1Clip.transitionIn === 'zoom-blur') {
+        activeTransitionLabel = `Zoom Blur · ${pct}%`;
+        transScaleExtra = 1 + (1 - p) * 0.48;
+        transBlurPx = Math.round((1 - p) * 9);
+        transOpacity = Math.min(1, p * 1.4);
+      } else if (activeV1Clip.transitionIn === 'spin') {
+        activeTransitionLabel = `Spin · ${pct}%`;
+        transRotExtra = (1 - p) * -90;
+        transScaleExtra = 0.72 + p * 0.28;
+        transOpacity = p;
+      } else if (activeV1Clip.transitionIn === 'glitch') {
+        activeTransitionLabel = `Glitch · ${pct}%`;
+        transSlideX = Math.sin(p * 34) * (1 - p) * 8;
+        transOpacity = p > 0.15 ? 1 : 0.65;
       }
     }
 
-    const tr = activeV1Clip.transform ?? DEFAULT_TRANSFORM;
+    const tr = liveTransform;
     const kfScale = activeV1Clip.keyframeZoom
       ? 1 + 0.14 * Math.min(1, localTime / Math.max(0.1, activeV1Clip.duration))
       : 1;
-    const sx = (activeV1Clip.flipH ? -1 : 1) * tr.scale * kfScale;
-    const sy = (activeV1Clip.flipV ? -1 : 1) * tr.scale * kfScale;
+    const sx = (activeV1Clip.flipH ? -1 : 1) * tr.scale * kfScale * transScaleExtra;
+    const sy = (activeV1Clip.flipV ? -1 : 1) * tr.scale * kfScale * transScaleExtra;
 
     let clipPath = `inset(${tr.cropTop}% ${tr.cropRight}% ${tr.cropBottom}% ${tr.cropLeft}%)`;
+    let maskImage: string | undefined;
+    const feather = Math.max(0, Math.min(100, activeV1Clip.maskFeather ?? 12));
+    const inv = Boolean(activeV1Clip.maskInvert);
+
     if (activeV1Clip.maskShape === 'circle') {
       clipPath = 'circle(42% at 50% 50%)';
     } else if (activeV1Clip.maskShape === 'oval') {
       clipPath = 'ellipse(44% 36% at 50% 50%)';
+    } else if (activeV1Clip.maskShape === 'rectangle') {
+      clipPath = 'inset(10% 10% 10% 10%)';
     } else if (activeV1Clip.maskShape === 'rounded') {
       clipPath = `inset(${Math.max(4, tr.cropTop)}% ${Math.max(4, tr.cropRight)}% ${Math.max(4, tr.cropBottom)}% ${Math.max(4, tr.cropLeft)}% round 20px)`;
     } else if (activeV1Clip.maskShape === 'split-left') {
-      clipPath = 'inset(0% 50% 0% 0%)';
+      clipPath = inv ? 'inset(0% 0% 0% 50%)' : 'inset(0% 50% 0% 0%)';
+    } else if (activeV1Clip.maskShape === 'linear') {
+      const stopA = Math.max(5, 50 - feather * 0.45);
+      const stopB = Math.min(95, 50 + feather * 0.45);
+      maskImage = inv
+        ? `linear-gradient(to bottom, transparent ${stopA}%, black ${stopB}%)`
+        : `linear-gradient(to bottom, black ${stopA}%, transparent ${stopB}%)`;
+    } else if (activeV1Clip.maskShape === 'radial') {
+      const inner = Math.max(10, 56 - feather * 0.45);
+      const outer = Math.min(98, 56 + feather * 0.4);
+      maskImage = inv
+        ? `radial-gradient(circle, transparent ${inner}%, black ${outer}%)`
+        : `radial-gradient(circle, black ${inner}%, transparent ${outer}%)`;
     }
 
+    const filterStr = [
+      gradeCss.filter,
+      transBlurPx > 0 ? `blur(${transBlurPx}px)` : '',
+      proxyQuality === 'quarter' ? 'blur(0.4px)' : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    const transformStr = `translate(${tr.posX + transSlideX}%, ${tr.posY}%) scale(${sx.toFixed(3)}, ${sy.toFixed(3)}) rotate(${(tr.rotation + transRotExtra).toFixed(1)}deg)`;
+
     mediaStyle = {
-      opacity: Math.max(0, Math.min(1, activeV1Clip.opacity * fade * transOpacity)),
-      filter: gradeCss.filter,
-      transform: `translate(${tr.posX + transSlideX}%, ${tr.posY}%) scale(${sx.toFixed(3)}, ${sy.toFixed(3)}) rotate(${tr.rotation}deg)`,
+      opacity: Math.max(0, Math.min(1, evaluated.opacity * fade * transOpacity)),
+      filter: filterStr,
+      transform: transformStr,
       clipPath,
+      WebkitMaskImage: maskImage,
+      maskImage,
       objectFit: reframeMode === 'fill' ? 'cover' : 'contain',
       objectPosition: `${reframeFocusX}% ${reframeFocusY}%`,
       mixBlendMode:
         activeV1Clip.blendMode && activeV1Clip.blendMode !== 'normal'
           ? activeV1Clip.blendMode
           : undefined,
+    };
+
+    ungradedMediaStyle = {
+      opacity: Math.max(0, Math.min(1, evaluated.opacity * fade * transOpacity)),
+      transform: transformStr,
+      objectFit: reframeMode === 'fill' ? 'cover' : 'contain',
+      objectPosition: `${reframeFocusX}% ${reframeFocusY}%`,
     };
   }
 
@@ -370,6 +454,14 @@ export function ProgramViewer({
       return;
     }
 
+    if (inter.kind === 'split-wipe' && onChangeSplitWipePos) {
+      const pct = Math.round(
+        Math.max(4, Math.min(96, ((e.clientX - rect.left) / rect.width) * 100)),
+      );
+      onChangeSplitWipePos(pct);
+      return;
+    }
+
     if (inter.kind === 'v1-scale' && onUpdateV1Transform) {
       const dist = Math.hypot(
         e.clientX - inter.centerX,
@@ -395,7 +487,24 @@ export function ProgramViewer({
     setEditingTitleId(null);
   };
 
-  const activeTransform = activeV1Clip?.transform ?? DEFAULT_TRANSFORM;
+  const activeTransform = liveTransform;
+
+  // Before/After ungraded image source (either still URL or nearest video thumbnail)
+  const splitBeforeSrc =
+    splitWipeEnabled && activeV1Clip && activeV1Asset
+      ? activeV1Clip.kind === 'image'
+        ? activeV1Asset.url
+        : activeV1Asset.thumbnails?.[
+            Math.min(
+              Math.max(0, (activeV1Asset.thumbnails?.length ?? 1) - 1),
+              Math.floor(
+                ((playhead - activeV1Clip.start) /
+                  Math.max(0.1, activeV1Clip.duration)) *
+                  (activeV1Asset.thumbnails?.length ?? 1),
+              ),
+            )
+          ] ?? activeV1Asset.thumbnails?.[0] ?? null
+      : null;
 
   return (
     <section
@@ -492,6 +601,35 @@ export function ProgramViewer({
               </>
             )}
 
+            {/* Live V2 Picture-in-Picture / B-Roll Overlay Track (z-index: 3) */}
+            {v2Visible && activeV2Clip && activeV2Asset && (
+              <div
+                id={`cut-viewer-v2-${activeV2Clip.id}`}
+                className="cut-v2-overlay-layer"
+                style={{
+                  opacity: activeV2Clip.opacity,
+                  transform: `translate(${activeV2Clip.transform.posX}%, ${activeV2Clip.transform.posY}%) scale(${activeV2Clip.transform.scale}) rotate(${activeV2Clip.transform.rotation}deg)`,
+                  filter: buildLiveGradeCss(activeV2Clip.color ?? DEFAULT_COLOR_GRADE).filter,
+                }}
+              >
+                {activeV2Clip.kind === 'image' ? (
+                  <img
+                    src={activeV2Asset.url}
+                    alt={activeV2Clip.name}
+                    className="cut-v2-media"
+                    draggable={false}
+                  />
+                ) : (
+                  <img
+                    src={activeV2Asset.thumbnails?.[0] ?? ''}
+                    alt={activeV2Clip.name}
+                    className="cut-v2-media"
+                    draggable={false}
+                  />
+                )}
+              </div>
+            )}
+
             {/* Live Color Wheel Chromatic Tint Wash */}
             {tintOverlay !== 'transparent' && (
               <div
@@ -503,6 +641,9 @@ export function ProgramViewer({
                   background: tintOverlay,
                   mixBlendMode: 'soft-light',
                   pointerEvents: 'none',
+                  clipPath: splitWipeEnabled
+                    ? `inset(0 0 0 ${splitWipePos}%)`
+                    : undefined,
                 }}
               />
             )}
@@ -517,28 +658,110 @@ export function ProgramViewer({
                   zIndex: 4,
                   background: `radial-gradient(circle, transparent 42%, rgba(0, 0, 0, ${vignetteOpacity}) 100%)`,
                   pointerEvents: 'none',
+                  clipPath: splitWipeEnabled
+                    ? `inset(0 0 0 ${splitWipePos}%)`
+                    : undefined,
                 }}
               />
             )}
 
-            {/* Live Dip-to-Black Transition Veil */}
-            {dipBlackOpacity > 0.01 && (
+            {/* Live Film Grain Overlay */}
+            {grainOpacity > 0.01 && (
+              <div
+                aria-hidden="true"
+                className="cut-film-grain-layer"
+                style={{
+                  opacity: grainOpacity,
+                  clipPath: splitWipeEnabled
+                    ? `inset(0 0 0 ${splitWipePos}%)`
+                    : undefined,
+                }}
+              />
+            )}
+
+            {/* Before / After Color Grading Split Wipe (z-index: 6) */}
+            {splitWipeEnabled && (
+              <>
+                {splitBeforeSrc && ungradedMediaStyle && (
+                  <div
+                    className="cut-split-before-clip"
+                    style={{ clipPath: `inset(0 ${100 - splitWipePos}% 0 0)` }}
+                  >
+                    <img
+                      src={splitBeforeSrc}
+                      alt="Original ungraded frame"
+                      className="cut-preview-image"
+                      style={ungradedMediaStyle}
+                      draggable={false}
+                    />
+                  </div>
+                )}
+                <div
+                  id="cut-split-wipe-divider"
+                  className="cut-split-wipe-line"
+                  style={{ left: `${splitWipePos}%` }}
+                  title="Drag to compare Original vs Graded"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    interactionRef.current = { kind: 'split-wipe' };
+                  }}
+                >
+                  <span className="cut-split-wipe-tag before">ORIGINAL</span>
+                  <span className="cut-split-wipe-knob">↔</span>
+                  <span className="cut-split-wipe-tag after">GRADED</span>
+                </div>
+              </>
+            )}
+
+            {/* Live Dip-to-Black / Dip-to-White Transition Veil */}
+            {dipVeilColor !== 'rgba(0, 0, 0, 0)' && (
               <div
                 aria-hidden="true"
                 style={{
                   position: 'absolute',
                   inset: 0,
-                  zIndex: 4,
-                  background: `rgba(0, 0, 0, ${dipBlackOpacity})`,
+                  zIndex: 5,
+                  background: dipVeilColor,
                   pointerEvents: 'none',
                 }}
               />
+            )}
+
+            {/* Active Chroma Key indicator pill */}
+            {activeV1Clip?.color?.chromaKey?.enabled && (
+              <div className="cut-chroma-active-pill mono">
+                <span
+                  style={{
+                    width: 8,
+                    height: 8,
+                    borderRadius: 99,
+                    background: activeV1Clip.color.chromaKey.color,
+                    display: 'inline-block',
+                  }}
+                />
+                Chroma Key · {activeV1Clip.color.chromaKey.threshold}%
+              </div>
             )}
 
             {/* Active Transition Live Badge */}
             {activeTransitionLabel && (
               <div className="cut-live-trans-badge mono" aria-live="polite">
                 {activeTransitionLabel}
+              </div>
+            )}
+
+            {/* Rule of Thirds Grid Overlay (UI-only) */}
+            {ruleOfThirds && (
+              <div
+                id="cut-thirds-grid-overlay"
+                className="cut-thirds-grid"
+                aria-hidden="true"
+              >
+                <div className="cut-thirds-v left" />
+                <div className="cut-thirds-v right" />
+                <div className="cut-thirds-h top" />
+                <div className="cut-thirds-h bottom" />
               </div>
             )}
 
@@ -733,6 +956,36 @@ export function ProgramViewer({
               const isEditing = editingTitleId === tClip.id;
               const usePill = tClip.pillBg !== false;
               const useShadow = tClip.textShadow !== false;
+              const anim = tClip.animation ?? 'none';
+              const animDur = Math.min(0.45, Math.max(0.18, tClip.duration * 0.25));
+              const animP = Math.max(0, Math.min(1, localT / animDur));
+
+              let animTransform = 'translate(-50%, -50%)';
+              let animOpacity = 1;
+              let displayText = tClip.text;
+
+              if (anim === 'fade') {
+                animOpacity = animP;
+              } else if (anim === 'pop') {
+                const sc = 0.65 + 0.35 * (1 - Math.pow(1 - animP, 3));
+                animTransform = `translate(-50%, -50%) scale(${sc.toFixed(3)})`;
+                animOpacity = Math.min(1, animP * 1.6);
+              } else if (anim === 'slide') {
+                const dy = (1 - animP) * 26;
+                animTransform = `translate(-50%, calc(-50% + ${dy.toFixed(1)}px))`;
+                animOpacity = animP;
+              } else if (anim === 'typewriter' && !isEditing) {
+                const charCount = Math.max(
+                  1,
+                  Math.ceil(tClip.text.length * Math.min(1, localT / Math.max(0.6, tClip.duration * 0.55))),
+                );
+                displayText = tClip.text.slice(0, charCount);
+              } else if (anim === 'glitch' && animP < 1) {
+                const jitter = Math.sin(localT * 60) * (1 - animP) * 6;
+                animTransform = `translate(calc(-50% + ${jitter.toFixed(1)}px), -50%)`;
+              }
+
+              const strokeW = tClip.strokeWidth ?? 0;
 
               return (
                 <div
@@ -756,14 +1009,24 @@ export function ProgramViewer({
                   style={{
                     left: `${tClip.posX}%`,
                     top: `${tClip.posY}%`,
+                    transform: animTransform,
                     color: tClip.color,
                     background: usePill ? tClip.bgColor : 'transparent',
                     textShadow: useShadow
                       ? '0 2px 10px rgba(0, 0, 0, 0.72)'
                       : 'none',
+                    WebkitTextStroke:
+                      strokeW > 0
+                        ? `${strokeW}px ${tClip.strokeColor || '#020617'}`
+                        : undefined,
+                    letterSpacing:
+                      typeof tClip.letterSpacing === 'number' && tClip.letterSpacing !== 0
+                        ? `${tClip.letterSpacing}px`
+                        : undefined,
+                    lineHeight: tClip.lineHeight ?? 1.2,
                     fontFamily: tClip.fontFamily || undefined,
                     fontSize: `${tClip.fontSize}px`,
-                    opacity: Math.max(0, Math.min(1, tClip.opacity * fade)),
+                    opacity: Math.max(0, Math.min(1, tClip.opacity * fade * animOpacity)),
                   }}
                 >
                   {isEditing ? (
@@ -791,7 +1054,7 @@ export function ProgramViewer({
                       }}
                     />
                   ) : (
-                    <div>{tClip.text}</div>
+                    <div>{displayText}</div>
                   )}
                   {tClip.subtitle && (
                     <div
@@ -861,9 +1124,9 @@ export function ProgramViewer({
       {/* VN-Style Slim Info Strip Directly Beneath Preview Frame */}
       <div className="vn-monitor-info-strip" aria-label="Monitor Info Strip">
         <div className="vn-monitor-time mono" id="vn-monitor-timecode">
-          <span className="current">{fmtMonitorTime(playhead)}</span>
+          <span className="current">{fmtTimecode(playhead)}</span>
           <span className="sep">/</span>
-          <span className="total">{fmtMonitorTime(totalDuration)}</span>
+          <span className="total">{fmtTimecode(totalDuration)}</span>
           {shuttleRate !== 0 && (
             <span className="cut-shuttle-badge mono" style={{ marginLeft: 6 }}>
               {shuttleRate > 0 ? `+${shuttleRate}x` : `${shuttleRate}x`}
@@ -886,6 +1149,7 @@ export function ProgramViewer({
               <option value="9:16">9:16 · Shorts/Reels</option>
               <option value="1:1">1:1 · Square</option>
               <option value="4:5">4:5 · Portrait</option>
+              <option value="21:9">21:9 · Cinema</option>
             </select>
           )}
 
@@ -989,6 +1253,30 @@ export function ProgramViewer({
                 </button>
               ))}
             </div>
+          )}
+
+          {onToggleSplitWipe && (
+            <button
+              id="cut-split-wipe-toggle"
+              type="button"
+              className={`vn-strip-btn ${splitWipeEnabled ? 'active' : ''}`}
+              title="Before / After Color Grading Split Wipe"
+              onClick={onToggleSplitWipe}
+            >
+              <SplitSquareHorizontal size={12} />
+            </button>
+          )}
+
+          {onToggleRuleOfThirds && (
+            <button
+              id="cut-thirds-toggle-btn"
+              type="button"
+              className={`vn-strip-btn ${ruleOfThirds ? 'active' : ''}`}
+              title="Toggle Rule-of-Thirds Composition Grid"
+              onClick={onToggleRuleOfThirds}
+            >
+              <Grid3x3 size={12} />
+            </button>
           )}
 
           {onToggleTransformMode && (

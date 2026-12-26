@@ -5,14 +5,83 @@ import {
 } from './srtUtils';
 
 export type MediaKind = 'video' | 'audio' | 'image';
-export type TrackId = 'V1' | 'A1' | 'A2' | 'T1' | 'O1';
+export type TrackId = 'V2' | 'V1' | 'A1' | 'A2' | 'T1' | 'O1';
 export type OverlayPosition = 'top' | 'center' | 'bottom';
-export type CutPageTab = 'media' | 'edit' | 'color' | 'audio' | 'deliver';
-export type TimelineTool = 'select' | 'blade';
-export type TransitionKind = 'none' | 'cross-dissolve' | 'dip-to-black' | 'slide-left';
-export type ScopeMode = 'waveform' | 'parade' | 'vectorscope';
-export type AspectRatioPreset = '16:9' | '9:16' | '1:1' | '4:5';
+export type CutPageTab = 'media' | 'edit' | 'color' | 'audio' | 'titles' | 'deliver';
+export type TimelineTool = 'select' | 'blade' | 'slip';
+export type ProxyQuality = 'full' | 'half' | 'quarter';
+export type TransitionKind =
+  | 'none'
+  | 'cross-dissolve'
+  | 'dip-to-black'
+  | 'dip-to-white'
+  | 'whip-pan'
+  | 'zoom-blur'
+  | 'glitch'
+  | 'slide-left'
+  | 'spin';
+export type ScopeMode = 'waveform' | 'parade' | 'vectorscope' | 'histogram';
+export type AspectRatioPreset = '16:9' | '9:16' | '1:1' | '4:5' | '21:9';
 export type ReframeMode = 'fit' | 'fill';
+export type SpeedRampPresetId =
+  | 'constant'
+  | 'hero'
+  | 'bullet'
+  | 'montage'
+  | 'flash-in'
+  | 'flash-out'
+  | 'custom';
+export type KeyframeEasing = 'linear' | 'ease-in' | 'ease-out' | 'bezier';
+export type AnimatableProp =
+  | 'posX'
+  | 'posY'
+  | 'scale'
+  | 'rotation'
+  | 'opacity'
+  | 'volume'
+  | 'filterIntensity';
+export type TitleAnimationId =
+  | 'none'
+  | 'fade'
+  | 'pop'
+  | 'slide'
+  | 'typewriter'
+  | 'glitch';
+export type ExportFormatId = 'mp4' | 'webm' | 'gif' | 'mp3' | 'wav';
+export type ResolutionTier = '720p' | '1080p' | '2k' | '4k';
+export type ExportQualityPreset = 'draft' | 'web' | 'high' | 'master';
+export type ExportRangeMode = 'entire' | 'inout';
+
+export interface SpeedRampPoint {
+  t: number; // 0 .. 1 normalized clip position
+  speed: number; // 0.25 .. 8
+}
+
+export interface KeyframePoint {
+  id: string;
+  time: number; // local seconds from clip start
+  value: number;
+  easing: KeyframeEasing;
+}
+
+export interface CurvePoint {
+  x: number; // 0 .. 1
+  y: number; // 0 .. 1
+}
+
+export interface ColorCurvesState {
+  yrgb: CurvePoint[];
+  hueVsHue: CurvePoint[];
+  hueVsSat: CurvePoint[];
+  hueVsLum: CurvePoint[];
+}
+
+export interface ChromaKeyState {
+  enabled: boolean;
+  color: string; // hex e.g. #00b140
+  threshold: number; // 0 .. 100
+  feather: number; // 0 .. 100
+}
 
 export const ASPECT_RATIO_DIMENSIONS: Record<
   AspectRatioPreset,
@@ -22,6 +91,7 @@ export const ASPECT_RATIO_DIMENSIONS: Record<
   '9:16': { width: 1080, height: 1920, label: '9:16 · Shorts / Reels / TikTok' },
   '1:1': { width: 1080, height: 1080, label: '1:1 · Square Feed' },
   '4:5': { width: 1080, height: 1350, label: '4:5 · Portrait Social' },
+  '21:9': { width: 2560, height: 1080, label: '21:9 · Cinema Ultrawide' },
 };
 
 export type InspectorTabId =
@@ -33,7 +103,15 @@ export type InspectorTabId =
   | 'crop'
   | 'opacity'
   | 'text';
-export type VideoMaskShape = 'none' | 'rounded' | 'circle' | 'oval' | 'split-left';
+export type VideoMaskShape =
+  | 'none'
+  | 'linear'
+  | 'radial'
+  | 'rectangle'
+  | 'rounded'
+  | 'circle'
+  | 'oval'
+  | 'split-left';
 export type VideoBlendMode = 'normal' | 'screen' | 'multiply' | 'overlay' | 'lighten';
 export type VoiceEffectId =
   | 'none'
@@ -70,14 +148,24 @@ export interface ClipColorGrade {
   lift: ColorWheelValue;
   gamma: ColorWheelValue;
   gain: ColorWheelValue;
+  offset?: ColorWheelValue;
   exposure: number; // -2 .. 2 stops
   contrast: number; // 50 .. 160 (%)
+  pivot?: number; // 0 .. 100 (default 50)
   saturation: number; // 0 .. 200 (%)
+  vibrance?: number; // -100 .. 100
   temperature: number; // -100 .. 100
   tint: number; // -100 .. 100
   highlights: number; // -100 .. 100
   shadows: number; // -100 .. 100
+  whites?: number; // -100 .. 100
+  blacks?: number; // -100 .. 100
+  clarity?: number; // -100 .. 100
+  sharpen?: number; // 0 .. 100
   vignette: number; // 0 .. 100 (%)
+  grain?: number; // 0 .. 100 (%)
+  curves?: ColorCurvesState;
+  chromaKey?: ChromaKeyState;
 }
 
 export interface ClipTransform {
@@ -114,11 +202,13 @@ export interface MediaAsset {
   waveform: number[];
   hasAudio?: boolean;
   linkedAudioAssetId?: string;
+  folder?: string;
+  favorite?: boolean;
 }
 
 export interface VideoClip {
   id: string;
-  track: 'V1';
+  track: 'V1' | 'V2';
   mediaId: string;
   kind: 'video' | 'image';
   name: string;
@@ -126,7 +216,9 @@ export interface VideoClip {
   duration: number;
   sourceStart: number;
   sourceDuration: number;
-  speed: number; // 0.25 .. 4
+  speed: number; // 0.25 .. 8
+  speedRampPreset?: SpeedRampPresetId;
+  speedRampPoints?: SpeedRampPoint[];
   reverse: boolean;
   volume: number; // 0 .. 2
   opacity: number; // 0 .. 1
@@ -136,11 +228,14 @@ export interface VideoClip {
   transitionDuration: number;
   transform: ClipTransform;
   color: ClipColorGrade;
+  keyframes?: Partial<Record<AnimatableProp, KeyframePoint[]>>;
   linkedGroupId?: string;
   audioDetached?: boolean;
   flipH?: boolean;
   flipV?: boolean;
   maskShape?: VideoMaskShape;
+  maskInvert?: boolean;
+  maskFeather?: number; // 0 .. 100
   blendMode?: VideoBlendMode;
   keyframeZoom?: boolean;
   voiceEffect?: VoiceEffectId;
@@ -180,6 +275,11 @@ export interface TextClip {
   textShadow?: boolean;
   fontFamily?: string;
   fontSize: number;
+  strokeColor?: string;
+  strokeWidth?: number; // 0 .. 8
+  letterSpacing?: number; // -2 .. 12 px
+  lineHeight?: number; // 0.9 .. 2.0
+  animation?: TitleAnimationId;
   position: OverlayPosition;
   posX: number; // 5 .. 95 (%)
   posY: number; // 5 .. 95 (%)
@@ -226,10 +326,20 @@ export interface AudioChannelState {
   eqLow: number; // -12 .. +12 dB
   eqMid: number; // -12 .. +12 dB
   eqHigh: number; // -12 .. +12 dB
+  compressor?: boolean;
+  compressorThreshold?: number; // -36 .. 0 dB
+  noiseGate?: boolean;
+  noiseGateThreshold?: number; // -60 .. -10 dB
+  humCut?: boolean;
+  pitchSemitones?: number; // -12 .. +12
 }
 
 export interface DeliverSettings {
   presetId: DeliverPresetId;
+  format?: ExportFormatId;
+  resolutionTier?: ResolutionTier;
+  qualityPreset?: ExportQualityPreset;
+  rangeMode?: ExportRangeMode;
   width: number;
   height: number;
   fps: number;
@@ -242,6 +352,7 @@ export interface DeliverQueueItem {
   id: string;
   name: string;
   presetId: DeliverPresetId;
+  format?: ExportFormatId;
   resolution: string;
   fps: number;
   bitrateKbps: number;
@@ -256,6 +367,7 @@ export interface DeliverQueueItem {
 
 export interface TimelineSnapshot {
   v1Clips: VideoClip[];
+  v2Clips?: VideoClip[];
   a1Clips: AudioClip[];
   a2Clips: AudioClip[];
   t1Clips: TextClip[];
@@ -266,13 +378,21 @@ export interface TimelineSnapshot {
 export interface CutPersistedState {
   darkMode: boolean;
   zoom: number;
+  trackHeight?: number; // 36 .. 80 px
+  lockedTracks?: Partial<Record<TrackId, boolean>>;
+  trackColors?: Partial<Record<TrackId, string>>;
   snapEnabled: boolean;
   magneticRipple: boolean;
   safeGuides: boolean;
+  ruleOfThirds?: boolean;
+  proxyQuality?: ProxyQuality;
+  inPoint?: number | null;
+  outPoint?: number | null;
   aspectRatio: AspectRatioPreset;
   reframeMode: ReframeMode;
   reframeFocusX: number; // 0..100 (%)
   reframeFocusY: number; // 0..100 (%)
+  v2Visible?: boolean;
   t1Visible: boolean;
   t1Clips: TextClip[];
   o1Visible: boolean;
@@ -289,18 +409,68 @@ export { DEFAULT_CAPTION_STYLE, type CaptionCue, type CaptionStyle };
 
 export const DEFAULT_COLOR_WHEEL: ColorWheelValue = { r: 0, g: 0, b: 0, y: 0 };
 
+export const DEFAULT_COLOR_CURVES: ColorCurvesState = {
+  yrgb: [
+    { x: 0, y: 0 },
+    { x: 0.25, y: 0.25 },
+    { x: 0.5, y: 0.5 },
+    { x: 0.75, y: 0.75 },
+    { x: 1, y: 1 },
+  ],
+  hueVsHue: [
+    { x: 0, y: 0.5 },
+    { x: 0.33, y: 0.5 },
+    { x: 0.66, y: 0.5 },
+    { x: 1, y: 0.5 },
+  ],
+  hueVsSat: [
+    { x: 0, y: 0.5 },
+    { x: 0.33, y: 0.5 },
+    { x: 0.66, y: 0.5 },
+    { x: 1, y: 0.5 },
+  ],
+  hueVsLum: [
+    { x: 0, y: 0.5 },
+    { x: 0.33, y: 0.5 },
+    { x: 0.66, y: 0.5 },
+    { x: 1, y: 0.5 },
+  ],
+};
+
+export const DEFAULT_CHROMA_KEY: ChromaKeyState = {
+  enabled: false,
+  color: '#00b140',
+  threshold: 38,
+  feather: 18,
+};
+
 export const DEFAULT_COLOR_GRADE: ClipColorGrade = {
   lift: { ...DEFAULT_COLOR_WHEEL },
   gamma: { ...DEFAULT_COLOR_WHEEL },
   gain: { ...DEFAULT_COLOR_WHEEL },
+  offset: { ...DEFAULT_COLOR_WHEEL },
   exposure: 0,
   contrast: 100,
+  pivot: 50,
   saturation: 100,
+  vibrance: 0,
   temperature: 0,
   tint: 0,
   highlights: 0,
   shadows: 0,
+  whites: 0,
+  blacks: 0,
+  clarity: 0,
+  sharpen: 0,
   vignette: 0,
+  grain: 0,
+  curves: {
+    yrgb: DEFAULT_COLOR_CURVES.yrgb.map((p) => ({ ...p })),
+    hueVsHue: DEFAULT_COLOR_CURVES.hueVsHue.map((p) => ({ ...p })),
+    hueVsSat: DEFAULT_COLOR_CURVES.hueVsSat.map((p) => ({ ...p })),
+    hueVsLum: DEFAULT_COLOR_CURVES.hueVsLum.map((p) => ({ ...p })),
+  },
+  chromaKey: { ...DEFAULT_CHROMA_KEY },
 };
 
 export const DEFAULT_TRANSFORM: ClipTransform = {
@@ -562,6 +732,10 @@ export const DEFAULT_T1_CLIPS: TextClip[] = [
 
 export const DEFAULT_DELIVER_SETTINGS: DeliverSettings = {
   presetId: 'youtube-1080p',
+  format: 'mp4',
+  resolutionTier: '1080p',
+  qualityPreset: 'high',
+  rangeMode: 'entire',
   width: 1920,
   height: 1080,
   fps: 30,
@@ -573,13 +747,28 @@ export const DEFAULT_DELIVER_SETTINGS: DeliverSettings = {
 export const DEFAULT_CUT_PERSISTED_STATE: CutPersistedState = {
   darkMode: true,
   zoom: 95,
+  trackHeight: 54,
+  lockedTracks: {},
+  trackColors: {
+    V2: '#6366f1',
+    V1: '#2563eb',
+    T1: '#f59e0b',
+    O1: '#ec4899',
+    A1: '#10b981',
+    A2: '#06b6d4',
+  },
   snapEnabled: true,
   magneticRipple: true,
   safeGuides: false,
+  ruleOfThirds: false,
+  proxyQuality: 'full',
+  inPoint: null,
+  outPoint: null,
   aspectRatio: '16:9',
   reframeMode: 'fit',
   reframeFocusX: 50,
   reframeFocusY: 50,
+  v2Visible: true,
   t1Visible: true,
   t1Clips: DEFAULT_T1_CLIPS,
   o1Visible: true,
@@ -627,6 +816,10 @@ function normalizeCaptionStyle(raw: unknown): CaptionStyle {
       14,
       Math.min(42, asFiniteNumber(r.fontSize, DEFAULT_CAPTION_STYLE.fontSize)),
     ),
+    fontFamily:
+      typeof r.fontFamily === 'string' && r.fontFamily
+        ? r.fontFamily
+        : DEFAULT_CAPTION_STYLE.fontFamily,
     color:
       typeof r.color === 'string' && r.color ? r.color : DEFAULT_CAPTION_STYLE.color,
     useBrandColor: asBoolean(r.useBrandColor, DEFAULT_CAPTION_STYLE.useBrandColor),
@@ -649,6 +842,15 @@ function normalizeTextClip(raw: unknown, idx: number): TextClip | null {
       ? posRaw
       : 'bottom';
   const defaultPosY = position === 'top' ? 16 : position === 'center' ? 50 : 84;
+  const animRaw = r.animation;
+  const animation: TitleAnimationId =
+    animRaw === 'fade' ||
+    animRaw === 'pop' ||
+    animRaw === 'slide' ||
+    animRaw === 'typewriter' ||
+    animRaw === 'glitch'
+      ? animRaw
+      : 'none';
   return {
     id: typeof r.id === 'string' && r.id ? r.id : `t1-migrated-${idx}`,
     track: 'T1',
@@ -663,7 +865,15 @@ function normalizeTextClip(raw: unknown, idx: number): TextClip | null {
         : 'rgba(15, 23, 42, 0.8)',
     pillBg: asBoolean(r.pillBg, true),
     textShadow: asBoolean(r.textShadow, true),
+    fontFamily:
+      typeof r.fontFamily === 'string' && r.fontFamily ? r.fontFamily : undefined,
     fontSize: Math.max(12, Math.min(72, asFiniteNumber(r.fontSize, 26))),
+    strokeColor:
+      typeof r.strokeColor === 'string' && r.strokeColor ? r.strokeColor : '#020617',
+    strokeWidth: Math.max(0, Math.min(8, asFiniteNumber(r.strokeWidth, 0))),
+    letterSpacing: Math.max(-2, Math.min(12, asFiniteNumber(r.letterSpacing, 0))),
+    lineHeight: Math.max(0.9, Math.min(2, asFiniteNumber(r.lineHeight, 1.2))),
+    animation,
     position,
     posX: Math.max(5, Math.min(95, asFiniteNumber(r.posX, 50))),
     posY: Math.max(5, Math.min(95, asFiniteNumber(r.posY, defaultPosY))),
@@ -734,6 +944,12 @@ function normalizeChannel(
     eqLow: Math.max(-12, Math.min(12, asFiniteNumber(r.eqLow, base.eqLow))),
     eqMid: Math.max(-12, Math.min(12, asFiniteNumber(r.eqMid, base.eqMid))),
     eqHigh: Math.max(-12, Math.min(12, asFiniteNumber(r.eqHigh, base.eqHigh))),
+    compressor: asBoolean(r.compressor, false),
+    compressorThreshold: Math.max(-36, Math.min(0, asFiniteNumber(r.compressorThreshold, -18))),
+    noiseGate: asBoolean(r.noiseGate, false),
+    noiseGateThreshold: Math.max(-60, Math.min(-10, asFiniteNumber(r.noiseGateThreshold, -42))),
+    humCut: asBoolean(r.humCut, false),
+    pitchSemitones: Math.max(-12, Math.min(12, asFiniteNumber(r.pitchSemitones, 0))),
   };
 }
 
@@ -747,7 +963,6 @@ export function normalizeCutPersistedState(raw: unknown): CutPersistedState {
   }
   const r = raw as Record<string, unknown>;
 
-  // Migrate legacy `textClips` or `titleClips` into `t1Clips`
   const rawTitles = Array.isArray(r.t1Clips)
     ? r.t1Clips
     : Array.isArray(r.textClips)
@@ -801,9 +1016,36 @@ export function normalizeCutPersistedState(raw: unknown): CutPersistedState {
       ? (presetCandidate as DeliverPresetId)
       : DEFAULT_DELIVER_SETTINGS.presetId;
   const presetDefaults = DELIVER_PRESETS[presetId];
+  const rawFormat = rawDeliver.format;
+  const format: ExportFormatId =
+    rawFormat === 'mp4' ||
+    rawFormat === 'webm' ||
+    rawFormat === 'gif' ||
+    rawFormat === 'mp3' ||
+    rawFormat === 'wav'
+      ? rawFormat
+      : presetId === 'wav-audio'
+        ? 'wav'
+        : 'mp4';
+  const rawTier = rawDeliver.resolutionTier;
+  const resolutionTier: ResolutionTier =
+    rawTier === '720p' || rawTier === '1080p' || rawTier === '2k' || rawTier === '4k'
+      ? rawTier
+      : '1080p';
+  const rawQual = rawDeliver.qualityPreset;
+  const qualityPreset: ExportQualityPreset =
+    rawQual === 'draft' || rawQual === 'web' || rawQual === 'high' || rawQual === 'master'
+      ? rawQual
+      : 'high';
+  const rangeMode: ExportRangeMode =
+    rawDeliver.rangeMode === 'inout' ? 'inout' : 'entire';
 
   const deliver: DeliverSettings = {
     presetId,
+    format,
+    resolutionTier,
+    qualityPreset,
+    rangeMode,
     width: Math.max(0, asFiniteNumber(rawDeliver.width, presetDefaults.width)),
     height: Math.max(0, asFiniteNumber(rawDeliver.height, presetDefaults.height)),
     fps: Math.max(0, asFiniteNumber(rawDeliver.fps, presetDefaults.fps)),
@@ -826,7 +1068,8 @@ export function normalizeCutPersistedState(raw: unknown): CutPersistedState {
     rawAspect === '16:9' ||
     rawAspect === '9:16' ||
     rawAspect === '1:1' ||
-    rawAspect === '4:5'
+    rawAspect === '4:5' ||
+    rawAspect === '21:9'
       ? rawAspect
       : presetId === 'shorts-9x16'
         ? '9:16'
@@ -837,15 +1080,37 @@ export function normalizeCutPersistedState(raw: unknown): CutPersistedState {
       ? r.reframeMode
       : DEFAULT_CUT_PERSISTED_STATE.reframeMode;
 
+  const rawProxy = r.proxyQuality;
+  const proxyQuality: ProxyQuality =
+    rawProxy === 'full' || rawProxy === 'half' || rawProxy === 'quarter'
+      ? rawProxy
+      : 'full';
+
   return {
     darkMode: asBoolean(r.darkMode, DEFAULT_CUT_PERSISTED_STATE.darkMode),
     zoom: Math.max(30, Math.min(220, asFiniteNumber(r.zoom, DEFAULT_CUT_PERSISTED_STATE.zoom))),
+    trackHeight: Math.max(36, Math.min(84, asFiniteNumber(r.trackHeight, 54))),
+    lockedTracks:
+      r.lockedTracks && typeof r.lockedTracks === 'object'
+        ? (r.lockedTracks as Partial<Record<TrackId, boolean>>)
+        : {},
+    trackColors:
+      r.trackColors && typeof r.trackColors === 'object'
+        ? {
+            ...DEFAULT_CUT_PERSISTED_STATE.trackColors,
+            ...(r.trackColors as Partial<Record<TrackId, string>>),
+          }
+        : { ...DEFAULT_CUT_PERSISTED_STATE.trackColors },
     snapEnabled: asBoolean(r.snapEnabled, DEFAULT_CUT_PERSISTED_STATE.snapEnabled),
     magneticRipple: asBoolean(
       r.magneticRipple,
       DEFAULT_CUT_PERSISTED_STATE.magneticRipple,
     ),
     safeGuides: asBoolean(r.safeGuides, DEFAULT_CUT_PERSISTED_STATE.safeGuides),
+    ruleOfThirds: asBoolean(r.ruleOfThirds, false),
+    proxyQuality,
+    inPoint: typeof r.inPoint === 'number' && Number.isFinite(r.inPoint) ? Math.max(0, r.inPoint) : null,
+    outPoint: typeof r.outPoint === 'number' && Number.isFinite(r.outPoint) ? Math.max(0, r.outPoint) : null,
     aspectRatio,
     reframeMode,
     reframeFocusX: Math.max(
@@ -856,6 +1121,7 @@ export function normalizeCutPersistedState(raw: unknown): CutPersistedState {
       0,
       Math.min(100, asFiniteNumber(r.reframeFocusY, DEFAULT_CUT_PERSISTED_STATE.reframeFocusY)),
     ),
+    v2Visible: asBoolean(r.v2Visible, true),
     t1Visible: asBoolean(r.t1Visible, DEFAULT_CUT_PERSISTED_STATE.t1Visible),
     t1Clips,
     o1Visible: asBoolean(r.o1Visible, DEFAULT_CUT_PERSISTED_STATE.o1Visible),

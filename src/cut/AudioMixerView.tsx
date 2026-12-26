@@ -1,4 +1,4 @@
-import { RotateCcw, Volume2, VolumeX } from 'lucide-react';
+import { Activity, Flag, RotateCcw, Sparkles, Volume2, VolumeX } from 'lucide-react';
 import {
   DEFAULT_AUDIO_CHANNELS,
   type AudioChannelState,
@@ -7,11 +7,14 @@ import {
 interface AudioMixerViewProps {
   channels: Record<'V1' | 'A1' | 'A2', AudioChannelState>;
   meterLevels: Record<'V1' | 'A1' | 'A2' | 'MASTER', number>; // 0..1
+  beatMarkerCount?: number;
   onUpdateChannel: (
     track: 'V1' | 'A1' | 'A2',
     patch: Partial<AudioChannelState>,
   ) => void;
   onResetMixer: () => void;
+  onAutoDetectBeats?: () => void;
+  onTapBeat?: () => void;
 }
 
 const STRIP_ORDER: ('V1' | 'A1' | 'A2')[] = ['V1', 'A1', 'A2'];
@@ -19,8 +22,11 @@ const STRIP_ORDER: ('V1' | 'A1' | 'A2')[] = ['V1', 'A1', 'A2'];
 export function AudioMixerView({
   channels,
   meterLevels,
+  beatMarkerCount = 0,
   onUpdateChannel,
   onResetMixer,
+  onAutoDetectBeats,
+  onTapBeat,
 }: AudioMixerViewProps) {
   const anySolo = Boolean(
     channels?.V1?.solo || channels?.A1?.solo || channels?.A2?.solo,
@@ -31,20 +37,46 @@ export function AudioMixerView({
   return (
     <div className="cut-fairlight-page">
       <div className="cut-fairlight-header">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <span style={{ fontWeight: 700, fontSize: '0.88rem' }}>
-            Fairlight Channel Mixer
+            Fairlight-Lite Audio Mixer &amp; FX
           </span>
-          <span className="cut-nle-pill mono">Web Audio Analyser · 3-Band EQ</span>
+          <span className="cut-nle-pill mono">
+            3-Band EQ · Compressor · Noise Gate · Pitch
+          </span>
         </div>
-        <button
-          id="mixer-reset-btn"
-          type="button"
-          className="cut-nle-btn"
-          onClick={onResetMixer}
-        >
-          <RotateCcw size={13} /> Reset All Strips
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          {onAutoDetectBeats && (
+            <button
+              id="mixer-detect-beats-btn"
+              type="button"
+              className="cut-nle-btn"
+              onClick={onAutoDetectBeats}
+              title="Analyze active A1/A2 waveform and drop Beat Markers onto the timeline"
+            >
+              <Sparkles size={13} /> Auto-Detect Beats
+            </button>
+          )}
+          {onTapBeat && (
+            <button
+              id="mixer-tap-beat-btn"
+              type="button"
+              className="cut-nle-btn"
+              onClick={onTapBeat}
+              title="Tap on the beat to drop a marker at the current playhead (M)"
+            >
+              <Flag size={13} /> Tap Beat (M){beatMarkerCount > 0 ? ` · ${beatMarkerCount}` : ''}
+            </button>
+          )}
+          <button
+            id="mixer-reset-btn"
+            type="button"
+            className="cut-nle-btn"
+            onClick={onResetMixer}
+          >
+            <RotateCcw size={13} /> Reset All Strips
+          </button>
+        </div>
       </div>
 
       <div className="cut-fairlight-strips">
@@ -106,6 +138,106 @@ export function AudioMixerView({
                     />
                   </label>
                 ))}
+              </div>
+
+              {/* Dynamics & Cleanup FX */}
+              <div className="cut-eq-block cut-fx-block">
+                <div className="cut-eq-heading" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <Activity size={11} /> Dynamics &amp; Cleanup
+                </div>
+                <div className="cut-fx-toggles">
+                  <button
+                    id={`mixer-comp-${track.toLowerCase()}`}
+                    type="button"
+                    className={`cut-fx-pill ${ch.compressor ? 'active' : ''}`}
+                    onClick={() => onUpdateChannel(track, { compressor: !ch.compressor })}
+                    title="Dynamics Compressor / Limiter"
+                  >
+                    Comp
+                  </button>
+                  <button
+                    id={`mixer-gate-${track.toLowerCase()}`}
+                    type="button"
+                    className={`cut-fx-pill ${ch.noiseGate ? 'active' : ''}`}
+                    onClick={() => onUpdateChannel(track, { noiseGate: !ch.noiseGate })}
+                    title="Noise Gate"
+                  >
+                    Gate
+                  </button>
+                  <button
+                    id={`mixer-hum-${track.toLowerCase()}`}
+                    type="button"
+                    className={`cut-fx-pill ${ch.humCut ? 'active' : ''}`}
+                    onClick={() => onUpdateChannel(track, { humCut: !ch.humCut })}
+                    title="60 Hz High-Pass / Hum Cut"
+                  >
+                    60Hz
+                  </button>
+                </div>
+
+                {ch.compressor && (
+                  <label className="cut-eq-row">
+                    <span className="cut-eq-label">
+                      <span>Comp Thresh</span>
+                      <span className="mono">{ch.compressorThreshold ?? -18} dB</span>
+                    </span>
+                    <input
+                      type="range"
+                      min={-36}
+                      max={0}
+                      step={1}
+                      value={ch.compressorThreshold ?? -18}
+                      onChange={(e) =>
+                        onUpdateChannel(track, { compressorThreshold: Number(e.target.value) })
+                      }
+                      className="range-input"
+                    />
+                  </label>
+                )}
+
+                {ch.noiseGate && (
+                  <label className="cut-eq-row">
+                    <span className="cut-eq-label">
+                      <span>Gate Thresh</span>
+                      <span className="mono">{ch.noiseGateThreshold ?? -45} dB</span>
+                    </span>
+                    <input
+                      type="range"
+                      min={-70}
+                      max={-10}
+                      step={1}
+                      value={ch.noiseGateThreshold ?? -45}
+                      onChange={(e) =>
+                        onUpdateChannel(track, { noiseGateThreshold: Number(e.target.value) })
+                      }
+                      className="range-input"
+                    />
+                  </label>
+                )}
+
+                <label className="cut-eq-row">
+                  <span className="cut-eq-label">
+                    <span>Pitch Shift</span>
+                    <span className="mono">
+                      {(ch.pitchSemitones ?? 0) > 0
+                        ? `+${ch.pitchSemitones}`
+                        : (ch.pitchSemitones ?? 0)}{' '}
+                      st
+                    </span>
+                  </span>
+                  <input
+                    id={`mixer-pitch-${track.toLowerCase()}`}
+                    type="range"
+                    min={-12}
+                    max={12}
+                    step={1}
+                    value={ch.pitchSemitones ?? 0}
+                    onChange={(e) =>
+                      onUpdateChannel(track, { pitchSemitones: Number(e.target.value) })
+                    }
+                    className="range-input"
+                  />
+                </label>
               </div>
 
               {/* Pan */}
@@ -217,8 +349,8 @@ export function AudioMixerView({
               padding: '4px 0',
             }}
           >
-            Real-time stereo sum meter across V1, A1, and A2. Channel gain,
-            Mute, and Solo bake directly into Deliver renders.
+            Real-time stereo sum meter across V1, A1, and A2. EQ, Dynamics,
+            Pitch, Mute, and Solo bake directly into Deliver renders.
           </div>
 
           <div className="cut-fader-well" style={{ flex: 1 }}>
@@ -252,3 +384,6 @@ export function AudioMixerView({
     </div>
   );
 }
+
+export default AudioMixerView;
+

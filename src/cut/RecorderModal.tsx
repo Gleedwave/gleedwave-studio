@@ -648,3 +648,6 @@ export function RecorderModal({
     </div>
   );
 }
+
+export default RecorderModal;
+

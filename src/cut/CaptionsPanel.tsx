@@ -156,6 +156,71 @@ export function CaptionsPanel({
 
       {/* Style Controls */}
       <div className="vn-cap-style-card">
+        <div className="vn-cap-style-row" style={{ flexWrap: 'wrap', gap: 4 }}>
+          <span className="vn-cap-lbl">Templates</span>
+          <div className="vn-cap-pos-group" role="group" aria-label="1-click caption style templates">
+            <button
+              id="cut-cap-tpl-hormozi"
+              type="button"
+              className="cut-micro-btn"
+              onClick={() => {
+                onUpdateStyle({
+                  fontSize: 30,
+                  fontFamily: '"Bebas Neue", "Montserrat", sans-serif',
+                  color: '#facc15',
+                  useBrandColor: false,
+                  pillBg: false,
+                  outline: true,
+                  position: 'middle',
+                });
+                onStatus('Applied Bold Pop / Hormozi caption template.');
+              }}
+            >
+              Bold Pop
+            </button>
+            <button
+              id="cut-cap-tpl-cinema"
+              type="button"
+              className="cut-micro-btn"
+              onClick={() => {
+                onUpdateStyle({
+                  fontSize: 20,
+                  fontFamily: '"Inter", system-ui, sans-serif',
+                  color: '#f8fafc',
+                  useBrandColor: false,
+                  pillBg: true,
+                  bgColor: 'rgba(2, 6, 23, 0.72)',
+                  outline: false,
+                  position: 'bottom',
+                });
+                onStatus('Applied Clean Cinema caption template.');
+              }}
+            >
+              Clean Cinema
+            </button>
+            <button
+              id="cut-cap-tpl-lower3"
+              type="button"
+              className="cut-micro-btn"
+              onClick={() => {
+                onUpdateStyle({
+                  fontSize: 22,
+                  fontFamily: activeBrandKit.fonts.heading,
+                  color: activeBrandKit.accentColor,
+                  useBrandColor: true,
+                  pillBg: true,
+                  bgColor: 'rgba(15, 23, 42, 0.88)',
+                  outline: true,
+                  position: 'bottom',
+                });
+                onStatus('Applied Brand Lower Third caption template.');
+              }}
+            >
+              Lower Third
+            </button>
+          </div>
+        </div>
+
         <div className="vn-cap-style-row">
           <span className="vn-cap-lbl">Position</span>
           <div className="vn-cap-pos-group" role="group" aria-label="Caption vertical position">

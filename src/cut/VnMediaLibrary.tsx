@@ -36,6 +36,7 @@ import {
   fmtBadgeDuration,
 } from './types';
 import { SAMPLE_CLIP_CATALOG } from './mediaUtils';
+import { BUILTIN_SFX_PRESETS, type BuiltinSfxId } from './sfxGenerator';
 import type { BrandKit } from '../utils/brainStore';
 import { CaptionsPanel } from './CaptionsPanel';
 
@@ -46,7 +47,7 @@ export type VnLibraryTab =
   | 'captions'
   | 'audio'
   | 'transitions';
-type MediaSubFilter = 'default' | 'favorites' | 'stocks';
+type MediaSubFilter = 'default' | 'video' | 'audio' | 'stills' | 'favorites' | 'stocks';
 type SortMode = 'newest' | 'name' | 'duration';
 type KindFilter = 'all' | 'video' | 'audio' | 'image';
 
@@ -71,6 +72,7 @@ interface VnMediaLibraryProps {
   mediaBin: MediaAsset[];
   importingMedia: boolean;
   generatingSampleId: SampleClipId | null;
+  generatingSfxId?: BuiltinSfxId | null;
   titlePresets: TitlePresetItem[];
   transitionPresets: TransitionPresetItem[];
   activeTargetV1: VideoClip | null;
@@ -91,7 +93,8 @@ interface VnMediaLibraryProps {
   onOpenRecorder: () => void;
   onTriggerImport: () => void;
   onGenerateSample: (sampleId: SampleClipId) => void;
-  onAddAssetToTimeline: (asset: MediaAsset, explicitTrack?: 'V1' | 'A1' | 'A2') => void;
+  onGenerateSfx?: (sfxId: BuiltinSfxId) => void;
+  onAddAssetToTimeline: (asset: MediaAsset, explicitTrack?: 'V1' | 'V2' | 'A1' | 'A2') => void;
   onAddOverlayPreset: (preset: (typeof OVERLAY_ELEMENT_PRESETS)[number]) => void;
   onAddTitlePreset: (preset: Omit<TextClip, 'id' | 'track' | 'start'>) => void;
   onDropBrandLogo: () => void;
@@ -114,6 +117,7 @@ export function VnMediaLibrary({
   mediaBin = [],
   importingMedia,
   generatingSampleId,
+  generatingSfxId = null,
   titlePresets,
   transitionPresets,
   activeTargetV1,
@@ -134,6 +138,7 @@ export function VnMediaLibrary({
   onOpenRecorder,
   onTriggerImport,
   onGenerateSample,
+  onGenerateSfx,
   onAddAssetToTimeline,
   onAddOverlayPreset,
   onAddTitlePreset,
@@ -180,6 +185,12 @@ export function VnMediaLibrary({
     let list = [...(mediaBin ?? [])];
     if (activeTab === 'audio') {
       list = list.filter((a) => a.kind === 'audio');
+    } else if (subFilter === 'video') {
+      list = list.filter((a) => a.kind === 'video');
+    } else if (subFilter === 'audio') {
+      list = list.filter((a) => a.kind === 'audio');
+    } else if (subFilter === 'stills') {
+      list = list.filter((a) => a.kind === 'image');
     } else if (kindFilter !== 'all') {
       list = list.filter((a) => a.kind === kindFilter);
     }
@@ -200,12 +211,14 @@ export function VnMediaLibrary({
   const filteredStocks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     let list = [...SAMPLE_CLIP_CATALOG];
-    if (activeTab === 'audio') {
+    if (activeTab === 'audio' || subFilter === 'audio') {
       list = list.filter((s) => s.kind === 'audio');
+    } else if (subFilter === 'video') {
+      list = list.filter((s) => s.kind === 'video');
+    } else if (subFilter === 'stills' || kindFilter === 'image') {
+      list = [];
     } else if (kindFilter === 'video' || kindFilter === 'audio') {
       list = list.filter((s) => s.kind === kindFilter);
-    } else if (kindFilter === 'image') {
-      list = [];
     }
     if (subFilter === 'favorites' && activeTab === 'media') {
       list = list.filter((s) => favoriteIds.includes(`stock:${s.id}`));
@@ -226,11 +239,7 @@ export function VnMediaLibrary({
 
   const showUserGrid =
     activeTab === 'media' && subFilter !== 'stocks' && filteredAssets.length > 0;
-  const showStockGrid =
-    activeTab === 'media' &&
-    (subFilter === 'stocks' ||
-      subFilter === 'favorites' ||
-      subFilter === 'default');
+  const showStockGrid = activeTab === 'media' && subFilter !== 'stills';
 
   return (
     <aside
@@ -266,14 +275,17 @@ export function VnMediaLibrary({
         ))}
       </div>
 
-      {/* Sub-filter strip for Media: Favorites | Default | My Stocks */}
+      {/* Smart Bins Sub-filter strip for Media: All | Video | Audio | Stills | Favorites | Stocks */}
       {activeTab === 'media' && (
-        <div className="vn-lib-substrip" role="tablist" aria-label="Media collections">
+        <div className="vn-lib-substrip smart-bins" role="tablist" aria-label="Smart Bins">
           {(
             [
-              ['favorites', 'Favorites'],
-              ['default', 'Default'],
-              ['stocks', 'My Stocks'],
+              ['default', 'All'],
+              ['video', 'Video'],
+              ['audio', 'Audio'],
+              ['stills', 'Stills'],
+              ['favorites', 'Fav'],
+              ['stocks', 'Stocks'],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -285,7 +297,7 @@ export function VnMediaLibrary({
               className={`vn-subpill ${subFilter === id ? 'active' : ''}`}
               onClick={() => setSubFilter(id)}
             >
-              {id === 'favorites' && <Star size={10} />}
+              {id === 'favorites' && <Star size={9} />}
               {label}
             </button>
           ))}
@@ -643,7 +655,56 @@ export function VnMediaLibrary({
 
         {activeTab === 'audio' && (
           <div className="vn-lib-section">
-            <div className="vn-lib-section-label">
+            {onGenerateSfx && (
+              <>
+                <div className="vn-lib-section-label">
+                  <span>Built-in Royalty-Free SFX (A2)</span>
+                  <span className="mono">{BUILTIN_SFX_PRESETS.length}</span>
+                </div>
+                <div className="vn-sfx-grid">
+                  {BUILTIN_SFX_PRESETS.map((sfx) => {
+                    const busy = generatingSfxId === sfx.id;
+                    const dotColor =
+                      sfx.category === 'UI'
+                        ? '#38bdf8'
+                        : sfx.category === 'Transition'
+                          ? '#a78bfa'
+                          : sfx.category === 'Impact'
+                            ? '#f43f5e'
+                            : '#34d399';
+                    return (
+                      <button
+                        key={sfx.id}
+                        id={`cut-sfx-${sfx.id}`}
+                        type="button"
+                        className="vn-sfx-card"
+                        disabled={generatingSfxId !== null}
+                        onClick={() => onGenerateSfx(sfx.id)}
+                        title={`${sfx.name} (${sfx.duration}s) — ${sfx.desc}`}
+                      >
+                        <span
+                          className="vn-sfx-dot"
+                          style={{ background: dotColor }}
+                        />
+                        <div className="vn-sfx-meta">
+                          <span className="vn-sfx-name">{sfx.name}</span>
+                          <span className="vn-sfx-sub mono">
+                            {sfx.category} · {sfx.duration.toFixed(1)}s
+                          </span>
+                        </div>
+                        {busy ? (
+                          <Loader2 size={12} className="spin" />
+                        ) : (
+                          <Plus size={12} color="#3b82f6" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+
+            <div className="vn-lib-section-label" style={{ marginTop: 8 }}>
               <span>Audio &amp; Music Tracks</span>
               <span className="mono">{filteredAssets.length + filteredStocks.length}</span>
             </div>

@@ -37,17 +37,22 @@ import {
   BookmarkPlus,
   Trash2,
   Stamp,
+  Diamond,
 } from 'lucide-react';
 import { useRef, useState } from 'react';
 import {
   DEFAULT_COLOR_GRADE,
   DEFAULT_TRANSFORM,
+  type AnimatableProp,
   type AudioClip,
   type ClipColorGrade,
   type ClipTransform,
   type InspectorTabId,
+  type KeyframeEasing,
   type OverlayClip,
+  type SpeedRampPresetId,
   type TextClip,
+  type TitleAnimationId,
   type VideoBlendMode,
   type VideoClip,
   type VideoMaskShape,
@@ -58,6 +63,12 @@ import type { TitlePresetItem } from './VnMediaLibrary';
 import type { SharedColorPreset } from '../lib/colorPresets';
 import type { BrandKit } from '../utils/brainStore';
 import { FontPicker } from '../components/FontPicker';
+import {
+  ANIMATABLE_PROP_META,
+  SPEED_RAMP_PRESETS,
+  hasKeyframeNear,
+  toggleKeyframeAt,
+} from './keyframeEngine';
 
 export interface ColorLookPreset {
   name: string;
@@ -71,6 +82,7 @@ interface VnInspectorPanelProps {
   activeTab: InspectorTabId;
   onChangeTab: (tab: InspectorTabId) => void;
   onToggleCollapse: () => void;
+  playhead?: number;
   selectedV1: VideoClip | null;
   targetV1: VideoClip | null;
   selectedAudio: { track: 'A1' | 'A2'; clip: AudioClip } | null;
@@ -173,6 +185,7 @@ export function VnInspectorPanel({
   activeTab,
   onChangeTab,
   onToggleCollapse,
+  playhead = 0,
   selectedV1,
   targetV1,
   selectedAudio,
@@ -205,10 +218,36 @@ export function VnInspectorPanel({
   onStatus,
 }: VnInspectorPanelProps) {
   const cubeInputRef = useRef<HTMLInputElement | null>(null);
+  const speedSvgRef = useRef<SVGSVGElement | null>(null);
   const [savingPreset, setSavingPreset] = useState(false);
   const [presetDraftName, setPresetDraftName] = useState('');
+  const [kfGraphOpen, setKfGraphOpen] = useState(true);
+  const [kfGraphProp, setKfGraphProp] = useState<AnimatableProp>('scale');
+  const [kfEasing, setKfEasing] = useState<KeyframeEasing>('bezier');
+  const [draggingRampIdx, setDraggingRampIdx] = useState<number | null>(null);
 
   const activeV1 = selectedV1 ?? targetV1;
+  const activeLocalTime = activeV1
+    ? Math.max(0, Math.min(activeV1.duration, playhead - activeV1.start))
+    : 0;
+
+  const handleTogglePropKeyframe = (prop: AnimatableProp, currentVal: number) => {
+    if (!activeV1) return;
+    const prevMap = activeV1.keyframes ?? {};
+    const nextList = toggleKeyframeAt(prevMap[prop], activeLocalTime, currentVal, kfEasing);
+    onPatchV1(
+      activeV1.id,
+      { keyframes: { ...prevMap, [prop]: nextList } },
+      true,
+    );
+    setKfGraphProp(prop);
+    onStatus(
+      nextList.length > (prevMap[prop]?.length ?? 0)
+        ? `Added ${ANIMATABLE_PROP_META[prop].label} keyframe at ${activeLocalTime.toFixed(2)}s.`
+        : `Removed ${ANIMATABLE_PROP_META[prop].label} keyframe.`,
+    );
+  };
+
   const activeVoiceEffect: VoiceEffectId =
     targetVoiceAudio?.clip.voiceEffect ?? activeV1?.voiceEffect ?? 'none';
   const activeVoiceMeta = getVoiceEffectPreset(activeVoiceEffect);
@@ -589,12 +628,26 @@ export function VnInspectorPanel({
                   <>
                     <div className="vn-subcaption">V1 · {activeV1.name}</div>
                     <div className="vn-chip-row">
-                      {[0.5, 1, 1.5, 2, 3].map((spd) => (
+                      {[0.25, 0.5, 1, 2, 4, 8].map((spd) => (
                         <button
                           key={spd}
+                          id={`insp-speed-chip-${spd}`}
                           type="button"
                           className={`vn-pill-chip mono ${Math.abs(activeV1.speed - spd) < 0.02 ? 'active' : ''}`}
-                          onClick={() => onPatchV1(activeV1.id, { speed: spd }, true)}
+                          onClick={() =>
+                            onPatchV1(
+                              activeV1.id,
+                              {
+                                speed: spd,
+                                speedRampPreset: 'constant',
+                                speedRampPoints: [
+                                  { t: 0, speed: spd },
+                                  { t: 1, speed: spd },
+                                ],
+                              },
+                              true,
+                            )
+                          }
                         >
                           {spd}x
                         </button>
@@ -603,14 +656,14 @@ export function VnInspectorPanel({
 
                     <label className="control-row">
                       <span className="control-label-row">
-                        <span>Speed Curve</span>
+                        <span>Base Speed</span>
                         <span className="mono">{activeV1.speed.toFixed(2)}x</span>
                       </span>
                       <input
                         id="insp-speed"
                         type="range"
                         min={0.25}
-                        max={4}
+                        max={8}
                         step={0.05}
                         value={activeV1.speed}
                         onChange={(e) =>
@@ -619,6 +672,137 @@ export function VnInspectorPanel({
                         className="range-input"
                       />
                     </label>
+
+                    {/* Speed Ramp Curves (Resolve / VN-style Bezier presets) */}
+                    <div className="cut-speed-ramp-box" id="cut-speed-ramp-panel">
+                      <div className="cut-speed-ramp-head">
+                        <span>Speed Ramp Curve</span>
+                        <span className="mono" style={{ fontSize: '0.64rem', opacity: 0.72 }}>
+                          {(activeV1.speedRampPreset ?? 'constant').toUpperCase()}
+                        </span>
+                      </div>
+                      <div className="cut-speed-ramp-presets">
+                        {(
+                          [
+                            'constant',
+                            'hero',
+                            'bullet',
+                            'montage',
+                            'flash-in',
+                            'flash-out',
+                            'custom',
+                          ] as SpeedRampPresetId[]
+                        ).map((pid) => {
+                          const meta = SPEED_RAMP_PRESETS[pid];
+                          const active = (activeV1.speedRampPreset ?? 'constant') === pid;
+                          return (
+                            <button
+                              key={pid}
+                              id={`insp-speed-ramp-${pid}`}
+                              type="button"
+                              title={meta.desc}
+                              className={`cut-micro-btn ${active ? 'active' : ''}`}
+                              onClick={() => {
+                                onPatchV1(
+                                  activeV1.id,
+                                  {
+                                    speedRampPreset: pid,
+                                    speedRampPoints: meta.points.map((p) => ({ ...p })),
+                                  },
+                                  true,
+                                );
+                                onStatus(`Applied "${meta.label}" speed ramp curve.`);
+                              }}
+                            >
+                              {meta.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {(() => {
+                        const rampPts =
+                          activeV1.speedRampPoints && activeV1.speedRampPoints.length >= 2
+                            ? activeV1.speedRampPoints
+                            : SPEED_RAMP_PRESETS.constant.points;
+                        const speedToY = (s: number) =>
+                          82 - (Math.max(0.25, Math.min(8, s)) / 8) * 72;
+                        const yToSpeed = (yPx: number) =>
+                          Number(
+                            Math.max(0.25, Math.min(8, ((82 - yPx) / 72) * 8)).toFixed(2),
+                          );
+                        const d = rampPts
+                          .map(
+                            (p, idx) =>
+                              `${idx === 0 ? 'M' : 'L'} ${(p.t * 210 + 8).toFixed(1)} ${speedToY(p.speed).toFixed(1)}`,
+                          )
+                          .join(' ');
+                        const normPlayhead =
+                          activeV1.duration > 0
+                            ? Math.max(0, Math.min(1, activeLocalTime / activeV1.duration))
+                            : 0;
+                        return (
+                          <svg
+                            ref={speedSvgRef}
+                            viewBox="0 0 226 90"
+                            className="cut-speed-ramp-svg"
+                            onPointerMove={(e) => {
+                              if (draggingRampIdx === null || !speedSvgRef.current) return;
+                              const r = speedSvgRef.current.getBoundingClientRect();
+                              const yNorm = ((e.clientY - r.top) / r.height) * 90;
+                              const nextSpeed = yToSpeed(yNorm);
+                              const nextPts = rampPts.map((pt, idx) =>
+                                idx === draggingRampIdx ? { ...pt, speed: nextSpeed } : pt,
+                              );
+                              onPatchV1(activeV1.id, {
+                                speedRampPreset: 'custom',
+                                speedRampPoints: nextPts,
+                              });
+                            }}
+                            onPointerUp={() => setDraggingRampIdx(null)}
+                            onPointerLeave={() => setDraggingRampIdx(null)}
+                          >
+                            {/* 1x Baseline */}
+                            <line
+                              x1="8"
+                              y1={speedToY(1)}
+                              x2="218"
+                              y2={speedToY(1)}
+                              stroke="rgba(148,163,184,0.3)"
+                              strokeDasharray="3 3"
+                            />
+                            {/* Playhead marker */}
+                            <line
+                              x1={normPlayhead * 210 + 8}
+                              y1="6"
+                              x2={normPlayhead * 210 + 8}
+                              y2="84"
+                              stroke="rgba(250,204,21,0.75)"
+                              strokeWidth="1.2"
+                            />
+                            <path d={d} fill="none" stroke="#38bdf8" strokeWidth="2.2" />
+                            {rampPts.map((pt, idx) => (
+                              <circle
+                                key={idx}
+                                cx={pt.t * 210 + 8}
+                                cy={speedToY(pt.speed)}
+                                r={5}
+                                fill="#0f172a"
+                                stroke="#38bdf8"
+                                strokeWidth="2"
+                                style={{ cursor: 'ns-resize' }}
+                                onPointerDown={(e) => {
+                                  e.currentTarget.setPointerCapture(e.pointerId);
+                                  setDraggingRampIdx(idx);
+                                }}
+                              >
+                                <title>{`${Math.round(pt.t * 100)}% · ${pt.speed.toFixed(2)}x`}</title>
+                              </circle>
+                            ))}
+                          </svg>
+                        );
+                      })()}
+                    </div>
 
                     {activeV1.kind === 'video' && (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -870,7 +1054,21 @@ export function VnInspectorPanel({
 
                     <label className="control-row">
                       <span className="control-label-row">
-                        <span>Scale</span>
+                        <span className="cut-kf-lbl">
+                          Scale
+                          <button
+                            id="insp-kf-scale"
+                            type="button"
+                            className={`cut-kf-diamond ${hasKeyframeNear(activeV1.keyframes?.scale, activeLocalTime) ? 'lit' : ''}`}
+                            title="Toggle Scale keyframe at playhead (◆)"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              handleTogglePropKeyframe('scale', activeV1.transform.scale);
+                            }}
+                          >
+                            <Diamond size={10} />
+                          </button>
+                        </span>
                         <span className="mono">
                           {Math.round(activeV1.transform.scale * 100)}%
                         </span>
@@ -892,7 +1090,21 @@ export function VnInspectorPanel({
                     <div className="segmented-grid">
                       <label className="control-row">
                         <span className="control-label-row">
-                          <span>Pos X</span>
+                          <span className="cut-kf-lbl">
+                            Pos X
+                            <button
+                              id="insp-kf-posX"
+                              type="button"
+                              className={`cut-kf-diamond ${hasKeyframeNear(activeV1.keyframes?.posX, activeLocalTime) ? 'lit' : ''}`}
+                              title="Toggle Pos X keyframe (◆)"
+                              onClick={(e) => {
+                                e.preventDefault();
+                                handleTogglePropKeyframe('posX', activeV1.transform.posX);
+                              }}
+                            >
+                              <Diamond size={10} />
+                            </button>
+                          </span>
                           <span className="mono">{activeV1.transform.posX}%</span>
                         </span>
                         <input
@@ -908,7 +1120,21 @@ export function VnInspectorPanel({
                       </label>
                       <label className="control-row">
                         <span className="control-label-row">
-                          <span>Pos Y</span>
+                          <span className="cut-kf-lbl">
+                            Pos Y
+                            <button
+                              id="insp-kf-posY"
+                              type="button"
+                              className={`cut-kf-diamond ${hasKeyframeNear(activeV1.keyframes?.posY, activeLocalTime) ? 'lit' : ''}`}
+                              title="Toggle Pos Y keyframe (◆)"
+                              onClick={(e) => {
+                                e.preventDefault();
+                                handleTogglePropKeyframe('posY', activeV1.transform.posY);
+                              }}
+                            >
+                              <Diamond size={10} />
+                            </button>
+                          </span>
                           <span className="mono">{activeV1.transform.posY}%</span>
                         </span>
                         <input
@@ -926,7 +1152,21 @@ export function VnInspectorPanel({
 
                     <label className="control-row">
                       <span className="control-label-row">
-                        <span>Rotation</span>
+                        <span className="cut-kf-lbl">
+                          Rotation
+                          <button
+                            id="insp-kf-rotation"
+                            type="button"
+                            className={`cut-kf-diamond ${hasKeyframeNear(activeV1.keyframes?.rotation, activeLocalTime) ? 'lit' : ''}`}
+                            title="Toggle Rotation keyframe (◆)"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              handleTogglePropKeyframe('rotation', activeV1.transform.rotation);
+                            }}
+                          >
+                            <Diamond size={10} />
+                          </button>
+                        </span>
                         <span className="mono">{activeV1.transform.rotation}°</span>
                       </span>
                       <input
@@ -975,12 +1215,134 @@ export function VnInspectorPanel({
                         </label>
                       ))}
                     </div>
+
+                    {/* Expandable Keyframe Graph / Curve Editor */}
+                    <div className="cut-kf-graph-box" id="cut-kf-graph-editor">
+                      <button
+                        type="button"
+                        className="cut-kf-graph-head"
+                        onClick={() => setKfGraphOpen((v) => !v)}
+                      >
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                          <Diamond size={11} color="#facc15" />
+                          Keyframe Graph Editor
+                        </span>
+                        <span className="mono" style={{ opacity: 0.7 }}>
+                          {kfGraphOpen ? 'Hide' : 'Show'}
+                        </span>
+                      </button>
+
+                      {kfGraphOpen && (
+                        <div className="cut-kf-graph-body">
+                          <div className="cut-kf-prop-pills">
+                            {(
+                              ['scale', 'posX', 'posY', 'rotation', 'opacity'] as AnimatableProp[]
+                            ).map((prop) => {
+                              const count = activeV1.keyframes?.[prop]?.length ?? 0;
+                              return (
+                                <button
+                                  key={prop}
+                                  type="button"
+                                  className={`cut-micro-btn ${kfGraphProp === prop ? 'active' : ''}`}
+                                  onClick={() => setKfGraphProp(prop)}
+                                >
+                                  {ANIMATABLE_PROP_META[prop].label}
+                                  {count > 0 ? ` (${count})` : ''}
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          <div className="cut-kf-easing-row">
+                            <span style={{ fontSize: '0.66rem', opacity: 0.72 }}>Curve</span>
+                            {(
+                              [
+                                ['linear', 'Linear'],
+                                ['ease-in', 'Ease In'],
+                                ['ease-out', 'Ease Out'],
+                                ['bezier', 'Bezier'],
+                              ] as [KeyframeEasing, string][]
+                            ).map(([ease, label]) => (
+                              <button
+                                key={ease}
+                                type="button"
+                                className={`cut-micro-btn ${kfEasing === ease ? 'active' : ''}`}
+                                onClick={() => setKfEasing(ease)}
+                              >
+                                {label}
+                              </button>
+                            ))}
+                          </div>
+
+                          {(() => {
+                            const meta = ANIMATABLE_PROP_META[kfGraphProp];
+                            const pts = activeV1.keyframes?.[kfGraphProp] ?? [];
+                            const normX = (t: number) =>
+                              8 +
+                              (Math.max(0, Math.min(activeV1.duration, t)) /
+                                Math.max(0.1, activeV1.duration)) *
+                                208;
+                            const normY = (v: number) =>
+                              74 -
+                              ((Math.max(meta.min, Math.min(meta.max, v)) - meta.min) /
+                                Math.max(0.01, meta.max - meta.min)) *
+                                62;
+                            const pathD =
+                              pts.length >= 2
+                                ? pts
+                                    .map(
+                                      (pt, idx) =>
+                                        `${idx === 0 ? 'M' : 'L'} ${normX(pt.time).toFixed(1)} ${normY(pt.value).toFixed(1)}`,
+                                    )
+                                    .join(' ')
+                                : '';
+                            return (
+                              <svg viewBox="0 0 224 84" className="cut-speed-ramp-svg">
+                                <line
+                                  x1="8"
+                                  y1="42"
+                                  x2="216"
+                                  y2="42"
+                                  stroke="rgba(148,163,184,0.22)"
+                                  strokeDasharray="3 3"
+                                />
+                                <line
+                                  x1={normX(activeLocalTime)}
+                                  y1="6"
+                                  x2={normX(activeLocalTime)}
+                                  y2="78"
+                                  stroke="rgba(250,204,21,0.75)"
+                                  strokeWidth="1.2"
+                                />
+                                {pathD && (
+                                  <path
+                                    d={pathD}
+                                    fill="none"
+                                    stroke={meta.color}
+                                    strokeWidth="2"
+                                  />
+                                )}
+                                {pts.map((pt) => (
+                                  <polygon
+                                    key={pt.id}
+                                    points={`${normX(pt.time)},${normY(pt.value) - 5} ${normX(pt.time) + 5},${normY(pt.value)} ${normX(pt.time)},${normY(pt.value) + 5} ${normX(pt.time) - 5},${normY(pt.value)}`}
+                                    fill={meta.color}
+                                    stroke="#0f172a"
+                                    strokeWidth="1.2"
+                                  />
+                                ))}
+                              </svg>
+                            );
+                          })()}
+                        </div>
+                      )}
+                    </div>
                   </>
                 )}
               </section>
             )}
 
-            {/* 7. OPACITY & KEYFRAME */}
+            {/* 7. OPACITY & KEYFRAME GRAPH EDITOR */}
             {activeTab === 'opacity' && (
               <section className="inspector-section">
                 {selectedO1 ? (
@@ -1026,7 +1388,21 @@ export function VnInspectorPanel({
                     <div className="vn-subcaption">V1 · {activeV1.name}</div>
                     <label className="control-row">
                       <span className="control-label-row">
-                        <span>Opacity</span>
+                        <span className="cut-kf-lbl">
+                          Opacity
+                          <button
+                            id="insp-kf-opacity"
+                            type="button"
+                            className={`cut-kf-diamond ${hasKeyframeNear(activeV1.keyframes?.opacity, activeLocalTime) ? 'lit' : ''}`}
+                            title="Toggle Opacity keyframe at playhead (◆)"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              handleTogglePropKeyframe('opacity', activeV1.opacity);
+                            }}
+                          >
+                            <Diamond size={10} />
+                          </button>
+                        </span>
                         <span className="mono">{Math.round(activeV1.opacity * 100)}%</span>
                       </span>
                       <input
@@ -1076,6 +1452,128 @@ export function VnInspectorPanel({
                           className="range-input"
                         />
                       </label>
+                    </div>
+
+                    {/* Expandable Keyframe Graph / Curve Editor */}
+                    <div className="cut-kf-graph-box" id="cut-kf-graph-editor">
+                      <button
+                        type="button"
+                        className="cut-kf-graph-head"
+                        onClick={() => setKfGraphOpen((v) => !v)}
+                      >
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                          <Diamond size={11} color="#facc15" />
+                          Keyframe Graph Editor
+                        </span>
+                        <span className="mono" style={{ opacity: 0.7 }}>
+                          {kfGraphOpen ? 'Hide' : 'Show'}
+                        </span>
+                      </button>
+
+                      {kfGraphOpen && (
+                        <div className="cut-kf-graph-body">
+                          <div className="cut-kf-prop-pills">
+                            {(
+                              ['scale', 'posX', 'posY', 'rotation', 'opacity'] as AnimatableProp[]
+                            ).map((prop) => {
+                              const count = activeV1.keyframes?.[prop]?.length ?? 0;
+                              return (
+                                <button
+                                  key={prop}
+                                  type="button"
+                                  className={`cut-micro-btn ${kfGraphProp === prop ? 'active' : ''}`}
+                                  onClick={() => setKfGraphProp(prop)}
+                                >
+                                  {ANIMATABLE_PROP_META[prop].label}
+                                  {count > 0 ? ` (${count})` : ''}
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          <div className="cut-kf-easing-row">
+                            <span style={{ fontSize: '0.66rem', opacity: 0.72 }}>Curve</span>
+                            {(
+                              [
+                                ['linear', 'Linear'],
+                                ['ease-in', 'Ease In'],
+                                ['ease-out', 'Ease Out'],
+                                ['bezier', 'Bezier'],
+                              ] as [KeyframeEasing, string][]
+                            ).map(([ease, label]) => (
+                              <button
+                                key={ease}
+                                type="button"
+                                className={`cut-micro-btn ${kfEasing === ease ? 'active' : ''}`}
+                                onClick={() => setKfEasing(ease)}
+                              >
+                                {label}
+                              </button>
+                            ))}
+                          </div>
+
+                          {(() => {
+                            const meta = ANIMATABLE_PROP_META[kfGraphProp];
+                            const pts = activeV1.keyframes?.[kfGraphProp] ?? [];
+                            const normX = (t: number) =>
+                              8 +
+                              (Math.max(0, Math.min(activeV1.duration, t)) /
+                                Math.max(0.1, activeV1.duration)) *
+                                208;
+                            const normY = (v: number) =>
+                              74 -
+                              ((Math.max(meta.min, Math.min(meta.max, v)) - meta.min) /
+                                Math.max(0.01, meta.max - meta.min)) *
+                                62;
+                            const pathD =
+                              pts.length >= 2
+                                ? pts
+                                    .map(
+                                      (pt, idx) =>
+                                        `${idx === 0 ? 'M' : 'L'} ${normX(pt.time).toFixed(1)} ${normY(pt.value).toFixed(1)}`,
+                                    )
+                                    .join(' ')
+                                : '';
+                            return (
+                              <svg viewBox="0 0 224 84" className="cut-speed-ramp-svg">
+                                <line
+                                  x1="8"
+                                  y1="42"
+                                  x2="216"
+                                  y2="42"
+                                  stroke="rgba(148,163,184,0.22)"
+                                  strokeDasharray="3 3"
+                                />
+                                <line
+                                  x1={normX(activeLocalTime)}
+                                  y1="6"
+                                  x2={normX(activeLocalTime)}
+                                  y2="78"
+                                  stroke="rgba(250,204,21,0.75)"
+                                  strokeWidth="1.2"
+                                />
+                                {pathD && (
+                                  <path
+                                    d={pathD}
+                                    fill="none"
+                                    stroke={meta.color}
+                                    strokeWidth="2"
+                                  />
+                                )}
+                                {pts.map((pt) => (
+                                  <polygon
+                                    key={pt.id}
+                                    points={`${normX(pt.time)},${normY(pt.value) - 5} ${normX(pt.time) + 5},${normY(pt.value)} ${normX(pt.time)},${normY(pt.value) + 5} ${normX(pt.time) - 5},${normY(pt.value)}`}
+                                    fill={meta.color}
+                                    stroke="#0f172a"
+                                    strokeWidth="1.2"
+                                  />
+                                ))}
+                              </svg>
+                            );
+                          })()}
+                        </div>
+                      )}
                     </div>
                     <label className="vn-check-row">
                       <input
@@ -1200,6 +1698,36 @@ export function VnInspectorPanel({
                       </label>
                     </div>
 
+                    {/* Pinned Brand Kit Colors */}
+                    <div className="cut-brand-swatches-bar">
+                      <span style={{ fontSize: '0.66rem', opacity: 0.72 }}>Brand</span>
+                      {[
+                        activeBrandKit.primaryColor,
+                        activeBrandKit.accentColor,
+                        activeBrandKit.secondaryColor,
+                        '#ffffff',
+                        '#facc15',
+                      ].map((hex, i) => (
+                        <button
+                          key={`${hex}-${i}`}
+                          type="button"
+                          title={`Apply ${hex}`}
+                          onClick={() => onPatchT1(selectedT1.id, { color: hex })}
+                          style={{
+                            width: 18,
+                            height: 18,
+                            borderRadius: 5,
+                            background: hex,
+                            border:
+                              selectedT1.color.toLowerCase() === hex.toLowerCase()
+                                ? '2px solid #38bdf8'
+                                : '1px solid rgba(148,163,184,0.4)',
+                            cursor: 'pointer',
+                          }}
+                        />
+                      ))}
+                    </div>
+
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                       <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.72rem' }}>
                         <span>Ink</span>
@@ -1227,6 +1755,103 @@ export function VnInspectorPanel({
                           className="range-input"
                         />
                       </label>
+                    </div>
+
+                    {/* Stroke, Letter Spacing & Line Height */}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.72rem' }}>
+                        <span>Stroke</span>
+                        <input
+                          type="color"
+                          value={selectedT1.strokeColor ?? '#020617'}
+                          onChange={(e) =>
+                            onPatchT1(selectedT1.id, { strokeColor: e.target.value })
+                          }
+                        />
+                      </label>
+                      <label className="control-row" style={{ flex: 1 }}>
+                        <span className="control-label-row">
+                          <span>Width</span>
+                          <span className="mono">{selectedT1.strokeWidth ?? 0}px</span>
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={6}
+                          step={0.5}
+                          value={selectedT1.strokeWidth ?? 0}
+                          onChange={(e) =>
+                            onPatchT1(selectedT1.id, { strokeWidth: Number(e.target.value) })
+                          }
+                          className="range-input"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="segmented-grid">
+                      <label className="control-row">
+                        <span className="control-label-row">
+                          <span>Tracking</span>
+                          <span className="mono">{selectedT1.letterSpacing ?? 0}px</span>
+                        </span>
+                        <input
+                          type="range"
+                          min={-2}
+                          max={10}
+                          step={0.5}
+                          value={selectedT1.letterSpacing ?? 0}
+                          onChange={(e) =>
+                            onPatchT1(selectedT1.id, { letterSpacing: Number(e.target.value) })
+                          }
+                          className="range-input"
+                        />
+                      </label>
+                      <label className="control-row">
+                        <span className="control-label-row">
+                          <span>Line H</span>
+                          <span className="mono">{(selectedT1.lineHeight ?? 1.2).toFixed(1)}</span>
+                        </span>
+                        <input
+                          type="range"
+                          min={0.9}
+                          max={1.9}
+                          step={0.1}
+                          value={selectedT1.lineHeight ?? 1.2}
+                          onChange={(e) =>
+                            onPatchT1(selectedT1.id, { lineHeight: Number(e.target.value) })
+                          }
+                          className="range-input"
+                        />
+                      </label>
+                    </div>
+
+                    {/* Title Intro / Outro Animations */}
+                    <div className="control-row">
+                      <span className="control-label-row">Animation</span>
+                      <div className="cut-speed-ramp-presets">
+                        {(
+                          [
+                            ['none', 'None'],
+                            ['fade', 'Fade'],
+                            ['pop', 'Pop'],
+                            ['slide', 'Slide'],
+                            ['typewriter', 'Typewriter'],
+                            ['glitch', 'Glitch'],
+                          ] as [TitleAnimationId, string][]
+                        ).map(([animId, label]) => (
+                          <button
+                            key={animId}
+                            id={`insp-t1-anim-${animId}`}
+                            type="button"
+                            className={`cut-micro-btn ${(selectedT1.animation ?? 'none') === animId ? 'active' : ''}`}
+                            onClick={() =>
+                              onPatchT1(selectedT1.id, { animation: animId })
+                            }
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   </>
                 ) : selectedO1 ? (
