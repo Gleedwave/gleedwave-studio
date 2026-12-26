@@ -1,4 +1,8 @@
 import type { ClipColorGrade, CurvePoint, ScopeMode } from './types';
+import { renderScopeViaFilmcraftWasm } from './wasmCutBridge';
+
+const offscreenBlitCanvas =
+  typeof document !== 'undefined' ? document.createElement('canvas') : null;
 
 function clampByte(v: number): number {
   return v < 0 ? 0 : v > 255 ? 255 : v;
@@ -315,6 +319,65 @@ export function renderVideoScope(
       ctx.fillText(String(ire), 4, y - 2);
     }
   }
+
+  // Prefer headless FilmCraft Rust WASM scope rasterizer when loaded from R2
+  const wasmScope = renderScopeViaFilmcraftWasm(pixels, sampleW, sampleH, mode, grade);
+  if (wasmScope && offscreenBlitCanvas) {
+    targetCanvas.dataset.scopeEngine = 'filmcraft-wasm';
+    offscreenBlitCanvas.width = wasmScope.width;
+    offscreenBlitCanvas.height = wasmScope.height;
+    const bCtx = offscreenBlitCanvas.getContext('2d');
+    if (bCtx) {
+      bCtx.putImageData(
+        new ImageData(
+          new Uint8ClampedArray(wasmScope.rgba),
+          wasmScope.width,
+          wasmScope.height,
+        ),
+        0,
+        0,
+      );
+      if (mode === 'waveform' || mode === 'parade') {
+        if (mode === 'parade') {
+          const segW = (w - 24) / 3;
+          ctx.strokeStyle = 'rgba(148, 163, 184, 0.2)';
+          for (let i = 1; i < 3; i += 1) {
+            const dx = 20 + i * segW;
+            ctx.beginPath();
+            ctx.moveTo(dx, 6);
+            ctx.lineTo(dx, h - 6);
+            ctx.stroke();
+          }
+        }
+        ctx.drawImage(offscreenBlitCanvas, 20, 10, w - 24, h - 20);
+      } else if (mode === 'vectorscope') {
+        const cx = w / 2;
+        const cy = h / 2;
+        const rad = Math.min(w, h) * 0.43;
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(cx, cy, rad * 0.55, 0, Math.PI * 2);
+        ctx.stroke();
+        // Skin-tone indicator line (123 deg CCW from +Cb)
+        const skinRad = (123 * Math.PI) / 180;
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.35)';
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + Math.cos(skinRad) * rad, cy - Math.sin(skinRad) * rad);
+        ctx.stroke();
+        const side = Math.min(w, h) * 0.92;
+        ctx.drawImage(offscreenBlitCanvas, (w - side) / 2, (h - side) / 2, side, side);
+      } else {
+        ctx.drawImage(offscreenBlitCanvas, 6, 8, w - 12, h - 16);
+      }
+      return;
+    }
+  }
+  targetCanvas.dataset.scopeEngine = 'js-fallback';
 
   if (mode === 'waveform') {
     ctx.fillStyle = 'rgba(56, 189, 248, 0.34)';

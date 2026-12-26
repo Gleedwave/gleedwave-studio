@@ -116,6 +116,12 @@ import {
   generateSampleClipBundle,
 } from '../cut/mediaUtils';
 import { buildLiveGradeCss, renderVideoScope } from '../cut/colorUtils';
+import {
+  getCutWasmState,
+  subscribeCutWasmState,
+  warmCutWasmEngine,
+  type CutWasmState,
+} from '../cut/wasmCutBridge';
 import { loadSelfHostedFfmpeg, runDeliverExport } from '../cut/ffmpegExport';
 import { getVoiceEffectPreset, makeDistortionCurve } from '../cut/voiceEffects';
 import { computeSpeedRampedSourceOffset } from '../cut/keyframeEngine';
@@ -548,6 +554,18 @@ export default function CutPage() {
   const [playhead, setPlayhead] = useState(0);
   const [shuttleRate, setShuttleRate] = useState(0);
   const [scopeRedrawTick, setScopeRedrawTick] = useState(0);
+  const [cutWasmState, setCutWasmState] = useState<CutWasmState>(() => getCutWasmState());
+
+  useEffect(() => {
+    const unsub = subscribeCutWasmState((next) => {
+      setCutWasmState(next);
+      if (next.engine === 'wasm') {
+        setScopeRedrawTick((n) => n + 1);
+      }
+    });
+    void warmCutWasmEngine();
+    return unsub;
+  }, []);
 
   const [meterLevels, setMeterLevels] = useState<
     Record<'V1' | 'A1' | 'A2' | 'MASTER', number>
@@ -1269,6 +1287,7 @@ export default function CutPage() {
   useEffect(() => {
     if (activePage !== 'color') return;
     let rafId = 0;
+    let mountAttempts = 0;
     const grade = hoverPreviewGrade ?? gradingTargetV1?.color ?? DEFAULT_COLOR_GRADE;
 
     const draw = () => {
@@ -1277,8 +1296,11 @@ export default function CutPage() {
         const src =
           activeV1Clip?.kind === 'image' ? imageRef.current : videoRef.current;
         renderVideoScope(canvas, src, scopeMode, grade);
-      }
-      if (shuttleRate !== 0) {
+        if (shuttleRate !== 0) {
+          rafId = requestAnimationFrame(draw);
+        }
+      } else if (mountAttempts < 120) {
+        mountAttempts += 1;
         rafId = requestAnimationFrame(draw);
       }
     };
@@ -3844,7 +3866,11 @@ export default function CutPage() {
   };
 
   return (
-    <div className={`workspace-page cut-pro-shell ${darkMode ? 'cut-dark' : 'cut-light'}`}>
+    <div
+      className={`workspace-page cut-pro-shell ${darkMode ? 'cut-dark' : 'cut-light'}`}
+      data-cut-wasm-engine={cutWasmState.engine}
+      data-cut-wasm-source={cutWasmState.source}
+    >
       {/* Hidden file input (supports video, audio, images & SVG overlays) & A1/A2 audio engines */}
       <input
         ref={mediaInputRef}

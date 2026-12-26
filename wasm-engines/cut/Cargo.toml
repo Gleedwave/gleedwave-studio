@@ -1,0 +1,26 @@
+[package]
+name = "gleedwave-cut-engine"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Headless Gleedwave Cut WASM color, broadcast video scopes, LUT, and MP4/WebM container probing engine built on filmcraft crates"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+filmcraft-color = { git = "https://github.com/storytold/filmcraft", rev = "4ef95a732e822f78ff1aef9b28add26af7b1e263" }
+filmcraft-scopes = { git = "https://github.com/storytold/filmcraft", rev = "4ef95a732e822f78ff1aef9b28add26af7b1e263" }
+filmcraft-isobmff = { git = "https://github.com/storytold/filmcraft", rev = "4ef95a732e822f78ff1aef9b28add26af7b1e263" }
+filmcraft-matroska = { git = "https://github.com/storytold/filmcraft", rev = "4ef95a732e822f78ff1aef9b28add26af7b1e263" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
+debug = false
+strip = true
+panic = "abort"

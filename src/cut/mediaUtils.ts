@@ -1,5 +1,6 @@
 import type { MediaAsset, MediaKind, SampleClipId } from './types';
 import { makeId } from './types';
+import { probeMediaContainerViaWasm } from './wasmCutBridge';
 
 export interface SampleClipMeta {
   id: SampleClipId;
@@ -389,7 +390,19 @@ export async function createMediaAssetFromBlob(
         : 'video');
 
   const url = URL.createObjectURL(blob);
-  const codec = inferCodecLabel(mime, name, kind);
+  let codec = inferCodecLabel(mime, name, kind);
+
+  if (kind === 'video' || kind === 'audio') {
+    try {
+      const probeSlice = blob.size <= 4 * 1024 * 1024 ? blob : blob.slice(0, 1024 * 1024);
+      const probed = await probeMediaContainerViaWasm(new Uint8Array(await probeSlice.arrayBuffer()));
+      if (probed?.ok && probed.codecLabel) {
+        codec = probed.codecLabel;
+      }
+    } catch {
+      // Keep inferred codec label if container is fragmented or non-ISOBMFF/MKV
+    }
+  }
 
   if (kind === 'video') {
     const meta = await probeVideoMetadata(url);
