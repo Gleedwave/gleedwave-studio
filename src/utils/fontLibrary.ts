@@ -16,6 +16,7 @@
  *      `document.fonts` via `new FontFace(family, arrayBuffer, ...)`.
  */
 import { BUNDLED_OFFLINE_FONT_FAMILIES } from './bundledFonts';
+import { loadCustomFontByFamily, loadMultilingualFont } from '../lib/multilingualFonts';
 
 export type GoogleFontCategory =
   | 'sans-serif'
@@ -387,6 +388,20 @@ export async function ensureFontLoaded(
 
   const task = (async (): Promise<boolean> => {
     try {
+      // 1b. Check user-uploaded IndexedDB custom fonts ("My Fonts")
+      const customOk = await loadCustomFontByFamily(family);
+      if (customOk) {
+        loadedFontKeys.add(key);
+        return true;
+      }
+
+      // 1c. Check shared multilingual SIL OFL R2 font pack (templates.gleedwave.ai/fonts/)
+      const multiOk = await loadMultilingualFont(family, w);
+      if (multiOk) {
+        loadedFontKeys.add(key);
+        return true;
+      }
+
       // 2. Check optional self-hosted R2 font binary
       const r2Bytes = await fetchFontBytes(family, w);
       if (r2Bytes) {

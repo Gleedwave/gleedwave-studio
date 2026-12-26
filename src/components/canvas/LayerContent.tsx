@@ -424,6 +424,7 @@ export function LayerVisual({
   const bgRadius = layer.textBgEnabled ? (layer.textBgRadius ?? 16) * scale : 0;
   const outlineW = (layer.textOutlineWidth ?? 0) * scale;
 
+  const textDir = layer.textDirection ?? 'auto';
   const textStyle: React.CSSProperties = {
     width: '100%',
     height: '100%',
@@ -433,6 +434,8 @@ export function LayerVisual({
     fontStyle: layer.fontStyle ?? 'normal',
     textDecoration: layer.textDecoration ?? 'none',
     textAlign: layer.textAlign ?? 'left',
+    direction: textDir === 'auto' ? undefined : textDir,
+    unicodeBidi: textDir === 'auto' ? 'plaintext' : 'embed',
     lineHeight: layer.lineHeight ?? 1.18,
     letterSpacing,
     color: layer.color ?? '#0f172a',
@@ -455,6 +458,7 @@ export function LayerVisual({
     return (
       <textarea
         className="cnv-inline-textarea"
+        dir={textDir}
         autoFocus
         value={layer.text ?? ''}
         onChange={(e) => onChangeText(e.target.value)}
@@ -478,7 +482,11 @@ export function LayerVisual({
     );
   }
 
-  return <div style={textStyle}>{layer.text ?? ''}</div>;
+  return (
+    <div dir={textDir} style={textStyle}>
+      {layer.text ?? ''}
+    </div>
+  );
 }
 
 interface PageThumbnailProps {

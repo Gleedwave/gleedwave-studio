@@ -189,6 +189,8 @@ function sanitizeLayer(raw: unknown): PhotoLayer | null {
         r.align === 'left' || r.align === 'center' || r.align === 'right'
           ? r.align
           : 'left',
+      direction:
+        r.direction === 'rtl' || r.direction === 'ltr' ? r.direction : 'auto',
       lineHeight: clampNum(r.lineHeight, 1.2, 0.7, 3),
       letterSpacing: clampNum(r.letterSpacing, 0, -10, 40),
       strokeColor: typeof r.strokeColor === 'string' ? r.strokeColor : undefined,

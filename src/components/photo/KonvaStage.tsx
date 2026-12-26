@@ -9,6 +9,7 @@ import {
   type DragEvent as ReactDragEvent,
 } from 'react';
 import Konva from 'konva';
+import { resolveEffectiveTextDirection } from '../../lib/multilingualFonts';
 import {
   Ellipse,
   Group,
@@ -338,6 +339,11 @@ function PhotoLayerNode({
             fontStyle={buildFontStyleString(layer)}
             fill={layer.color}
             align={layer.align}
+            direction={resolveEffectiveTextDirection(
+              layer.text,
+              layer.direction,
+              layer.fontFamily,
+            )}
             lineHeight={layer.lineHeight}
             letterSpacing={layer.letterSpacing}
             stroke={layer.strokeWidth && layer.strokeWidth > 0 ? layer.strokeColor : undefined}
@@ -961,6 +967,7 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
       {editingTextLayer && (
         <textarea
           autoFocus
+          dir={editingTextLayer.direction ?? 'auto'}
           className="photo-inline-text-editor"
           value={editingTextDraft}
           onChange={(e) => setEditingTextDraft(e.target.value)}

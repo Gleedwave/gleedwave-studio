@@ -1,6 +1,7 @@
 import { buildShapeFillDef, buildShapeInnerSvg, isHexDark } from './shapeSvg';
 import type { CanvasLayer, CanvasPageData, ExportFormat, ExportSettings } from './types';
 import { preloadFontsForCanvasLayers } from '../../utils/fontLibrary';
+import { resolveEffectiveTextDirection } from '../../lib/multilingualFonts';
 
 function escapeXml(str: string): string {
   return str
@@ -354,6 +355,11 @@ function renderTextToCanvas(ctx: CanvasRenderingContext2D, layer: CanvasLayer) {
 
   ctx.save();
   ctx.font = `${style} ${weight} ${fontSize}px ${family}`;
+  ctx.direction = resolveEffectiveTextDirection(
+    layer.text,
+    layer.textDirection,
+    layer.fontFamily,
+  );
   ctx.textBaseline = 'top';
   ctx.fillStyle = layer.color ?? '#0f172a';
 
@@ -639,7 +645,14 @@ export function buildPageSvg(page: CanvasPageData, transparentBg: boolean): stri
         )
         .join('');
 
-      const textEl = `<text font-family="${escapeXml(layer.fontFamily ?? 'sans-serif')}" font-size="${fontSize}" font-weight="${layer.fontWeight ?? 700}" font-style="${layer.fontStyle ?? 'normal'}" text-decoration="${layer.textDecoration ?? 'none'}" letter-spacing="${layer.letterSpacing ?? 0}" text-anchor="${anchor}" fill="${escapeXml(layer.color ?? '#0f172a')}"${outlineAttrs}>${tspans}</text>`;
+      const effDir = resolveEffectiveTextDirection(
+        layer.text,
+        layer.textDirection,
+        layer.fontFamily,
+      );
+      const dirAttr =
+        effDir === 'rtl' ? ' direction="rtl" unicode-bidi="embed"' : ' unicode-bidi="plaintext"';
+      const textEl = `<text font-family="${escapeXml(layer.fontFamily ?? 'sans-serif')}" font-size="${fontSize}" font-weight="${layer.fontWeight ?? 700}" font-style="${layer.fontStyle ?? 'normal'}" text-decoration="${layer.textDecoration ?? 'none'}" letter-spacing="${layer.letterSpacing ?? 0}" text-anchor="${anchor}" fill="${escapeXml(layer.color ?? '#0f172a')}"${dirAttr}${outlineAttrs}>${tspans}</text>`;
       layersMarkup.push(
         `  <g opacity="${layer.opacity}" transform="${transform}" data-center="${cx.toFixed(0)},${cy.toFixed(0)}"${filterAttr}>${pillRect}${textEl}</g>`,
       );

@@ -25,6 +25,8 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { EditorToolbar } from '../components/EditorToolbar';
 import { LazyStockPhotoPicker } from '../components/LazyStockPhotoPicker';
 import { fetchStockPhotoAsDataUrl, type StockPhoto } from '../lib/stockPhotos';
+import { FontPicker, type FontSelectionMeta } from '../components/FontPicker';
+import { FONT_SCRIPT_FILTERS } from '../lib/multilingualFonts';
 import { useStudioProject } from '../utils/projectStore';
 import { useStudioPrefs } from '../utils/studioTheme';
 import { useBrainStore } from '../utils/brainStore';
@@ -390,6 +392,12 @@ export default function BoardPage() {
   const [stockPickerOpen, setStockPickerOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const imageUploadInputRef = useRef<HTMLInputElement | null>(null);
+  const [boardFont, setBoardFont] = useState<string>(
+    () => activeKit.fonts.body || '"Inter", system-ui, sans-serif',
+  );
+  const [boardFontMeta, setBoardFontMeta] = useState<FontSelectionMeta | undefined>(
+    undefined,
+  );
   const loadedProjectIdRef = useRef<string | null>(null);
   const lastSceneSigRef = useRef<string>('');
   const lastCountRef = useRef<number>(0);
@@ -838,6 +846,46 @@ export default function BoardPage() {
     [projectId, setData],
   );
 
+  const handleInsertBoardText = useCallback(
+    (overrideMeta?: FontSelectionMeta, label?: string) => {
+      if (!excalidrawAPI) return;
+      const meta = overrideMeta ?? boardFontMeta;
+      const sampleEntry = meta?.script
+        ? FONT_SCRIPT_FILTERS.find((s) => s.id === meta.script)
+        : undefined;
+      const text = sampleEntry?.sample ?? 'New Board Note';
+      const existing = excalidrawAPI.getSceneElements().filter((el) => !el.isDeleted);
+      const offset = (existing.length % 6) * 28;
+      const skeleton = [
+        {
+          type: 'text',
+          x: 120 + offset,
+          y: 120 + offset,
+          text,
+          fontSize: 28,
+          fontFamily: 2,
+          textAlign: meta?.rtl ? 'right' : 'left',
+          strokeColor: prefs.theme === 'dark' ? '#f8fafc' : '#0f172a',
+        },
+      ];
+      const converted = convertToExcalidrawElements(
+        skeleton as Parameters<typeof convertToExcalidrawElements>[0],
+      );
+      const next = [...existing, ...converted];
+      const bg = excalidrawAPI.getAppState().viewBackgroundColor || '#ffffff';
+      excalidrawAPI.updateScene({ elements: next });
+      setElementCount(next.length);
+      setData({
+        elements: next as unknown as readonly Record<string, unknown>[],
+        viewBackgroundColor: bg,
+      });
+      showToast(
+        label ? `Loaded "${label}" & added text note.` : `Inserted "${text}" on board.`,
+      );
+    },
+    [boardFontMeta, excalidrawAPI, prefs.theme, setData, showToast],
+  );
+
   return (
     <div className="workspace-page">
       <EditorToolbar
@@ -849,6 +897,31 @@ export default function BoardPage() {
         badge={<span className="chip mono">{elementCount} elements</span>}
         actions={
           <>
+            <div className="board-font-toolbar-group">
+              <FontPicker
+                id="board-font-picker"
+                compact
+                value={boardFont}
+                brandFonts={activeKit.fonts}
+                ariaLabel="Board font family"
+                onChange={(cssFamily, displayName, meta) => {
+                  setBoardFont(cssFamily);
+                  setBoardFontMeta(meta);
+                  showToast(`Selected font "${displayName}".`);
+                }}
+              />
+              <button
+                id="board-insert-text-btn"
+                type="button"
+                className="btn btn-sm"
+                disabled={!excalidrawAPI}
+                onClick={() => handleInsertBoardText()}
+                title="Insert text note onto board using active script"
+              >
+                + Text
+              </button>
+            </div>
+
             <div className="studio-handoff-anchor">
               <button
                 id="board-templates-btn"

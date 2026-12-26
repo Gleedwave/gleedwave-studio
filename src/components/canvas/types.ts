@@ -34,6 +34,7 @@ export type ShapeType =
   | 'custom-svg';
 
 export type TextAlign = 'left' | 'center' | 'right';
+export type TextDirection = 'auto' | 'ltr' | 'rtl';
 export type ImageFit = 'cover' | 'contain' | 'fill';
 export type BackgroundMode = 'solid' | 'linear' | 'radial' | 'transparent';
 export type BackgroundTexture =
@@ -104,6 +105,7 @@ export interface CanvasLayer {
   fontStyle?: 'normal' | 'italic';
   textDecoration?: 'none' | 'underline';
   textAlign?: TextAlign;
+  textDirection?: TextDirection;
   lineHeight?: number;
   letterSpacing?: number; // px
   color?: string;
@@ -645,6 +647,10 @@ function normalizeLayer(l: Record<string, unknown>): CanvasLayer {
     base.textDecoration = l.textDecoration === 'underline' ? 'underline' : 'none';
     base.textAlign =
       l.textAlign === 'center' || l.textAlign === 'right' ? l.textAlign : 'left';
+    base.textDirection =
+      l.textDirection === 'rtl' || l.textDirection === 'ltr'
+        ? l.textDirection
+        : 'auto';
     base.lineHeight = typeof l.lineHeight === 'number' ? l.lineHeight : 1.18;
     base.letterSpacing = typeof l.letterSpacing === 'number' ? l.letterSpacing : 0;
     base.color = typeof l.color === 'string' ? l.color : '#0f172a';

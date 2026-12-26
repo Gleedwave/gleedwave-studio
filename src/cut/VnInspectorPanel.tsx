@@ -1672,6 +1672,7 @@ export function VnInspectorPanel({
                       <input
                         id="cut-t1-text-input"
                         type="text"
+                        dir={selectedT1.textDirection ?? 'auto'}
                         className="cut-nle-input"
                         value={selectedT1.text}
                         onChange={(e) =>
@@ -1683,6 +1684,7 @@ export function VnInspectorPanel({
                       <span className="control-label-row">Subtitle</span>
                       <input
                         type="text"
+                        dir={selectedT1.textDirection ?? 'auto'}
                         className="cut-nle-input"
                         value={selectedT1.subtitle ?? ''}
                         onChange={(e) =>
@@ -1702,8 +1704,11 @@ export function VnInspectorPanel({
                         }
                         brandFonts={activeBrandKit.fonts}
                         ariaLabel="Title font family"
-                        onChange={(cssFamily, displayName) => {
-                          onPatchT1(selectedT1.id, { fontFamily: cssFamily });
+                        onChange={(cssFamily, displayName, meta) => {
+                          onPatchT1(selectedT1.id, {
+                            fontFamily: cssFamily,
+                            ...(meta?.rtl ? { textDirection: 'rtl' } : {}),
+                          });
                           onStatus(`Applied font "${displayName}".`);
                         }}
                       />
@@ -1737,7 +1742,7 @@ export function VnInspectorPanel({
                       ))}
                     </div>
 
-                    <div style={{ display: 'flex', gap: 10, fontSize: '0.72rem' }}>
+                    <div style={{ display: 'flex', gap: 10, fontSize: '0.72rem', alignItems: 'center', flexWrap: 'wrap' }}>
                       <label className="vn-check-row">
                         <input
                           id="insp-t1-pill-bg"
@@ -1760,6 +1765,25 @@ export function VnInspectorPanel({
                         />
                         <span>Shadow</span>
                       </label>
+                      <button
+                        id="insp-t1-rtl"
+                        type="button"
+                        className={`rtl-dir-toggle-btn ${selectedT1.textDirection === 'rtl' ? 'active' : ''}`}
+                        aria-pressed={selectedT1.textDirection === 'rtl'}
+                        title={
+                          selectedT1.textDirection === 'rtl'
+                            ? 'Right-to-Left active (click for Auto)'
+                            : 'Text direction: Auto (click for RTL / Arabic)'
+                        }
+                        onClick={() =>
+                          onPatchT1(selectedT1.id, {
+                            textDirection:
+                              selectedT1.textDirection === 'rtl' ? 'auto' : 'rtl',
+                          })
+                        }
+                      >
+                        RTL
+                      </button>
                     </div>
 
                     {/* Pinned Brand Kit Colors */}

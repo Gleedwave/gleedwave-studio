@@ -127,6 +127,7 @@ export interface TextLayer extends BaseLayer {
   fontStyle: 'normal' | 'italic';
   color: string;
   align: TextAlignMode;
+  direction?: 'auto' | 'ltr' | 'rtl';
   lineHeight: number;
   letterSpacing: number;
   strokeColor?: string;

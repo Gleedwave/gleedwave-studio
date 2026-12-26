@@ -2958,5 +2958,227 @@ body {
   border-color: rgba(148, 163, 184, 0.26);
 }
 
+/* ==========================================================================
+   Multilingual FontPicker (Script Pills, Samples, RTL Badge, Upload Font)
+   ========================================================================== */
+
+.gf-picker-popover {
+  width: 328px;
+}
+
+.gf-script-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--gsh-border, rgba(148, 163, 184, 0.2));
+  background: var(--gsh-surface-subtle, rgba(248, 250, 252, 0.8));
+}
+
+.gf-script-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--gsh-border, rgba(148, 163, 184, 0.28));
+  background: var(--gsh-surface, #ffffff);
+  color: var(--gsh-ink-secondary, #475569);
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 0.66rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
+}
+
+.gf-script-pill:hover {
+  border-color: var(--gsh-accent-border, rgba(37, 99, 235, 0.4));
+  color: var(--gsh-accent, #2563eb);
+}
+
+.gf-script-pill.active {
+  background: var(--gsh-accent, #2563eb);
+  border-color: var(--gsh-accent, #2563eb);
+  color: #ffffff;
+}
+
+.gf-pill-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 4px;
+  border-radius: 999px;
+  font-size: 0.58rem;
+  font-weight: 700;
+  background: rgba(15, 23, 42, 0.12);
+}
+
+.gf-script-pill.active .gf-pill-badge {
+  background: rgba(255, 255, 255, 0.25);
+  color: #ffffff;
+}
+
+.gf-font-name-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.gf-font-sample {
+  font-size: 0.72rem;
+  opacity: 0.72;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gf-rtl-badge {
+  flex-shrink: 0;
+  font-size: 0.56rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(14, 165, 233, 0.14);
+  color: #0284c7;
+  border: 1px solid rgba(14, 165, 233, 0.3);
+}
+
+.gf-script-hint {
+  padding: 5px 8px 2px;
+  font-size: 0.65rem;
+  color: var(--gsh-ink-muted, #64748b);
+}
+
+.gf-font-row-custom {
+  align-items: center;
+}
+
+.gf-del-custom-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--gsh-ink-muted, #64748b);
+  padding: 3px;
+  border-radius: 5px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.gf-del-custom-btn:hover {
+  background: rgba(239, 68, 68, 0.14);
+  color: #ef4444;
+}
+
+.gf-upload-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border-top: 1px solid var(--gsh-border, rgba(148, 163, 184, 0.22));
+  background: var(--gsh-surface-subtle, rgba(248, 250, 252, 0.9));
+}
+
+.gf-upload-btn {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: 1px dashed var(--gsh-accent-border, rgba(37, 99, 235, 0.45));
+  background: var(--gsh-accent-soft, rgba(37, 99, 235, 0.07));
+  color: var(--gsh-accent, #2563eb);
+  font-size: 0.7rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 110ms ease, border-color 110ms ease;
+}
+
+.gf-upload-btn:hover:not(:disabled) {
+  background: rgba(37, 99, 235, 0.14);
+  border-color: var(--gsh-accent, #2563eb);
+}
+
+.gf-upload-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.gf-upload-status {
+  font-size: 0.66rem;
+  color: var(--gsh-ink-secondary, #475569);
+  text-align: center;
+}
+
+.gf-picker-popover.is-dark .gf-script-strip,
+.gf-picker-popover.is-dark .gf-upload-bar {
+  background: #131c2e;
+  border-color: rgba(148, 163, 184, 0.2);
+}
+
+.gf-picker-popover.is-dark .gf-script-pill {
+  background: #1e293b;
+  border-color: rgba(148, 163, 184, 0.28);
+  color: #cbd5e1;
+}
+
+.gf-picker-popover.is-dark .gf-script-pill.active {
+  background: #2563eb;
+  border-color: #3b82f6;
+  color: #ffffff;
+}
+
+.gf-picker-popover.is-dark .gf-rtl-badge {
+  background: rgba(56, 189, 248, 0.18);
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+.gf-picker-popover.is-dark .gf-upload-btn {
+  background: rgba(59, 130, 246, 0.16);
+  border-color: rgba(96, 165, 250, 0.45);
+  color: #93c5fd;
+}
+
+.gf-picker-popover.is-dark .gf-upload-status {
+  color: #cbd5e1;
+}
+
+.rtl-dir-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--gsh-border, rgba(148, 163, 184, 0.35));
+  background: transparent;
+  color: inherit;
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+}
+
+.rtl-dir-toggle-btn.active {
+  background: var(--gsh-accent-soft, rgba(37, 99, 235, 0.14));
+  border-color: var(--gsh-accent, #2563eb);
+  color: var(--gsh-accent, #2563eb);
+}
+
+.board-font-toolbar-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 
 

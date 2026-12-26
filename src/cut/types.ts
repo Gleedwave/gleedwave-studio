@@ -359,6 +359,7 @@ export interface TextClip {
   pillBg?: boolean;
   textShadow?: boolean;
   fontFamily?: string;
+  textDirection?: 'auto' | 'ltr' | 'rtl';
   fontSize: number;
   strokeColor?: string;
   strokeWidth?: number; // 0 .. 8
@@ -952,6 +953,10 @@ function normalizeTextClip(raw: unknown, idx: number): TextClip | null {
     textShadow: asBoolean(r.textShadow, true),
     fontFamily:
       typeof r.fontFamily === 'string' && r.fontFamily ? r.fontFamily : undefined,
+    textDirection:
+      r.textDirection === 'rtl' || r.textDirection === 'ltr'
+        ? r.textDirection
+        : 'auto',
     fontSize: Math.max(12, Math.min(72, asFiniteNumber(r.fontSize, 26))),
     strokeColor:
       typeof r.strokeColor === 'string' && r.strokeColor ? r.strokeColor : '#020617',

@@ -1294,6 +1294,7 @@ export function ProgramViewer({
                 <div
                   key={tClip.id}
                   id={`cut-viewer-title-${tClip.id}`}
+                  dir={tClip.textDirection ?? 'auto'}
                   className={`cut-draggable-title ${isSelected ? 'selected' : ''}`}
                   title="Drag to move · Drag corner to scale · Double-click to edit text"
                   onPointerDown={(e) => {
@@ -1329,6 +1330,14 @@ export function ProgramViewer({
                     lineHeight: tClip.lineHeight ?? 1.2,
                     fontFamily: tClip.fontFamily || undefined,
                     fontSize: `${tClip.fontSize}px`,
+                    direction:
+                      tClip.textDirection === 'rtl' || tClip.textDirection === 'ltr'
+                        ? tClip.textDirection
+                        : undefined,
+                    unicodeBidi:
+                      !tClip.textDirection || tClip.textDirection === 'auto'
+                        ? 'plaintext'
+                        : 'embed',
                     opacity: Math.max(0, Math.min(1, tClip.opacity * fade * animOpacity)),
                   }}
                 >
@@ -1336,6 +1345,7 @@ export function ProgramViewer({
                     <input
                       id="cut-inline-title-input"
                       type="text"
+                      dir={tClip.textDirection ?? 'auto'}
                       autoFocus
                       value={editingDraft}
                       onChange={(e) => setEditingDraft(e.target.value)}
@@ -1357,10 +1367,11 @@ export function ProgramViewer({
                       }}
                     />
                   ) : (
-                    <div>{displayText}</div>
+                    <div dir={tClip.textDirection ?? 'auto'}>{displayText}</div>
                   )}
                   {tClip.subtitle && (
                     <div
+                      dir={tClip.textDirection ?? 'auto'}
                       style={{
                         fontSize: `${Math.max(12, Math.round(tClip.fontSize * 0.56))}px`,
                         fontWeight: 500,
@@ -1403,10 +1414,12 @@ export function ProgramViewer({
                 {activeCaptions.map((cue) => (
                   <div
                     key={cue.id}
+                    dir="auto"
                     className={`cut-live-caption-pill ${captionStyle.pillBg ? 'has-pill' : ''} ${captionStyle.outline ? 'has-outline' : ''}`}
                     style={{
                       fontFamily: captionStyle.fontFamily || undefined,
                       fontSize: `${captionStyle.fontSize}px`,
+                      unicodeBidi: 'plaintext',
                       color: captionStyle.useBrandColor
                         ? brandAccentColor
                         : captionStyle.color,

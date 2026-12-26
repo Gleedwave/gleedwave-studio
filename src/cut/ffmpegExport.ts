@@ -2,6 +2,7 @@ import { FFmpeg } from '@ffmpeg/ffmpeg';
 import { fetchFile } from '@ffmpeg/util';
 import { getColorPresetById } from '../lib/colorPresets';
 import { loadGoogleFontCoepSafe } from '../lib/googleFonts';
+import { resolveEffectiveTextDirection } from '../lib/multilingualFonts';
 import { waitForFontsReady } from '../utils/fontLibrary';
 import {
   type AudioChannelState,
@@ -206,6 +207,11 @@ async function renderTextOverlayPng(
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
+  ctx.direction = resolveEffectiveTextDirection(
+    text,
+    clip.textDirection,
+    clip.fontFamily,
+  );
   ctx.fillStyle = clip.color;
   if (clip.textShadow !== false) {
     ctx.shadowColor = 'rgba(0,0,0,0.6)';
@@ -268,6 +274,7 @@ async function renderCaptionOverlayPng(
   const fontSize = Math.max(20, Math.round(style.fontSize * scaleFactor * 1.15));
   const lineHeight = Math.round(fontSize * 1.32);
   ctx.font = `700 ${fontSize}px ${fontStack}`;
+  ctx.direction = resolveEffectiveTextDirection(cue.text, 'auto', style.fontFamily);
 
   const maxLineW = Math.round(width * 0.84);
   const rawLines = cue.text.trim().split('\n');

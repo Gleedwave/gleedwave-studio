@@ -203,7 +203,19 @@ export function TopPropertyBar({
               value={single.fontFamily ?? FONT_OPTIONS[0].family}
               brandFonts={brandFonts}
               ariaLabel="Design font family"
-              onChange={(cssFamily) => onUpdateSelected({ fontFamily: cssFamily })}
+              onChange={(cssFamily, _name, meta) => {
+                if (meta?.rtl) {
+                  onUpdateSelected({
+                    fontFamily: cssFamily,
+                    textDirection: 'rtl',
+                    ...(single.textAlign === 'left' || !single.textAlign
+                      ? { textAlign: 'right' }
+                      : {}),
+                  });
+                } else {
+                  onUpdateSelected({ fontFamily: cssFamily });
+                }
+              }}
             />
 
             <select
@@ -350,6 +362,31 @@ export function TopPropertyBar({
                 <Icon size={14} />
               </button>
             ))}
+
+            <button
+              id="canvas-text-rtl-btn"
+              type="button"
+              className={`rtl-dir-toggle-btn ${single.textDirection === 'rtl' ? 'active' : ''}`}
+              title={
+                single.textDirection === 'rtl'
+                  ? 'Right-to-Left active (click for Auto)'
+                  : 'Text direction: Auto (click for RTL / Arabic)'
+              }
+              aria-pressed={single.textDirection === 'rtl'}
+              onClick={() => {
+                const nextRtl = single.textDirection !== 'rtl';
+                onUpdateSelected({
+                  textDirection: nextRtl ? 'rtl' : 'auto',
+                  ...(nextRtl && (!single.textAlign || single.textAlign === 'left')
+                    ? { textAlign: 'right' }
+                    : !nextRtl && single.textAlign === 'right'
+                      ? { textAlign: 'left' }
+                      : {}),
+                });
+              }}
+            >
+              RTL
+            </button>
 
             <span className="cnv-prop-sep" />
 

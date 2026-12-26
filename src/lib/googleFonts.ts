@@ -4,6 +4,11 @@ import {
   RAW_GOOGLE_FONTS,
   type GoogleFontCategory,
 } from './googleFontsCatalog';
+import {
+  loadCustomFontByFamily,
+  loadMultilingualFont,
+  lookupMultilingualFont,
+} from './multilingualFonts';
 
 export type { GoogleFontCategory };
 
@@ -204,12 +209,29 @@ function getOrCreateFontStyleEl(): HTMLStyleElement | null {
  * 100% compatible with `Cross-Origin-Embedder-Policy: require-corp` (`SharedArrayBuffer`).
  * Never throws or logs console errors when offline or in restricted environments.
  */
-export async function loadGoogleFontCoepSafe(familyOrCss: string): Promise<boolean> {
+export async function loadGoogleFontCoepSafe(
+  familyOrCss: string,
+  weight = 400,
+): Promise<boolean> {
   if (typeof window === 'undefined' || typeof fetch === 'undefined') return false;
-  const item = lookupGoogleFont(familyOrCss);
-  if (!item || item.isSystem) return true;
 
-  const family = item.family;
+  // 1. Check user-uploaded IndexedDB custom fonts ("My Fonts")
+  const customLoaded = await loadCustomFontByFamily(familyOrCss);
+  if (customLoaded) return true;
+
+  // 2. Check multilingual SIL OFL font pack hosted on templates.gleedwave.ai/fonts/
+  const multiEntry = lookupMultilingualFont(familyOrCss);
+  if (multiEntry) {
+    const r2Loaded = await loadMultilingualFont(multiEntry.family, weight);
+    if (r2Loaded) return true;
+    // If not yet uploaded to R2 (e.g. local preview), fall through to Google Fonts CSS2
+  }
+
+  const item = lookupGoogleFont(familyOrCss);
+  if (item?.isSystem) return true;
+
+  const family = item?.family ?? multiEntry?.family;
+  if (!family) return false;
   if (loadedFamilies.has(family)) return true;
 
   const inflight = pendingFamilies.get(family);
@@ -235,7 +257,7 @@ export async function loadGoogleFontCoepSafe(familyOrCss: string): Promise<boole
       }
       loadedFamilies.add(family);
       if ('fonts' in document) {
-        await document.fonts.load(`400 16px "${family}"`).catch(() => {});
+        await document.fonts.load(`${weight} 16px "${family}"`).catch(() => {});
       }
       return true;
     } catch {

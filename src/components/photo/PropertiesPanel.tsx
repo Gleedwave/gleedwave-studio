@@ -607,6 +607,7 @@ export function PropertiesPanel({
                 <div className="photo-section-label">Typography</div>
                 <textarea
                   className="photo-textarea"
+                  dir={(selectedLayer as TextLayer).direction ?? 'auto'}
                   rows={3}
                   value={(selectedLayer as TextLayer).text}
                   onChange={(e) =>
@@ -620,9 +621,18 @@ export function PropertiesPanel({
                   <FontPicker
                     id="photo-props-font-picker"
                     value={(selectedLayer as TextLayer).fontFamily}
-                    onChange={(cssFamily) =>
-                      onUpdateLayer(selectedLayer.id, { fontFamily: cssFamily })
-                    }
+                    onChange={(cssFamily, _name, meta) => {
+                      const tl = selectedLayer as TextLayer;
+                      if (meta?.rtl) {
+                        onUpdateLayer(selectedLayer.id, {
+                          fontFamily: cssFamily,
+                          direction: 'rtl',
+                          ...(tl.align === 'left' ? { align: 'right' } : {}),
+                        });
+                      } else {
+                        onUpdateLayer(selectedLayer.id, { fontFamily: cssFamily });
+                      }
+                    }}
                     brandFonts={brandFonts}
                     align="right"
                     ariaLabel="Choose text layer font"
@@ -706,6 +716,34 @@ export function PropertiesPanel({
                       title="Italic"
                     >
                       <Italic size={13} />
+                    </button>
+                    <button
+                      id="photo-text-rtl-btn"
+                      type="button"
+                      className={
+                        (selectedLayer as TextLayer).direction === 'rtl' ? 'active' : ''
+                      }
+                      aria-pressed={(selectedLayer as TextLayer).direction === 'rtl'}
+                      onClick={() => {
+                        const tl = selectedLayer as TextLayer;
+                        const nextRtl = tl.direction !== 'rtl';
+                        onUpdateLayer(selectedLayer.id, {
+                          direction: nextRtl ? 'rtl' : 'auto',
+                          ...(nextRtl && tl.align === 'left'
+                            ? { align: 'right' }
+                            : !nextRtl && tl.align === 'right'
+                              ? { align: 'left' }
+                              : {}),
+                        });
+                      }}
+                      title={
+                        (selectedLayer as TextLayer).direction === 'rtl'
+                          ? 'Right-to-Left active (click for Auto)'
+                          : 'Text direction: Auto (click for RTL / Arabic)'
+                      }
+                      style={{ fontSize: '0.64rem', fontWeight: 700, paddingInline: 6 }}
+                    >
+                      RTL
                     </button>
                   </div>
                 </div>
