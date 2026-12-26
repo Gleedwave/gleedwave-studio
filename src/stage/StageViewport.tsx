@@ -39,6 +39,7 @@ import {
   pickSupportedWebmMime,
 } from './stageIo';
 import { evaluateStageAnimation } from './animationEngine';
+import { STAGE_ASSET_MIME, loadHdriEnvironment, type StageAssetDropPayload } from './stageLibrary';
 
 export type QuickCameraView = 'hero' | 'front' | 'back' | 'right' | 'left' | 'top' | 'iso';
 
@@ -68,6 +69,7 @@ interface StageViewportProps {
   onSelectNodes: (ids: string[]) => void;
   onCommitTransforms: (updates: Map<string, { position: Vec3; rotation: Vec3; scale: Vec3 }>) => void;
   onDropFiles: (files: FileList) => void;
+  onDropLibraryAsset?: (payload: StageAssetDropPayload, position: Vec3 | null) => void;
   onToggleCameraView: () => void;
 }
 
@@ -76,6 +78,7 @@ interface RuntimeNodeEntry {
   kind: StageNode['kind'];
   primitive?: StageNode['primitive'];
   lightKind?: string;
+  importSignature?: string;
   textSignature?: string;
   imageSignature?: string;
   object: THREE.Object3D;
@@ -284,6 +287,7 @@ export const StageViewport = forwardRef<StageViewportHandle, StageViewportProps>
       onSelectNodes,
       onCommitTransforms,
       onDropFiles,
+      onDropLibraryAsset,
       onToggleCameraView,
     },
     ref,
@@ -303,6 +307,9 @@ export const StageViewport = forwardRef<StageViewportHandle, StageViewportProps>
     const selectionBoxRef = useRef<THREE.BoxHelper | null>(null);
     const multiPivotRef = useRef<THREE.Group | null>(null);
     const envTexRef = useRef<THREE.Texture | null>(null);
+    const hdriCacheRef = useRef<{ url: string; env: THREE.Texture; source: THREE.Texture } | null>(null);
+    const hdriWantedRef = useRef('');
+    const latestEnvRef = useRef<StageSceneState['environment'] | null>(null);
     const bgGradTexRef = useRef<THREE.CanvasTexture | null>(null);
     const bgImageTexRef = useRef<THREE.Texture | null>(null);
     const dofRef = useRef<DofPipeline | null>(null);
@@ -890,11 +897,14 @@ export const StageViewport = forwardRef<StageViewportHandle, StageViewportProps>
         const imgSig = `${node.imageDataUrl ?? ''}|${node.imageAspect ?? 1.5}`;
         const lightKind = node.light?.lightKind;
 
+        const importSig = `${node.libraryUrl ?? ''}|${node.importedRev ?? 0}`;
+
         const needsRebuild =
           !entry ||
           entry.kind !== node.kind ||
           entry.primitive !== node.primitive ||
           entry.lightKind !== lightKind ||
+          (node.kind === 'imported' && entry.importSignature !== importSig) ||
           (node.primitive === 'text3d' && entry.textSignature !== textSig) ||
           (node.primitive === 'imagePlane' && entry.imageSignature !== imgSig);
 
@@ -939,6 +949,7 @@ export const StageViewport = forwardRef<StageViewportHandle, StageViewportProps>
             entry = {
               nodeId: node.id,
               kind: 'imported',
+              importSignature: importSig,
               object: root,
             };
           } else if (node.kind === 'light') {
@@ -1158,6 +1169,68 @@ export const StageViewport = forwardRef<StageViewportHandle, StageViewportProps>
       grid.visible = env.showGrid && env.backgroundType !== 'transparent';
       shadowFloor.visible = env.contactShadows && !cyc.visible;
     }, [sceneState.environment]);
+
+    // Optional remote HDRI (R2). Declared after the effect above so it can override scene.background.
+    useEffect(() => {
+      const scene = sceneRef.current;
+      const renderer = rendererRef.current;
+      if (!scene || !renderer) return;
+      const env = sceneState.environment;
+      const url = env.hdriUrl ?? '';
+      hdriWantedRef.current = url;
+
+      const apply = (cached: { url: string; env: THREE.Texture; source: THREE.Texture }) => {
+        const latest = latestEnvRef.current;
+        scene.environment = cached.env;
+        if (latest?.hdriBackground) {
+          scene.background = cached.source;
+          scene.backgroundRotation.set(0, (latest.envRotation ?? 0) * DEG2RAD, 0);
+          scene.backgroundIntensity = latest.envIntensity ?? 1;
+        }
+      };
+      latestEnvRef.current = env;
+
+      if (!url) {
+        if (hdriCacheRef.current) {
+          hdriCacheRef.current.env.dispose();
+          hdriCacheRef.current.source.dispose();
+          hdriCacheRef.current = null;
+        }
+        scene.environment = envTexRef.current;
+        return;
+      }
+      if (hdriCacheRef.current?.url === url) {
+        apply(hdriCacheRef.current);
+        return;
+      }
+      void loadHdriEnvironment(url, renderer)
+        .then(({ envMap, source }) => {
+          if (hdriWantedRef.current !== url || rendererRef.current !== renderer) {
+            envMap.dispose();
+            source.dispose();
+            return;
+          }
+          if (hdriCacheRef.current) {
+            hdriCacheRef.current.env.dispose();
+            hdriCacheRef.current.source.dispose();
+          }
+          hdriCacheRef.current = { url, env: envMap, source };
+          apply(hdriCacheRef.current);
+        })
+        .catch(() => {
+          // Offline / blocked: keep the procedural studio environment.
+          if (hdriWantedRef.current === url) scene.environment = envTexRef.current;
+        });
+    }, [sceneState.environment]);
+
+    useEffect(
+      () => () => {
+        hdriCacheRef.current?.env.dispose();
+        hdriCacheRef.current?.source.dispose();
+        hdriCacheRef.current = null;
+      },
+      [],
+    );
 
     // Sync Camera focalLength/FOV, Camera View (Numpad 0), and lazy-loaded DOF pipeline
     useEffect(() => {
@@ -1629,6 +1702,24 @@ export const StageViewport = forwardRef<StageViewportHandle, StageViewportProps>
       [applyAnimationAtTime, focusSelected, setEditorHelpersVisible, setQuickView],
     );
 
+    // Project a client-space point onto the y=0 ground plane (for drag-to-viewport placement).
+    const projectClientPointToGround = (clientX: number, clientY: number): Vec3 | null => {
+      const camera = cameraRef.current;
+      const host = hostRef.current;
+      if (!camera || !host) return null;
+      const rect = host.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      const ndc = new THREE.Vector2(
+        ((clientX - rect.left) / rect.width) * 2 - 1,
+        -(((clientY - rect.top) / rect.height) * 2 - 1),
+      );
+      const ray = new THREE.Raycaster();
+      ray.setFromCamera(ndc, camera);
+      const hit = ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
+      if (!hit || !Number.isFinite(hit.x) || Math.hypot(hit.x, hit.z) > 60) return null;
+      return [hit.x, 0, hit.z];
+    };
+
     // Compute Aspect Ratio letterbox overlay dimensions (percentage inset)
     const aspectValue = ASPECT_RATIO_VALUES[sceneState.aspectRatio];
 
@@ -1645,6 +1736,15 @@ export const StageViewport = forwardRef<StageViewportHandle, StageViewportProps>
           setDragActive(false);
           if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
             onDropFiles(e.dataTransfer.files);
+            return;
+          }
+          const raw = e.dataTransfer.getData(STAGE_ASSET_MIME);
+          if (raw && onDropLibraryAsset) {
+            try {
+              onDropLibraryAsset(JSON.parse(raw), projectClientPointToGround(e.clientX, e.clientY));
+            } catch {
+              /* ignore malformed payloads */
+            }
           }
         }}
       >

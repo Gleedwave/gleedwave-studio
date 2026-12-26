@@ -63,3 +63,11 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Stage 3D Library assets (CC0, hosted on R2 — not bundled in `dist/`)
+
+- **Kenney** 3D asset kits — CC0 1.0 (https://kenney.nl/assets), via the `shorepine/kenney` mirror.
+- **Quaternius** CC0 packs — CC0 1.0 (https://quaternius.com), via the `trebeljahr/quaternius-showcase` mirror; only packs documented as CC0-1.0 are included.
+- **Poly Haven** 1K HDRIs — CC0 1.0 (https://polyhaven.com/hdris).
+
+Rebuild / refresh with `npm run stage:r2 -- --dry-run`; see `scripts/upload-stage-models-r2.mjs --help`.

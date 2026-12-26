@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Boxes,
   Camera,
   Check,
   Download,
@@ -7,6 +8,7 @@ import {
   Globe,
   HardDrive,
   Image as ImageIcon,
+  Layers,
   LayoutTemplate,
   Loader2,
   Magnet,
@@ -67,6 +69,7 @@ import { RenderExportModal } from '../stage/RenderExportModal';
 import {
   cloneImportedObject,
   exportSceneToJsonBlob,
+  getImportedObject,
   import3DModelFile,
   loadStageSnapshot,
   parseSceneJsonFile,
@@ -76,9 +79,27 @@ import {
   triggerBlobDownload,
   unregisterImportedObject,
 } from '../stage/stageIo';
+import {
+  defaultInsertSize,
+  loadLibraryModel,
+  resolveStageAssetUrl,
+  type LibraryHdri,
+  type LibraryModel,
+  type StageAssetDropPayload,
+  type StarterScene,
+} from '../stage/stageLibrary';
+import { LibraryDrawer } from '../stage/LibraryDrawer';
 import '../stage/stage.css';
 
 const MAX_UNDO_HISTORY = 40;
+
+/** Neutral PBR so library meshes keep their own baked colours / textures. */
+const LIBRARY_MATERIAL = () => ({
+  ...createDefaultMaterial('#ffffff'),
+  roughness: 0.7,
+  metalness: 0,
+  clearcoat: 0,
+});
 
 const PRIMITIVE_LABELS: Record<PrimitiveKind, string> = {
   box: 'Box',
@@ -141,6 +162,8 @@ export default function StagePage() {
   const [lastVideoBlob, setLastVideoBlob] = useState<Blob | null>(null);
   const [handoffBusy, setHandoffBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [leftTab, setLeftTab] = useState<'outliner' | 'library'>('outliner');
+  const [libraryEverOpened, setLibraryEverOpened] = useState(false);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -607,6 +630,182 @@ export default function StagePage() {
     },
     [commitSceneChange],
   );
+
+  // ───────── 3D Library (CC0 models / starter scenes / HDRIs from R2) ─────────
+  const handleInsertLibraryModel = useCallback(
+    async (model: LibraryModel, position?: Vec3 | null) => {
+      const url = resolveStageAssetUrl(model.url) ?? model.url;
+      try {
+        showToast(`Loading "${model.name}"…`);
+        const object = await loadLibraryModel(url);
+        const id = makeNodeId('lib');
+        registerImportedObject(id, object);
+        const half = defaultInsertSize(model.category) / 2;
+        commitSceneChange((prev) => {
+          const offset = ((prev.nodes.length % 5) - 2) * 0.9;
+          const newNode: StageNode = {
+            id,
+            name: model.name,
+            kind: 'imported',
+            parentId: null,
+            visible: true,
+            locked: false,
+            position: position ?? [offset, 0, 0],
+            rotation: [0, 0, 0],
+            scale: [half, half, half],
+            importedFileName: `${model.id}.glb`,
+            libraryUrl: url,
+            material: LIBRARY_MATERIAL(),
+          };
+          return { ...prev, nodes: [...prev.nodes, newNode] };
+        });
+        setSelectedIds([id]);
+        showToast(`Added ${model.name} (CC0 · ${model.source})`);
+      } catch {
+        showToast(`Couldn't load "${model.name}" — check your connection and try again`);
+      }
+    },
+    [commitSceneChange, showToast],
+  );
+
+  const handleApplyStarterScene = useCallback(
+    async (scene: StarterScene) => {
+      const templateNodes: StageNode[] = scene.nodes.map((t) => ({
+        id: makeNodeId(t.kind === 'light' ? 'light' : (t.primitive ?? 'node')),
+        name: t.name,
+        kind: t.kind,
+        parentId: null,
+        visible: true,
+        locked: false,
+        position: [...t.position] as Vec3,
+        rotation: [...t.rotation] as Vec3,
+        scale: [...t.scale] as Vec3,
+        ...(t.kind === 'primitive'
+          ? { primitive: t.primitive ?? 'box', material: { ...createDefaultMaterial(), ...t.material } }
+          : {}),
+        ...(t.light ? { light: { ...t.light } } : {}),
+      }));
+      const firstId = templateNodes.find((n) => n.kind === 'primitive')?.id ?? templateNodes[0]?.id;
+
+      commitSceneChange((prev) => ({
+        ...prev,
+        nodes: [
+          ...prev.nodes.filter((n) => n.kind === 'camera').map((n) => ({ ...n, parentId: null })),
+          ...templateNodes,
+        ],
+        environment: {
+          ...prev.environment,
+          hdriUrl: null,
+          hdriName: null,
+          hdriBackground: false,
+          ...scene.environment,
+        },
+        animation: { ...prev.animation, keyframes: [] },
+      }));
+      setSelectedIds(firstId ? [firstId] : []);
+
+      if (scene.props.length === 0) {
+        showToast(`Loaded scene "${scene.name}"`);
+        return;
+      }
+      showToast(`Loading scene "${scene.name}"…`);
+      const results = await Promise.allSettled(
+        scene.props.map(async (p) => {
+          const url = resolveStageAssetUrl(p.url) ?? p.url;
+          return { prop: p, url, object: await loadLibraryModel(url) };
+        }),
+      );
+      const propNodes: StageNode[] = [];
+      for (const r of results) {
+        if (r.status !== 'fulfilled') continue;
+        const { prop, url, object } = r.value;
+        const id = makeNodeId('lib');
+        registerImportedObject(id, object);
+        const half = prop.size / 2;
+        propNodes.push({
+          id,
+          name: prop.name,
+          kind: 'imported',
+          parentId: null,
+          visible: true,
+          locked: false,
+          position: [...prop.position] as Vec3,
+          rotation: [...prop.rotation] as Vec3,
+          scale: [half, half, half],
+          importedFileName: `${prop.modelId}.glb`,
+          libraryUrl: url,
+          material: LIBRARY_MATERIAL(),
+        });
+      }
+      const anchorId = templateNodes[0]?.id;
+      if (propNodes.length > 0) {
+        // Same undo step as the template: props are appended only if the scene is still ours.
+        setSceneState((prev) =>
+          anchorId && !prev.nodes.some((n) => n.id === anchorId)
+            ? prev
+            : { ...prev, nodes: [...prev.nodes, ...propNodes] },
+        );
+      }
+      const failed = scene.props.length - propNodes.length;
+      showToast(
+        failed === 0
+          ? `Loaded scene "${scene.name}"`
+          : `Loaded "${scene.name}" — ${failed} of ${scene.props.length} props unavailable offline`,
+      );
+    },
+    [commitSceneChange, setSceneState, showToast],
+  );
+
+  const handleSelectHdri = useCallback(
+    (hdri: LibraryHdri | null) => {
+      if (!hdri) {
+        handleUpdateEnvironment({ hdriUrl: null, hdriName: null, hdriBackground: false });
+        return;
+      }
+      handleUpdateEnvironment({
+        hdriUrl: resolveStageAssetUrl(hdri.url) ?? hdri.url,
+        hdriName: hdri.name,
+      });
+      showToast(`HDRI: ${hdri.name}`);
+    },
+    [handleUpdateEnvironment, showToast],
+  );
+
+  const handleToggleHdriBackground = useCallback(
+    (value: boolean) => handleUpdateEnvironment({ hdriBackground: value }),
+    [handleUpdateEnvironment],
+  );
+
+  const handleDropLibraryAsset = useCallback(
+    (payload: StageAssetDropPayload, position: Vec3 | null) => {
+      if (payload.type === 'model') void handleInsertLibraryModel(payload.model, position);
+    },
+    [handleInsertLibraryModel],
+  );
+
+  // Library meshes aren't serialized: re-fetch them after a reload / undo so saved scenes come back whole.
+  const rehydrateTriedRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    for (const node of sceneState.nodes) {
+      if (node.kind !== 'imported' || !node.libraryUrl) continue;
+      if (getImportedObject(node.id) || rehydrateTriedRef.current.has(node.id)) continue;
+      rehydrateTriedRef.current.add(node.id);
+      const nodeId = node.id;
+      loadLibraryModel(node.libraryUrl)
+        .then((object) => {
+          registerImportedObject(nodeId, object);
+          setSceneState((prev) => ({
+            ...prev,
+            nodes: prev.nodes.map((n) =>
+              n.id === nodeId ? { ...n, importedRev: (n.importedRev ?? 0) + 1 } : n,
+            ),
+          }));
+        })
+        .catch(() => {
+          /* offline: the node stays as an empty placeholder until the next visit */
+        });
+    }
+  }, [sceneState.nodes, setSceneState]);
 
   // Import 3D files (.glb/.gltf/.obj/.stl) or Image planes/textures (.png/.jpg/.webp)
   const handleImportFiles = useCallback(
@@ -1180,6 +1379,39 @@ export default function StagePage() {
 
       {/* ================= 3-COLUMN WORKBENCH ================= */}
       <div className="stage-workbench">
+        <aside
+          className={`stage-left-dock ${leftTab === 'library' ? 'stage-left-dock-wide' : ''}`}
+          aria-label="Scene outliner and 3D library"
+        >
+          <div className="stage-left-tabs" role="tablist" aria-label="Left panel">
+            <button
+              type="button"
+              role="tab"
+              id="stage-left-tab-outliner"
+              className={`stage-left-tab ${leftTab === 'outliner' ? 'active' : ''}`}
+              aria-selected={leftTab === 'outliner'}
+              data-testid="stage-left-tab-outliner"
+              onClick={() => setLeftTab('outliner')}
+            >
+              <Layers size={13} /> Outliner
+            </button>
+            <button
+              type="button"
+              role="tab"
+              id="stage-left-tab-library"
+              className={`stage-left-tab ${leftTab === 'library' ? 'active' : ''}`}
+              aria-selected={leftTab === 'library'}
+              aria-controls="stage-left-pane-library"
+              data-testid="stage-left-tab-library"
+              onClick={() => {
+                setLibraryEverOpened(true);
+                setLeftTab('library');
+              }}
+            >
+              <Boxes size={13} /> 3D Library
+            </button>
+          </div>
+          <div className="stage-left-pane" hidden={leftTab !== 'outliner'} role="tabpanel">
         <OutlinerPanel
           nodes={sceneState.nodes}
           selectedIds={selectedIds}
@@ -1204,6 +1436,29 @@ export default function StagePage() {
           onAddCamera={handleAddCamera}
           onTriggerImport={() => fileInputRef.current?.click()}
         />
+          </div>
+          {libraryEverOpened && (
+            <div
+              className="stage-left-pane"
+              hidden={leftTab !== 'library'}
+              id="stage-left-pane-library"
+              role="tabpanel"
+            >
+              <LibraryDrawer
+                onInsertModel={(m) => handleInsertLibraryModel(m)}
+                onApplyScene={handleApplyStarterScene}
+                onSelectHdri={handleSelectHdri}
+                onToggleHdriBackground={handleToggleHdriBackground}
+                onAddPrimitive={handleAddPrimitive}
+                onAddLight={handleAddLight}
+                onApplyLightingPreset={handleApplyLightingPreset}
+                activeHdriUrl={sceneState.environment.hdriUrl ?? null}
+                hdriBackground={!!sceneState.environment.hdriBackground}
+                activeLightingPreset={sceneState.environment.lightingPreset}
+              />
+            </div>
+          )}
+        </aside>
 
         <div className="stage-center-column">
           <StageViewport
@@ -1220,6 +1475,7 @@ export default function StagePage() {
             onSelectNodes={setSelectedIds}
             onCommitTransforms={handleCommitTransforms}
             onDropFiles={(files) => void handleImportFiles(files)}
+            onDropLibraryAsset={handleDropLibraryAsset}
             onToggleCameraView={handleToggleCameraView}
           />
 

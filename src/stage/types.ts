@@ -91,6 +91,13 @@ export interface StageNode {
   text3d?: StageText3DConfig;
   /** File metadata for imported meshes (geometry lives in runtime cache) */
   importedFileName?: string;
+  /**
+   * Remote CC0 library model (R2) this imported node was created from. Lets the
+   * mesh be re-fetched after a reload, since geometry itself isn't serialized.
+   */
+  libraryUrl?: string;
+  /** Bumped when a library mesh finishes (re)loading so the viewport rebuilds the node. */
+  importedRev?: number;
   /** Optional image data URL for image planes */
   imageDataUrl?: string;
   imageAspect?: number;
@@ -123,6 +130,11 @@ export interface EnvironmentConfig {
   bgImageUrl?: string | null;
   showGrid: boolean;
   contactShadows: boolean;
+  /** Remote CC0 Poly Haven 1K HDRI (R2). Unset → built-in procedural studio environment. */
+  hdriUrl?: string | null;
+  hdriName?: string | null;
+  /** Also draw the HDRI as the scene background. */
+  hdriBackground?: boolean;
 }
 
 export interface CameraViewConfig {
