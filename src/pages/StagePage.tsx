@@ -1,32 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import * as THREE from 'three';
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {
-  Sun,
-  Moon,
-  RotateCcw,
-  Grid3x3,
-  Play,
-  Pause,
   Camera,
-  Layers,
-  Upload,
-  Box,
-  Sparkles,
-  Video,
-  Square,
-  Send,
-  ChevronDown,
-  LayoutTemplate,
-  Image as ImageIcon,
-  Film,
-  HardDrive,
+  Check,
   Download,
-  X,
+  Film,
+  Globe,
+  HardDrive,
+  Image as ImageIcon,
+  LayoutTemplate,
+  Loader2,
+  Magnet,
+  Maximize2,
+  MousePointer2,
+  Move,
+  Redo2,
+  RotateCw,
+  Undo2,
+  Upload,
 } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { EditorToolbar } from '../components/EditorToolbar';
+import { ToolIcon } from '../components/ToolIcon';
 import { useStudioProject } from '../utils/projectStore';
 import { useBrainStore } from '../utils/brainStore';
 import {
@@ -34,170 +27,116 @@ import {
   saveBlobToGleedwaveDrive,
 } from '../lib/studioHandoff';
 import type { StudioHandoffState } from '../utils/studioRouter';
+import {
+  LIGHTING_PRESETS,
+  MATERIAL_PRESETS,
+  createDefaultMaterial,
+  createDefaultSceneState,
+  focalLengthToFov,
+  makeNodeId,
+  normalizeStageState,
+  type AnimationConfig,
+  type AspectRatioPreset,
+  type CameraViewConfig,
+  type EasingType,
+  type EnvironmentConfig,
+  type LightKind,
+  type LightingPresetId,
+  type MaterialPresetId,
+  type PrimitiveKind,
+  type ShadingMode,
+  type StageNode,
+  type StageSceneState,
+  type StillRenderOptions,
+  type TransformMode,
+  type TransformSpace,
+  type Vec3,
+  type VideoExportOptions,
+} from '../stage/types';
+import {
+  StageViewport,
+  type QuickCameraView,
+  type StageViewportHandle,
+} from '../stage/StageViewport';
+import { OutlinerPanel } from '../stage/OutlinerPanel';
+import { InspectorPanel, type InspectorTab } from '../stage/InspectorPanel';
+import { TimelineDock } from '../stage/TimelineDock';
+import { RenderExportModal } from '../stage/RenderExportModal';
+import {
+  cloneImportedObject,
+  exportSceneToJsonBlob,
+  import3DModelFile,
+  loadStageSnapshot,
+  parseSceneJsonFile,
+  readImageFileAsDataUrl,
+  registerImportedObject,
+  saveStageSnapshot,
+  triggerBlobDownload,
+  unregisterImportedObject,
+} from '../stage/stageIo';
+import '../stage/stage.css';
 
-type ShapeKind = 'torusKnot' | 'icosahedron' | 'monolith' | 'sphere';
-type LightingPreset = 'daylight' | 'rim' | 'dramatic';
-type CameraPreset = 'perspective' | 'front' | 'top' | 'iso';
-type StageBackgroundMode = 'light' | 'dark' | 'brand' | 'transparent';
+const MAX_UNDO_HISTORY = 40;
 
-interface StageProjectState {
-  shape: ShapeKind;
-  lighting: LightingPreset;
-  backgroundMode: StageBackgroundMode;
-  lightsEnabled: boolean;
-  wireframe: boolean;
-  showGrid: boolean;
-  autoRotate: boolean;
-  color: string;
-  roughness: number;
-  metalness: number;
-}
-
-const DEFAULT_STAGE_STATE: StageProjectState = {
-  shape: 'torusKnot',
-  lighting: 'daylight',
-  backgroundMode: 'light',
-  lightsEnabled: true,
-  wireframe: false,
-  showGrid: true,
-  autoRotate: true,
-  color: '#2563eb',
-  roughness: 0.24,
-  metalness: 0.35,
+const PRIMITIVE_LABELS: Record<PrimitiveKind, string> = {
+  box: 'Box',
+  sphere: 'Sphere',
+  cylinder: 'Cylinder',
+  cone: 'Cone',
+  torus: 'Torus',
+  torusKnot: 'Torus Knot',
+  plane: 'Plane',
+  text3d: '3D Text',
+  cyclorama: 'Studio Cyclorama',
+  imagePlane: 'Image Plane',
 };
 
-const CAMERA_PRESETS: Record<
-  CameraPreset,
-  { label: string; pos: [number, number, number] }
-> = {
-  perspective: { label: '3/4 Hero', pos: [3.6, 2.3, 4.4] },
-  front: { label: 'Front', pos: [0, 1.3, 5.2] },
-  top: { label: 'Top', pos: [0, 6.2, 0.01] },
-  iso: { label: 'Isometric', pos: [4.2, 4.2, 4.2] },
+const LIGHT_LABELS: Record<LightKind, string> = {
+  area: 'Key Softbox',
+  point: 'Point Light',
+  spot: 'Spot Light',
+  directional: 'Directional Light',
 };
-
-const MATERIAL_SWATCHES = [
-  { name: 'Cobalt', hex: '#2563eb' },
-  { name: 'Slate', hex: '#334155' },
-  { name: 'Teal', hex: '#0d9488' },
-  { name: 'Porcelain', hex: '#e2e8f0' },
-  { name: 'Amber', hex: '#d97706' },
-];
-
-function buildGeometry(kind: ShapeKind): THREE.BufferGeometry {
-  switch (kind) {
-    case 'torusKnot':
-      return new THREE.TorusKnotGeometry(1.05, 0.34, 180, 32);
-    case 'icosahedron':
-      return new THREE.IcosahedronGeometry(1.35, 1);
-    case 'monolith':
-      return new THREE.BoxGeometry(1.5, 2.1, 0.9, 2, 2, 2);
-    case 'sphere':
-      return new THREE.SphereGeometry(1.32, 64, 48);
-  }
-}
-
-function buildBrandGradientTexture(colorA: string, colorB: string): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 512;
-  const ctx = c.getContext('2d');
-  if (ctx) {
-    const grad = ctx.createLinearGradient(0, 0, 512, 512);
-    grad.addColorStop(0, colorA || '#2563eb');
-    grad.addColorStop(1, colorB || '#0f172a');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 512, 512);
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function disposeObject3D(obj: THREE.Object3D): void {
-  obj.traverse((child) => {
-    const mesh = child as THREE.Mesh;
-    if (mesh.geometry) {
-      mesh.geometry.dispose();
-    }
-    if (mesh.material) {
-      if (Array.isArray(mesh.material)) {
-        mesh.material.forEach((m) => m.dispose());
-      } else {
-        mesh.material.dispose();
-      }
-    }
-  });
-}
-
-function pickSupportedWebmMime(): string {
-  if (typeof MediaRecorder === 'undefined') return 'video/webm';
-  const candidates = [
-    'video/webm;codecs=vp9',
-    'video/webm;codecs=vp8',
-    'video/webm',
-  ];
-  for (const mime of candidates) {
-    if (MediaRecorder.isTypeSupported(mime)) return mime;
-  }
-  return '';
-}
 
 export default function StagePage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { activeKit } = useBrainStore();
 
-  const hostRef = useRef<HTMLDivElement | null>(null);
+  const viewportRef = useRef<StageViewportHandle | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
-  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
-  const controlsRef = useRef<OrbitControls | null>(null);
-  const subjectGroupRef = useRef<THREE.Group | null>(null);
-  const meshRef = useRef<THREE.Mesh | null>(null);
-  const customModelRef = useRef<THREE.Object3D | null>(null);
-  const materialRef = useRef<THREE.MeshStandardMaterial | null>(null);
-  const gridRef = useRef<THREE.GridHelper | null>(null);
-  const brandTexRef = useRef<THREE.CanvasTexture | null>(null);
-  const lightsRef = useRef<{
-    ambient: THREE.AmbientLight;
-    key: THREE.DirectionalLight;
-    rim: THREE.DirectionalLight;
-    fill: THREE.HemisphereLight;
-  } | null>(null);
-  const sceneRef = useRef<THREE.Scene | null>(null);
-  const autoRotateRef = useRef(true);
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const recorderTimerRef = useRef<number | null>(null);
-  const recordedChunksRef = useRef<Blob[]>([]);
 
   const {
     projectName,
     setProjectName,
-    data: stageState,
-    setData: setStageState,
+    data: sceneState,
+    setData: setSceneState,
     saveStatus,
-  } = useStudioProject<StageProjectState>({
+  } = useStudioProject<StageSceneState>({
     toolId: 'stage',
-    defaultName: 'Studio 3D Scene',
-    initialData: DEFAULT_STAGE_STATE,
-    normalize: (raw) => {
-      const r = (raw && typeof raw === 'object' ? raw : {}) as Partial<StageProjectState>;
-      return {
-        ...DEFAULT_STAGE_STATE,
-        ...r,
-        backgroundMode: r.backgroundMode ?? 'light',
-      };
-    },
-    getSummary: (s) => `${s.shape} · ${s.lighting}`,
+    defaultName: 'Product Studio Scene',
+    initialData: createDefaultSceneState(),
+    normalize: normalizeStageState,
+    getSummary: (s) =>
+      `${s.nodes.length} objects · ${LIGHTING_PRESETS[s.environment.lightingPreset]?.label ?? 'Studio'}`,
   });
 
-  const [fps, setFps] = useState(60);
-  const [camCoords, setCamCoords] = useState('3.6, 2.3, 4.4');
-  const [customModelName, setCustomModelName] = useState<string | null>(null);
-  const [dragActive, setDragActive] = useState(false);
-  const [isRecordingTurntable, setIsRecordingTurntable] = useState(false);
-  const [turntableBlob, setTurntableBlob] = useState<Blob | null>(null);
-  const [handoffMenuOpen, setHandoffMenuOpen] = useState(false);
+  // Undo / Redo stacks
+  const [undoStack, setUndoStack] = useState<StageSceneState[]>([]);
+  const [redoStack, setRedoStack] = useState<StageSceneState[]>([]);
+
+  // Workspace tool states
+  const [selectedIds, setSelectedIds] = useState<string[]>(['hero-sculpture']);
+  const [transformMode, setTransformMode] = useState<TransformMode>('translate');
+  const [transformSpace, setTransformSpace] = useState<TransformSpace>('world');
+  const [snapEnabled, setSnapEnabled] = useState(false);
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('material');
+  const [timelineCollapsed, setTimelineCollapsed] = useState(false);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [defaultEasing, setDefaultEasing] = useState<EasingType>('ease-in-out');
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [lastVideoBlob, setLastVideoBlob] = useState<Blob | null>(null);
   const [handoffBusy, setHandoffBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -205,1034 +144,1130 @@ export default function StagePage() {
     setToast(msg);
     window.setTimeout(() => {
       setToast((prev) => (prev === msg ? null : prev));
-    }, 3200);
+    }, 3400);
   }, []);
 
-  const {
-    shape,
-    lighting,
-    backgroundMode = 'light',
-    lightsEnabled,
-    wireframe,
-    showGrid,
-    autoRotate,
-    color,
-    roughness,
-    metalness,
-  } = stageState;
-
-  const patchState = useCallback(
-    (partial: Partial<StageProjectState>) => {
-      setStageState((prev) => ({ ...prev, ...partial }));
+  // Commit state change with undo history snapshot
+  const commitSceneChange = useCallback(
+    (updater: (prev: StageSceneState) => StageSceneState) => {
+      setSceneState((prev) => {
+        const next = updater(prev);
+        if (next === prev) return prev;
+        setUndoStack((stack) => [...stack.slice(-(MAX_UNDO_HISTORY - 1)), prev]);
+        setRedoStack([]);
+        return next;
+      });
     },
-    [setStageState],
+    [setSceneState],
   );
 
-  const stageLocation = useLocation();
-  const stageHandoffRef = useRef(false);
+  const handleUndo = useCallback(() => {
+    setUndoStack((stack) => {
+      if (stack.length === 0) return stack;
+      const previous = stack[stack.length - 1];
+      setSceneState((current) => {
+        setRedoStack((r) => [...r.slice(-(MAX_UNDO_HISTORY - 1)), current]);
+        return previous;
+      });
+      return stack.slice(0, -1);
+    });
+  }, [setSceneState]);
+
+  const handleRedo = useCallback(() => {
+    setRedoStack((stack) => {
+      if (stack.length === 0) return stack;
+      const next = stack[stack.length - 1];
+      setSceneState((current) => {
+        setUndoStack((u) => [...u.slice(-(MAX_UNDO_HISTORY - 1)), current]);
+        return next;
+      });
+      return stack.slice(0, -1);
+    });
+  }, [setSceneState]);
+
+  // Apply incoming Studio Brain / Home handoff state once
+  const handoffInitRef = useRef(false);
   useEffect(() => {
-    if (stageHandoffRef.current) return;
-    const handoff = stageLocation.state as StudioHandoffState | null;
+    if (handoffInitRef.current) return;
+    const handoff = location.state as StudioHandoffState | null;
     if (!handoff) return;
-    stageHandoffRef.current = true;
+    handoffInitRef.current = true;
     if (handoff.studioPrompt && handoff.studioStarter === 'prompt') {
-      setProjectName(handoff.studioPrompt.trim().slice(0, 40));
+      setProjectName(handoff.studioPrompt.trim().slice(0, 42));
     } else if (handoff.studioStarter === 'mockup') {
-      setProjectName('3D Hero Mockup');
+      setProjectName('3D Product Mockup');
     }
     if (handoff.brainContext?.primaryColor) {
-      setStageState((prev) => ({
+      const primary = handoff.brainContext.primaryColor;
+      setSceneState((prev) => ({
         ...prev,
-        color: handoff.brainContext?.primaryColor ?? prev.color,
-        lighting: handoff.studioStarter === 'mockup' ? 'rim' : prev.lighting,
+        nodes: prev.nodes.map((n) =>
+          n.id === 'hero-sculpture' && n.material
+            ? { ...n, material: { ...n.material, color: primary } }
+            : n,
+        ),
+        environment:
+          handoff.studioStarter === 'mockup'
+            ? { ...prev.environment, lightingPreset: 'dramatic-rim' }
+            : prev.environment,
       }));
     }
-  }, [stageLocation.state, setProjectName, setStageState]);
+  }, [location.state, setProjectName, setSceneState]);
 
-  useEffect(() => {
-    autoRotateRef.current = autoRotate;
-  }, [autoRotate]);
+  const primarySelectedId = selectedIds[0] ?? null;
+  const selectedNode =
+    sceneState.nodes.find((n) => n.id === primarySelectedId) ?? null;
 
-  useEffect(() => {
-    const container = hostRef.current;
-    if (!container) return;
+  // Node CRUD operations
+  const handleAddPrimitive = useCallback(
+    (primitive: PrimitiveKind) => {
+      const id = makeNodeId(primitive);
+      const count = sceneState.nodes.filter((n) => n.primitive === primitive).length + 1;
+      const offset = ((sceneState.nodes.length % 5) - 2) * 0.45;
+      const defaultY =
+        primitive === 'plane' || primitive === 'cyclorama'
+          ? 0
+          : primitive === 'text3d'
+            ? 1.15
+            : 0.75;
 
-    const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#f4f7fb');
-    sceneRef.current = scene;
+      const newNode: StageNode = {
+        id,
+        name: count > 1 ? `${PRIMITIVE_LABELS[primitive]} ${count}` : PRIMITIVE_LABELS[primitive],
+        kind: 'primitive',
+        primitive,
+        parentId: null,
+        visible: true,
+        locked: false,
+        position: [primitive === 'cyclorama' ? 0 : offset, defaultY, 0],
+        rotation: [0, 0, 0],
+        scale: [1, 1, 1],
+        material: createDefaultMaterial(
+          primitive === 'cyclorama' ? '#eef2f7' : activeKit.primaryColor || '#2563eb',
+        ),
+        ...(primitive === 'text3d'
+          ? { text3d: { text: 'GLEED', depth: 0.26, bevelSize: 0.02 } }
+          : {}),
+      };
 
-    const width = container.clientWidth || 800;
-    const height = container.clientHeight || 520;
-
-    const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 100);
-    camera.position.set(3.6, 2.3, 4.4);
-    cameraRef.current = camera;
-
-    const renderer = new THREE.WebGLRenderer({
-      antialias: true,
-      alpha: true,
-      preserveDrawingBuffer: true,
-      powerPreference: 'high-performance',
-    });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setSize(width, height);
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
-    container.innerHTML = '';
-    container.appendChild(renderer.domElement);
-    rendererRef.current = renderer;
-
-    const controls = new OrbitControls(camera, renderer.domElement);
-    controls.enableDamping = true;
-    controls.dampingFactor = 0.07;
-    controls.target.set(0, 0.2, 0);
-    controls.minDistance = 1.6;
-    controls.maxDistance = 18;
-    controlsRef.current = controls;
-
-    const ambient = new THREE.AmbientLight('#ffffff', 0.6);
-    const fill = new THREE.HemisphereLight('#e0f2fe', '#cbd5e1', 0.85);
-    const key = new THREE.DirectionalLight('#ffffff', 1.6);
-    key.position.set(5, 8, 5);
-    key.castShadow = true;
-    key.shadow.mapSize.set(1024, 1024);
-    key.shadow.camera.near = 1;
-    key.shadow.camera.far = 25;
-
-    const rim = new THREE.DirectionalLight('#93c5fd', 0.9);
-    rim.position.set(-5, 4, -5);
-
-    scene.add(ambient, fill, key, rim);
-    lightsRef.current = { ambient, key, rim, fill };
-
-    const floorGeo = new THREE.PlaneGeometry(24, 24);
-    const floorMat = new THREE.ShadowMaterial({ opacity: 0.14 });
-    const floor = new THREE.Mesh(floorGeo, floorMat);
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -1.55;
-    floor.receiveShadow = true;
-    scene.add(floor);
-
-    const grid = new THREE.GridHelper(14, 18, '#94a3b8', '#dbe3ee');
-    grid.position.y = -1.54;
-    scene.add(grid);
-    gridRef.current = grid;
-
-    const subjectGroup = new THREE.Group();
-    subjectGroup.position.y = 0.2;
-    scene.add(subjectGroup);
-    subjectGroupRef.current = subjectGroup;
-
-    const material = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#2563eb'),
-      roughness: 0.24,
-      metalness: 0.35,
-    });
-    materialRef.current = material;
-
-    const mesh = new THREE.Mesh(buildGeometry('torusKnot'), material);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    subjectGroup.add(mesh);
-    meshRef.current = mesh;
-
-    const resizeObserver = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const w = Math.max(1, entry.contentRect.width);
-        const h = Math.max(1, entry.contentRect.height);
-        camera.aspect = w / h;
-        camera.updateProjectionMatrix();
-        renderer.setSize(w, h);
-      }
-    });
-    resizeObserver.observe(container);
-
-    let rafId = 0;
-    let frameCount = 0;
-    let lastTime = performance.now();
-
-    const animate = () => {
-      rafId = requestAnimationFrame(animate);
-      if (autoRotateRef.current && subjectGroupRef.current) {
-        subjectGroupRef.current.rotation.y += 0.008;
-        if (!customModelRef.current) {
-          subjectGroupRef.current.rotation.x += 0.0014;
-        }
-      }
-      controls.update();
-      renderer.render(scene, camera);
-
-      frameCount += 1;
-      const now = performance.now();
-      if (now - lastTime >= 500) {
-        setFps(Math.round((frameCount * 1000) / (now - lastTime)));
-        setCamCoords(
-          `${camera.position.x.toFixed(1)}, ${camera.position.y.toFixed(1)}, ${camera.position.z.toFixed(1)}`,
-        );
-        frameCount = 0;
-        lastTime = now;
-      }
-    };
-    animate();
-
-    return () => {
-      cancelAnimationFrame(rafId);
-      if (recorderTimerRef.current) {
-        window.clearTimeout(recorderTimerRef.current);
-      }
-      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
-        try {
-          recorderRef.current.stop();
-        } catch {
-          // ignore
-        }
-      }
-      resizeObserver.disconnect();
-      controls.dispose();
-      if (customModelRef.current) {
-        disposeObject3D(customModelRef.current);
-        customModelRef.current = null;
-      }
-      if (brandTexRef.current) {
-        brandTexRef.current.dispose();
-        brandTexRef.current = null;
-      }
-      mesh.geometry.dispose();
-      material.dispose();
-      floorGeo.dispose();
-      floorMat.dispose();
-      renderer.dispose();
-      rendererRef.current = null;
-    };
-  }, []);
-
-  useEffect(() => {
-    const mesh = meshRef.current;
-    if (!mesh) return;
-    const prev = mesh.geometry;
-    mesh.geometry = buildGeometry(shape);
-    prev.dispose();
-  }, [shape]);
-
-  useEffect(() => {
-    const mat = materialRef.current;
-    if (!mat) return;
-    mat.color.set(color);
-    mat.roughness = roughness;
-    mat.metalness = metalness;
-    mat.wireframe = wireframe;
-    mat.needsUpdate = true;
-
-    // Also update wireframe flag on imported custom GLB meshes when toggled
-    if (customModelRef.current) {
-      customModelRef.current.traverse((child) => {
-        const m = child as THREE.Mesh;
-        if (m.isMesh && m.material) {
-          const mats = Array.isArray(m.material) ? m.material : [m.material];
-          mats.forEach((entry) => {
-            if ('wireframe' in entry) {
-              (entry as THREE.MeshStandardMaterial).wireframe = wireframe;
-            }
-          });
-        }
-      });
-    }
-  }, [color, roughness, metalness, wireframe]);
-
-  useEffect(() => {
-    if (gridRef.current) {
-      gridRef.current.visible = showGrid && backgroundMode !== 'transparent';
-    }
-  }, [showGrid, backgroundMode]);
-
-  useEffect(() => {
-    const lights = lightsRef.current;
-    const scene = sceneRef.current;
-    const renderer = rendererRef.current;
-    if (!lights || !scene || !renderer) return;
-
-    if (!lightsEnabled) {
-      lights.ambient.intensity = 0.28;
-      lights.fill.intensity = 0.14;
-      lights.key.intensity = 0.12;
-      lights.rim.intensity = 0.12;
-    } else if (lighting === 'daylight') {
-      lights.ambient.intensity = 0.65;
-      lights.fill.intensity = 0.85;
-      lights.key.color.set('#ffffff');
-      lights.key.intensity = 1.6;
-      lights.rim.color.set('#93c5fd');
-      lights.rim.intensity = 0.9;
-    } else if (lighting === 'rim') {
-      lights.ambient.intensity = 0.3;
-      lights.fill.intensity = 0.42;
-      lights.key.color.set('#dbeafe');
-      lights.key.intensity = 0.9;
-      lights.rim.color.set('#38bdf8');
-      lights.rim.intensity = 2.4;
-    } else {
-      lights.ambient.intensity = 0.2;
-      lights.fill.intensity = 0.28;
-      lights.key.color.set('#fef3c7');
-      lights.key.intensity = 2.2;
-      lights.rim.color.set('#60a5fa');
-      lights.rim.intensity = 1.1;
-    }
-
-    if (brandTexRef.current) {
-      brandTexRef.current.dispose();
-      brandTexRef.current = null;
-    }
-
-    if (backgroundMode === 'transparent') {
-      scene.background = null;
-      renderer.setClearColor(0x000000, 0);
-    } else if (backgroundMode === 'dark') {
-      renderer.setClearColor(0x0b1120, 1);
-      scene.background = new THREE.Color('#0b1120');
-    } else if (backgroundMode === 'brand') {
-      renderer.setClearColor(0x0f172a, 1);
-      const tex = buildBrandGradientTexture(
-        activeKit.primaryColor,
-        activeKit.secondaryColor,
-      );
-      brandTexRef.current = tex;
-      scene.background = tex;
-    } else {
-      renderer.setClearColor(0xf4f7fb, 1);
-      scene.background = new THREE.Color(
-        !lightsEnabled
-          ? '#e2e8f0'
-          : lighting === 'rim'
-            ? '#e8eff8'
-            : lighting === 'dramatic'
-              ? '#edf2f7'
-              : '#f4f7fb',
-      );
-    }
-  }, [
-    lighting,
-    lightsEnabled,
-    backgroundMode,
-    activeKit.primaryColor,
-    activeKit.secondaryColor,
-  ]);
-
-  const applyCameraPreset = (preset: CameraPreset) => {
-    const camera = cameraRef.current;
-    const controls = controlsRef.current;
-    if (!camera || !controls) return;
-    const [x, y, z] = CAMERA_PRESETS[preset].pos;
-    camera.position.set(x, y, z);
-    controls.target.set(0, 0.2, 0);
-    controls.update();
-  };
-
-  const clearCustomModel = useCallback(() => {
-    const group = subjectGroupRef.current;
-    if (customModelRef.current && group) {
-      group.remove(customModelRef.current);
-      disposeObject3D(customModelRef.current);
-      customModelRef.current = null;
-    }
-    if (meshRef.current) {
-      meshRef.current.visible = true;
-    }
-    setCustomModelName(null);
-  }, []);
-
-  const handleImportGlbFile = useCallback(
-    async (file: File | undefined) => {
-      if (!file) return;
-      const lower = file.name.toLowerCase();
-      if (!lower.endsWith('.glb') && !lower.endsWith('.gltf')) {
-        showToast('Please choose a .glb or .gltf 3D model file.');
-        return;
-      }
-      const group = subjectGroupRef.current;
-      if (!group) return;
-
-      try {
-        const buffer = await file.arrayBuffer();
-        const loader = new GLTFLoader();
-        loader.parse(
-          buffer,
-          '',
-          (gltf) => {
-            if (customModelRef.current) {
-              group.remove(customModelRef.current);
-              disposeObject3D(customModelRef.current);
-              customModelRef.current = null;
-            }
-            const root = gltf.scene;
-            // Auto-center & normalize bounding box to fit stage (~2.4 units)
-            const box = new THREE.Box3().setFromObject(root);
-            const size = box.getSize(new THREE.Vector3());
-            const center = box.getCenter(new THREE.Vector3());
-            const maxDim = Math.max(size.x, size.y, size.z, 0.001);
-            const scale = 2.4 / maxDim;
-            root.scale.setScalar(scale);
-            root.position.set(
-              -center.x * scale,
-              -center.y * scale,
-              -center.z * scale,
-            );
-            root.traverse((child) => {
-              const m = child as THREE.Mesh;
-              if (m.isMesh) {
-                m.castShadow = true;
-                m.receiveShadow = true;
-              }
-            });
-            group.rotation.set(0, 0, 0);
-            group.add(root);
-            customModelRef.current = root;
-            if (meshRef.current) {
-              meshRef.current.visible = false;
-            }
-            setCustomModelName(file.name);
-            setProjectName(file.name.replace(/\.(glb|gltf)$/i, '').slice(0, 40));
-            showToast(`Loaded 3D model "${file.name}" (100% client-side WebGL).`);
-          },
-          () => {
-            showToast(`Could not parse "${file.name}". Ensure embedded GLB/GLTF textures.`);
-          },
-        );
-      } catch {
-        showToast(`Failed to read "${file.name}".`);
-      }
+      commitSceneChange((prev) => ({
+        ...prev,
+        nodes: [...prev.nodes, newNode],
+      }));
+      setSelectedIds([id]);
+      showToast(`Added ${newNode.name}`);
     },
-    [setProjectName, showToast],
+    [activeKit.primaryColor, commitSceneChange, sceneState.nodes, showToast],
   );
 
-  const captureRenderBlob = useCallback(async (): Promise<Blob | null> => {
-    const renderer = rendererRef.current;
-    const scene = sceneRef.current;
-    const camera = cameraRef.current;
-    if (!renderer || !scene || !camera) return null;
-    renderer.render(scene, camera);
-    return new Promise<Blob | null>((resolve) =>
-      renderer.domElement.toBlob((blob) => resolve(blob), 'image/png'),
-    );
-  }, []);
-
-  const handleExportRender = async () => {
-    const blob = await captureRenderBlob();
-    if (!blob) return;
-    const slug = (projectName.trim() || 'stage-render')
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-');
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.download = `${slug}.png`;
-    link.href = url;
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-    showToast(`Exported ${slug}.png${backgroundMode === 'transparent' ? ' (transparent alpha)' : ''}.`);
-  };
-
-  const stopTurntableRecording = useCallback(() => {
-    if (recorderTimerRef.current) {
-      window.clearTimeout(recorderTimerRef.current);
-      recorderTimerRef.current = null;
-    }
-    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
-      recorderRef.current.stop();
-    }
-    setIsRecordingTurntable(false);
-  }, []);
-
-  const handleToggleTurntableRecord = useCallback(() => {
-    if (isRecordingTurntable) {
-      stopTurntableRecording();
-      return;
-    }
-    const renderer = rendererRef.current;
-    if (!renderer || typeof MediaRecorder === 'undefined') {
-      showToast('Canvas video recording is unavailable in this browser.');
-      return;
-    }
-    const canvas = renderer.domElement;
-    if (typeof canvas.captureStream !== 'function') {
-      showToast('captureStream() is unavailable in this browser.');
-      return;
-    }
-    patchState({ autoRotate: true });
-    recordedChunksRef.current = [];
-    const stream = canvas.captureStream(30);
-    const mimeType = pickSupportedWebmMime();
-    try {
-      const rec = mimeType
-        ? new MediaRecorder(stream, { mimeType })
-        : new MediaRecorder(stream);
-      rec.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) {
-          recordedChunksRef.current.push(ev.data);
-        }
+  const handleAddLight = useCallback(
+    (lightKind: LightKind) => {
+      const id = makeNodeId('light');
+      const count = sceneState.nodes.filter((n) => n.kind === 'light').length + 1;
+      const newNode: StageNode = {
+        id,
+        name: `${LIGHT_LABELS[lightKind]} ${count}`,
+        kind: 'light',
+        parentId: null,
+        visible: true,
+        locked: false,
+        position: [2.4, 4.2, 2.8],
+        rotation: [-35, 30, 0],
+        scale: [1, 1, 1],
+        light: {
+          lightKind,
+          color: '#ffffff',
+          intensity: 1.8,
+          distance: 18,
+          angle: Math.PI / 4,
+          penumbra: 0.55,
+          castShadow: true,
+        },
       };
-      rec.onstop = () => {
-        const blob = new Blob(recordedChunksRef.current, {
-          type: mimeType || 'video/webm',
+      commitSceneChange((prev) => ({
+        ...prev,
+        nodes: [...prev.nodes, newNode],
+      }));
+      setSelectedIds([id]);
+      setInspectorTab('transform');
+      showToast(`Added ${newNode.name}`);
+    },
+    [commitSceneChange, sceneState.nodes, showToast],
+  );
+
+  const handleAddCamera = useCallback(() => {
+    const id = makeNodeId('cam');
+    const count = sceneState.nodes.filter((n) => n.kind === 'camera').length + 1;
+    const newNode: StageNode = {
+      id,
+      name: `Camera ${count}`,
+      kind: 'camera',
+      parentId: null,
+      visible: true,
+      locked: false,
+      position: [4.2, 2.2, 4.2],
+      rotation: [-16, 45, 0],
+      scale: [1, 1, 1],
+      camera: {
+        focalLength: 50,
+        fov: focalLengthToFov(50),
+        near: 0.1,
+        far: 150,
+        lookAt: [0, 1, 0],
+      },
+    };
+    commitSceneChange((prev) => ({
+      ...prev,
+      nodes: [...prev.nodes, newNode],
+      camera: {
+        ...prev.camera,
+        activeCameraId: id,
+      },
+    }));
+    setSelectedIds([id]);
+    setInspectorTab('camera');
+    showToast(`Added ${newNode.name}`);
+  }, [commitSceneChange, sceneState.nodes, showToast]);
+
+  const handleDuplicateSelected = useCallback(() => {
+    if (selectedIds.length === 0) return;
+    const newIds: string[] = [];
+    commitSceneChange((prev) => {
+      const additions: StageNode[] = [];
+      for (const id of selectedIds) {
+        const src = prev.nodes.find((n) => n.id === id);
+        if (!src) continue;
+        const dupId = makeNodeId(src.primitive ?? src.kind);
+        if (src.kind === 'imported') {
+          cloneImportedObject(src.id, dupId);
+        }
+        additions.push({
+          ...src,
+          id: dupId,
+          name: `${src.name} Copy`,
+          position: [src.position[0] + 0.65, src.position[1], src.position[2] + 0.35],
+          rotation: [...src.rotation],
+          scale: [...src.scale],
+          material: src.material ? { ...src.material } : undefined,
+          light: src.light ? { ...src.light } : undefined,
+          camera: src.camera ? { ...src.camera, lookAt: [...src.camera.lookAt] } : undefined,
+          text3d: src.text3d ? { ...src.text3d } : undefined,
         });
-        if (blob.size > 0) {
-          setTurntableBlob(blob);
-          showToast('360° Turntable WebM captured! Download or Send to Cut.');
-        }
-        setIsRecordingTurntable(false);
-      };
-      recorderRef.current = rec;
-      rec.start(200);
-      setIsRecordingTurntable(true);
-      showToast('Recording 360° Turntable (auto-stops in 4s)…');
-      recorderTimerRef.current = window.setTimeout(() => {
-        stopTurntableRecording();
-      }, 4000);
-    } catch {
-      showToast('Unable to start MediaRecorder on WebGL canvas.');
+        newIds.push(dupId);
+      }
+      return { ...prev, nodes: [...prev.nodes, ...additions] };
+    });
+    if (newIds.length > 0) {
+      setSelectedIds(newIds);
+      showToast(`Duplicated ${newIds.length} object${newIds.length > 1 ? 's' : ''}`);
     }
-  }, [isRecordingTurntable, patchState, showToast, stopTurntableRecording]);
+  }, [commitSceneChange, selectedIds, showToast]);
 
-  const handleDownloadTurntable = () => {
-    if (!turntableBlob) return;
-    const slug = (projectName.trim() || 'stage-turntable')
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-');
-    const url = URL.createObjectURL(turntableBlob);
-    const link = document.createElement('a');
-    link.download = `${slug}-360.webm`;
-    link.href = url;
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-  };
+  const handleDeleteSelected = useCallback(() => {
+    if (selectedIds.length === 0) return;
+    const toRemove = new Set(selectedIds);
+    // Also collect descendants
+    let added = true;
+    while (added) {
+      added = false;
+      for (const n of sceneState.nodes) {
+        if (n.parentId && toRemove.has(n.parentId) && !toRemove.has(n.id)) {
+          toRemove.add(n.id);
+          added = true;
+        }
+      }
+    }
+    for (const id of toRemove) {
+      unregisterImportedObject(id);
+    }
+    commitSceneChange((prev) => ({
+      ...prev,
+      nodes: prev.nodes.filter((n) => !toRemove.has(n.id)),
+      animation: {
+        ...prev.animation,
+        keyframes: prev.animation.keyframes.filter((k) => !toRemove.has(k.nodeId)),
+      },
+      camera:
+        prev.camera.activeCameraId && toRemove.has(prev.camera.activeCameraId)
+          ? { ...prev.camera, activeCameraId: null, cameraViewActive: false }
+          : prev.camera,
+    }));
+    setSelectedIds([]);
+    showToast(`Deleted ${toRemove.size} object${toRemove.size > 1 ? 's' : ''}`);
+  }, [commitSceneChange, sceneState.nodes, selectedIds, showToast]);
 
-  const handleHandoff = async (
-    target: 'canvas' | 'photo' | 'cut-png' | 'cut-video' | 'drive',
-  ) => {
-    setHandoffMenuOpen(false);
-    setHandoffBusy(true);
-    try {
-      const slug = (projectName.trim() || 'stage-render')
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-');
+  const handleGroupSelected = useCallback(() => {
+    if (selectedIds.length === 0) return;
+    const groupId = makeNodeId('group');
+    const count = sceneState.nodes.filter((n) => n.kind === 'group').length + 1;
+    const groupNode: StageNode = {
+      id: groupId,
+      name: `Group ${count}`,
+      kind: 'group',
+      parentId: null,
+      visible: true,
+      locked: false,
+      position: [0, 0, 0],
+      rotation: [0, 0, 0],
+      scale: [1, 1, 1],
+    };
+    const selSet = new Set(selectedIds);
+    commitSceneChange((prev) => ({
+      ...prev,
+      nodes: [
+        ...prev.nodes.map((n) => (selSet.has(n.id) ? { ...n, parentId: groupId } : n)),
+        groupNode,
+      ],
+    }));
+    setSelectedIds([groupId]);
+    showToast(`Grouped ${selectedIds.length} item${selectedIds.length > 1 ? 's' : ''} into ${groupNode.name}`);
+  }, [commitSceneChange, sceneState.nodes, selectedIds, showToast]);
 
-      if (target === 'cut-video') {
-        if (!turntableBlob) {
-          showToast('Record a 360° Turntable clip first.');
+  const handleUpdateNode = useCallback(
+    (id: string, updater: (node: StageNode) => StageNode) => {
+      commitSceneChange((prev) => ({
+        ...prev,
+        nodes: prev.nodes.map((n) => (n.id === id ? updater(n) : n)),
+      }));
+    },
+    [commitSceneChange],
+  );
+
+  const handleCommitTransforms = useCallback(
+    (updates: Map<string, { position: Vec3; rotation: Vec3; scale: Vec3 }>) => {
+      commitSceneChange((prev) => ({
+        ...prev,
+        nodes: prev.nodes.map((n) => {
+          const upd = updates.get(n.id);
+          if (!upd) return n;
+          return {
+            ...n,
+            position: upd.position,
+            rotation: upd.rotation,
+            scale: upd.scale,
+          };
+        }),
+      }));
+    },
+    [commitSceneChange],
+  );
+
+  const handleDropToFloor = useCallback(() => {
+    const positions = viewportRef.current?.computeDropToFloorPositions();
+    if (!positions || positions.size === 0) return;
+    commitSceneChange((prev) => ({
+      ...prev,
+      nodes: prev.nodes.map((n) => {
+        const pos = positions.get(n.id);
+        return pos ? { ...n, position: pos } : n;
+      }),
+    }));
+    showToast('Dropped selection onto floor (Y = 0)');
+  }, [commitSceneChange, showToast]);
+
+  const handleResetTransform = useCallback(() => {
+    if (!primarySelectedId) return;
+    handleUpdateNode(primarySelectedId, (n) => ({
+      ...n,
+      position: [0, 0.8, 0],
+      rotation: [0, 0, 0],
+      scale: [1, 1, 1],
+    }));
+  }, [handleUpdateNode, primarySelectedId]);
+
+  const handleApplyMaterialPreset = useCallback(
+    (presetId: MaterialPresetId) => {
+      const def = MATERIAL_PRESETS.find((p) => p.id === presetId);
+      if (!def || selectedIds.length === 0) return;
+      const selSet = new Set(selectedIds);
+      commitSceneChange((prev) => ({
+        ...prev,
+        nodes: prev.nodes.map((n) => {
+          if (!selSet.has(n.id)) return n;
+          return {
+            ...n,
+            material: {
+              ...(n.material ?? createDefaultMaterial()),
+              ...def.config,
+            },
+          };
+        }),
+      }));
+      showToast(`Applied ${def.label} PBR material`);
+    },
+    [commitSceneChange, selectedIds, showToast],
+  );
+
+  const handleUpdateEnvironment = useCallback(
+    (partial: Partial<EnvironmentConfig>) => {
+      commitSceneChange((prev) => ({
+        ...prev,
+        environment: { ...prev.environment, ...partial },
+      }));
+    },
+    [commitSceneChange],
+  );
+
+  const handleApplyLightingPreset = useCallback(
+    (presetId: LightingPresetId) => {
+      const preset = LIGHTING_PRESETS[presetId];
+      if (!preset) return;
+      commitSceneChange((prev) => ({
+        ...prev,
+        environment: {
+          ...prev.environment,
+          lightingPreset: presetId,
+          envIntensity: preset.envIntensity,
+          exposure: preset.exposure,
+          ...(prev.environment.backgroundType === 'transparent'
+            ? {}
+            : preset.suggestedBg),
+        },
+      }));
+      showToast(`Switched lighting to ${preset.label}`);
+    },
+    [commitSceneChange, showToast],
+  );
+
+  const handleUpdateCamera = useCallback(
+    (partial: Partial<CameraViewConfig>) => {
+      commitSceneChange((prev) => ({
+        ...prev,
+        camera: { ...prev.camera, ...partial },
+      }));
+    },
+    [commitSceneChange],
+  );
+
+  const handleToggleCameraView = useCallback(() => {
+    commitSceneChange((prev) => {
+      const fallbackCam = prev.nodes.find((n) => n.kind === 'camera')?.id ?? null;
+      return {
+        ...prev,
+        camera: {
+          ...prev.camera,
+          activeCameraId: prev.camera.activeCameraId ?? fallbackCam,
+          cameraViewActive: !prev.camera.cameraViewActive,
+        },
+      };
+    });
+  }, [commitSceneChange]);
+
+  const handleUpdateAnimation = useCallback(
+    (partial: Partial<AnimationConfig>) => {
+      commitSceneChange((prev) => ({
+        ...prev,
+        animation: { ...prev.animation, ...partial },
+      }));
+    },
+    [commitSceneChange],
+  );
+
+  const handleAddKeyframe = useCallback(() => {
+    if (!selectedNode) return;
+    const t = Number(currentTime.toFixed(2));
+    commitSceneChange((prev) => {
+      const filtered = prev.animation.keyframes.filter(
+        (k) => !(k.nodeId === selectedNode.id && Math.abs(k.time - t) < 0.05),
+      );
+      return {
+        ...prev,
+        animation: {
+          ...prev.animation,
+          mode: 'keyframes',
+          keyframes: [
+            ...filtered,
+            {
+              id: makeNodeId('kf'),
+              nodeId: selectedNode.id,
+              time: t,
+              position: [...selectedNode.position],
+              rotation: [...selectedNode.rotation],
+              scale: [...selectedNode.scale],
+              easing: defaultEasing,
+            },
+          ],
+        },
+      };
+    });
+    showToast(`Recorded keyframe for ${selectedNode.name} at ${t.toFixed(2)}s`);
+  }, [commitSceneChange, currentTime, defaultEasing, selectedNode, showToast]);
+
+  const handleDeleteKeyframe = useCallback(
+    (kfId: string) => {
+      commitSceneChange((prev) => ({
+        ...prev,
+        animation: {
+          ...prev.animation,
+          keyframes: prev.animation.keyframes.filter((k) => k.id !== kfId),
+        },
+      }));
+    },
+    [commitSceneChange],
+  );
+
+  // Import 3D files (.glb/.gltf/.obj/.stl) or Image planes/textures (.png/.jpg/.webp)
+  const handleImportFiles = useCallback(
+    async (files: FileList | File[]) => {
+      const list = Array.from(files);
+      for (const file of list) {
+        const lower = file.name.toLowerCase();
+        if (
+          lower.endsWith('.glb') ||
+          lower.endsWith('.gltf') ||
+          lower.endsWith('.obj') ||
+          lower.endsWith('.stl')
+        ) {
+          try {
+            showToast(`Loading "${file.name}"…`);
+            const { object, cleanName } = await import3DModelFile(file);
+            const id = makeNodeId('mesh');
+            registerImportedObject(id, object);
+            const newNode: StageNode = {
+              id,
+              name: cleanName,
+              kind: 'imported',
+              parentId: null,
+              visible: true,
+              locked: false,
+              position: [0, 0.36, 0],
+              rotation: [0, 0, 0],
+              scale: [1, 1, 1],
+              importedFileName: file.name,
+              material: createDefaultMaterial('#cbd5e1'),
+            };
+            commitSceneChange((prev) => ({
+              ...prev,
+              nodes: [...prev.nodes, newNode],
+            }));
+            setSelectedIds([id]);
+            showToast(`Imported 3D model "${file.name}"`);
+          } catch (err) {
+            showToast(err instanceof Error ? err.message : `Failed to import ${file.name}`);
+          }
+        } else if (
+          lower.endsWith('.png') ||
+          lower.endsWith('.jpg') ||
+          lower.endsWith('.jpeg') ||
+          lower.endsWith('.webp')
+        ) {
+          try {
+            const { dataUrl, aspect, name } = await readImageFileAsDataUrl(file);
+            const id = makeNodeId('img');
+            const newNode: StageNode = {
+              id,
+              name,
+              kind: 'primitive',
+              primitive: 'imagePlane',
+              parentId: null,
+              visible: true,
+              locked: false,
+              position: [0, 1.15, -1.2],
+              rotation: [0, 0, 0],
+              scale: [1, 1, 1],
+              imageDataUrl: dataUrl,
+              imageAspect: aspect,
+              material: {
+                ...createDefaultMaterial('#ffffff'),
+                roughness: 0.45,
+                metalness: 0,
+              },
+            };
+            commitSceneChange((prev) => ({
+              ...prev,
+              nodes: [...prev.nodes, newNode],
+            }));
+            setSelectedIds([id]);
+            showToast(`Added image plane "${name}"`);
+          } catch {
+            showToast(`Could not read image "${file.name}"`);
+          }
+        } else if (lower.endsWith('.json')) {
+          try {
+            const parsed = await parseSceneJsonFile(file);
+            setProjectName(parsed.name);
+            commitSceneChange(() => parsed.state);
+            showToast(`Loaded scene "${parsed.name}"`);
+          } catch {
+            showToast(`Invalid scene JSON "${file.name}"`);
+          }
+        }
+      }
+    },
+    [commitSceneChange, setProjectName, showToast],
+  );
+
+  const handleUploadTextureMap = useCallback(
+    async (file: File) => {
+      if (!primarySelectedId) return;
+      try {
+        const { dataUrl } = await readImageFileAsDataUrl(file);
+        handleUpdateNode(primarySelectedId, (n) => ({
+          ...n,
+          material: {
+            ...(n.material ?? createDefaultMaterial('#ffffff')),
+            color: '#ffffff',
+            textureDataUrl: dataUrl,
+            proceduralTexture: 'none',
+          },
+        }));
+        showToast(`Applied texture "${file.name}"`);
+      } catch {
+        showToast('Could not read texture image.');
+      }
+    },
+    [handleUpdateNode, primarySelectedId, showToast],
+  );
+
+  // Keyboard shortcuts (Blender-inspired)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inField =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        if (inField) return;
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'y') {
+        if (inField) return;
+        e.preventDefault();
+        handleRedo();
+        return;
+      }
+
+      if (inField || exportModalOpen) return;
+
+      const key = e.key.toLowerCase();
+      if (key === 'g' && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        setTransformMode('translate');
+      } else if (key === 'r' && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        setTransformMode('rotate');
+      } else if (key === 's' && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        setTransformMode('scale');
+      } else if (key === 'q' || key === 'escape') {
+        setTransformMode('select');
+      } else if (key === 'd' && e.shiftKey) {
+        e.preventDefault();
+        handleDuplicateSelected();
+      } else if ((key === 'x' || key === 'delete') && selectedIds.length > 0) {
+        e.preventDefault();
+        handleDeleteSelected();
+      } else if (key === 'f' && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        viewportRef.current?.focusSelected();
+      } else if (e.code === 'Numpad0' || key === '0') {
+        e.preventDefault();
+        handleToggleCameraView();
+      } else if (e.code === 'Space') {
+        e.preventDefault();
+        setIsPlaying((p) => !p);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    exportModalOpen,
+    handleDeleteSelected,
+    handleDuplicateSelected,
+    handleRedo,
+    handleToggleCameraView,
+    handleUndo,
+    selectedIds.length,
+  ]);
+
+  // Render & Export handlers
+  const slugName = (projectName.trim() || 'stage-scene')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-');
+
+  const handleRenderStill = useCallback(
+    async (options: StillRenderOptions) => {
+      const blob = await viewportRef.current?.captureStill(options);
+      if (!blob) throw new Error('Could not capture WebGL render.');
+      const ext = options.format === 'jpeg' ? 'jpg' : options.format;
+      triggerBlobDownload(blob, `${slugName}-${options.resolution.toLowerCase()}.${ext}`);
+      showToast(
+        `Rendered ${options.resolution} ${ext.toUpperCase()}${options.transparent ? ' (transparent)' : ''}`,
+      );
+    },
+    [showToast, slugName],
+  );
+
+  const handleRenderVideo = useCallback(
+    async (
+      options: VideoExportOptions,
+      callbacks: { onStatus: (msg: string) => void; onProgress: (pct: number) => void },
+    ) => {
+      if (!viewportRef.current) return;
+      setIsPlaying(false);
+      const blob = await viewportRef.current.exportVideo(options, callbacks);
+      setLastVideoBlob(blob);
+      const ext = options.format === 'mp4' ? 'mp4' : 'webm';
+      triggerBlobDownload(blob, `${slugName}-${options.resolution}.${ext}`);
+      showToast(`Exported ${options.duration}s ${ext.toUpperCase()} video!`);
+    },
+    [showToast, slugName],
+  );
+
+  const handleExportGltf = useCallback(
+    async (binary: boolean) => {
+      if (!viewportRef.current) return;
+      const blob = await viewportRef.current.exportGltf(binary);
+      triggerBlobDownload(blob, `${slugName}.${binary ? 'glb' : 'gltf'}`);
+      showToast(`Exported ${slugName}.${binary ? 'glb' : 'gltf'}`);
+    },
+    [showToast, slugName],
+  );
+
+  const handleHandoff = useCallback(
+    async (target: 'design' | 'photo' | 'cut-still' | 'cut-video' | 'drive') => {
+      setHandoffBusy(true);
+      try {
+        if (target === 'cut-video' && lastVideoBlob) {
+          const id = await createStudioHandoff({
+            sourceTool: 'stage',
+            targetTool: 'cut',
+            mode: 'media',
+            name: `${slugName}-360.${lastVideoBlob.type.includes('mp4') ? 'mp4' : 'webm'}`,
+            blob: lastVideoBlob,
+          });
+          navigate(`/cut?handoff=${encodeURIComponent(id)}`);
           return;
         }
+
+        const preferTransparent =
+          target === 'design' || sceneState.environment.backgroundType === 'transparent';
+        const blob = await viewportRef.current?.captureQuickPng(preferTransparent);
+        if (!blob) {
+          showToast('Could not capture 3D viewport frame.');
+          return;
+        }
+
+        if (target === 'drive') {
+          const res = await saveBlobToGleedwaveDrive(blob, `${slugName}.png`);
+          showToast(res.message);
+          return;
+        }
+
+        if (target === 'design') {
+          const id = await createStudioHandoff({
+            sourceTool: 'stage',
+            targetTool: 'canvas',
+            mode: 'layer',
+            name: `${slugName}.png`,
+            blob,
+          });
+          navigate(`/canvas/edit?handoff=${encodeURIComponent(id)}`);
+          return;
+        }
+
+        if (target === 'photo') {
+          const id = await createStudioHandoff({
+            sourceTool: 'stage',
+            targetTool: 'photo',
+            mode: 'replace',
+            name: `${slugName}.png`,
+            blob,
+          });
+          navigate(`/photo?handoff=${encodeURIComponent(id)}`);
+          return;
+        }
+
         const id = await createStudioHandoff({
           sourceTool: 'stage',
           targetTool: 'cut',
           mode: 'media',
-          name: `${slug}-turntable.webm`,
-          blob: turntableBlob,
+          name: `${slugName}.png`,
+          blob,
         });
         navigate(`/cut?handoff=${encodeURIComponent(id)}`);
-        return;
+      } finally {
+        setHandoffBusy(false);
       }
-
-      const blob = await captureRenderBlob();
-      if (!blob) {
-        showToast('Could not capture 3D viewport frame.');
-        return;
-      }
-
-      if (target === 'drive') {
-        const res = await saveBlobToGleedwaveDrive(blob, `${slug}.png`);
-        showToast(res.message);
-        return;
-      }
-
-      if (target === 'canvas') {
-        const id = await createStudioHandoff({
-          sourceTool: 'stage',
-          targetTool: 'canvas',
-          mode: 'layer',
-          name: `${slug}.png`,
-          blob,
-        });
-        navigate(`/canvas/edit?handoff=${encodeURIComponent(id)}`);
-        return;
-      }
-
-      if (target === 'photo') {
-        const id = await createStudioHandoff({
-          sourceTool: 'stage',
-          targetTool: 'photo',
-          mode: 'replace',
-          name: `${slug}.png`,
-          blob,
-        });
-        navigate(`/photo?handoff=${encodeURIComponent(id)}`);
-        return;
-      }
-
-      const id = await createStudioHandoff({
-        sourceTool: 'stage',
-        targetTool: 'cut',
-        mode: 'media',
-        name: `${slug}.png`,
-        blob,
-      });
-      navigate(`/cut?handoff=${encodeURIComponent(id)}`);
-    } finally {
-      setHandoffBusy(false);
-    }
-  };
-
-  const brandSwatches = [
-    { name: `${activeKit.name} Primary`, hex: activeKit.primaryColor },
-    { name: `${activeKit.name} Accent`, hex: activeKit.accentColor },
-    { name: `${activeKit.name} Secondary`, hex: activeKit.secondaryColor },
-  ];
+    },
+    [lastVideoBlob, navigate, sceneState.environment.backgroundType, showToast, slugName],
+  );
 
   return (
-    <div className="workspace-page">
+    <div className="stage-studio-page">
       <input
         ref={fileInputRef}
-        id="stage-glb-file-input"
+        id="stage-file-input"
         type="file"
-        accept=".glb,.gltf"
+        multiple
+        accept=".glb,.gltf,.obj,.stl,.png,.jpg,.jpeg,.webp,.json"
         style={{ display: 'none' }}
         onChange={(e) => {
-          void handleImportGlbFile(e.target.files?.[0]);
+          if (e.target.files && e.target.files.length > 0) {
+            void handleImportFiles(e.target.files);
+          }
           e.target.value = '';
         }}
       />
 
-      <EditorToolbar
-        toolId="stage"
-        toolLabel="Stage"
-        projectName={projectName}
-        onProjectNameChange={setProjectName}
-        saveStatus={saveStatus}
-        actions={
-          <>
-            <button
-              id="stage-import-glb-btn"
-              type="button"
-              className="btn btn-sm"
-              onClick={() => fileInputRef.current?.click()}
-              title="Import local .glb or .gltf 3D model"
-            >
-              <Upload size={14} /> Import GLB
-            </button>
-            <button
-              id="stage-record-turntable-btn"
-              type="button"
-              className={`btn btn-sm ${isRecordingTurntable ? 'btn-active' : ''}`}
-              onClick={handleToggleTurntableRecord}
-              title="Record a 4-second 360° turntable WebM clip (client-side)"
-            >
-              {isRecordingTurntable ? <Square size={13} /> : <Video size={14} />}
-              {isRecordingTurntable ? 'Stop Rec' : '360° Video'}
-            </button>
-            <button
-              id="stage-toggle-lights"
-              type="button"
-              className={`btn btn-sm ${lightsEnabled ? 'btn-active' : ''}`}
-              onClick={() => patchState({ lightsEnabled: !lightsEnabled })}
-            >
-              {lightsEnabled ? <Sun size={14} /> : <Moon size={14} />}
-              Lights
-            </button>
-            <button
-              id="stage-toggle-rotate"
-              type="button"
-              className={`btn btn-sm ${autoRotate ? 'btn-active' : ''}`}
-              onClick={() => patchState({ autoRotate: !autoRotate })}
-            >
-              {autoRotate ? <Pause size={14} /> : <Play size={14} />}
-              Spin
-            </button>
-            <button
-              id="stage-toggle-grid"
-              type="button"
-              className={`btn btn-sm ${showGrid ? 'btn-active' : ''}`}
-              onClick={() => patchState({ showGrid: !showGrid })}
-            >
-              <Grid3x3 size={14} /> Grid
-            </button>
-            <button
-              id="stage-reset-camera"
-              type="button"
-              className="btn btn-sm"
-              onClick={() => applyCameraPreset('perspective')}
-            >
-              <RotateCcw size={14} /> Reset
-            </button>
-
-            <div className="studio-handoff-anchor">
-              <button
-                id="stage-handoff-menu-btn"
-                type="button"
-                className="btn btn-sm"
-                disabled={handoffBusy}
-                onClick={() => setHandoffMenuOpen((v) => !v)}
-                aria-expanded={handoffMenuOpen}
-              >
-                <Send size={13} /> Send to <ChevronDown size={12} />
-              </button>
-              {handoffMenuOpen && (
-                <div className="studio-handoff-menu" role="menu">
-                  <div className="studio-handoff-head">Cross-App Handoff</div>
-                  <button
-                    id="stage-send-canvas-btn"
-                    type="button"
-                    className="studio-handoff-item"
-                    onClick={() => void handleHandoff('canvas')}
-                  >
-                    <LayoutTemplate size={14} />
-                    <span>
-                      <strong>Send Render to Canvas</strong>
-                      <small>Place PNG on artboard (keeps transparency)</small>
-                    </span>
-                  </button>
-                  <button
-                    id="stage-send-photo-btn"
-                    type="button"
-                    className="studio-handoff-item"
-                    onClick={() => void handleHandoff('photo')}
-                  >
-                    <ImageIcon size={14} />
-                    <span>
-                      <strong>Touch Up in Photo</strong>
-                      <small>Grade lighting, grain &amp; watermark</small>
-                    </span>
-                  </button>
-                  <button
-                    id="stage-send-cut-btn"
-                    type="button"
-                    className="studio-handoff-item"
-                    onClick={() =>
-                      void handleHandoff(turntableBlob ? 'cut-video' : 'cut-png')
-                    }
-                  >
-                    <Film size={14} />
-                    <span>
-                      <strong>
-                        {turntableBlob ? 'Send 360° Turntable to Cut' : 'Send Render to Cut'}
-                      </strong>
-                      <small>
-                        {turntableBlob
-                          ? 'Drop captured WebM clip onto timeline'
-                          : 'Import 3D still into Cut Media Library'}
-                      </small>
-                    </span>
-                  </button>
-                  <div className="studio-handoff-sep" />
-                  <button
-                    id="stage-save-drive-btn"
-                    type="button"
-                    className="studio-handoff-item"
-                    onClick={() => void handleHandoff('drive')}
-                  >
-                    <HardDrive size={14} />
-                    <span>
-                      <strong>Save to Drive</strong>
-                      <small>Upload PNG to drive.gleedwave.ai</small>
-                    </span>
-                  </button>
-                </div>
-              )}
-            </div>
-          </>
-        }
-        exportId="stage-export-btn"
-        exportLabel="Export PNG"
-        onExport={() => void handleExportRender()}
-      />
-
-      <div className="workspace-body">
-        <div
-          className={`stage-viewport-wrap ${backgroundMode === 'transparent' ? 'stage-checkerboard' : ''} ${dragActive ? 'stage-drag-active' : ''}`}
-          onDragOver={(e) => {
-            e.preventDefault();
-            setDragActive(true);
-          }}
-          onDragLeave={() => setDragActive(false)}
-          onDrop={(e) => {
-            e.preventDefault();
-            setDragActive(false);
-            void handleImportGlbFile(e.dataTransfer.files?.[0]);
-          }}
-        >
-          <div
-            ref={hostRef}
-            className="stage-canvas-host"
-            aria-label="Interactive Three.js 3D viewport"
+      {/* ================= TOP STUDIO TOOLBAR ================= */}
+      <header className="stage-topbar" aria-label="Stage 3D Toolbar">
+        <div className="stage-topbar-group">
+          <span className="editor-tool-pill" title="Gleedwave Stage 3D">
+            <ToolIcon toolId="stage" size={14} color="#2563eb" />
+            <span>Stage</span>
+          </span>
+          <input
+            id="project-name-stage"
+            type="text"
+            className="stage-scene-input"
+            value={projectName}
+            onChange={(e) => setProjectName(e.target.value)}
+            aria-label="Scene name"
+            placeholder="Scene Name"
           />
+          {saveStatus === 'saving' && (
+            <span className="save-pill">
+              <Loader2 size={11} className="spin" />
+            </span>
+          )}
+          {saveStatus === 'saved' && (
+            <span className="save-pill saved" title="Auto-saved locally">
+              <Check size={11} />
+            </span>
+          )}
 
-          <div className="stage-hud">
-            <span className="stage-hud-pill mono">{fps} FPS</span>
-            <span className="stage-hud-pill mono">Cam ({camCoords})</span>
-            {customModelName ? (
-              <span className="stage-hud-pill">
-                <Box size={11} /> {customModelName}
-              </span>
-            ) : (
-              <span className="stage-hud-pill">Drag to orbit · Drop .GLB/.GLTF</span>
-            )}
-            {isRecordingTurntable && (
-              <span className="stage-hud-pill stage-rec-pill">● REC 360°</span>
-            )}
+          <span className="stage-topbar-sep" />
+
+          {/* Undo / Redo */}
+          <div className="stage-seg-group">
+            <button
+              id="stage-undo-btn"
+              type="button"
+              className="stage-seg-btn"
+              disabled={undoStack.length === 0}
+              onClick={handleUndo}
+              title="Undo (Cmd/Ctrl+Z)"
+              aria-label="Undo"
+            >
+              <Undo2 size={13} />
+            </button>
+            <button
+              id="stage-redo-btn"
+              type="button"
+              className="stage-seg-btn"
+              disabled={redoStack.length === 0}
+              onClick={handleRedo}
+              title="Redo (Cmd/Ctrl+Shift+Z)"
+              aria-label="Redo"
+            >
+              <Redo2 size={13} />
+            </button>
           </div>
         </div>
 
-        <aside className="inspector-panel" aria-label="3D scene controls">
-          <section className="inspector-section">
-            <h2 className="inspector-title">
-              <Box size={12} style={{ verticalAlign: '-1px', marginRight: 5 }} />
-              3D Model / GLB Import
-            </h2>
-            {customModelName ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <div
-                  className="mono"
-                  style={{
-                    fontSize: '0.72rem',
-                    padding: '6px 8px',
-                    borderRadius: 8,
-                    background: 'rgba(37,99,235,0.1)',
-                    wordBreak: 'break-all',
-                  }}
-                >
-                  {customModelName}
-                </div>
-                <button
-                  id="stage-clear-glb-btn"
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={clearCustomModel}
-                >
-                  <X size={13} /> Return to Primitive
-                </button>
-              </div>
-            ) : (
+        {/* Transform Mode + Space + Snap */}
+        <div className="stage-topbar-group">
+          <div className="stage-seg-group" role="group" aria-label="Transform mode">
+            {(
+              [
+                ['select', 'Select', '', MousePointer2],
+                ['translate', 'Move', 'G', Move],
+                ['rotate', 'Rotate', 'R', RotateCw],
+                ['scale', 'Scale', 'S', Maximize2],
+              ] as const
+            ).map(([mode, label, kbd, Icon]) => (
               <button
+                key={mode}
+                id={`stage-mode-${mode}`}
+                type="button"
+                className={`stage-seg-btn ${transformMode === mode ? 'active' : ''}`}
+                onClick={() => setTransformMode(mode)}
+                title={kbd ? `${label} (${kbd})` : label}
+              >
+                <Icon size={13} />
+                <span>{label}</span>
+                {kbd && <span className="stage-kbd-hint">{kbd}</span>}
+              </button>
+            ))}
+          </div>
+
+          <button
+            id="stage-space-toggle"
+            type="button"
+            className="btn btn-sm"
+            onClick={() =>
+              setTransformSpace((s) => (s === 'world' ? 'local' : 'world'))
+            }
+            title="Toggle Transform Space (World / Local)"
+          >
+            <Globe size={12} /> {transformSpace === 'world' ? 'World' : 'Local'}
+          </button>
+
+          <button
+            id="stage-snap-toggle"
+            type="button"
+            className={`btn btn-sm ${snapEnabled ? 'btn-active' : ''}`}
+            onClick={() => setSnapEnabled((v) => !v)}
+            title="Toggle Grid (0.25m) & Angle (15°) Snapping"
+          >
+            <Magnet size={12} /> Snap
+          </button>
+        </div>
+
+        {/* Shading, Aspect Ratio & Export / Render */}
+        <div className="stage-topbar-group">
+          <div className="stage-seg-group" role="group" aria-label="Viewport shading">
+            {(
+              [
+                ['solid', 'Solid'],
+                ['wireframe', 'Wire'],
+                ['rendered', 'PBR'],
+              ] as [ShadingMode, string][]
+            ).map(([mode, label]) => (
+              <button
+                key={mode}
+                id={`stage-shading-${mode}`}
+                type="button"
+                className={`stage-seg-btn ${sceneState.shading === mode ? 'active' : ''}`}
+                onClick={() =>
+                  commitSceneChange((prev) => ({ ...prev, shading: mode }))
+                }
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <select
+            id="stage-aspect-select"
+            className="stage-toolbar-select mono"
+            value={sceneState.aspectRatio}
+            aria-label="Aspect Ratio Frame Overlay"
+            onChange={(e) =>
+              commitSceneChange((prev) => ({
+                ...prev,
+                aspectRatio: e.target.value as AspectRatioPreset,
+              }))
+            }
+          >
+            <option value="free">Frame: Free</option>
+            <option value="16:9">16:9</option>
+            <option value="9:16">9:16</option>
+            <option value="1:1">1:1</option>
+            <option value="4:5">4:5</option>
+          </select>
+
+          <button
+            id="stage-import-btn"
+            type="button"
+            className="btn btn-sm"
+            onClick={() => fileInputRef.current?.click()}
+            title="Import .glb, .gltf, .obj, .stl, image plane, or .json scene"
+          >
+            <Upload size={13} /> Import
+          </button>
+
+          <button
+            id="stage-export-render-btn"
+            type="button"
+            className="btn btn-sm btn-accent"
+            onClick={() => setExportModalOpen(true)}
+          >
+            <Camera size={13} /> Export / Render
+          </button>
+        </div>
+      </header>
+
+      {/* ================= 3-COLUMN WORKBENCH ================= */}
+      <div className="stage-workbench">
+        <OutlinerPanel
+          nodes={sceneState.nodes}
+          selectedIds={selectedIds}
+          onSelect={setSelectedIds}
+          onToggleVisible={(id) =>
+            handleUpdateNode(id, (n) => ({ ...n, visible: !n.visible }))
+          }
+          onToggleLock={(id) =>
+            handleUpdateNode(id, (n) => ({ ...n, locked: !n.locked }))
+          }
+          onRename={(id, name) =>
+            handleUpdateNode(id, (n) => ({ ...n, name }))
+          }
+          onDuplicateSelected={handleDuplicateSelected}
+          onDeleteSelected={handleDeleteSelected}
+          onGroupSelected={handleGroupSelected}
+          onSetParent={(childId, parentId) =>
+            handleUpdateNode(childId, (n) => ({ ...n, parentId }))
+          }
+          onAddPrimitive={handleAddPrimitive}
+          onAddLight={handleAddLight}
+          onAddCamera={handleAddCamera}
+          onTriggerImport={() => fileInputRef.current?.click()}
+        />
+
+        <div className="stage-center-column">
+          <StageViewport
+            ref={viewportRef}
+            sceneState={sceneState}
+            selectedIds={selectedIds}
+            transformMode={transformMode}
+            transformSpace={transformSpace}
+            snapEnabled={snapEnabled}
+            isPlaying={isPlaying}
+            currentTime={currentTime}
+            onTimeUpdate={setCurrentTime}
+            onStopPlayback={() => setIsPlaying(false)}
+            onSelectNodes={setSelectedIds}
+            onCommitTransforms={handleCommitTransforms}
+            onDropFiles={(files) => void handleImportFiles(files)}
+            onToggleCameraView={handleToggleCameraView}
+          />
+
+          {/* One-Click Studio Handoff Bar */}
+          <div className="stage-handoff-bar" aria-label="Studio Handoff Bar">
+            <span className="stage-handoff-bar-label">Studio Handoff</span>
+            <div className="stage-handoff-bar-actions">
+              <button
+                id="stage-handoff-design-btn"
                 type="button"
                 className="btn btn-sm"
-                style={{ width: '100%', justifyContent: 'center' }}
-                onClick={() => fileInputRef.current?.click()}
+                disabled={handoffBusy}
+                onClick={() => void handleHandoff('design')}
+                title="Send transparent 3D render straight to Canvas / Design mockup studio"
               >
-                <Upload size={13} /> Load Local .GLB / .GLTF
+                <LayoutTemplate size={12} /> Send to Design
               </button>
-            )}
-            {turntableBlob && (
-              <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
-                <button
-                  id="stage-download-turntable-btn"
-                  type="button"
-                  className="btn btn-sm"
-                  style={{ flex: 1, justifyContent: 'center' }}
-                  onClick={handleDownloadTurntable}
-                >
-                  <Download size={12} /> WebM
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-active"
-                  style={{ flex: 1, justifyContent: 'center' }}
-                  onClick={() => void handleHandoff('cut-video')}
-                >
-                  <Film size={12} /> To Cut
-                </button>
-              </div>
-            )}
-          </section>
-
-          <section className="inspector-section">
-            <h2 className="inspector-title">
-              <Camera size={12} style={{ verticalAlign: '-1px', marginRight: 5 }} />
-              Camera Framing
-            </h2>
-            <div className="segmented-grid">
-              {(Object.keys(CAMERA_PRESETS) as CameraPreset[]).map((key) => (
-                <button
-                  key={key}
-                  id={`stage-cam-${key}`}
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => applyCameraPreset(key)}
-                >
-                  {CAMERA_PRESETS[key].label}
-                </button>
-              ))}
+              <button
+                id="stage-handoff-photo-btn"
+                type="button"
+                className="btn btn-sm"
+                disabled={handoffBusy}
+                onClick={() => void handleHandoff('photo')}
+                title="Send 3D render straight to Photo for color grading & retouching"
+              >
+                <ImageIcon size={12} /> Send to Photo
+              </button>
+              <button
+                id="stage-handoff-cut-btn"
+                type="button"
+                className="btn btn-sm"
+                disabled={handoffBusy}
+                onClick={() =>
+                  void handleHandoff(lastVideoBlob ? 'cut-video' : 'cut-still')
+                }
+                title="Send rendered frame or turntable video clip to Cut timeline"
+              >
+                <Film size={12} /> Send to Cut{lastVideoBlob ? ' (Clip)' : ''}
+              </button>
+              <button
+                id="stage-handoff-drive-btn"
+                type="button"
+                className="btn btn-sm"
+                disabled={handoffBusy}
+                onClick={() => void handleHandoff('drive')}
+                title="Save render to drive.gleedwave.ai"
+              >
+                <HardDrive size={12} /> Save to Drive
+              </button>
+              <button
+                id="stage-quick-transparent-png-btn"
+                type="button"
+                className="btn btn-sm btn-active"
+                disabled={handoffBusy}
+                onClick={() =>
+                  void handleRenderStill({
+                    resolution: '2K',
+                    format: 'png',
+                    quality: 1,
+                    transparent: true,
+                    aspectRatio: sceneState.aspectRatio,
+                  })
+                }
+                title="Instant 2K Transparent PNG Render"
+              >
+                <Download size={12} /> Transparent PNG
+              </button>
             </div>
-          </section>
+          </div>
 
-          <section className="inspector-section">
-            <h2 className="inspector-title">
-              <Layers size={12} style={{ verticalAlign: '-1px', marginRight: 5 }} />
-              Scene Object
-            </h2>
-            <div className="segmented-grid">
-              {(
-                [
-                  ['torusKnot', 'Torus Knot'],
-                  ['icosahedron', 'Geodesic'],
-                  ['monolith', 'Monolith'],
-                  ['sphere', 'Sphere'],
-                ] as [ShapeKind, string][]
-              ).map(([id, label]) => (
-                <button
-                  key={id}
-                  id={`stage-shape-${id}`}
-                  type="button"
-                  className={`btn btn-sm ${!customModelName && shape === id ? 'btn-active' : ''}`}
-                  onClick={() => {
-                    if (customModelName) clearCustomModel();
-                    patchState({ shape: id });
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </section>
+          <TimelineDock
+            collapsed={timelineCollapsed}
+            onToggleCollapsed={() => setTimelineCollapsed((c) => !c)}
+            animation={sceneState.animation}
+            selectedNode={selectedNode}
+            currentTime={currentTime}
+            isPlaying={isPlaying}
+            defaultEasing={defaultEasing}
+            onChangeDefaultEasing={setDefaultEasing}
+            onSeek={(t) => {
+              setIsPlaying(false);
+              setCurrentTime(t);
+            }}
+            onTogglePlay={() => setIsPlaying((p) => !p)}
+            onUpdateAnimation={handleUpdateAnimation}
+            onAddKeyframe={handleAddKeyframe}
+            onDeleteKeyframe={handleDeleteKeyframe}
+          />
+        </div>
 
-          <section className="inspector-section">
-            <h2 className="inspector-title">Stage Background</h2>
-            <div className="segmented-grid">
-              {(
-                [
-                  ['light', 'Studio Light'],
-                  ['dark', 'Dark Stage'],
-                  ['brand', 'Brand Grad'],
-                  ['transparent', 'Transparent'],
-                ] as [StageBackgroundMode, string][]
-              ).map(([mode, label]) => (
-                <button
-                  key={mode}
-                  id={`stage-bg-${mode}`}
-                  type="button"
-                  className={`btn btn-sm ${backgroundMode === mode ? 'btn-active' : ''}`}
-                  onClick={() => patchState({ backgroundMode: mode })}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </section>
-
-          <section className="inspector-section">
-            <h2 className="inspector-title">Lighting Rig</h2>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              {(
-                [
-                  ['daylight', 'Daylight'],
-                  ['rim', 'Cool Rim'],
-                  ['dramatic', 'Warm Key'],
-                ] as [LightingPreset, string][]
-              ).map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  className={`btn btn-sm ${lighting === id ? 'btn-active' : ''}`}
-                  onClick={() => patchState({ lightsEnabled: true, lighting: id })}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </section>
-
-          <section className="inspector-section">
-            <h2 className="inspector-title">
-              <Sparkles size={12} style={{ verticalAlign: '-1px', marginRight: 5 }} />
-              Brand Kit &amp; Material
-            </h2>
-
-            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-              {brandSwatches.map((swatch, idx) => (
-                <button
-                  key={`brand-${idx}-${swatch.hex}`}
-                  id={idx === 0 ? 'stage-brand-primary-swatch' : undefined}
-                  type="button"
-                  title={swatch.name}
-                  aria-label={swatch.name}
-                  onClick={() => patchState({ color: swatch.hex })}
-                  style={{
-                    width: 24,
-                    height: 24,
-                    borderRadius: 6,
-                    background: swatch.hex,
-                    border:
-                      color.toLowerCase() === swatch.hex.toLowerCase()
-                        ? '2px solid #2563eb'
-                        : '1px solid rgba(148, 163, 184, 0.45)',
-                    cursor: 'pointer',
-                  }}
-                />
-              ))}
-              <span style={{ opacity: 0.35, fontSize: '0.7rem' }}>|</span>
-              {MATERIAL_SWATCHES.map((swatch) => (
-                <button
-                  key={swatch.hex}
-                  type="button"
-                  title={swatch.name}
-                  aria-label={`Color ${swatch.name}`}
-                  onClick={() => patchState({ color: swatch.hex })}
-                  style={{
-                    width: 22,
-                    height: 22,
-                    borderRadius: 999,
-                    background: swatch.hex,
-                    border:
-                      color.toLowerCase() === swatch.hex.toLowerCase()
-                        ? '2px solid #0f172a'
-                        : '1px solid rgba(148, 163, 184, 0.4)',
-                    cursor: 'pointer',
-                  }}
-                />
-              ))}
-            </div>
-
-            <label className="control-row">
-              <span className="control-label-row">
-                <span>Roughness</span>
-                <span className="mono">{roughness.toFixed(2)}</span>
-              </span>
-              <input
-                type="range"
-                min={0.05}
-                max={1}
-                step={0.01}
-                value={roughness}
-                onChange={(e) => patchState({ roughness: Number(e.target.value) })}
-                className="range-input"
-              />
-            </label>
-
-            <label className="control-row">
-              <span className="control-label-row">
-                <span>Metalness</span>
-                <span className="mono">{metalness.toFixed(2)}</span>
-              </span>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.01}
-                value={metalness}
-                onChange={(e) => patchState({ metalness: Number(e.target.value) })}
-                className="range-input"
-              />
-            </label>
-
-            <button
-              id="stage-wireframe-btn"
-              type="button"
-              className={`btn btn-sm ${wireframe ? 'btn-active' : ''}`}
-              onClick={() => patchState({ wireframe: !wireframe })}
-            >
-              {wireframe ? 'Wireframe: On' : 'Wireframe: Off'}
-            </button>
-          </section>
-        </aside>
+        <InspectorPanel
+          activeTab={inspectorTab}
+          onTabChange={setInspectorTab}
+          selectedNode={selectedNode}
+          allNodes={sceneState.nodes}
+          environment={sceneState.environment}
+          camera={sceneState.camera}
+          activeKit={activeKit}
+          onUpdateNode={handleUpdateNode}
+          onDropToFloor={handleDropToFloor}
+          onResetTransform={handleResetTransform}
+          onApplyMaterialPreset={handleApplyMaterialPreset}
+          onUpdateEnvironment={handleUpdateEnvironment}
+          onApplyLightingPreset={handleApplyLightingPreset}
+          onUpdateCamera={handleUpdateCamera}
+          onQuickView={(v: QuickCameraView) => viewportRef.current?.setQuickView(v)}
+          onFocusSelected={() => viewportRef.current?.focusSelected()}
+          onUploadTextureMap={(f) => void handleUploadTextureMap(f)}
+        />
       </div>
+
+      <RenderExportModal
+        open={exportModalOpen}
+        onClose={() => setExportModalOpen(false)}
+        projectName={projectName}
+        sceneState={sceneState}
+        lastVideoBlob={lastVideoBlob}
+        onRenderStill={handleRenderStill}
+        onRenderVideo={handleRenderVideo}
+        onExportGltf={handleExportGltf}
+        onDownloadSceneJson={() => {
+          const blob = exportSceneToJsonBlob(projectName, sceneState);
+          triggerBlobDownload(blob, `${slugName}.stage.json`);
+          showToast(`Saved ${slugName}.stage.json`);
+        }}
+        onImportSceneJson={(f) => void handleImportFiles([f])}
+        onSaveSnapshot={async () => {
+          await saveStageSnapshot(projectName, sceneState);
+        }}
+        onLoadSnapshot={async (id) => {
+          const loaded = await loadStageSnapshot(id);
+          if (loaded) {
+            setProjectName(loaded.name);
+            commitSceneChange(() => loaded.state);
+            setExportModalOpen(false);
+            showToast(`Loaded snapshot "${loaded.name}"`);
+          }
+        }}
+        onHandoff={handleHandoff}
+      />
 
       {toast && (
         <div className="studio-handoff-toast" role="status">
