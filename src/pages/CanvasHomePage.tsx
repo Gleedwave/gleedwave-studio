@@ -797,7 +797,9 @@ export default function CanvasHomePage() {
               <span>
                 {galleryOpen
                   ? 'Hide template gallery'
-                  : `Browse all ${catalog.length || 319} templates`}
+                  : catalog.length > 0
+                    ? `Browse all ${catalog.length} templates`
+                    : 'Browse all templates'}
               </span>
               <ArrowRight size={13} />
             </button>
@@ -850,6 +852,7 @@ export default function CanvasHomePage() {
                               className="cnvh-fan-img"
                               loading="lazy"
                               decoding="async"
+                              crossOrigin={/^https?:\/\//i.test(thumbSrc) ? 'anonymous' : undefined}
                             />
                           ) : (
                             <>
