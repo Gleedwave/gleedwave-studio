@@ -1,0 +1,62 @@
+/**
+ * Curated colour palettes for parametric originals.
+ *
+ * Each palette uses the same five-slot structure as Brand Kit palettes
+ * (`BrandPalette.colors`): [ink, primary, accent, tint, paper]
+ * so that swapping a Brand Kit palette onto any generated template is 1:1
+ * (ink = darkest, paper = lightest, primary/accent = brand hues, tint = soft surface).
+ */
+export const PALETTES = [
+  ['Midnight Cobalt', '#0F172A', '#2563EB', '#38BDF8', '#DBEAFE', '#F8FAFC'],
+  ['Sunset Coral', '#2B1B1B', '#F25C54', '#F7B267', '#FFE3D3', '#FFF8F1'],
+  ['Forest Mint', '#064E3B', '#059669', '#34D399', '#D1FAE5', '#F4FBF8'],
+  ['Editorial Sand', '#1C1917', '#C2410C', '#EA580C', '#FED7AA', '#FAF7F2'],
+  ['Violet Haze', '#1E1B4B', '#7C3AED', '#C084FC', '#EDE9FE', '#FAF8FF'],
+  ['Citrus Pop', '#1F2937', '#F59E0B', '#EF4444', '#FEF3C7', '#FFFBEB'],
+  ['Rose Quartz', '#3B1D2A', '#E11D74', '#FB7185', '#FFE4EC', '#FFF7F9'],
+  ['Ocean Teal', '#083344', '#0E7490', '#22D3EE', '#CFFAFE', '#F2FCFE'],
+  ['Matcha Latte', '#26331F', '#6B8E23', '#B5CC6A', '#E7EFCB', '#FAFBF3'],
+  ['Neon Dusk', '#12081F', '#D946EF', '#22D3EE', '#F5D0FE', '#FDF4FF'],
+  ['Terracotta Studio', '#33211A', '#B45309', '#D97757', '#F5DCC8', '#FCF6EE'],
+  ['Arctic Ink', '#0B1B2B', '#3B82F6', '#93C5FD', '#E0F2FE', '#F7FBFF'],
+  ['Cherry Cola', '#2A0A12', '#BE123C', '#F43F5E', '#FFD6DD', '#FFF5F6'],
+  ['Golden Hour', '#2B2112', '#D4A017', '#F59E0B', '#FDE9B0', '#FFFAEB'],
+  ['Lavender Field', '#2E2257', '#8B5CF6', '#F0ABFC', '#EBE4FF', '#FBF9FF'],
+  ['Pine & Clay', '#1B2A24', '#2F6F57', '#E0A458', '#E3EEE8', '#F7F8F4'],
+  ['Slate Mono', '#0F1115', '#374151', '#9CA3AF', '#E5E7EB', '#FAFAFA'],
+  ['Electric Lime', '#101406', '#84CC16', '#FACC15', '#ECFCCB', '#FBFFEE'],
+  ['Blush Peach', '#3A2327', '#F4978E', '#F8AD9D', '#FFDCD2', '#FFF6F2'],
+  ['Deep Space', '#05060F', '#6366F1', '#A78BFA', '#C7D2FE', '#EEF2FF'],
+  ['Tangerine Fizz', '#2A1405', '#F97316', '#FDBA74', '#FFE4CC', '#FFF8F2'],
+  ['Sage Garden', '#25302A', '#6B8F71', '#C5D5A4', '#E6EFDF', '#F8FAF5'],
+  ['Royal Plum', '#2A1033', '#9D174D', '#F472B6', '#FBD5E9', '#FFF6FB'],
+  ['Copper Night', '#161008', '#B87333', '#F0B27A', '#F6E2CF', '#FDF9F4'],
+  ['Aqua Breeze', '#0A2A33', '#14B8A6', '#5EEAD4', '#CCFBF1', '#F2FFFC'],
+  ['Crimson Press', '#1A0A0A', '#DC2626', '#F97316', '#FEE2E2', '#FFF8F6'],
+  ['Denim Day', '#14213D', '#1D4ED8', '#FCA311', '#DDE6F7', '#F6F8FC'],
+  ['Mocha Cream', '#2D1E16', '#8B5E3C', '#D2A679', '#EBD9C4', '#FBF6EF'],
+  ['Mint Chocolate', '#1F2A24', '#10B981', '#8B5E3C', '#D6F5E6', '#F5FCF9'],
+  ['Cosmic Berry', '#190B28', '#A21CAF', '#F59E0B', '#F7D4FA', '#FEF6FF'],
+  ['Glacier Blue', '#0C2B40', '#0284C7', '#7DD3FC', '#D8EFFB', '#F5FBFF'],
+  ['Saffron & Ink', '#101828', '#EAB308', '#F97316', '#FEF3C7', '#FFFCF0'],
+  ['Moss Stone', '#1E2420', '#4D6B50', '#A3B18A', '#E1E8D8', '#F6F7F2'],
+  ['Hot Pink Riot', '#240B1A', '#EC4899', '#FDE047', '#FCE0EE', '#FFF5FA'],
+  ['Indigo Silk', '#111437', '#4338CA', '#818CF8', '#E0E7FF', '#F6F7FF'],
+  ['Autumn Ember', '#2B1408', '#C2410C', '#FBBF24', '#FDE2C8', '#FFF7ED'],
+  ['Seafoam Noir', '#0D1B1E', '#2DD4BF', '#F472B6', '#D7F7F0', '#F3FDFB'],
+  ['Cream Soda', '#3A2A1F', '#E9A15A', '#7BC4B2', '#FCE8CF', '#FFFAF2'],
+  ['Ultraviolet', '#0F0526', '#7E22CE', '#E879F9', '#EAD7FB', '#FAF5FF'],
+  ['Bamboo Zen', '#1B2B1F', '#3F7D58', '#EFBC6A', '#DDEBD9', '#F7FAF3'],
+  ['Ruby Gold', '#2A0C10', '#9F1239', '#E7B84B', '#F9DDE2', '#FFF8F2'],
+  ['Skyline Gray', '#1B232B', '#475569', '#38BDF8', '#E2E8F0', '#F8FAFC'],
+  ['Peacock', '#082F3A', '#0F766E', '#F59E0B', '#CDEFEA', '#F1FBF9'],
+  ['Bubblegum', '#2F1A3A', '#D946A8', '#60A5FA', '#FBD9F0', '#FFF6FC'],
+].map(([name, ink, primary, accent, tint, paper]) => ({
+  name,
+  ink,
+  primary,
+  accent,
+  tint,
+  paper,
+  colors: [ink, primary, accent, tint, paper],
+}));

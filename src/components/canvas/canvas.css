@@ -518,6 +518,9 @@
 }
 
 .cnv-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   padding: 4px 9px;
   border-radius: 999px;
   border: 1px solid var(--cnv-border);
@@ -527,6 +530,12 @@
   font-weight: 600;
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.cnv-filter-pill-count {
+  font-size: 0.62rem;
+  opacity: 0.72;
+  font-variant-numeric: tabular-nums;
 }
 
 .cnv-filter-pill:hover {

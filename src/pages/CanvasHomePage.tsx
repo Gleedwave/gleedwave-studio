@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { getActiveBrainContext } from '../utils/brainStore';
 import type { StudioHandoffState } from '../utils/studioRouter';
@@ -49,6 +49,7 @@ import {
 } from '../components/canvas/types';
 import { createInitialCanvasDocument } from '../components/canvas/templates';
 import {
+  CORE_TEMPLATE_CATEGORIES,
   fetchTemplateDocument,
   fetchTemplatesIndex,
   instantiateTemplateDocument,
@@ -82,11 +83,11 @@ interface CollectionDef {
 const FEATURED_COLLECTIONS: CollectionDef[] = [
   {
     id: 'social-packs',
-    title: 'Social Post Packs',
-    subtitle: 'Posts, carousels & stories',
+    title: 'Instagram Posts',
+    subtitle: 'Square 1:1 & 4:5 feed posts',
     bg: 'linear-gradient(135deg, #e0f2fe 0%, #bae6fd 100%)',
     ink: '#0c4a6e',
-    filterCategory: 'Social',
+    filterCategory: 'Instagram Post',
   },
   {
     id: 'yt-thumbnails',
@@ -94,62 +95,63 @@ const FEATURED_COLLECTIONS: CollectionDef[] = [
     subtitle: 'High-contrast 1280×720',
     bg: 'linear-gradient(135deg, #fee2e2 0%, #fecaca 100%)',
     ink: '#7f1d1d',
-    filterCategory: 'Thumbnails',
+    filterCategory: 'YouTube Thumbnail',
   },
   {
     id: 'event-posters',
-    title: 'Event Posters & Print',
-    subtitle: 'A4, flyers, menus & zines',
+    title: 'Flyers & Posters',
+    subtitle: 'Events, menus & print',
     bg: 'linear-gradient(135deg, #fef3c7 0%, #fde68a 100%)',
     ink: '#78350f',
-    filterCategory: 'Posters',
+    filterCategory: 'Flyer / Poster',
   },
   {
     id: 'investor-decks',
-    title: 'Investor Pitch Decks',
-    subtitle: 'Multi-slide 16:9 decks',
+    title: 'Presentation Slides',
+    subtitle: 'Clean 16:9 pitch decks',
     bg: 'linear-gradient(135deg, #e0e7ff 0%, #c7d2fe 100%)',
     ink: '#1e1b4b',
-    filterCategory: 'Decks',
+    filterCategory: 'Presentation Slide',
   },
   {
     id: 'minimal-quotes',
-    title: 'Minimal Quotes',
+    title: 'Quote Cards',
     subtitle: 'Editorial quotes & statements',
     bg: 'linear-gradient(135deg, #d1fae5 0%, #a7f3d0 100%)',
     ink: '#064e3b',
-    filterCategory: 'Quotes',
+    filterCategory: 'Quote Card',
   },
   {
     id: 'marketing-cards',
-    title: 'Marketing & Cards',
-    subtitle: 'Promos, invites, banners & docs',
+    title: 'Product Promos',
+    subtitle: 'Launches, sales & offers',
     bg: 'linear-gradient(135deg, #fce7f3 0%, #fbcfe8 100%)',
     ink: '#831843',
-    filterCategory: 'Cards',
+    filterCategory: 'Product Promo',
   },
   {
     id: 'story-highlights',
-    title: 'Short Video & Motion',
-    subtitle: 'Animated reels & openers',
+    title: 'Stories & Reels',
+    subtitle: 'Vertical 9:16 social stories',
     bg: 'linear-gradient(135deg, #dbeafe 0%, #bfdbfe 100%)',
     ink: '#1e3a8a',
-    filterCategory: 'All',
-    mediaType: 'video',
+    filterCategory: 'Instagram/TikTok Story',
   },
 ];
 
-const GALLERY_CATEGORIES = [
-  'All',
-  'Social',
-  'Thumbnails',
-  'Posters',
-  'Decks',
-  'Quotes',
-  'Cards',
+const PREFERRED_GALLERY_FORMATS = [
+  '1:1',
+  '4:5',
+  '9:16',
+  '16:9',
+  '5:7',
+  '3:4',
+  '7:4',
+  '2:5',
+  '3:1',
+  '4:1',
+  'Letter',
 ] as const;
-
-const GALLERY_FORMATS = ['All', '1:1', '4:5', '9:16', '16:9', '3:4', 'Letter'] as const;
 const GALLERY_PAGE_SIZE = 24;
 
 const AI_SUGGESTIONS = [
@@ -279,32 +281,51 @@ export default function CanvasHomePage() {
     return () => window.removeEventListener('pointerdown', close);
   }, [openMenuId]);
 
-  const categoryCounts = useMemo(() => {
+  const deferredGallerySearch = useDeferredValue(gallerySearch);
+
+  const { galleryCategories, categoryCounts, galleryFormats } = useMemo(() => {
     const counts: Record<string, number> = { All: catalog.length };
+    const formatSet = new Set<string>();
     for (const entry of catalog) {
       counts[entry.category] = (counts[entry.category] ?? 0) + 1;
+      const ratio = entry.aspectRatio || entry.aspect_ratio;
+      if (ratio) formatSet.add(ratio);
     }
-    return counts;
+    const corePresent = CORE_TEMPLATE_CATEGORIES.filter((c) => (counts[c] ?? 0) > 0);
+    const extras = Object.keys(counts)
+      .filter((c) => c !== 'All' && !(CORE_TEMPLATE_CATEGORIES as readonly string[]).includes(c))
+      .sort();
+    const cats = ['All', ...(corePresent.length > 0 ? corePresent : CORE_TEMPLATE_CATEGORIES), ...extras];
+    const fmts = [
+      'All',
+      ...PREFERRED_GALLERY_FORMATS.filter((f) => formatSet.has(f)),
+      ...[...formatSet].filter((f) => !(PREFERRED_GALLERY_FORMATS as readonly string[]).includes(f)).sort(),
+    ];
+    return { galleryCategories: cats, categoryCounts: counts, galleryFormats: fmts };
   }, [catalog]);
 
   const filteredTemplates = useMemo(() => {
+    const q = deferredGallerySearch.trim().toLowerCase();
     return catalog.filter((entry) => {
-      const catOk = galleryCategory === 'All' || entry.category === galleryCategory;
+      const catOk =
+        galleryCategory === 'All' ||
+        entry.category === galleryCategory ||
+        entry.legacyCategory === galleryCategory;
+      const ratio = entry.aspectRatio || entry.aspect_ratio;
       const fmtOk =
         galleryFormat === 'All' ||
-        entry.aspect_ratio.toLowerCase() === galleryFormat.toLowerCase();
+        ratio.toLowerCase() === galleryFormat.toLowerCase();
       const typeOk = galleryMediaType === 'all' || entry.type === galleryMediaType;
-      const q = gallerySearch.trim().toLowerCase();
       const qOk =
         !q ||
         entry.title.toLowerCase().includes(q) ||
         entry.category.toLowerCase().includes(q) ||
         entry.source.toLowerCase().includes(q) ||
-        entry.aspect_ratio.toLowerCase().includes(q) ||
+        ratio.toLowerCase().includes(q) ||
         (entry.tags ?? []).some((t) => t.toLowerCase().includes(q));
       return catOk && fmtOk && typeOk && qOk;
     });
-  }, [catalog, galleryCategory, galleryFormat, galleryMediaType, gallerySearch]);
+  }, [catalog, galleryCategory, galleryFormat, galleryMediaType, deferredGallerySearch]);
 
   const totalGalleryPages = Math.max(1, Math.ceil(filteredTemplates.length / GALLERY_PAGE_SIZE));
   const safeGalleryPage = Math.min(galleryPage, totalGalleryPages);
@@ -853,26 +874,29 @@ export default function CanvasHomePage() {
             <div ref={galleryRef} id="canvas-home-template-gallery" className="cnvh-gallery-panel">
               <div className="cnvh-gallery-toolbar">
                 <div className="cnvh-gallery-chips">
-                  {GALLERY_CATEGORIES.map((cat) => (
-                    <button
-                      key={cat}
-                      id={`canvas-home-cat-${cat.toLowerCase()}`}
-                      type="button"
-                      className={`cnvh-cat-chip ${galleryCategory === cat ? 'active' : ''}`}
-                      onClick={() => {
-                        setGalleryCategory(cat);
-                        setGalleryPage(1);
-                        setActiveCollectionId(null);
-                      }}
-                    >
-                      <span>{cat}</span>
-                      {(categoryCounts[cat] ?? 0) > 0 && (
-                        <span className="cnvh-cat-chip-count">
-                          {categoryCounts[cat]}
-                        </span>
-                      )}
-                    </button>
-                  ))}
+                  {galleryCategories.map((cat) => {
+                    const slug = cat.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+                    return (
+                      <button
+                        key={cat}
+                        id={`canvas-home-cat-${slug}`}
+                        type="button"
+                        className={`cnvh-cat-chip ${galleryCategory === cat ? 'active' : ''}`}
+                        onClick={() => {
+                          setGalleryCategory(cat);
+                          setGalleryPage(1);
+                          setActiveCollectionId(null);
+                        }}
+                      >
+                        <span>{cat}</span>
+                        {(categoryCounts[cat] ?? 0) > 0 && (
+                          <span className="cnvh-cat-chip-count">
+                            {categoryCounts[cat]}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
 
                 <div className="cnvh-gallery-controls-right">
@@ -886,7 +910,7 @@ export default function CanvasHomePage() {
                       setGalleryPage(1);
                     }}
                   >
-                    {GALLERY_FORMATS.map((fmt) => (
+                    {galleryFormats.map((fmt) => (
                       <option key={fmt} value={fmt}>
                         {fmt === 'All' ? 'Format: All' : `Format: ${fmt}`}
                       </option>

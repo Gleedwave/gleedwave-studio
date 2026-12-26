@@ -74,6 +74,7 @@ export function TemplateMediaThumb({ entry, compact = false }: TemplateMediaThum
           alt={entry.title}
           loading="lazy"
           decoding="async"
+          crossOrigin={/^https?:\/\//i.test(entry.thumb_url) ? 'anonymous' : undefined}
           className={`tpl-media-img ${shouldPlay && (!entry.video_url || videoFailed) ? 'ken-burns-active' : ''}`}
           onError={() => setImgFailed(true)}
         />

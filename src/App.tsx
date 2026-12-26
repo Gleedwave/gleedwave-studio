@@ -95,6 +95,8 @@ export function App() {
               </Suspense>
             }
           />
+          <Route path="design" element={<Navigate to="/canvas/edit" replace />} />
+          <Route path="design/edit" element={<Navigate to="/canvas/edit" replace />} />
           <Route
             path="board"
             element={

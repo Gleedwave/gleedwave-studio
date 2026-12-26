@@ -64,6 +64,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+---
+
 ## Stage 3D Library assets (CC0, hosted on R2 — not bundled in `dist/`)
 
 - **Kenney** 3D asset kits — CC0 1.0 (https://kenney.nl/assets), via the `shorepine/kenney` mirror.
@@ -71,3 +73,17 @@ SOFTWARE.
 - **Poly Haven** 1K HDRIs — CC0 1.0 (https://polyhaven.com/hdris).
 
 Rebuild / refresh with `npm run stage:r2 -- --dry-run`; see `scripts/upload-stage-models-r2.mjs --help`.
+
+---
+
+## Gleedwave Parametric Originals
+
+- **Generator:** `scripts/build-1000-templates.mjs` (`scripts/lib/templates/*`)
+- **License:** CC0 / Original (Gleedwave Studio)
+- **Typography:** References open-source fonts from the Google Fonts catalog (`public/google-fonts-catalog.json`, SIL Open Font License / Apache 2.0 / Ubuntu Font License per upstream font).
+
+---
+
+## Marketifyall (Preserved R2 Batch)
+
+- **Notes:** 13 legacy templates preserved from prior R2 batches in `templates-index.json`; upstream license should be verified separately before redistribution outside Gleedwave Studio.

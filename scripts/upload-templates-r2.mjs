@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 /**
- * Uploads `dist-templates/` (`templates-index.json`, `items/*.json`,
- * `thumbs-packs/*.json`, `thumbs/*`, and `assets/*`) to the Cloudflare R2
- * bucket configured in `wrangler.jsonc` via `wrangler r2 object put`.
+ * Uploads staged template assets (`r2-staging/` by default: `templates-index.json`,
+ * `items/*.json`, `thumbs-packs/*.json`, `thumbs/*`, and `assets/*`) to Cloudflare R2
+ * via Cloudflare R2 REST API (when CLOUDFLARE_API_TOKEN is set) or `wrangler r2 object put`.
  *
  * Usage:
  *   node scripts/upload-templates-r2.mjs --dry-run
- *   node scripts/upload-templates-r2.mjs
- *   node scripts/upload-templates-r2.mjs --bucket gleedwave-templates --prefix templates
- *   node scripts/upload-templates-r2.mjs --binding TEMPLATES_BUCKET --concurrency 12
+ *   node scripts/upload-templates-r2.mjs --bucket gleedwave-studio --dry-run
+ *   node scripts/upload-templates-r2.mjs --bucket gleedwave-studio --limit 50 --dry-run
+ *   node scripts/upload-templates-r2.mjs --bucket gleedwave-studio
  */
 
 import { spawn } from 'node:child_process';
@@ -18,7 +18,8 @@ import path from 'node:path';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const WRANGLER_PATH = path.join(ROOT, 'wrangler.jsonc');
-const DEFAULT_SOURCE_DIR = path.join(ROOT, 'dist-templates');
+const DEFAULT_SOURCE_DIR = path.join(ROOT, 'r2-staging');
+const DEFAULT_BUCKET = 'gleedwave-studio';
 
 const MIME_BY_EXT = {
   '.json': 'application/json; charset=utf-8',
@@ -35,11 +36,12 @@ function printUsage() {
   console.log(`Usage: node scripts/upload-templates-r2.mjs [options]
 
 Options:
-  --dry-run            Print file counts and total size by group without uploading.
-  --bucket <name>      Override R2 bucket name (otherwise read from wrangler.jsonc or R2_BUCKET).
+  --dry-run            Print file counts, Cache-Control, and total size by group without uploading.
+  --bucket <name>      Target R2 bucket name (default: wrangler.jsonc, R2_BUCKET, or ${DEFAULT_BUCKET}).
   --binding <name>     Select a specific binding from wrangler.jsonc r2_buckets[].
   --prefix <path>      Optional key prefix inside the R2 bucket (default: none).
-  --dir <path>         Source directory to upload (default: dist-templates).
+  --dir <path>         Source directory to upload (default: r2-staging).
+  --limit <n>          Limit upload to at most N non-index objects (plus index files).
   --concurrency <n>    Parallel uploads (default: 6).
   --force              Re-upload all files even if matching MD5/ETag already exists in R2.
   --local              Upload to local Wrangler R2 emulation instead of --remote.
@@ -55,6 +57,7 @@ function parseCliArgs(argv) {
     binding: '',
     prefix: '',
     dir: DEFAULT_SOURCE_DIR,
+    limit: Infinity,
     concurrency: 6,
     remote: true,
   };
@@ -88,6 +91,12 @@ function parseCliArgs(argv) {
       opts.dir = path.resolve(argv[++i] || '');
     } else if (arg.startsWith('--dir=')) {
       opts.dir = path.resolve(arg.slice('--dir='.length));
+    } else if (arg === '--limit') {
+      const n = Number(argv[++i]);
+      opts.limit = Number.isFinite(n) && n >= 0 ? Math.floor(n) : Infinity;
+    } else if (arg.startsWith('--limit=')) {
+      const n = Number(arg.slice('--limit='.length));
+      opts.limit = Number.isFinite(n) && n >= 0 ? Math.floor(n) : Infinity;
     } else if (arg === '--concurrency') {
       opts.concurrency = Math.max(1, Math.min(32, Number(argv[++i]) || 6));
     } else if (arg.startsWith('--concurrency=')) {
@@ -168,15 +177,19 @@ function resolveBucketFromWrangler(bindingFilter) {
   };
 }
 
+const INDEX_FILES = new Set(['templates-index.json', 'stickers-index.json', 'icons-index.json', 'index.json']);
+
 function collectFiles(rootDir) {
   const files = [];
   const walk = (dir) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name.startsWith('.')) continue;
       const abs = path.join(dir, entry.name);
       if (entry.isDirectory()) {
         walk(abs);
       } else if (entry.isFile()) {
         const rel = path.relative(rootDir, abs).split(path.sep).join('/');
+        if (rel === 'build-manifest.json') continue;
         const bytes = fs.statSync(abs).size;
         files.push({ abs, rel, bytes });
       }
@@ -185,15 +198,16 @@ function collectFiles(rootDir) {
   walk(rootDir);
   // Upload index last so R2 never points to objects that are not uploaded yet
   files.sort((a, b) => {
-    if (a.rel === 'templates-index.json') return 1;
-    if (b.rel === 'templates-index.json') return -1;
+    const ai = INDEX_FILES.has(a.rel) ? 1 : 0;
+    const bi = INDEX_FILES.has(b.rel) ? 1 : 0;
+    if (ai !== bi) return ai - bi;
     return a.rel.localeCompare(b.rel);
   });
   return files;
 }
 
 function classifyGroup(rel) {
-  if (rel === 'templates-index.json' || rel === 'stickers-index.json' || rel === 'icons-index.json') {
+  if (INDEX_FILES.has(rel)) {
     return '*-index.json';
   }
   if (rel.startsWith('items/')) return 'items/*.json';
@@ -217,8 +231,8 @@ function getContentType(rel) {
 }
 
 function getCacheControl(rel) {
-  if (rel === 'templates-index.json' || rel === 'stickers-index.json' || rel === 'icons-index.json') {
-    return 'public, max-age=300';
+  if (INDEX_FILES.has(rel)) {
+    return 'public, max-age=60';
   }
   return 'public, max-age=31536000, immutable';
 }
@@ -351,6 +365,16 @@ async function runDirectR2Put(accountId, token, bucket, objectKey, absFile, cont
 }
 
 let rateLimitUntil = 0;
+let nextRequestAt = 0;
+const REST_MIN_INTERVAL_MS = 285; // ~3.5 req/s stays under Cloudflare's 1,200 req / 5 min limit
+
+async function waitForRestSlot() {
+  const now = Date.now();
+  const scheduled = Math.max(now, nextRequestAt, rateLimitUntil);
+  nextRequestAt = scheduled + REST_MIN_INTERVAL_MS;
+  const delay = scheduled - now;
+  if (delay > 0) await sleep(delay);
+}
 
 async function uploadWithRetry(transport, bucket, objectKey, file, remote) {
   const contentType = getContentType(file.rel);
@@ -370,8 +394,12 @@ async function uploadWithRetry(transport, bucket, objectKey, file, remote) {
 
   let lastErr;
   for (let attempt = 0; attempt < 8; attempt += 1) {
-    const waitMs = rateLimitUntil - Date.now();
-    if (waitMs > 0) await sleep(waitMs);
+    if (transport.mode === 'rest') {
+      await waitForRestSlot();
+    } else {
+      const waitMs = rateLimitUntil - Date.now();
+      if (waitMs > 0) await sleep(waitMs);
+    }
     try {
       await putOnce();
       return;
@@ -400,39 +428,63 @@ async function main() {
 
   if (!fs.existsSync(opts.dir)) {
     console.error(`Error: Template directory not found: ${opts.dir}`);
-    console.error('Run `node scripts/convert-templates.mjs` first.');
+    console.error('Run `node scripts/build-1000-templates.mjs` first.');
     process.exit(1);
   }
 
   const fromWrangler = resolveBucketFromWrangler(opts.binding);
   const envBucket = process.env.R2_BUCKET || process.env.CLOUDFLARE_R2_BUCKET || '';
-  const bucket = opts.bucket || fromWrangler.bucket || envBucket;
+  const bucket = opts.bucket || fromWrangler.bucket || envBucket || DEFAULT_BUCKET;
   const bucketSource = opts.bucket
     ? '--bucket flag'
     : fromWrangler.bucket
       ? `${fromWrangler.source}${fromWrangler.binding ? ` (binding: ${fromWrangler.binding})` : ''}`
       : envBucket
         ? 'R2_BUCKET env var'
-        : fromWrangler.source;
+        : 'default';
 
-  const files = collectFiles(opts.dir);
+  const allFiles = collectFiles(opts.dir);
+  const files = Number.isFinite(opts.limit)
+    ? [
+        ...allFiles.filter((f) => !INDEX_FILES.has(f.rel)).slice(0, opts.limit),
+        ...allFiles.filter((f) => INDEX_FILES.has(f.rel)),
+      ]
+    : allFiles;
   const groups = new Map();
   let totalBytes = 0;
 
   for (const f of files) {
     const g = classifyGroup(f.rel);
-    const cur = groups.get(g) || { count: 0, bytes: 0 };
+    const cur = groups.get(g) || { count: 0, bytes: 0, cacheControl: getCacheControl(f.rel) };
     cur.count += 1;
     cur.bytes += f.bytes;
     groups.set(g, cur);
     totalBytes += f.bytes;
   }
 
+  let indexTemplateCount = null;
+  const idxPath = path.join(opts.dir, 'templates-index.json');
+  if (fs.existsSync(idxPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(idxPath, 'utf8'));
+      const arr = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.templates) ? parsed.templates : [];
+      indexTemplateCount = arr.length;
+    } catch {
+      // ignore parse errors here
+    }
+  }
+
   console.log(`\nGleedwave Canvas Templates R2 Uploader${opts.dryRun ? ' [DRY RUN]' : ''}`);
   console.log(`Source dir:  ${path.relative(ROOT, opts.dir) || opts.dir}`);
-  console.log(`R2 bucket:   ${bucket || '(not configured)'} [${bucketSource}]`);
+  console.log(`R2 bucket:   ${bucket} [${bucketSource}]`);
   console.log(`Key prefix:  ${opts.prefix ? `${opts.prefix}/` : '(bucket root)'}`);
   console.log(`Target:      ${opts.remote ? 'remote Cloudflare R2' : 'local Wrangler R2'}`);
+  if (Number.isFinite(opts.limit)) {
+    console.log(`Limit:       ${opts.limit} non-index objects (+ index files)`);
+  }
+  if (indexTemplateCount !== null) {
+    console.log(`Index count: ${indexTemplateCount} unique templates in templates-index.json`);
+  }
   console.log('\nBreakdown:');
 
   const groupOrder = [
@@ -449,16 +501,12 @@ async function main() {
     const stat = groups.get(name);
     if (!stat) continue;
     console.log(
-      `  ${name.padEnd(22)} ${String(stat.count).padStart(5)} files   ${formatBytes(stat.bytes).padStart(10)}`,
+      `  ${name.padEnd(22)} ${String(stat.count).padStart(5)} files   ${formatBytes(stat.bytes).padStart(10)}   [${stat.cacheControl}]`,
     );
   }
   console.log(`  ${'TOTAL'.padEnd(22)} ${String(files.length).padStart(5)} files   ${formatBytes(totalBytes).padStart(10)}`);
 
   if (opts.dryRun) {
-    if (!bucket) {
-      console.log('\nNote: No `r2_buckets` entry found in wrangler.jsonc yet.');
-      console.log('Add an `r2_buckets` binding to wrangler.jsonc or pass `--bucket <bucket-name>` when uploading.');
-    }
     console.log('\nDry run complete — 0 objects uploaded.');
     return;
   }

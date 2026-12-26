@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type DragEvent } from 'react';
+import { memo, useDeferredValue, useMemo, useRef, useState, type DragEvent } from 'react';
 import {
   LayoutTemplate,
   Shapes,
@@ -44,6 +44,7 @@ import { MockupGeneratorPanel } from './MockupGeneratorPanel';
 import { buildShapeInnerSvg } from './shapeSvg';
 import { formatBytes } from './canvasStorage';
 import {
+  CORE_TEMPLATE_CATEGORIES,
   getCachedTemplateDocument,
   type TemplateCatalogEntry,
 } from './templateCatalog';
@@ -126,17 +127,7 @@ const RAIL_TABS: { id: LeftRailTab; label: string; icon: typeof LayoutTemplate }
   { id: 'layers', label: 'Layers', icon: Layers },
 ];
 
-const DESIGN_CATEGORIES = [
-  'All',
-  'Social',
-  'Thumbnails',
-  'Posters',
-  'Decks',
-  'Quotes',
-  'Cards',
-] as const;
-
-const DESIGN_FORMATS = ['All', '1:1', '4:5', '9:16', '16:9', '3:4', 'Letter'] as const;
+const PREFERRED_FORMATS = ['1:1', '4:5', '9:16', '16:9', '5:7', '3:4', '7:4', '2:5', '3:1', '4:1', 'Letter'] as const;
 const RAIL_PAGE_SIZE = 24;
 
 const ELEMENT_CATEGORIES = [
@@ -148,7 +139,7 @@ const ELEMENT_CATEGORIES = [
   'Frames',
 ] as const;
 
-function CatalogTemplateCard({
+const CatalogTemplateCard = memo(function CatalogTemplateCard({
   entry,
   isActive,
   isLoading,
@@ -168,7 +159,7 @@ function CatalogTemplateCard({
       type="button"
       className={`cnv-template-card ${isActive ? 'active' : ''}`}
       onClick={onClick}
-      title={`${entry.title} (${entry.width}×${entry.height} · ${entry.aspect_ratio})`}
+      title={`${entry.title} (${entry.width}×${entry.height} · ${entry.aspectRatio || entry.aspect_ratio})`}
     >
       <div className="cnv-template-preview">
         {firstPage && entry.type !== 'video' ? (
@@ -177,7 +168,7 @@ function CatalogTemplateCard({
           <TemplateMediaThumb entry={entry} compact />
         )}
 
-        <span className="cnv-template-source-pill">{entry.aspect_ratio}</span>
+        <span className="cnv-template-source-pill">{entry.aspectRatio || entry.aspect_ratio}</span>
 
         {entry.pageCount && entry.pageCount > 1 && (
           <span className="cnv-template-pages-pill mono">{entry.pageCount}p</span>
@@ -204,7 +195,7 @@ function CatalogTemplateCard({
       </div>
     </button>
   );
-}
+});
 
 export function LeftAssetRail({
   activeTab,
@@ -243,6 +234,7 @@ export function LeftAssetRail({
 }: LeftAssetRailProps) {
   const { collection, activeKit, selectKit } = useSharedBrandKit();
   const [tplSearch, setTplSearch] = useState('');
+  const deferredSearch = useDeferredValue(tplSearch);
   const [tplCategory, setTplCategory] = useState<string>('All');
   const [tplFormat, setTplFormat] = useState<string>('All');
   const [tplType, setTplType] = useState<'all' | 'static' | 'video'>('all');
@@ -253,25 +245,52 @@ export function LeftAssetRail({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
 
+  const { designCategories, categoryCounts, designFormats } = useMemo(() => {
+    const counts: Record<string, number> = { All: catalogEntries.length };
+    const formatSet = new Set<string>();
+    for (const entry of catalogEntries) {
+      counts[entry.category] = (counts[entry.category] ?? 0) + 1;
+      const ratio = entry.aspectRatio || entry.aspect_ratio;
+      if (ratio) formatSet.add(ratio);
+    }
+    const corePresent = CORE_TEMPLATE_CATEGORIES.filter((c) => (counts[c] ?? 0) > 0);
+    const extras = Object.keys(counts)
+      .filter((c) => c !== 'All' && !(CORE_TEMPLATE_CATEGORIES as readonly string[]).includes(c))
+      .sort();
+    const cats = ['All', ...(corePresent.length > 0 ? corePresent : CORE_TEMPLATE_CATEGORIES), ...extras];
+
+    const fmts = [
+      'All',
+      ...PREFERRED_FORMATS.filter((f) => formatSet.has(f)),
+      ...[...formatSet].filter((f) => !(PREFERRED_FORMATS as readonly string[]).includes(f)).sort(),
+    ];
+    return { designCategories: cats, categoryCounts: counts, designFormats: fmts };
+  }, [catalogEntries]);
+
   const filteredCatalog = useMemo(
-    () =>
-      catalogEntries.filter((entry) => {
-        const matchesCat = tplCategory === 'All' || entry.category === tplCategory;
+    () => {
+      const q = deferredSearch.trim().toLowerCase();
+      return catalogEntries.filter((entry) => {
+        const matchesCat =
+          tplCategory === 'All' ||
+          entry.category === tplCategory ||
+          entry.legacyCategory === tplCategory;
+        const ratio = entry.aspectRatio || entry.aspect_ratio;
         const matchesFmt =
           tplFormat === 'All' ||
-          entry.aspect_ratio.toLowerCase() === tplFormat.toLowerCase();
+          ratio.toLowerCase() === tplFormat.toLowerCase();
         const matchesType = tplType === 'all' || entry.type === tplType;
-        const q = tplSearch.trim().toLowerCase();
         const matchesQuery =
           !q ||
           entry.title.toLowerCase().includes(q) ||
           entry.category.toLowerCase().includes(q) ||
           entry.source.toLowerCase().includes(q) ||
-          entry.aspect_ratio.toLowerCase().includes(q) ||
+          ratio.toLowerCase().includes(q) ||
           (entry.tags ?? []).some((tag) => tag.toLowerCase().includes(q));
         return matchesCat && matchesFmt && matchesType && matchesQuery;
-      }),
-    [catalogEntries, tplCategory, tplFormat, tplType, tplSearch],
+      });
+    },
+    [catalogEntries, tplCategory, tplFormat, tplType, deferredSearch],
   );
 
   const paginatedCatalog = useMemo(
@@ -373,20 +392,27 @@ export function LeftAssetRail({
                 </div>
 
                 <div className="cnv-pill-row">
-                  {DESIGN_CATEGORIES.map((cat) => (
-                    <button
-                      key={cat}
-                      id={`canvas-cat-${cat.toLowerCase()}`}
-                      type="button"
-                      className={`cnv-filter-pill ${tplCategory === cat ? 'active' : ''}`}
-                      onClick={() => {
-                        setTplCategory(cat);
-                        setTplVisibleCount(RAIL_PAGE_SIZE);
-                      }}
-                    >
-                      {cat}
-                    </button>
-                  ))}
+                  {designCategories.map((cat) => {
+                    const slug = cat.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+                    const count = categoryCounts[cat] ?? 0;
+                    return (
+                      <button
+                        key={cat}
+                        id={`canvas-cat-${slug}`}
+                        type="button"
+                        className={`cnv-filter-pill ${tplCategory === cat ? 'active' : ''}`}
+                        onClick={() => {
+                          setTplCategory(cat);
+                          setTplVisibleCount(RAIL_PAGE_SIZE);
+                        }}
+                      >
+                        <span>{cat}</span>
+                        {count > 0 && (
+                          <span className="cnv-filter-pill-count">{count}</span>
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
 
                 <div className="cnv-rail-filter-pair">
@@ -399,7 +425,7 @@ export function LeftAssetRail({
                       setTplVisibleCount(RAIL_PAGE_SIZE);
                     }}
                   >
-                    {DESIGN_FORMATS.map((f) => (
+                    {designFormats.map((f) => (
                       <option key={f} value={f}>
                         {f === 'All' ? 'Format: All' : f}
                       </option>

@@ -8,28 +8,38 @@ import { preloadFontsForCanvasLayers } from '../../utils/fontLibrary';
 
 /**
  * Single configurable base URL for the Cloudflare R2 template catalog.
- * Defaults to `/dist-templates` (local R2 fallback mirrored into `public/dist-templates`).
- * Set `VITE_TEMPLATES_BASE_URL` to point directly at your R2 public bucket or Worker CDN
- * (e.g. https://assets.gleedwave.ai).
+ * Defaults to the public R2 custom domain `https://templates.gleedwave.ai`.
+ * Set `VITE_TEMPLATES_BASE_URL` to point at a local mirror or staging CDN.
  *
  * Expected R2 bucket layout:
- *   - index.json            (compact metadata for search, filter & pagination)
- *   - templates/{id}.json   (full schemaVersion 2 CanvasDocument)
- *   - thumbs/{id}.webp      (400–600px wide lazy-loaded cover thumbnails)
- *   - videos/loops/{id}.mp4 (optional reusable muted looping background clips)
+ *   - templates-index.json  (merged manifest of 1,000+ unique templates; max-age=60)
+ *   - items/{id}.json       (full schemaVersion 2 CanvasDocument; immutable)
+ *   - thumbs/{id}.svg|jpg|webp (lightweight lazy-loaded cover thumbnails; immutable)
+ *   - assets/...            (shared template art/photos/icons; immutable)
  */
+const DEFAULT_PUBLIC_R2_BASE = 'https://templates.gleedwave.ai';
+
 export const TEMPLATES_BASE_URL =
   (import.meta.env.VITE_TEMPLATES_BASE_URL as string | undefined)
     ?.trim()
-    .replace(/\/+$/, '') || '/dist-templates';
+    .replace(/\/+$/, '') || DEFAULT_PUBLIC_R2_BASE;
 
-export type TemplateCatalogCategory =
-  | 'Social'
-  | 'Thumbnails'
-  | 'Posters'
-  | 'Decks'
-  | 'Quotes'
-  | 'Cards';
+export const CORE_TEMPLATE_CATEGORIES = [
+  'Instagram Post',
+  'Instagram/TikTok Story',
+  'YouTube Thumbnail',
+  'Presentation Slide',
+  'Flyer / Poster',
+  'Business Card',
+  'Resume / CV',
+  'Invitation / Event Card',
+  'Infographic',
+  'Banner / Header',
+  'Quote Card',
+  'Product Promo',
+] as const;
+
+export type TemplateCatalogCategory = string;
 
 export type TemplateMediaType = 'static' | 'video';
 
@@ -37,13 +47,18 @@ export interface TemplateCatalogEntry {
   id: string;
   title: string;
   category: TemplateCatalogCategory;
+  legacyCategory?: string;
   tags: string[];
+  aspectRatio: string;
   aspect_ratio: string;
+  jsonUrl: string;
+  thumbUrl: string;
   thumb_url: string;
+  license?: string;
   type: TemplateMediaType;
   width: number;
   height: number;
-  source: 'Canvix' | 'OpenTempl' | 'OpenDesign' | 'Marketifyall' | 'Studio';
+  source: string;
   file?: string;
   thumb?: string;
   video_url?: string;
@@ -62,6 +77,14 @@ export function resolveTemplateAssetUrl(relOrAbsolute?: string): string | undefi
   if (relOrAbsolute.startsWith('/dist-templates/')) {
     return `${TEMPLATES_BASE_URL}/${relOrAbsolute.slice('/dist-templates/'.length)}`;
   }
+  // When VITE_TEMPLATES_BASE_URL overrides the default R2 origin (e.g. local mirror),
+  // rewrite absolute URLs pointing at the default R2 host so previews stay self-contained.
+  if (
+    TEMPLATES_BASE_URL !== DEFAULT_PUBLIC_R2_BASE &&
+    relOrAbsolute.startsWith(`${DEFAULT_PUBLIC_R2_BASE}/`)
+  ) {
+    return `${TEMPLATES_BASE_URL}/${relOrAbsolute.slice(DEFAULT_PUBLIC_R2_BASE.length + 1)}`;
+  }
   if (
     /^https?:\/\//i.test(relOrAbsolute) ||
     relOrAbsolute.startsWith('data:') ||
@@ -75,6 +98,7 @@ export function resolveTemplateAssetUrl(relOrAbsolute?: string): string | undefi
 }
 
 export function getTemplateThumbUrl(entry: TemplateCatalogEntry): string | null {
+  if (entry.thumbUrl) return entry.thumbUrl;
   if (entry.thumb_url) return entry.thumb_url;
   if (!entry.thumb) return null;
   return `${TEMPLATES_BASE_URL}/${entry.thumb.replace(/^\//, '')}`;
@@ -99,9 +123,14 @@ function inferAspectLabel(w: number, h: number): string {
   const ratio = w / Math.max(1, h);
   if (Math.abs(ratio - 1) < 0.04) return '1:1';
   if (Math.abs(ratio - 4 / 5) < 0.04) return '4:5';
+  if (Math.abs(ratio - 5 / 7) < 0.03) return '5:7';
   if (Math.abs(ratio - 9 / 16) < 0.05) return '9:16';
   if (Math.abs(ratio - 16 / 9) < 0.06) return '16:9';
   if (Math.abs(ratio - 3 / 4) < 0.05) return '3:4';
+  if (Math.abs(ratio - 7 / 4) < 0.05) return '7:4';
+  if (Math.abs(ratio - 2 / 5) < 0.03) return '2:5';
+  if (Math.abs(ratio - 3) < 0.1) return '3:1';
+  if (Math.abs(ratio - 4) < 0.1) return '4:1';
   if (Math.abs(ratio - 8.5 / 11) < 0.05 || Math.abs(ratio - 1 / 1.414) < 0.05) return 'Letter';
   return `${w}×${h}`;
 }
@@ -111,33 +140,56 @@ function normalizeEntry(raw: Record<string, unknown>): TemplateCatalogEntry {
   const width = Number(raw.width) || 1080;
   const height = Number(raw.height) || 1080;
   const type: TemplateMediaType = raw.type === 'video' ? 'video' : 'static';
-  const thumbPath =
-    typeof raw.thumb_url === 'string' && raw.thumb_url
-      ? raw.thumb_url
-      : typeof raw.thumb === 'string' && raw.thumb
-        ? raw.thumb
-        : `thumbs/${id}.webp`;
-  const filePath =
+
+  const rawThumb =
+    typeof raw.thumbUrl === 'string' && raw.thumbUrl
+      ? raw.thumbUrl
+      : typeof raw.thumb_url === 'string' && raw.thumb_url
+        ? raw.thumb_url
+        : typeof raw.thumb === 'string' && raw.thumb
+          ? raw.thumb
+          : `thumbs/${id}.svg`;
+
+  const rawFile =
     typeof raw.file === 'string' && raw.file
       ? raw.file
-      : `templates/${id}.json`;
+      : `items/${id}.json`;
+
+  const rawJsonUrl =
+    typeof raw.jsonUrl === 'string' && raw.jsonUrl
+      ? raw.jsonUrl
+      : rawFile;
+
+  const resolvedThumb =
+    resolveTemplateAssetUrl(rawThumb) ?? `${TEMPLATES_BASE_URL}/thumbs/${id}.svg`;
+  const resolvedJson =
+    resolveTemplateAssetUrl(rawJsonUrl) ?? `${TEMPLATES_BASE_URL}/items/${id}.json`;
+
+  const aspect =
+    typeof raw.aspectRatio === 'string' && raw.aspectRatio
+      ? raw.aspectRatio
+      : typeof raw.aspect_ratio === 'string' && raw.aspect_ratio
+        ? raw.aspect_ratio
+        : inferAspectLabel(width, height);
 
   return {
     id,
     title: String(raw.title ?? id),
-    category: (raw.category as TemplateCatalogCategory) || 'Social',
+    category: (typeof raw.category === 'string' && raw.category) ? raw.category : 'Instagram Post',
+    legacyCategory: typeof raw.legacyCategory === 'string' ? raw.legacyCategory : undefined,
     tags: Array.isArray(raw.tags) ? raw.tags.map(String) : [],
-    aspect_ratio:
-      typeof raw.aspect_ratio === 'string' && raw.aspect_ratio
-        ? raw.aspect_ratio
-        : inferAspectLabel(width, height),
-    thumb_url: resolveTemplateAssetUrl(thumbPath) ?? `${TEMPLATES_BASE_URL}/thumbs/${id}.webp`,
-    thumb: thumbPath,
+    aspectRatio: aspect,
+    aspect_ratio: aspect,
+    jsonUrl: resolvedJson,
+    thumbUrl: resolvedThumb,
+    thumb_url: resolvedThumb,
+    license: typeof raw.license === 'string' ? raw.license : undefined,
+    thumb: typeof raw.thumb === 'string' ? raw.thumb : rawThumb,
     type,
     width,
     height,
-    source: (raw.source as TemplateCatalogEntry['source']) || 'Studio',
-    file: filePath,
+    source: (typeof raw.source === 'string' && raw.source) ? raw.source : 'Studio',
+    file: rawFile,
     video_url:
       typeof raw.video_url === 'string' && raw.video_url
         ? resolveTemplateAssetUrl(raw.video_url)
@@ -170,33 +222,65 @@ export function getCachedTemplateThumb(entryId: string): string | null {
 export async function ensureThumbPacksForEntries(
   _entries: TemplateCatalogEntry[],
 ): Promise<void> {
-  // Thumbnails are now served directly as lazy-loaded WebP images (`thumbs/{id}.webp`).
+  // Thumbnails are served directly as lazy-loaded SVG/WebP/JPG images from R2.
 }
+
+function extractEntriesArray(data: unknown): Record<string, unknown>[] | null {
+  if (Array.isArray(data)) {
+    return data.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'));
+  }
+  if (data && typeof data === 'object') {
+    const obj = data as Record<string, unknown>;
+    const list = Array.isArray(obj.templates)
+      ? obj.templates
+      : Array.isArray(obj.items)
+        ? obj.items
+        : null;
+    if (list) {
+      return list.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'));
+    }
+  }
+  return null;
+}
+
 export async function fetchTemplatesIndex(): Promise<TemplateCatalogEntry[]> {
   if (cachedIndex) return cachedIndex;
   if (indexPromise) return indexPromise;
 
   const tryFetch = async (url: string): Promise<TemplateCatalogEntry[] | null> => {
-    const res = await fetch(url);
-    if (!res.ok) return null;
-    const data = (await res.json()) as unknown;
-    if (!Array.isArray(data)) return null;
-    return data
-      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
-      .map(normalizeEntry);
+    try {
+      const res = await fetch(url);
+      if (!res.ok) return null;
+      const data = (await res.json()) as unknown;
+      const rows = extractEntriesArray(data);
+      if (!rows) return null;
+      const seen = new Set<string>();
+      const out: TemplateCatalogEntry[] = [];
+      for (const row of rows) {
+        const entry = normalizeEntry(row);
+        if (!entry.id) continue;
+        const key = entry.id.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(entry);
+      }
+      return out;
+    } catch {
+      return null;
+    }
   };
 
   indexPromise = (async () => {
     try {
-      const primary = await tryFetch(`${TEMPLATES_BASE_URL}/index.json`);
-      if (primary) {
+      const primary = await tryFetch(`${TEMPLATES_BASE_URL}/templates-index.json`);
+      if (primary && primary.length > 0) {
         cachedIndex = primary;
         return primary;
       }
-      const legacy = await tryFetch(`${TEMPLATES_BASE_URL}/templates-index.json`);
-      if (legacy) {
-        cachedIndex = legacy;
-        return legacy;
+      const fallback = await tryFetch(`${TEMPLATES_BASE_URL}/index.json`);
+      if (fallback && fallback.length > 0) {
+        cachedIndex = fallback;
+        return fallback;
       }
       indexPromise = null;
       return [];
@@ -222,8 +306,9 @@ export async function fetchTemplateDocument(
   const inflight = docInflight.get(entry.id);
   if (inflight) return inflight;
 
-  const relPath = (entry.file || `templates/${entry.id}.json`).replace(/^\/+/, '');
-  const req = fetch(`${TEMPLATES_BASE_URL}/${relPath}`)
+  const relPath = (entry.file || `items/${entry.id}.json`).replace(/^\/+/, '');
+  const url = entry.jsonUrl || `${TEMPLATES_BASE_URL}/${relPath}`;
+  const req = fetch(url)
     .then(async (res) => {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const raw = (await res.json()) as Partial<TemplateItemFile>;
