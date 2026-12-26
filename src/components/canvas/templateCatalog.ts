@@ -43,7 +43,7 @@ export interface TemplateCatalogEntry {
   type: TemplateMediaType;
   width: number;
   height: number;
-  source: 'Canvix' | 'OpenTempl' | 'Studio';
+  source: 'Canvix' | 'OpenTempl' | 'OpenDesign' | 'Marketifyall' | 'Studio';
   file?: string;
   thumb?: string;
   video_url?: string;
@@ -59,6 +59,9 @@ export interface TemplateCatalogEntry {
 
 export function resolveTemplateAssetUrl(relOrAbsolute?: string): string | undefined {
   if (!relOrAbsolute) return undefined;
+  if (relOrAbsolute.startsWith('/dist-templates/')) {
+    return `${TEMPLATES_BASE_URL}/${relOrAbsolute.slice('/dist-templates/'.length)}`;
+  }
   if (
     /^https?:\/\//i.test(relOrAbsolute) ||
     relOrAbsolute.startsWith('data:') ||
@@ -229,6 +232,13 @@ export async function fetchTemplateDocument(
         createInitialCanvasDocument(),
       );
       normalized.templateId = entry.id;
+      for (const page of normalized.pages) {
+        for (const layer of page.layers) {
+          if (layer.kind === 'image' && layer.src) {
+            layer.src = resolveTemplateAssetUrl(layer.src);
+          }
+        }
+      }
       docCache.set(entry.id, normalized);
       // Lazy-load any curated fonts referenced by this template
       const allLayers = normalized.pages.flatMap((p) => p.layers);
