@@ -75,6 +75,8 @@ import { RightInspectorRail } from '../audio/components/RightInspectorRail';
 import { TimelineWorkspace } from '../audio/components/TimelineWorkspace';
 import { TopHeaderBar } from '../audio/components/TopHeaderBar';
 import { TransportBar } from '../audio/components/TransportBar';
+import { LazyStockPhotoPicker } from '../components/LazyStockPhotoPicker';
+import { fetchStockPhotoAsDataUrl, type StockPhoto } from '../lib/stockPhotos';
 import '../audio/audioStudio.css';
 
 const AudioExportModal = lazy(() =>
@@ -84,6 +86,12 @@ const AudioExportModal = lazy(() =>
 );
 
 const MAX_HISTORY = 35;
+const AUDIO_COVER_ART_STORAGE_KEY = 'gleedwave.audio.coverArt.v1';
+
+interface AudioCoverArt {
+  dataUrl: string;
+  title: string;
+}
 
 const TRACK_COLORS: Record<TrackKind, string> = {
   audio: '#0ea5e9',
@@ -173,6 +181,24 @@ export default function AudioPage() {
   const [dockTab, setDockTab] = useState<BottomDockTab>('synth');
   const [synthPreset, setSynthPreset] = useState<SynthPresetId>('electric-piano');
   const [exportOpen, setExportOpen] = useState(false);
+  const [coverArtPickerOpen, setCoverArtPickerOpen] = useState(false);
+  const [coverArt, setCoverArt] = useState<AudioCoverArt | null>(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const raw = window.localStorage.getItem(AUDIO_COVER_ART_STORAGE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as Partial<AudioCoverArt>;
+      if (typeof parsed.dataUrl === 'string' && parsed.dataUrl) {
+        return {
+          dataUrl: parsed.dataUrl,
+          title: typeof parsed.title === 'string' ? parsed.title : 'Cover Art',
+        };
+      }
+    } catch {
+      // Ignore invalid cover art cache
+    }
+    return null;
+  });
 
   // Playback & Engine State
   const engineRef = useRef<AudioDawEngine | null>(null);
@@ -1320,6 +1346,27 @@ export default function AudioPage() {
     [projectName, showToast],
   );
 
+  const handleSelectCoverArtPhoto = useCallback(
+    async (photo: StockPhoto) => {
+      const { dataUrl } = await fetchStockPhotoAsDataUrl(photo);
+      const nextCover: AudioCoverArt = {
+        dataUrl,
+        title: photo.title,
+      };
+      setCoverArt(nextCover);
+      try {
+        window.localStorage.setItem(
+          AUDIO_COVER_ART_STORAGE_KEY,
+          JSON.stringify(nextCover),
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
+      showToast(`Updated cover art: "${photo.title}".`);
+    },
+    [showToast],
+  );
+
   return (
     <div className="as-shell" data-audio-tier={entitlements.tier}>
       {/* 1. Top Studio Header Bar */}
@@ -1360,6 +1407,9 @@ export default function AudioPage() {
         onDesignCoverArt={() => void handleDesignCoverArt()}
         onSaveToDrive={() => void handleSaveToDrive()}
         handoffBusy={handoffBusy}
+        coverArtUrl={coverArt?.dataUrl ?? null}
+        coverArtTitle={coverArt?.title ?? null}
+        onOpenCoverArtPicker={() => setCoverArtPickerOpen(true)}
       />
 
       {/* 2. Main 3-Column Studio Workspace */}
@@ -1645,6 +1695,16 @@ export default function AudioPage() {
           />
         </Suspense>
       )}
+
+      {/* Cover Art Stock Photo Picker */}
+      <LazyStockPhotoPicker
+        variant="drawer"
+        open={coverArtPickerOpen}
+        onClose={() => setCoverArtPickerOpen(false)}
+        onSelectPhoto={handleSelectCoverArtPhoto}
+        title="Track & Episode Cover Art"
+        subtitle="Pick or replace cover artwork for this track or episode"
+      />
 
       {toast && (
         <div className="as-toast" role="status" aria-live="polite">

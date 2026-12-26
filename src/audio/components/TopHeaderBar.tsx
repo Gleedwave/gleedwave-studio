@@ -54,6 +54,9 @@ interface TopHeaderBarProps {
   onDesignCoverArt: () => void;
   onSaveToDrive: () => void;
   handoffBusy: boolean;
+  coverArtUrl?: string | null;
+  coverArtTitle?: string | null;
+  onOpenCoverArtPicker?: () => void;
 }
 
 export function TopHeaderBar({
@@ -81,6 +84,9 @@ export function TopHeaderBar({
   onDesignCoverArt,
   onSaveToDrive,
   handoffBusy,
+  coverArtUrl,
+  coverArtTitle,
+  onOpenCoverArtPicker,
 }: TopHeaderBarProps) {
   const [tierMenuOpen, setTierMenuOpen] = useState(false);
   const [handoffMenuOpen, setHandoffMenuOpen] = useState(false);
@@ -88,9 +94,35 @@ export function TopHeaderBar({
   return (
     <header className="as-topbar" aria-label="Audio Studio Header">
       <div className="as-topbar-left">
-        <div className="as-brand-pill" title="Gleedwave Audio Studio">
-          <Music2 size={15} />
-        </div>
+        <button
+          id="audio-cover-art-btn"
+          type="button"
+          className={`as-brand-pill as-cover-art-btn ${coverArtUrl ? 'has-cover' : ''}`}
+          onClick={onOpenCoverArtPicker}
+          title={
+            coverArtTitle
+              ? `Cover Art: ${coverArtTitle} · Click to replace`
+              : 'Pick or replace track / episode Cover Art'
+          }
+          aria-label={
+            coverArtUrl
+              ? 'Replace track or episode cover art'
+              : 'Pick track or episode cover art'
+          }
+        >
+          {coverArtUrl ? (
+            <img
+              src={coverArtUrl}
+              alt={coverArtTitle ?? 'Track cover art'}
+              className="as-cover-art-img"
+            />
+          ) : (
+            <Music2 size={15} />
+          )}
+          <span className="as-cover-art-badge" aria-hidden="true">
+            <ImageIcon size={9} />
+          </span>
+        </button>
         <input
           id="audio-project-title"
           type="text"

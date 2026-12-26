@@ -9,7 +9,7 @@ import {
 } from 'react';
 import {
   AlertTriangle,
-  Clock,
+  Camera,
   Globe,
   Image as ImageIcon,
   Layers,
@@ -17,15 +17,12 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
-  Trash2,
   X,
 } from 'lucide-react';
 import {
   STOCK_PHOTO_CATEGORIES,
   STOCK_PHOTO_DRAG_MIME,
-  clearRecentStockPhotos,
   getLicenseBadgeLabel,
-  getRecentStockPhotos,
   isCc0OrPublicDomain,
   loadStarterPack,
   matchesOrientation,
@@ -37,7 +34,7 @@ import {
 } from '../lib/stockPhotos';
 import './stockPhotoPicker.css';
 
-export type StockPhotoSourceTab = 'starter' | 'openverse' | 'recent';
+export type StockPhotoSourceTab = 'starter' | 'openverse' | 'hd-stock';
 
 export interface StockPhotoPickerProps {
   /** Presentation mode: centered modal, right slide-over drawer, or inline embedded panel */
@@ -50,13 +47,15 @@ export interface StockPhotoPickerProps {
   title?: string;
   subtitle?: string;
   initialTab?: StockPhotoSourceTab;
-  /** Enable HTML5 drag-and-drop of photo cards (used by /canvas/edit) */
+  /** Enable HTML5 drag-and-drop of photo cards (used by /design/edit) */
   draggable?: boolean;
   /** Optional extra controls rendered in the header (e.g. Cut's Pool / V1 / V2 target toggle) */
   headerExtra?: ReactNode;
   /** Whether modal/drawer closes automatically after a successful photo selection (default true) */
   closeOnSelect?: boolean;
 }
+
+const STARTER_PAGE_SIZE = 12;
 
 const ORIENTATION_OPTIONS: { id: StockPhotoOrientation; label: string }[] = [
   { id: 'all', label: 'All' },
@@ -82,7 +81,7 @@ export function StockPhotoPicker({
   onClose,
   onSelectPhoto,
   title = 'Stock Photo Library',
-  subtitle = 'Curated CC0 Starter Pack & Openverse CC search · 100% client-side',
+  subtitle = 'Starter Pack · Openverse · HD Stock',
   initialTab = 'starter',
   draggable = false,
   headerExtra,
@@ -92,11 +91,13 @@ export function StockPhotoPicker({
   const [starterPhotos, setStarterPhotos] = useState<StockPhoto[]>([]);
   const [starterLoading, setStarterLoading] = useState(true);
   const [starterFromFallback, setStarterFromFallback] = useState(false);
+  const [starterVisibleCount, setStarterVisibleCount] = useState(STARTER_PAGE_SIZE);
 
   const [category, setCategory] = useState<'All' | StockPhotoCategory>('All');
   const [orientation, setOrientation] = useState<StockPhotoOrientation>('all');
   const [cc0Only, setCc0Only] = useState(false);
   const [searchInput, setSearchInput] = useState('');
+  const [debouncedLocalQuery, setDebouncedLocalQuery] = useState('');
 
   // Openverse Live Search state
   const [ovQuery, setOvQuery] = useState('');
@@ -108,11 +109,6 @@ export function StockPhotoPicker({
   const [ovTotalCount, setOvTotalCount] = useState(0);
   const [ovError, setOvError] = useState<string | null>(null);
   const [ovRateLimited, setOvRateLimited] = useState(false);
-
-  // Recent photos
-  const [recentPhotos, setRecentPhotos] = useState<StockPhoto[]>(() =>
-    getRecentStockPhotos(),
-  );
 
   // Per-card insertion spinner
   const [insertingId, setInsertingId] = useState<string | null>(null);
@@ -134,7 +130,6 @@ export function StockPhotoPicker({
       setStarterFromFallback(res.fromFallback);
       setStarterLoading(false);
     });
-    setRecentPhotos(getRecentStockPhotos());
     return () => {
       active = false;
     };
@@ -152,6 +147,26 @@ export function StockPhotoPicker({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [variant, open, onClose]);
+
+  // Debounce local Starter Pack filtering
+  useEffect(() => {
+    const trimmed = searchInput.trim();
+    if (!trimmed) {
+      setDebouncedLocalQuery('');
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedLocalQuery(trimmed);
+    }, 220);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [searchInput]);
+
+  // Reset Starter Pack pagination when filters change
+  useEffect(() => {
+    setStarterVisibleCount(STARTER_PAGE_SIZE);
+  }, [category, orientation, cc0Only, debouncedLocalQuery, sourceTab]);
 
   // 400ms debounced Openverse Live Search with AbortController
   useEffect(() => {
@@ -263,19 +278,18 @@ export function StockPhotoPicker({
   }, [ovQuery, ovLoadingMore, ovPage, ovPageCount, cc0Only]);
 
   const displayedPhotos = useMemo(() => {
-    const q = searchInput.trim().toLowerCase();
-    let list: StockPhoto[] =
-      sourceTab === 'starter'
-        ? starterPhotos
-        : sourceTab === 'openverse'
-          ? ovResults
-          : recentPhotos;
+    if (sourceTab === 'hd-stock') {
+      return [];
+    }
+
+    const q = debouncedLocalQuery.toLowerCase();
+    let list: StockPhoto[] = sourceTab === 'starter' ? starterPhotos : ovResults;
 
     if (sourceTab === 'starter' && category !== 'All') {
       list = list.filter((p) => p.category === category);
     }
 
-    if (sourceTab !== 'openverse' && q) {
+    if (sourceTab === 'starter' && q) {
       list = list.filter(
         (p) =>
           p.title.toLowerCase().includes(q) ||
@@ -297,12 +311,23 @@ export function StockPhotoPicker({
     sourceTab,
     starterPhotos,
     ovResults,
-    recentPhotos,
     category,
-    searchInput,
+    debouncedLocalQuery,
     orientation,
     cc0Only,
   ]);
+
+  const visiblePhotos = useMemo(() => {
+    if (sourceTab === 'starter') {
+      return displayedPhotos.slice(0, starterVisibleCount);
+    }
+    return displayedPhotos;
+  }, [sourceTab, displayedPhotos, starterVisibleCount]);
+
+  const canLoadMoreStarter =
+    sourceTab === 'starter' && visiblePhotos.length < displayedPhotos.length;
+  const canLoadMoreOpenverse =
+    sourceTab === 'openverse' && ovPage < ovPageCount && !ovRateLimited;
 
   const handleSelect = useCallback(
     async (photo: StockPhoto) => {
@@ -312,7 +337,6 @@ export function StockPhotoPicker({
       try {
         await onSelectPhoto(photo);
         notifyStockPhotoInserted(photo);
-        setRecentPhotos(getRecentStockPhotos());
         if (variant !== 'embedded' && closeOnSelect && onClose) {
           onClose();
         }
@@ -380,7 +404,7 @@ export function StockPhotoPicker({
         headerExtra && <div className="spp-header">{headerExtra}</div>
       )}
 
-      {/* Controls: Source Tabs + Search + Filters */}
+      {/* Controls: 3 Source Tabs + Debounced Search + Provider Attribution + Filters */}
       <div className="spp-controls">
         <div className="spp-tabs-row">
           <div className="spp-source-tabs" role="tablist" aria-label="Photo sources">
@@ -410,47 +434,29 @@ export function StockPhotoPicker({
               }}
             >
               <Globe size={12} />
-              <span>{isEmbedded ? 'Openverse' : 'Search Openverse (CC0/CC)'}</span>
+              <span>Openverse</span>
             </button>
             <button
-              id="spp-tab-recent"
+              id="spp-tab-hd-stock"
               type="button"
               role="tab"
-              aria-selected={sourceTab === 'recent'}
-              className={`spp-source-tab ${sourceTab === 'recent' ? 'active' : ''}`}
+              aria-selected={sourceTab === 'hd-stock'}
+              className={`spp-source-tab ${sourceTab === 'hd-stock' ? 'active' : ''}`}
               onClick={() => {
-                setRecentPhotos(getRecentStockPhotos());
-                setSourceTab('recent');
+                abortRef.current?.abort();
+                setSourceTab('hd-stock');
               }}
             >
-              <Clock size={12} />
-              <span>Recent</span>
-              {recentPhotos.length > 0 && (
-                <span className="spp-tab-count">{recentPhotos.length}</span>
-              )}
+              <Camera size={12} />
+              <span>HD Stock</span>
             </button>
           </div>
-
-          {sourceTab === 'recent' && recentPhotos.length > 0 && (
-            <button
-              type="button"
-              className="spp-pill"
-              onClick={() => {
-                clearRecentStockPhotos();
-                setRecentPhotos([]);
-              }}
-              title="Clear recent photos"
-            >
-              <Trash2 size={11} style={{ marginRight: 4, verticalAlign: -1 }} />
-              Clear
-            </button>
-          )}
         </div>
 
-        {/* Search input */}
+        {/* Debounced Search Input */}
         <div className="spp-search-row">
           <div className="spp-search-box">
-            <Search size={14} className="spp-search-icon" />
+            <Search size={14} className="spp-search-icon" aria-hidden="true" />
             <input
               ref={searchInputRef}
               id="spp-search-input"
@@ -458,12 +464,8 @@ export function StockPhotoPicker({
               className="spp-search-input"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              placeholder={
-                sourceTab === 'openverse'
-                  ? 'Search millions of CC0 & CC photos on Openverse…'
-                  : 'Filter starter photos by title or category…'
-              }
-              aria-label="Search stock photos"
+              placeholder="Search free high-res photos..."
+              aria-label="Search free high-res photos"
             />
             {searchInput && (
               <button
@@ -478,37 +480,47 @@ export function StockPhotoPicker({
           </div>
         </div>
 
-        {/* Orientation + License filter row */}
-        <div className="spp-filter-row">
-          <div className="spp-orient-group" role="group" aria-label="Orientation filter">
-            {ORIENTATION_OPTIONS.map((opt) => (
-              <button
-                key={opt.id}
-                id={`spp-orient-${opt.id}`}
-                type="button"
-                className={`spp-pill ${orientation === opt.id ? 'active' : ''}`}
-                onClick={() => setOrientation(opt.id)}
-              >
-                {opt.label}
-              </button>
-            ))}
+        {/* Subtle attribution line under the search bar when 3rd tab is active */}
+        {sourceTab === 'hd-stock' && (
+          <div className="spp-provider-attr" data-testid="spp-hd-attribution">
+            <span className="spp-provider-dot" aria-hidden="true" />
+            <span>Curated HD Stock · Provider attribution slot (Pexels HD ready)</span>
           </div>
+        )}
 
-          <button
-            id="spp-license-cc0-toggle"
-            type="button"
-            className={`spp-license-toggle ${cc0Only ? 'active' : ''}`}
-            aria-pressed={cc0Only}
-            onClick={() => setCc0Only((v) => !v)}
-            title="Toggle between CC0 / Public Domain only vs. All commercial Creative Commons licenses"
-          >
-            <ShieldCheck size={12} />
-            <span>{cc0Only ? 'CC0 / Public Domain' : 'All Commercial CC'}</span>
-          </button>
-        </div>
+        {/* Orientation + License filter row (active for Starter Pack & Openverse) */}
+        {sourceTab !== 'hd-stock' && (
+          <div className="spp-filter-row">
+            <div className="spp-orient-group" role="group" aria-label="Orientation filter">
+              {ORIENTATION_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  id={`spp-orient-${opt.id}`}
+                  type="button"
+                  className={`spp-pill ${orientation === opt.id ? 'active' : ''}`}
+                  onClick={() => setOrientation(opt.id)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            <button
+              id="spp-license-cc0-toggle"
+              type="button"
+              className={`spp-license-toggle ${cc0Only ? 'active' : ''}`}
+              aria-pressed={cc0Only}
+              onClick={() => setCc0Only((v) => !v)}
+              title="Toggle between CC0 / Public Domain only vs. All commercial Creative Commons licenses"
+            >
+              <ShieldCheck size={12} />
+              <span>{cc0Only ? 'CC0 / Public Domain' : 'All Commercial CC'}</span>
+            </button>
+          </div>
+        )}
 
         {/* Category filter pills */}
-        {sourceTab !== 'recent' && (
+        {sourceTab !== 'hd-stock' && (
           <div className="spp-cat-strip" role="group" aria-label="Category filter">
             {sourceTab === 'starter' && (
               <button
@@ -546,7 +558,7 @@ export function StockPhotoPicker({
         )}
       </div>
 
-      {/* Scrollable Masonry Gallery */}
+      {/* Scrollable 3-Column Photo Grid */}
       <div className="spp-body">
         {insertError && (
           <div className="spp-banner" role="alert">
@@ -590,7 +602,49 @@ export function StockPhotoPicker({
           </div>
         )}
 
-        {sourceTab === 'starter' && starterLoading ? (
+        {sourceTab === 'hd-stock' ? (
+          <div className="spp-coming-soon" data-testid="spp-hd-empty-state">
+            <div className="spp-coming-soon-badge">
+              <Camera size={12} />
+              <span>Coming Soon</span>
+            </div>
+            <strong>HD Stock (Pexels HD)</strong>
+            <p>
+              High-resolution photography search is layout-ready and will activate
+              here once the provider API is wired in.
+            </p>
+            <div className="spp-coming-soon-preview" aria-hidden="true">
+              <div className="spp-preview-tile">
+                <span className="spp-preview-dims">4000 × 2667</span>
+              </div>
+              <div className="spp-preview-tile">
+                <span className="spp-preview-dims">3840 × 2160</span>
+              </div>
+              <div className="spp-preview-tile">
+                <span className="spp-preview-dims">3000 × 2000</span>
+              </div>
+            </div>
+            <div className="spp-coming-soon-actions">
+              <button
+                type="button"
+                className="spp-action-btn primary"
+                onClick={() => setSourceTab('starter')}
+              >
+                Browse Starter Pack
+              </button>
+              <button
+                type="button"
+                className="spp-action-btn"
+                onClick={() => {
+                  setSourceTab('openverse');
+                  window.setTimeout(() => searchInputRef.current?.focus(), 30);
+                }}
+              >
+                Search Openverse
+              </button>
+            </div>
+          </div>
+        ) : sourceTab === 'starter' && starterLoading ? (
           <div className="spp-empty">
             <Loader2 size={22} className="spin" />
             <strong>Loading Starter Pack…</strong>
@@ -610,27 +664,23 @@ export function StockPhotoPicker({
               photos with zero API keys.
             </p>
           </div>
-        ) : displayedPhotos.length === 0 ? (
+        ) : visiblePhotos.length === 0 ? (
           <div className="spp-empty">
             <Layers size={22} />
             <strong>
-              {sourceTab === 'recent'
-                ? 'No recent photos yet'
-                : ovRateLimited
-                  ? 'Openverse search temporarily rate-limited'
-                  : 'No matching photos'}
+              {ovRateLimited
+                ? 'Openverse search temporarily rate-limited'
+                : 'No matching photos'}
             </strong>
             <p>
-              {sourceTab === 'recent'
-                ? 'Photos you insert from the Starter Pack or Openverse appear here for quick reuse.'
-                : ovRateLimited
-                  ? 'Switch to the curated Starter Pack tab for instant offline-ready CC0 images.'
-                  : 'Try another keyword, orientation, or switch license filters.'}
+              {ovRateLimited
+                ? 'Switch to the curated Starter Pack tab for instant offline-ready CC0 images.'
+                : 'Try another keyword, orientation, or switch license filters.'}
             </p>
             {sourceTab !== 'starter' && (
               <button
                 type="button"
-                className="btn btn-sm btn-accent"
+                className="spp-action-btn primary"
                 onClick={() => setSourceTab('starter')}
               >
                 Open Starter Pack
@@ -639,11 +689,12 @@ export function StockPhotoPicker({
           </div>
         ) : (
           <>
-            <div className="spp-masonry" data-testid="stock-photo-grid">
-              {displayedPhotos.map((photo) => {
+            <div className="spp-photo-grid" data-testid="stock-photo-grid">
+              {visiblePhotos.map((photo) => {
                 const badge = getLicenseBadgeLabel(photo.license);
                 const isFreeNoCredit = isCc0OrPublicDomain(photo.license);
                 const isBusy = insertingId === photo.id;
+                const dimensionsLabel = `${photo.width} × ${photo.height}`;
                 return (
                   <button
                     key={photo.id}
@@ -655,14 +706,9 @@ export function StockPhotoPicker({
                     onDragStart={(e) => handleDragStart(e, photo)}
                     disabled={insertingId !== null}
                     onClick={() => void handleSelect(photo)}
-                    title={`${photo.title} · ${photo.width}×${photo.height} · ${badge} · Click to insert${draggable ? ' or drag onto canvas' : ''}`}
+                    title={`${photo.title} · ${dimensionsLabel} · ${badge} · Click to insert${draggable ? ' or drag onto canvas' : ''}`}
                   >
-                    <div
-                      className="spp-thumb-wrap"
-                      style={{
-                        aspectRatio: `${Math.max(1, photo.width)} / ${Math.max(1, photo.height)}`,
-                      }}
-                    >
+                    <div className="spp-thumb-wrap">
                       <img
                         className="spp-thumb-img"
                         src={photo.thumbUrl}
@@ -677,10 +723,8 @@ export function StockPhotoPicker({
                         {badge}
                       </span>
                       <div className="spp-card-overlay">
-                        <span className="spp-card-title">{photo.title}</span>
-                        <span className="spp-card-meta">
-                          {photo.creator} · {photo.width}×{photo.height}
-                        </span>
+                        <span className="spp-card-dims">{dimensionsLabel}</span>
+                        <span className="spp-card-credit">{photo.creator}</span>
                       </div>
                       {isBusy && (
                         <div className="spp-card-loading">
@@ -693,17 +737,33 @@ export function StockPhotoPicker({
               })}
             </div>
 
-            {sourceTab === 'openverse' && ovPage < ovPageCount && !ovRateLimited && (
+            {canLoadMoreStarter && (
               <div className="spp-load-more-wrap">
                 <button
+                  id="spp-load-more-btn"
                   type="button"
-                  className="btn btn-sm"
+                  className="spp-load-more-btn"
+                  onClick={() =>
+                    setStarterVisibleCount((count) => count + STARTER_PAGE_SIZE)
+                  }
+                >
+                  Load more ({visiblePhotos.length} of {displayedPhotos.length})
+                </button>
+              </div>
+            )}
+
+            {canLoadMoreOpenverse && (
+              <div className="spp-load-more-wrap">
+                <button
+                  id="spp-load-more-btn"
+                  type="button"
+                  className="spp-load-more-btn"
                   disabled={ovLoadingMore}
                   onClick={() => void handleLoadMoreOpenverse()}
                 >
                   {ovLoadingMore ? (
                     <>
-                      <Loader2 size={13} className="spin" /> Loading…
+                      <Loader2 size={14} className="spin" /> Loading more photos…
                     </>
                   ) : (
                     `Load more (${ovResults.length} of ${ovTotalCount.toLocaleString()})`
@@ -718,10 +778,15 @@ export function StockPhotoPicker({
       {/* Footer status */}
       <div className="spp-footer-bar">
         <span>
-          {displayedPhotos.length} photo{displayedPhotos.length === 1 ? '' : 's'}
-          {sourceTab === 'openverse' && ovTotalCount > displayedPhotos.length
-            ? ` of ${ovTotalCount.toLocaleString()}`
-            : ''}
+          {sourceTab === 'hd-stock'
+            ? 'HD Stock · Ready for API'
+            : `${visiblePhotos.length} photo${visiblePhotos.length === 1 ? '' : 's'}${
+                sourceTab === 'openverse' && ovTotalCount > visiblePhotos.length
+                  ? ` of ${ovTotalCount.toLocaleString()}`
+                  : sourceTab === 'starter' && displayedPhotos.length > visiblePhotos.length
+                    ? ` of ${displayedPhotos.length}`
+                    : ''
+              }`}
         </span>
         <span>
           {draggable
