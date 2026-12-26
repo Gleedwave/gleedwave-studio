@@ -1,13 +1,13 @@
-export type PhotoTool =
-  | 'select'
-  | 'crop'
-  | 'brush'
-  | 'eraser'
+import type { CubeLutData } from '../../lib/colorPresets';
+
+export type CanvasTheme = 'dark' | 'light';
+
+export type PhotoLeftTab =
+  | 'templates'
+  | 'elements'
   | 'text'
-  | 'shape'
-  | 'eyedropper'
-  | 'hand'
-  | 'zoom';
+  | 'adjustments'
+  | 'layers';
 
 export type LayerBlendMode =
   | 'normal'
@@ -34,13 +34,49 @@ export const BLEND_MODES: { value: LayerBlendMode; label: string }[] = [
   { value: 'difference', label: 'Difference' },
 ];
 
-export type LayerKind = 'raster' | 'text' | 'shape';
-export type ShapeKind = 'rect' | 'rounded-rect' | 'ellipse' | 'triangle' | 'star' | 'line';
+export type LayerKind = 'image' | 'text' | 'shape';
+export type ShapeKind =
+  | 'rect'
+  | 'rounded-rect'
+  | 'ellipse'
+  | 'triangle'
+  | 'star'
+  | 'polygon'
+  | 'line';
 export type TextAlignMode = 'left' | 'center' | 'right';
-export type ExportMime = 'image/png' | 'image/jpeg' | 'image/webp';
-export type ResamplingQuality = 'smooth' | 'pixelated';
-export type CropAspectPreset = 'free' | '1:1' | '4:5' | '16:9' | '9:16' | '4:3' | '3:2';
-export type CanvasTheme = 'dark' | 'light';
+export type ExportMime = 'image/png' | 'image/jpeg';
+
+/**
+ * Serializable pixel mask descriptor attached to any layer.
+ * Designed as a clean extension point for brush / selection / AI pixel masks.
+ */
+export interface LayerMaskData {
+  enabled: boolean;
+  inverted: boolean;
+  feather: number; // 0..50 px
+  /** Grayscale/alpha PNG data URL (white = visible, black = masked out) */
+  maskDataUrl: string | null;
+  width: number;
+  height: number;
+}
+
+export interface LayerShadow {
+  enabled: boolean;
+  color: string;
+  blur: number;
+  offsetX: number;
+  offsetY: number;
+  opacity: number; // 0..1
+}
+
+export const DEFAULT_LAYER_SHADOW: LayerShadow = {
+  enabled: false,
+  color: '#000000',
+  blur: 16,
+  offsetX: 0,
+  offsetY: 6,
+  opacity: 0.35,
+};
 
 export interface BaseLayer {
   id: string;
@@ -50,22 +86,36 @@ export interface BaseLayer {
   locked: boolean;
   opacity: number; // 0..100
   blendMode: LayerBlendMode;
-  x: number; // top-left X in document pixels
-  y: number; // top-left Y in document pixels
+  x: number; // top-left X in document coordinates
+  y: number; // top-left Y in document coordinates
   width: number;
   height: number;
   rotation: number; // degrees
   flipX: boolean;
   flipY: boolean;
+  shadow?: LayerShadow;
+  /** Extension slot for pixel masks (brush, AI cutout, gradient mask) */
+  mask?: LayerMaskData | null;
 }
 
-export interface RasterLayer extends BaseLayer {
-  kind: 'raster';
-  /** PNG data URL representing the raster layer's pixel buffer */
-  dataUrl: string;
-  /** Intrinsic bitmap dimensions of dataUrl */
-  bitmapWidth: number;
-  bitmapHeight: number;
+export interface ActiveLutState {
+  id: string;
+  name: string;
+  intensity: number; // 0..100
+  /** Embedded .cube 3D LUT table for imported custom LUTs so layer JSON is 100% self-contained */
+  cubeLut?: CubeLutData | null;
+}
+
+export interface ImageLayer extends BaseLayer {
+  kind: 'image';
+  /** Data URL or same-origin/CORS-safe image URL (original image is never overwritten) */
+  src: string;
+  naturalWidth: number;
+  naturalHeight: number;
+  /** Non-destructive Lightroom-style adjustments stored directly in layer JSON state */
+  adjustments?: Partial<ColorAdjustments>;
+  /** Active preset or imported .cube LUT stored directly in layer JSON state */
+  activeLut?: ActiveLutState | null;
 }
 
 export interface TextLayer extends BaseLayer {
@@ -73,11 +123,14 @@ export interface TextLayer extends BaseLayer {
   text: string;
   fontFamily: string;
   fontSize: number;
-  fontWeight: number;
+  fontWeight: number; // 300..900
+  fontStyle: 'normal' | 'italic';
   color: string;
   align: TextAlignMode;
   lineHeight: number;
-  shadow: boolean;
+  letterSpacing: number;
+  strokeColor?: string;
+  strokeWidth?: number;
 }
 
 export interface ShapeLayer extends BaseLayer {
@@ -88,10 +141,16 @@ export interface ShapeLayer extends BaseLayer {
   strokeColor: string;
   strokeWidth: number;
   cornerRadius: number;
+  sides?: number; // for polygon / star points
 }
 
-export type PhotoLayer = RasterLayer | TextLayer | ShapeLayer;
+export type PhotoLayer = ImageLayer | TextLayer | ShapeLayer;
 
+/**
+ * Shared Lightroom-style color adjustment parameters.
+ * Preserved identically for compatibility with src/lib/colorPresets.ts
+ * and ready to feed both Canvas2D and upcoming WebGL2 shader uniforms.
+ */
 export interface ColorAdjustments {
   // Light
   exposure: number; // -100..100
@@ -131,195 +190,13 @@ export const DEFAULT_ADJUSTMENTS: ColorAdjustments = {
   fade: 0,
 };
 
-export interface LookPreset {
-  id: string;
-  name: string;
-  swatch: [string, string, string];
-  adjustments: Partial<ColorAdjustments>;
-}
-
-export const LOOK_PRESETS: LookPreset[] = [
-  {
-    id: 'clean-natural',
-    name: 'Clean Natural',
-    swatch: ['#e0f2fe', '#93c5fd', '#1e293b'],
-    adjustments: {
-      exposure: 6,
-      contrast: 10,
-      highlights: -10,
-      shadows: 14,
-      whites: 8,
-      blacks: -4,
-      temperature: 4,
-      tint: 0,
-      vibrance: 14,
-      saturation: 4,
-      clarity: 12,
-      blur: 0,
-      vignette: 8,
-      grain: 0,
-      fade: 0,
-    },
-  },
-  {
-    id: 'warm-film',
-    name: 'Warm Film',
-    swatch: ['#fde68a', '#f59e0b', '#78350f'],
-    adjustments: {
-      exposure: 8,
-      contrast: 14,
-      highlights: -18,
-      shadows: 18,
-      whites: 6,
-      blacks: 10,
-      temperature: 26,
-      tint: 8,
-      vibrance: 12,
-      saturation: -6,
-      clarity: 6,
-      blur: 0,
-      vignette: 22,
-      grain: 22,
-      fade: 18,
-    },
-  },
-  {
-    id: 'moody-dark',
-    name: 'Moody Dark',
-    swatch: ['#334155', '#1e293b', '#020617'],
-    adjustments: {
-      exposure: -14,
-      contrast: 26,
-      highlights: -26,
-      shadows: -12,
-      whites: -8,
-      blacks: -22,
-      temperature: -10,
-      tint: -4,
-      vibrance: -12,
-      saturation: -18,
-      clarity: 24,
-      blur: 0,
-      vignette: 42,
-      grain: 14,
-      fade: 8,
-    },
-  },
-  {
-    id: 'high-contrast-bw',
-    name: 'High-Contrast B&W',
-    swatch: ['#f8fafc', '#64748b', '#09090b'],
-    adjustments: {
-      exposure: 4,
-      contrast: 46,
-      highlights: 12,
-      shadows: -16,
-      whites: 22,
-      blacks: -24,
-      temperature: 0,
-      tint: 0,
-      vibrance: 0,
-      saturation: -100,
-      clarity: 34,
-      blur: 0,
-      vignette: 28,
-      grain: 18,
-      fade: 4,
-    },
-  },
-  {
-    id: 'cool-cinema',
-    name: 'Cool Cinema',
-    swatch: ['#22d3ee', '#0284c7', '#0f172a'],
-    adjustments: {
-      exposure: -4,
-      contrast: 22,
-      highlights: -16,
-      shadows: 12,
-      whites: 4,
-      blacks: -12,
-      temperature: -24,
-      tint: -8,
-      vibrance: 18,
-      saturation: -8,
-      clarity: 18,
-      blur: 0,
-      vignette: 32,
-      grain: 10,
-      fade: 10,
-    },
-  },
-];
-
-export interface CropRect {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  straighten: number; // -45..45 degrees
-  aspect: CropAspectPreset;
-}
-
-export interface BrushSettings {
-  size: number;
-  hardness: number; // 0..100
-  opacity: number; // 1..100
-  color: string;
-}
-
-export interface ShapeToolSettings {
-  shapeKind: ShapeKind;
-  fillColor: string;
-  fillEnabled: boolean;
-  strokeColor: string;
-  strokeWidth: number;
-  cornerRadius: number;
-}
-
-export interface TextToolSettings {
-  fontFamily: string;
-  fontSize: number;
-  fontWeight: number;
-  color: string;
-  align: TextAlignMode;
-  shadow: boolean;
-}
-
 export type WatermarkCorner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
 
 export interface BrandWatermarkConfig {
   enabled: boolean;
   mode: 'logo' | 'text';
   corner: WatermarkCorner;
-  opacity: number; // 0.1 .. 1
-}
-
-export const DEFAULT_BRAND_WATERMARK: BrandWatermarkConfig = {
-  enabled: false,
-  mode: 'logo',
-  corner: 'bottom-right',
-  opacity: 0.78,
-};
-
-export interface PhotoDocumentSnapshot {
-  docWidth: number;
-  docHeight: number;
-  layers: PhotoLayer[]; // ordered bottom-to-top (index 0 = background, last = topmost)
-  selectedLayerId: string | null;
-  adjustments: ColorAdjustments;
-  activePresetId: string | null;
-}
-
-export interface PhotoProjectState extends PhotoDocumentSnapshot {
-  version: 2;
-  theme: CanvasTheme;
-  showRulers: boolean;
-  showGuides: boolean;
-  exportFormat: ExportMime;
-  exportQuality: number; // 0.1..1
-  exportResampling: ResamplingQuality;
-  presetIntensity: number; // 0..100
-  brandWatermark: BrandWatermarkConfig;
+  opacity: number;
 }
 
 export interface HistogramData {
@@ -328,6 +205,58 @@ export interface HistogramData {
   b: Uint32Array;
   luma: Uint32Array;
   maxCount: number;
+}
+
+export interface PhotoDocumentSnapshot {
+  docWidth: number;
+  docHeight: number;
+  backgroundColor: string;
+  transparentBackground: boolean;
+  /** Ordered bottom-to-top (index 0 = lowest z-index, last = topmost) */
+  layers: PhotoLayer[];
+  selectedLayerId: string | null;
+  adjustments: ColorAdjustments;
+  activePresetId: string | null;
+}
+
+export interface PhotoProjectState extends PhotoDocumentSnapshot {
+  version: 3;
+  theme: CanvasTheme;
+  snapEnabled: boolean;
+  showGrid: boolean;
+  exportQuality: number; // 0.1..1 for JPG
+}
+
+export interface SnapGuide {
+  orientation: 'V' | 'H';
+  /** Coordinate along the perpendicular axis in document space */
+  position: number;
+  /** Visible segment start/end along the guide axis */
+  start: number;
+  end: number;
+  kind: 'canvas-center' | 'canvas-edge' | 'layer';
+}
+
+export interface CanvasSizePreset {
+  id: string;
+  label: string;
+  category: string;
+  width: number;
+  height: number;
+}
+
+export interface PhotoTemplatePreset {
+  id: string;
+  name: string;
+  category: 'social' | 'editorial' | 'product' | 'poster' | 'blank';
+  description: string;
+  docWidth: number;
+  docHeight: number;
+  backgroundColor: string;
+  transparentBackground?: boolean;
+  swatch: [string, string, string];
+  buildLayers: (docW: number, docH: number) => PhotoLayer[];
+  adjustments?: Partial<ColorAdjustments>;
 }
 
 export function createLayerId(prefix = 'layer'): string {
@@ -339,35 +268,23 @@ export function blendModeToCompositeOp(mode: LayerBlendMode): GlobalCompositeOpe
   return mode;
 }
 
-export function formatFileBytes(bytes: number | null): string {
-  if (bytes === null || !Number.isFinite(bytes)) return '—';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-export function mimeToExt(mime: ExportMime): string {
-  if (mime === 'image/jpeg') return 'jpg';
-  if (mime === 'image/webp') return 'webp';
-  return 'png';
-}
-
-export function aspectRatioNumber(preset: CropAspectPreset): number | null {
-  switch (preset) {
-    case '1:1':
-      return 1;
-    case '4:5':
-      return 4 / 5;
-    case '16:9':
-      return 16 / 9;
-    case '9:16':
-      return 9 / 16;
-    case '4:3':
-      return 4 / 3;
-    case '3:2':
-      return 3 / 2;
-    case 'free':
-    default:
-      return null;
-  }
+export function isNeutralAdjustments(adj: Partial<ColorAdjustments> | undefined): boolean {
+  if (!adj) return true;
+  return (
+    (adj.exposure ?? 0) === 0 &&
+    (adj.contrast ?? 0) === 0 &&
+    (adj.highlights ?? 0) === 0 &&
+    (adj.shadows ?? 0) === 0 &&
+    (adj.whites ?? 0) === 0 &&
+    (adj.blacks ?? 0) === 0 &&
+    (adj.temperature ?? 0) === 0 &&
+    (adj.tint ?? 0) === 0 &&
+    (adj.vibrance ?? 0) === 0 &&
+    (adj.saturation ?? 0) === 0 &&
+    (adj.clarity ?? 0) === 0 &&
+    (adj.blur ?? 0) === 0 &&
+    (adj.vignette ?? 0) === 0 &&
+    (adj.grain ?? 0) === 0 &&
+    (adj.fade ?? 0) === 0
+  );
 }

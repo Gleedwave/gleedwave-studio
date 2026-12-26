@@ -24,10 +24,12 @@
     "@fontsource/space-grotesk": "^6.0.0",
     "@imgly/background-removal": "^1.7.0",
     "fflate": "^0.8.4",
+    "konva": "^10.14.0",
     "lucide-react": "^1.96.0",
     "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "react-konva": "^19.3.2",
     "react-router-dom": "^7.18.8",
     "three": "^0.188.0",
     "wavesurfer.js": "^8.1.6"

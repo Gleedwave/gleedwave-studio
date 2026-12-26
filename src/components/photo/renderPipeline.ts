@@ -1,0 +1,370 @@
+/**
+ * Modular client-side rendering pipeline for /photo.
+ *
+ * Architecture:
+ * - ColorGradingProcessor: Defaults to WebGL2 fragment shader renderer (webglAdjustments.ts)
+ *   with automatic Canvas2D fallback when WebGL2 is unavailable.
+ * - PixelMaskProcessor: Swappable mask compositing interface (ready for brush/AI pixel masks).
+ * - useProcessedLayerImage: React hook returning a non-destructive CanvasImageSource for
+ *   react-konva <Image /> (never mutates the original source image).
+ */
+
+import { useEffect, useRef, useState } from 'react';
+import {
+  DEFAULT_ADJUSTMENTS,
+  isNeutralAdjustments,
+  type ActiveLutState,
+  type ColorAdjustments,
+  type LayerMaskData,
+} from './types';
+import { applyColorGradingToImageData } from './colorEngine';
+import { applyCubeLutToImageData, webgl2AdjustmentRenderer } from './webglAdjustments';
+
+export interface ColorGradingProcessor {
+  readonly id: string;
+  readonly backend: 'canvas2d' | 'webgl2';
+  isSupported(): boolean;
+  process(
+    source: HTMLImageElement | HTMLCanvasElement,
+    adjustments: ColorAdjustments,
+    targetCanvas?: HTMLCanvasElement,
+    activeLut?: ActiveLutState | null,
+  ): HTMLCanvasElement;
+  dispose?(): void;
+}
+
+export interface PixelMaskProcessor {
+  readonly id: string;
+  readonly backend: 'canvas2d' | 'webgl2';
+  applyMask(
+    source: HTMLImageElement | HTMLCanvasElement,
+    mask: LayerMaskData,
+    maskSource: HTMLImageElement | HTMLCanvasElement | null,
+    targetCanvas?: HTMLCanvasElement,
+  ): HTMLCanvasElement;
+  dispose?(): void;
+}
+
+function getSourceSize(src: HTMLImageElement | HTMLCanvasElement): { width: number; height: number } {
+  if (src instanceof HTMLImageElement) {
+    return {
+      width: Math.max(1, src.naturalWidth || src.width),
+      height: Math.max(1, src.naturalHeight || src.height),
+    };
+  }
+  return {
+    width: Math.max(1, src.width),
+    height: Math.max(1, src.height),
+  };
+}
+
+/**
+ * Fallback 100% client-side Canvas2D color grading processor (used if WebGL2 is unavailable).
+ */
+export class Canvas2DColorGradingProcessor implements ColorGradingProcessor {
+  readonly id = 'canvas2d-default';
+  readonly backend = 'canvas2d' as const;
+
+  isSupported(): boolean {
+    return typeof document !== 'undefined';
+  }
+
+  process(
+    source: HTMLImageElement | HTMLCanvasElement,
+    adjustments: ColorAdjustments,
+    targetCanvas?: HTMLCanvasElement,
+    activeLut?: ActiveLutState | null,
+  ): HTMLCanvasElement {
+    const { width, height } = getSourceSize(source);
+    const out = targetCanvas ?? document.createElement('canvas');
+    if (out.width !== width) out.width = width;
+    if (out.height !== height) out.height = height;
+    const ctx = out.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return out;
+
+    ctx.clearRect(0, 0, width, height);
+    ctx.filter = adjustments.blur > 0 ? `blur(${adjustments.blur.toFixed(1)}px)` : 'none';
+    ctx.drawImage(source, 0, 0, width, height);
+    ctx.filter = 'none';
+
+    const nonBlurAdjustments: ColorAdjustments = { ...adjustments, blur: 0 };
+    const hasAdj = !isNeutralAdjustments(nonBlurAdjustments);
+    const hasLut = Boolean(activeLut?.cubeLut && activeLut.intensity > 0);
+    if (hasAdj || hasLut) {
+      try {
+        const imgData = ctx.getImageData(0, 0, width, height);
+        if (hasAdj) {
+          applyColorGradingToImageData(imgData, nonBlurAdjustments);
+        }
+        if (hasLut && activeLut?.cubeLut) {
+          applyCubeLutToImageData(
+            imgData,
+            activeLut.cubeLut,
+            Math.max(0, Math.min(1, activeLut.intensity / 100)),
+          );
+        }
+        ctx.putImageData(imgData, 0, 0);
+      } catch {
+        // Cross-origin tainted canvas fallback: leave drawn source intact
+      }
+    }
+    return out;
+  }
+}
+
+/**
+ * Default Canvas2D alpha pixel mask processor.
+ */
+export class Canvas2DPixelMaskProcessor implements PixelMaskProcessor {
+  readonly id = 'canvas2d-mask-default';
+  readonly backend = 'canvas2d' as const;
+
+  applyMask(
+    source: HTMLImageElement | HTMLCanvasElement,
+    mask: LayerMaskData,
+    maskSource: HTMLImageElement | HTMLCanvasElement | null,
+    targetCanvas?: HTMLCanvasElement,
+  ): HTMLCanvasElement {
+    const { width, height } = getSourceSize(source);
+    const out = targetCanvas ?? document.createElement('canvas');
+    if (out.width !== width) out.width = width;
+    if (out.height !== height) out.height = height;
+    const ctx = out.getContext('2d');
+    if (!ctx) return out;
+
+    ctx.clearRect(0, 0, width, height);
+    ctx.drawImage(source, 0, 0, width, height);
+
+    if (!mask.enabled || !maskSource) {
+      return out;
+    }
+
+    const maskCanvas = document.createElement('canvas');
+    maskCanvas.width = width;
+    maskCanvas.height = height;
+    const mctx = maskCanvas.getContext('2d');
+    if (!mctx) return out;
+
+    if (mask.feather > 0) {
+      mctx.filter = `blur(${mask.feather.toFixed(1)}px)`;
+    }
+    mctx.drawImage(maskSource, 0, 0, width, height);
+    mctx.filter = 'none';
+
+    ctx.save();
+    ctx.globalCompositeOperation = mask.inverted ? 'destination-out' : 'destination-in';
+    ctx.drawImage(maskCanvas, 0, 0, width, height);
+    ctx.restore();
+
+    return out;
+  }
+}
+
+// ============================================================
+// Pluggable Processor Registry (WebGL2 primary + Canvas2D fallback)
+// ============================================================
+
+const canvas2dFallbackProcessor = new Canvas2DColorGradingProcessor();
+let activeColorProcessor: ColorGradingProcessor | null = null;
+let activeMaskProcessor: PixelMaskProcessor = new Canvas2DPixelMaskProcessor();
+
+export function registerColorGradingProcessor(processor: ColorGradingProcessor): void {
+  if (processor.isSupported()) {
+    activeColorProcessor = processor;
+  }
+}
+
+export function getColorGradingProcessor(): ColorGradingProcessor {
+  if (!activeColorProcessor) {
+    activeColorProcessor = webgl2AdjustmentRenderer.isSupported()
+      ? webgl2AdjustmentRenderer
+      : canvas2dFallbackProcessor;
+  }
+  return activeColorProcessor;
+}
+
+export function registerPixelMaskProcessor(processor: PixelMaskProcessor): void {
+  activeMaskProcessor = processor;
+}
+
+export function getPixelMaskProcessor(): PixelMaskProcessor {
+  return activeMaskProcessor;
+}
+
+export function mergeAdjustments(
+  globalAdj: ColorAdjustments,
+  layerAdj?: Partial<ColorAdjustments>,
+): ColorAdjustments {
+  if (!layerAdj) return globalAdj;
+  const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
+  return {
+    exposure: clamp(globalAdj.exposure + (layerAdj.exposure ?? 0), -100, 100),
+    contrast: clamp(globalAdj.contrast + (layerAdj.contrast ?? 0), -100, 100),
+    highlights: clamp(globalAdj.highlights + (layerAdj.highlights ?? 0), -100, 100),
+    shadows: clamp(globalAdj.shadows + (layerAdj.shadows ?? 0), -100, 100),
+    whites: clamp(globalAdj.whites + (layerAdj.whites ?? 0), -100, 100),
+    blacks: clamp(globalAdj.blacks + (layerAdj.blacks ?? 0), -100, 100),
+    temperature: clamp(globalAdj.temperature + (layerAdj.temperature ?? 0), -100, 100),
+    tint: clamp(globalAdj.tint + (layerAdj.tint ?? 0), -100, 100),
+    vibrance: clamp(globalAdj.vibrance + (layerAdj.vibrance ?? 0), -100, 100),
+    saturation: clamp(globalAdj.saturation + (layerAdj.saturation ?? 0), -100, 100),
+    clarity: clamp(globalAdj.clarity + (layerAdj.clarity ?? 0), -100, 100),
+    blur: clamp(globalAdj.blur + (layerAdj.blur ?? 0), 0, 20),
+    vignette: clamp(globalAdj.vignette + (layerAdj.vignette ?? 0), -100, 100),
+    grain: clamp(globalAdj.grain + (layerAdj.grain ?? 0), 0, 100),
+    fade: clamp(globalAdj.fade + (layerAdj.fade ?? 0), 0, 100),
+  };
+}
+
+// Lightweight in-memory image loader cache
+const loadedImageCache = new Map<string, HTMLImageElement>();
+
+export function loadHtmlImage(src: string): Promise<HTMLImageElement> {
+  const cached = loadedImageCache.get(src);
+  if (cached && cached.complete && cached.naturalWidth > 0) {
+    return Promise.resolve(cached);
+  }
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    if (!src.startsWith('data:') && !src.startsWith('blob:')) {
+      img.crossOrigin = 'anonymous';
+    }
+    img.onload = () => {
+      loadedImageCache.set(src, img);
+      resolve(img);
+    };
+    img.onerror = () => reject(new Error('Failed to load image'));
+    img.src = src;
+  });
+}
+
+/**
+ * Loads an image layer's source and runs it non-destructively through the active
+ * WebGL2 ColorGradingProcessor (with .cube LUT support) and PixelMaskProcessor.
+ * Passing bypassAdjustments=true instantly returns the ungraded source for Before/After comparison.
+ */
+export function useProcessedLayerImage(
+  src: string,
+  globalAdjustments: ColorAdjustments,
+  layerAdjustments?: Partial<ColorAdjustments>,
+  mask?: LayerMaskData | null,
+  activeLut?: ActiveLutState | null,
+  bypassAdjustments = false,
+): HTMLImageElement | HTMLCanvasElement | null {
+  const [baseImage, setBaseImage] = useState<HTMLImageElement | null>(() => {
+    const cached = loadedImageCache.get(src);
+    return cached && cached.complete && cached.naturalWidth > 0 ? cached : null;
+  });
+  const [maskImage, setMaskImage] = useState<HTMLImageElement | null>(null);
+  const [surface, setSurface] = useState<HTMLImageElement | HTMLCanvasElement | null>(null);
+  const gradeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const maskCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const cached = loadedImageCache.get(src);
+    if (cached && cached.complete && cached.naturalWidth > 0) {
+      setBaseImage(cached);
+      return;
+    }
+    loadHtmlImage(src)
+      .then((img) => {
+        if (active) setBaseImage(img);
+      })
+      .catch(() => {
+        if (active) setBaseImage(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [src]);
+
+  const maskDataUrl = mask?.enabled ? mask.maskDataUrl : null;
+  useEffect(() => {
+    if (!maskDataUrl) {
+      setMaskImage(null);
+      return;
+    }
+    let active = true;
+    loadHtmlImage(maskDataUrl)
+      .then((img) => {
+        if (active) setMaskImage(img);
+      })
+      .catch(() => {
+        if (active) setMaskImage(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [maskDataUrl]);
+
+  const effectiveAdj = mergeAdjustments(
+    globalAdjustments ?? DEFAULT_ADJUSTMENTS,
+    layerAdjustments,
+  );
+  const adjKey = JSON.stringify(effectiveAdj);
+  const lutKey = activeLut
+    ? `${activeLut.id}:${activeLut.intensity}:${activeLut.cubeLut?.size ?? 0}:${activeLut.cubeLut?.table.length ?? 0}`
+    : 'none';
+  const maskKey = mask
+    ? `${mask.enabled}:${mask.inverted}:${mask.feather}:${mask.maskDataUrl ?? ''}`
+    : 'none';
+
+  useEffect(() => {
+    if (!baseImage) {
+      setSurface(null);
+      return;
+    }
+
+    const hasLut = Boolean(activeLut?.cubeLut && activeLut.intensity > 0);
+    const needsGrading = !bypassAdjustments && (!isNeutralAdjustments(effectiveAdj) || hasLut);
+    const needsMask = Boolean(mask?.enabled && maskImage);
+
+    if (!needsGrading && !needsMask) {
+      setSurface(baseImage);
+      return;
+    }
+
+    let rafId = 0;
+    rafId = window.requestAnimationFrame(() => {
+      let current: HTMLImageElement | HTMLCanvasElement = baseImage;
+      if (needsGrading) {
+        if (!gradeCanvasRef.current) {
+          gradeCanvasRef.current = document.createElement('canvas');
+        }
+        const processor = getColorGradingProcessor();
+        current = processor.process(
+          current,
+          effectiveAdj,
+          gradeCanvasRef.current,
+          activeLut,
+        );
+      }
+      if (needsMask && mask) {
+        if (!maskCanvasRef.current) {
+          maskCanvasRef.current = document.createElement('canvas');
+        }
+        current = activeMaskProcessor.applyMask(
+          current,
+          mask,
+          maskImage,
+          maskCanvasRef.current,
+        );
+      }
+      // Clone a shallow reference or new canvas reference if needed so KonvaImage detects canvas redraw
+      const displayCanvas = document.createElement('canvas');
+      const w = current instanceof HTMLImageElement ? current.naturalWidth : current.width;
+      const h = current instanceof HTMLImageElement ? current.naturalHeight : current.height;
+      displayCanvas.width = Math.max(1, w);
+      displayCanvas.height = Math.max(1, h);
+      const dctx = displayCanvas.getContext('2d');
+      if (dctx) dctx.drawImage(current, 0, 0);
+      setSurface(displayCanvas);
+    });
+
+    return () => window.cancelAnimationFrame(rafId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [baseImage, maskImage, adjKey, lutKey, maskKey, bypassAdjustments]);
+
+  return surface;
+}

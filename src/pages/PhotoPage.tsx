@@ -7,24 +7,16 @@ import {
   type ChangeEvent,
 } from 'react';
 import {
-  Upload,
-  Undo2,
-  Redo2,
-  Maximize2,
-  Sun,
+  Download,
+  FileJson,
+  FolderOpen,
   Moon,
-  PanelRightClose,
-  PanelRightOpen,
-  Send,
-  ChevronDown,
-  LayoutTemplate,
-  Scissors,
-  CloudUpload,
-  Archive,
-  Eraser,
-  Loader2,
+  Redo2,
+  Sun,
+  Undo2,
+  Upload,
 } from 'lucide-react';
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { EditorToolbar } from '../components/EditorToolbar';
 import { useStudioProject } from '../utils/projectStore';
 import { useBrainStore } from '../utils/brainStore';
@@ -34,81 +26,55 @@ import {
   type SharedColorPreset,
 } from '../lib/colorPresets';
 import {
-  DRIVE_API_ENDPOINT,
   consumeStudioHandoff,
-  createStudioHandoff,
   handoffPayloadToFile,
-  saveBlobToGleedwaveDrive,
 } from '../lib/studioHandoff';
 import type { StudioHandoffState } from '../utils/studioRouter';
 import {
-  removeBackgroundClientSide,
-  type BackgroundRemovalProgress,
-} from '../utils/backgroundRemoval';
-import {
   DEFAULT_ADJUSTMENTS,
-  DEFAULT_BRAND_WATERMARK,
-  aspectRatioNumber,
   createLayerId,
-  mimeToExt,
-  type BrandWatermarkConfig,
-  type BrushSettings,
   type ColorAdjustments,
-  type CropAspectPreset,
-  type CropRect,
-  type HistogramData,
+  type ExportMime,
+  type ImageLayer,
   type PhotoDocumentSnapshot,
   type PhotoLayer,
+  type PhotoLeftTab,
   type PhotoProjectState,
-  type PhotoTool,
-  type RasterLayer,
-  type ResamplingQuality,
+  type PhotoTemplatePreset,
+  type ShapeKind,
   type ShapeLayer,
-  type ShapeToolSettings,
   type TextLayer,
-  type TextToolSettings,
 } from '../components/photo/types';
+import { createDefaultPhotoLayers } from '../components/photo/templates';
 import {
-  computeHistogram,
-  renderGradedCanvas,
-} from '../components/photo/colorEngine';
-import {
-  RasterImageCache,
-  applyCropToDocument,
-  compositeLayers,
-  createBlankRasterDataUrl,
-  createDefaultPhotoDocument,
-  importImageFileAsRasterLayer,
-  mergeLayersToRaster,
-  resizeDocument,
-} from '../components/photo/compositor';
-import { ToolsRail } from '../components/photo/ToolsRail';
-import { ToolOptionsBar } from '../components/photo/ToolOptionsBar';
-import { CanvasStage } from '../components/photo/CanvasStage';
-import { AdjustmentsPanel } from '../components/photo/AdjustmentsPanel';
-import { LayersPanel } from '../components/photo/LayersPanel';
-import { ResizeExportModal } from '../components/photo/ResizeExportModal';
-import { PhotoBatchModal } from '../components/photo/PhotoBatchModal';
+  downloadDataUrl,
+  downloadTextFile,
+  normalizeStoredPhotoProject,
+  parsePhotoDocumentJSON,
+  readImageFileToLayer,
+  serializePhotoDocument,
+} from '../components/photo/serializer';
+import { KonvaStage, type KonvaStageHandle } from '../components/photo/KonvaStage';
+import { LeftRail } from '../components/photo/LeftRail';
+import { PropertiesPanel } from '../components/photo/PropertiesPanel';
 import '../components/photo/photoEditor.css';
 
-const MAX_HISTORY = 40;
+const MAX_HISTORY = 50;
 
 let cachedInitialProject: PhotoProjectState | null = null;
 
 function getInitialPhotoProjectState(): PhotoProjectState {
   if (cachedInitialProject) return cachedInitialProject;
-  const doc = createDefaultPhotoDocument();
+  const starter = createDefaultPhotoLayers();
   cachedInitialProject = {
-    version: 2,
-    ...doc,
+    version: 3,
+    ...starter,
+    adjustments: { ...DEFAULT_ADJUSTMENTS },
+    activePresetId: null,
     theme: 'dark',
-    showRulers: true,
-    showGuides: false,
-    exportFormat: 'image/webp',
-    exportQuality: 0.9,
-    exportResampling: 'smooth',
-    presetIntensity: 100,
-    brandWatermark: { ...DEFAULT_BRAND_WATERMARK },
+    snapEnabled: true,
+    showGrid: false,
+    exportQuality: 0.92,
   };
   return cachedInitialProject;
 }
@@ -117,6 +83,8 @@ function extractSnapshot(state: PhotoProjectState): PhotoDocumentSnapshot {
   return {
     docWidth: state.docWidth,
     docHeight: state.docHeight,
+    backgroundColor: state.backgroundColor,
+    transparentBackground: state.transparentBackground,
     layers: state.layers,
     selectedLayerId: state.selectedLayerId,
     adjustments: state.adjustments,
@@ -124,109 +92,31 @@ function extractSnapshot(state: PhotoProjectState): PhotoDocumentSnapshot {
   };
 }
 
-function normalizePhotoProject(raw: unknown): PhotoProjectState {
-  const defaults = getInitialPhotoProjectState();
-  if (!raw || typeof raw !== 'object') return defaults;
-  const rec = raw as Partial<PhotoProjectState>;
-  if (
-    rec.version !== 2 ||
-    !Array.isArray(rec.layers) ||
-    rec.layers.length === 0 ||
-    typeof rec.docWidth !== 'number' ||
-    typeof rec.docHeight !== 'number'
-  ) {
-    return defaults;
-  }
-
-  return {
-    version: 2,
-    docWidth: Math.max(16, Math.min(8192, Math.round(rec.docWidth))),
-    docHeight: Math.max(16, Math.min(8192, Math.round(rec.docHeight))),
-    layers: rec.layers,
-    selectedLayerId:
-      typeof rec.selectedLayerId === 'string' &&
-      rec.layers.some((l) => l.id === rec.selectedLayerId)
-        ? rec.selectedLayerId
-        : rec.layers[rec.layers.length - 1]?.id ?? null,
-    adjustments: {
-      ...DEFAULT_ADJUSTMENTS,
-      ...(rec.adjustments && typeof rec.adjustments === 'object' ? rec.adjustments : {}),
-    },
-    activePresetId: typeof rec.activePresetId === 'string' ? rec.activePresetId : null,
-    theme: rec.theme === 'light' ? 'light' : 'dark',
-    showRulers: typeof rec.showRulers === 'boolean' ? rec.showRulers : true,
-    showGuides: typeof rec.showGuides === 'boolean' ? rec.showGuides : false,
-    exportFormat:
-      rec.exportFormat === 'image/png' ||
-      rec.exportFormat === 'image/jpeg' ||
-      rec.exportFormat === 'image/webp'
-        ? rec.exportFormat
-        : 'image/webp',
-    exportQuality:
-      typeof rec.exportQuality === 'number'
-        ? Math.max(0.1, Math.min(1, rec.exportQuality))
-        : 0.9,
-    exportResampling: rec.exportResampling === 'pixelated' ? 'pixelated' : 'smooth',
-    presetIntensity:
-      typeof rec.presetIntensity === 'number' && Number.isFinite(rec.presetIntensity)
-        ? Math.max(0, Math.min(100, Math.round(rec.presetIntensity)))
-        : 100,
-    brandWatermark: {
-      ...DEFAULT_BRAND_WATERMARK,
-      ...(rec.brandWatermark && typeof rec.brandWatermark === 'object'
-        ? rec.brandWatermark
-        : {}),
-    },
-  };
-}
-
-function makeCenteredCropForAspect(
-  docW: number,
-  docH: number,
-  aspect: CropAspectPreset,
-  straighten: number,
-): CropRect {
-  const ratio = aspectRatioNumber(aspect);
-  if (ratio === null) {
-    return { x: 0, y: 0, width: docW, height: docH, straighten, aspect };
-  }
-  let cw = docW;
-  let ch = docH;
-  if (docW / docH > ratio) {
-    cw = Math.round(docH * ratio);
-  } else {
-    ch = Math.round(docW / ratio);
-  }
-  return {
-    x: Math.round((docW - cw) / 2),
-    y: Math.round((docH - ch) / 2),
-    width: Math.max(32, cw),
-    height: Math.max(32, ch),
-    straighten,
-    aspect,
-  };
+function slugifyFilename(name: string): string {
+  return (
+    name
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || 'gleedwave-photo'
+  );
 }
 
 export default function PhotoPage() {
-  const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const { activeKit } = useBrainStore();
   const {
     presets: colorPresets,
-    savePreset: saveSharedPreset,
     importCube: importCubePreset,
-    removePreset: deleteSharedPreset,
+    removePreset: removeCustomPreset,
   } = useColorPresetsStore();
 
   const initialData = useMemo(() => getInitialPhotoProjectState(), []);
-  const [imageCache] = useState(() => new RasterImageCache());
-  const [ungradedCanvas] = useState(() => document.createElement('canvas'));
-  const [gradedCanvas] = useState(() => document.createElement('canvas'));
-
-  const viewportRef = useRef<HTMLDivElement | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const interactionSnapshotRef = useRef<PhotoDocumentSnapshot | null>(null);
-  const consumedHandoffIdRef = useRef<string | null>(null);
+  const normalize = useCallback(
+    (raw: unknown) => normalizeStoredPhotoProject(raw, initialData),
+    [initialData],
+  );
 
   const {
     projectName,
@@ -236,148 +126,83 @@ export default function PhotoPage() {
     saveStatus,
   } = useStudioProject<PhotoProjectState>({
     toolId: 'photo',
-    defaultName: 'Studio Photo Edit',
+    defaultName: 'Studio Photo',
     initialData,
-    schemaVersion: 2,
-    normalize: normalizePhotoProject,
+    schemaVersion: 3,
+    normalize,
     getSummary: (s) =>
       `${s.docWidth}×${s.docHeight} · ${s.layers.length} layer${s.layers.length === 1 ? '' : 's'}`,
   });
 
-  const [activeTool, setActiveTool] = useState<PhotoTool>('select');
-  const [zoom, setZoom] = useState(0.65);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
-  const [beforeAfterEnabled, setBeforeAfterEnabled] = useState(false);
-  const [beforeAfterSplit, setBeforeAfterSplit] = useState(50);
+  const stageRef = useRef<KonvaStageHandle | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const replaceImageInputRef = useRef<HTMLInputElement | null>(null);
+  const jsonInputRef = useRef<HTMLInputElement | null>(null);
+  const interactionSnapshotRef = useRef<PhotoDocumentSnapshot | null>(null);
+  const consumedHandoffIdRef = useRef<string | null>(null);
+  const locationHandoffRef = useRef(false);
 
-  const [rightDockCollapsed, setRightDockCollapsed] = useState(false);
-  const [adjustmentsCollapsed, setAdjustmentsCollapsed] = useState(false);
-  const [layersCollapsed, setLayersCollapsed] = useState(false);
-
-  const [modalOpen, setModalOpen] = useState(false);
-  const [modalTab, setModalTab] = useState<'resize' | 'export'>('export');
-  const [batchOpen, setBatchOpen] = useState(false);
-  const [bgRemoving, setBgRemoving] = useState(false);
-  const [bgProgress, setBgProgress] = useState<BackgroundRemovalProgress | null>(null);
-  const [bgCutoutReady, setBgCutoutReady] = useState(false);
-  const [sendMenuOpen, setSendMenuOpen] = useState(false);
-  const [handoffBusy, setHandoffBusy] = useState(false);
-  const [photoToast, setPhotoToast] = useState<string | null>(null);
-
-  const showToast = useCallback((msg: string) => {
-    setPhotoToast(msg);
-    window.setTimeout(() => {
-      setPhotoToast((cur) => (cur === msg ? null : cur));
-    }, 3200);
-  }, []);
-
-  useEffect(() => {
-    if (!sendMenuOpen) return;
-    const onDown = () => setSendMenuOpen(false);
-    window.addEventListener('pointerdown', onDown);
-    return () => window.removeEventListener('pointerdown', onDown);
-  }, [sendMenuOpen]);
-
-  const [cropRect, setCropRect] = useState<CropRect | null>(null);
-  const [foregroundColor, setForegroundColor] = useState('#38bdf8');
-  const [backgroundColor, setBackgroundColor] = useState('#0f172a');
-
-  const [brushSettings, setBrushSettings] = useState<BrushSettings>({
-    size: 28,
-    hardness: 75,
-    opacity: 90,
-    color: '#38bdf8',
-  });
-
-  const [shapeSettings, setShapeSettings] = useState<ShapeToolSettings>({
-    shapeKind: 'rounded-rect',
-    fillColor: '#38bdf8',
-    fillEnabled: true,
-    strokeColor: '#ffffff',
-    strokeWidth: 3,
-    cornerRadius: 18,
-  });
-
-  const [textSettings, setTextSettings] = useState<TextToolSettings>({
-    fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif',
-    fontSize: 42,
-    fontWeight: 700,
-    color: '#ffffff',
-    align: 'center',
-    shadow: true,
-  });
-
+  const [leftTab, setLeftTab] = useState<PhotoLeftTab>('templates');
+  const [leftCollapsed, setLeftCollapsed] = useState(false);
+  const [rightCollapsed, setRightCollapsed] = useState(false);
+  const [showBefore, setShowBefore] = useState(false);
+  const [defaultFontFamily, setDefaultFontFamily] = useState<string>(
+    activeKit.fonts.heading || '"Space Grotesk", sans-serif',
+  );
   const [past, setPast] = useState<PhotoDocumentSnapshot[]>([]);
   const [future, setFuture] = useState<PhotoDocumentSnapshot[]>([]);
-  const [histogram, setHistogram] = useState<HistogramData | null>(null);
-  const [imageReadyTick, setImageReadyTick] = useState(0);
-  const [renderVersion, setRenderVersion] = useState(0);
+  const [toast, setToast] = useState<string | null>(null);
 
-  // Sync foreground color into brush/shape/text defaults
-  const handleForegroundChange = useCallback((hex: string) => {
-    setForegroundColor(hex);
-    setBrushSettings((b) => ({ ...b, color: hex }));
-    setShapeSettings((s) => ({ ...s, fillColor: hex }));
-    setTextSettings((t) => ({ ...t, color: hex }));
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => {
+      setToast((cur) => (cur === msg ? null : cur));
+    }, 3000);
   }, []);
 
-  const handleSwapColors = useCallback(() => {
-    setForegroundColor(backgroundColor);
-    setBackgroundColor(foregroundColor);
-    setBrushSettings((b) => ({ ...b, color: backgroundColor }));
-    setShapeSettings((s) => ({ ...s, fillColor: backgroundColor }));
-    setTextSettings((t) => ({ ...t, color: backgroundColor }));
-  }, [foregroundColor, backgroundColor]);
-
-  // Fit artboard to viewport
-  const fitToScreen = useCallback(
-    (targetW = state.docWidth, targetH = state.docHeight) => {
-      const vp = viewportRef.current;
-      if (!vp) return;
-      const pad = state.showRulers ? 76 : 56;
-      const availW = Math.max(160, vp.clientWidth - pad);
-      const availH = Math.max(160, vp.clientHeight - pad);
-      const fit = Math.min(availW / Math.max(1, targetW), availH / Math.max(1, targetH), 1);
-      setZoom(Math.max(0.25, Math.min(4, Number(fit.toFixed(2)))));
-      setPan({ x: 0, y: 0 });
-    },
-    [state.docWidth, state.docHeight, state.showRulers],
+  const selectedLayer = useMemo(
+    () => state.layers.find((l) => l.id === state.selectedLayerId) ?? null,
+    [state.layers, state.selectedLayerId],
   );
 
-  // Auto-fit once on initial mount
-  const didInitialFitRef = useRef(false);
-  useEffect(() => {
-    if (didInitialFitRef.current) return;
-    didInitialFitRef.current = true;
-    const id = window.requestAnimationFrame(() => fitToScreen());
-    return () => window.cancelAnimationFrame(id);
-  }, [fitToScreen]);
+  const targetImageLayer = useMemo<ImageLayer | null>(() => {
+    if (selectedLayer?.kind === 'image') return selectedLayer;
+    for (let i = state.layers.length - 1; i >= 0; i--) {
+      if (state.layers[i].kind === 'image') return state.layers[i] as ImageLayer;
+    }
+    return null;
+  }, [selectedLayer, state.layers]);
 
-  // Core document mutation helpers with clean Undo/Redo snapshots
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const pastRef = useRef(past);
+  pastRef.current = past;
+  const futureRef = useRef(future);
+  futureRef.current = future;
+
+  // ============================================================
+  // Undo / Redo History Engine (React 19 StrictMode-pure)
+  // ============================================================
+
   const commitDocChange = useCallback(
-    (
-      updater: (prev: PhotoProjectState) => PhotoProjectState,
-      recordHistory = true,
-    ) => {
-      setProjectState((prev) => {
-        if (recordHistory) {
-          const snap = extractSnapshot(prev);
-          setPast((p) => [...p.slice(-(MAX_HISTORY - 1)), snap]);
-          setFuture([]);
-        }
-        return updater(prev);
-      });
+    (updater: (prev: PhotoProjectState) => PhotoProjectState, recordHistory = true) => {
+      if (recordHistory) {
+        const snap = extractSnapshot(stateRef.current);
+        setPast((p) => [...p.slice(-(MAX_HISTORY - 1)), snap]);
+        setFuture([]);
+      }
+      setProjectState(updater);
     },
     [setProjectState],
   );
 
-  const beginContinuousEdit = useCallback(() => {
+  const beginInteraction = useCallback(() => {
     if (!interactionSnapshotRef.current) {
-      interactionSnapshotRef.current = extractSnapshot(state);
+      interactionSnapshotRef.current = extractSnapshot(stateRef.current);
     }
-  }, [state]);
+  }, []);
 
-  const commitContinuousEdit = useCallback(() => {
+  const commitInteraction = useCallback(() => {
     if (interactionSnapshotRef.current) {
       const snap = interactionSnapshotRef.current;
       interactionSnapshotRef.current = null;
@@ -386,134 +211,654 @@ export default function PhotoPage() {
     }
   }, []);
 
+  useEffect(() => {
+    const onPointerUp = () => commitInteraction();
+    window.addEventListener('pointerup', onPointerUp);
+    return () => window.removeEventListener('pointerup', onPointerUp);
+  }, [commitInteraction]);
+
   const handleUndo = useCallback(() => {
     interactionSnapshotRef.current = null;
-    setPast((prevPast) => {
-      if (prevPast.length === 0) return prevPast;
-      const previous = prevPast[prevPast.length - 1];
-      setProjectState((current) => {
-        const curSnap = extractSnapshot(current);
-        setFuture((f) => [curSnap, ...f.slice(0, MAX_HISTORY - 1)]);
-        return { ...current, ...previous };
-      });
-      return prevPast.slice(0, -1);
-    });
+    const currentPast = pastRef.current;
+    if (currentPast.length === 0) return;
+    const previous = currentPast[currentPast.length - 1];
+    const curSnap = extractSnapshot(stateRef.current);
+    setPast(currentPast.slice(0, -1));
+    setFuture((f) => [curSnap, ...f.slice(0, MAX_HISTORY - 1)]);
+    setProjectState((current) => ({ ...current, ...previous }));
   }, [setProjectState]);
 
   const handleRedo = useCallback(() => {
     interactionSnapshotRef.current = null;
-    setFuture((prevFuture) => {
-      if (prevFuture.length === 0) return prevFuture;
-      const next = prevFuture[0];
-      setProjectState((current) => {
-        const curSnap = extractSnapshot(current);
-        setPast((p) => [...p.slice(-(MAX_HISTORY - 1)), curSnap]);
-        return { ...current, ...next };
-      });
-      return prevFuture.slice(1);
-    });
+    const currentFuture = futureRef.current;
+    if (currentFuture.length === 0) return;
+    const next = currentFuture[0];
+    const curSnap = extractSnapshot(stateRef.current);
+    setFuture(currentFuture.slice(1));
+    setPast((p) => [...p.slice(-(MAX_HISTORY - 1)), curSnap]);
+    setProjectState((current) => ({ ...current, ...next }));
   }, [setProjectState]);
 
-  // Activate tool (initialize CropRect when switching to crop)
-  const handleSelectTool = useCallback(
-    (tool: PhotoTool) => {
-      setActiveTool(tool);
-      if (tool === 'crop') {
-        setCropRect(
-          makeCenteredCropForAspect(state.docWidth, state.docHeight, 'free', 0),
+  // ============================================================
+  // Layer CRUD & Z-Index Operations
+  // ============================================================
+
+  const handleUpdateLayer = useCallback(
+    (id: string, patch: Partial<PhotoLayer>, recordHistory = true) => {
+      commitDocChange(
+        (prev) => ({
+          ...prev,
+          layers: prev.layers.map((l) =>
+            l.id === id ? ({ ...l, ...patch } as PhotoLayer) : l,
+          ),
+        }),
+        recordHistory,
+      );
+    },
+    [commitDocChange],
+  );
+
+  const handleDuplicateLayer = useCallback(
+    (id: string) => {
+      const idx = state.layers.findIndex((l) => l.id === id);
+      if (idx < 0) return;
+      const orig = state.layers[idx];
+      const copy: PhotoLayer = {
+        ...orig,
+        id: createLayerId(orig.kind),
+        name: `${orig.name} Copy`,
+        locked: false,
+        x: orig.x + 24,
+        y: orig.y + 24,
+      };
+      commitDocChange((prev) => {
+        const next = [...prev.layers];
+        next.splice(idx + 1, 0, copy);
+        return { ...prev, layers: next, selectedLayerId: copy.id };
+      });
+    },
+    [state.layers, commitDocChange],
+  );
+
+  const handleDeleteLayer = useCallback(
+    (id: string) => {
+      commitDocChange((prev) => {
+        const idx = prev.layers.findIndex((l) => l.id === id);
+        const next = prev.layers.filter((l) => l.id !== id);
+        const nextSelected =
+          prev.selectedLayerId === id
+            ? (next[Math.max(0, idx - 1)]?.id ?? next[0]?.id ?? null)
+            : prev.selectedLayerId;
+        return { ...prev, layers: next, selectedLayerId: nextSelected };
+      });
+    },
+    [commitDocChange],
+  );
+
+  const handleReorderLayers = useCallback(
+    (fromIndex: number, toIndex: number) => {
+      commitDocChange((prev) => {
+        if (
+          fromIndex < 0 ||
+          toIndex < 0 ||
+          fromIndex >= prev.layers.length ||
+          toIndex >= prev.layers.length ||
+          fromIndex === toIndex
+        ) {
+          return prev;
+        }
+        const next = [...prev.layers];
+        const [moved] = next.splice(fromIndex, 1);
+        next.splice(toIndex, 0, moved);
+        return { ...prev, layers: next };
+      });
+    },
+    [commitDocChange],
+  );
+
+  const handleMoveZIndex = useCallback(
+    (id: string, mode: 'front' | 'forward' | 'backward' | 'back') => {
+      commitDocChange((prev) => {
+        const idx = prev.layers.findIndex((l) => l.id === id);
+        if (idx < 0) return prev;
+        let target = idx;
+        if (mode === 'front') target = prev.layers.length - 1;
+        else if (mode === 'forward') target = Math.min(prev.layers.length - 1, idx + 1);
+        else if (mode === 'backward') target = Math.max(0, idx - 1);
+        else if (mode === 'back') target = 0;
+        if (target === idx) return prev;
+        const next = [...prev.layers];
+        const [moved] = next.splice(idx, 1);
+        next.splice(target, 0, moved);
+        return { ...prev, layers: next };
+      });
+    },
+    [commitDocChange],
+  );
+
+  const handleAddShape = useCallback(
+    (kind: ShapeKind) => {
+      const w = kind === 'line' ? 320 : 220;
+      const h = kind === 'line' ? 24 : 220;
+      const shapeLayer: ShapeLayer = {
+        id: createLayerId('shape'),
+        name: `${kind.replace('-', ' ')} ${state.layers.length + 1}`,
+        kind: 'shape',
+        shapeKind: kind,
+        visible: true,
+        locked: false,
+        opacity: 100,
+        blendMode: 'normal',
+        x: Math.round((state.docWidth - w) / 2),
+        y: Math.round((state.docHeight - h) / 2),
+        width: w,
+        height: h,
+        rotation: 0,
+        flipX: false,
+        flipY: false,
+        fillColor: activeKit.accentColor || '#3b82f6',
+        fillEnabled: kind !== 'line',
+        strokeColor: '#ffffff',
+        strokeWidth: kind === 'line' ? 4 : 0,
+        cornerRadius: kind === 'rounded-rect' ? 24 : 0,
+        sides: kind === 'polygon' ? 6 : 5,
+      };
+      commitDocChange((prev) => ({
+        ...prev,
+        layers: [...prev.layers, shapeLayer],
+        selectedLayerId: shapeLayer.id,
+      }));
+    },
+    [state.docWidth, state.docHeight, state.layers.length, activeKit.accentColor, commitDocChange],
+  );
+
+  const handleAddTextPreset = useCallback(
+    (preset: 'heading' | 'subheading' | 'body' | 'tag' | 'quote') => {
+      const presets: Record<
+        typeof preset,
+        {
+          name: string;
+          text: string;
+          fontSize: number;
+          fontWeight: number;
+          fontStyle: 'normal' | 'italic';
+          fontFamily: string;
+          letterSpacing: number;
+          width: number;
+          height: number;
+        }
+      > = {
+        heading: {
+          name: 'Heading',
+          text: 'Bold Display Headline',
+          fontSize: 72,
+          fontWeight: 700,
+          fontStyle: 'normal',
+          fontFamily: defaultFontFamily,
+          letterSpacing: -1,
+          width: Math.min(720, Math.round(state.docWidth * 0.72)),
+          height: 110,
+        },
+        subheading: {
+          name: 'Subheading',
+          text: 'Clean Studio Subheading',
+          fontSize: 38,
+          fontWeight: 600,
+          fontStyle: 'normal',
+          fontFamily: defaultFontFamily,
+          letterSpacing: -0.4,
+          width: Math.min(540, Math.round(state.docWidth * 0.58)),
+          height: 70,
+        },
+        body: {
+          name: 'Body Text',
+          text: 'Double-click any text layer on the stage to edit directly inline.',
+          fontSize: 22,
+          fontWeight: 400,
+          fontStyle: 'normal',
+          fontFamily: activeKit.fonts.body || '"Inter", sans-serif',
+          letterSpacing: 0,
+          width: Math.min(480, Math.round(state.docWidth * 0.52)),
+          height: 74,
+        },
+        tag: {
+          name: 'Monospace Tag',
+          text: 'STUDIO EDITION · 01',
+          fontSize: 15,
+          fontWeight: 600,
+          fontStyle: 'normal',
+          fontFamily: '"JetBrains Mono", monospace',
+          letterSpacing: 2.2,
+          width: 300,
+          height: 36,
+        },
+        quote: {
+          name: 'Pull Quote',
+          text: '“Light reveals texture.”',
+          fontSize: 44,
+          fontWeight: 600,
+          fontStyle: 'italic',
+          fontFamily: '"Playfair Display", Georgia, serif',
+          letterSpacing: -0.5,
+          width: Math.min(580, Math.round(state.docWidth * 0.6)),
+          height: 80,
+        },
+      };
+
+      const cfg = presets[preset];
+      const textLayer: TextLayer = {
+        id: createLayerId('text'),
+        name: cfg.name,
+        kind: 'text',
+        visible: true,
+        locked: false,
+        opacity: 100,
+        blendMode: 'normal',
+        x: Math.round((state.docWidth - cfg.width) / 2),
+        y: Math.round((state.docHeight - cfg.height) / 2),
+        width: cfg.width,
+        height: cfg.height,
+        rotation: 0,
+        flipX: false,
+        flipY: false,
+        text: cfg.text,
+        fontFamily: cfg.fontFamily,
+        fontSize: cfg.fontSize,
+        fontWeight: cfg.fontWeight,
+        fontStyle: cfg.fontStyle,
+        color: state.backgroundColor === '#ffffff' || state.backgroundColor === '#f8fafc' ? '#0f172a' : '#ffffff',
+        align: 'center',
+        lineHeight: 1.18,
+        letterSpacing: cfg.letterSpacing,
+      };
+
+      commitDocChange((prev) => ({
+        ...prev,
+        layers: [...prev.layers, textLayer],
+        selectedLayerId: textLayer.id,
+      }));
+    },
+    [
+      defaultFontFamily,
+      state.docWidth,
+      state.docHeight,
+      state.backgroundColor,
+      activeKit.fonts.body,
+      commitDocChange,
+    ],
+  );
+
+  // ============================================================
+  // Image Upload, Replace & Studio Handoff
+  // ============================================================
+
+  const importImageFiles = useCallback(
+    async (files: FileList | File[], replaceDoc = false) => {
+      const list = Array.from(files).filter(
+        (f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp|avif|svg)$/i.test(f.name),
+      );
+      if (list.length === 0) return;
+
+      const added: PhotoLayer[] = [];
+      let nextW = state.docWidth;
+      let nextH = state.docHeight;
+
+      for (let i = 0; i < list.length; i++) {
+        try {
+          const { layer, naturalWidth, naturalHeight } = await readImageFileToLayer(
+            list[i],
+            nextW,
+            nextH,
+          );
+          if (replaceDoc && i === 0) {
+            nextW = naturalWidth;
+            nextH = naturalHeight;
+            added.push({
+              ...layer,
+              x: 0,
+              y: 0,
+              width: naturalWidth,
+              height: naturalHeight,
+            });
+          } else {
+            added.push(layer);
+          }
+        } catch {
+          // Skip unreadable image cleanly
+        }
+      }
+
+      if (added.length === 0) return;
+
+      commitDocChange((prev) => ({
+        ...prev,
+        docWidth: nextW,
+        docHeight: nextH,
+        layers: replaceDoc ? added : [...prev.layers, ...added],
+        selectedLayerId: added[added.length - 1].id,
+      }));
+      if (replaceDoc) {
+        window.requestAnimationFrame(() => stageRef.current?.fitToScreen(nextW, nextH));
+      }
+      showToast(`Imported ${added.length} image layer${added.length === 1 ? '' : 's'}.`);
+    },
+    [state.docWidth, state.docHeight, commitDocChange, showToast],
+  );
+
+  const handleImageFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files && e.target.files.length > 0) {
+      void importImageFiles(e.target.files, false);
+      e.target.value = '';
+    }
+  };
+
+  const handleReplaceSelectedImage = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !selectedLayer || selectedLayer.kind !== 'image') return;
+    try {
+      const { layer } = await readImageFileToLayer(file, state.docWidth, state.docHeight);
+      handleUpdateLayer(selectedLayer.id, {
+        src: layer.src,
+        naturalWidth: layer.naturalWidth,
+        naturalHeight: layer.naturalHeight,
+        name: layer.name,
+      });
+      showToast(`Replaced image with "${file.name}".`);
+    } catch {
+      showToast('Could not read replacement image.');
+    }
+  };
+
+  // Support incoming file handoff via router state or ?handoff=<id>
+  useEffect(() => {
+    if (locationHandoffRef.current) return;
+    const handoff = location.state as StudioHandoffState | null;
+    if (!handoff) return;
+    locationHandoffRef.current = true;
+    if (handoff.studioFile) {
+      const file = handoff.studioFile;
+      setProjectName(file.name.replace(/\.[^.]+$/, '').slice(0, 40) || 'Studio Photo');
+      void importImageFiles([file], true);
+    }
+  }, [location.state, setProjectName, importImageFiles]);
+
+  const handoffIdParam = searchParams.get('handoff');
+  useEffect(() => {
+    if (!handoffIdParam || consumedHandoffIdRef.current === handoffIdParam) return;
+    consumedHandoffIdRef.current = handoffIdParam;
+    void consumeStudioHandoff(handoffIdParam).then((payload) => {
+      if (payload) {
+        const file = handoffPayloadToFile(payload);
+        setProjectName(payload.name.replace(/\.[^.]+$/, '').slice(0, 40) || 'Studio Handoff');
+        void importImageFiles([file], true);
+      }
+      const next = new URLSearchParams(window.location.search);
+      next.delete('handoff');
+      setSearchParams(next, { replace: true });
+    });
+  }, [handoffIdParam, setProjectName, importImageFiles, setSearchParams]);
+
+  // ============================================================
+  // Templates, Adjustments, JSON Save/Load, PNG/JPG Export
+  // ============================================================
+
+  const handleApplyTemplate = useCallback(
+    (tpl: PhotoTemplatePreset) => {
+      const layers = tpl.buildLayers(tpl.docWidth, tpl.docHeight);
+      commitDocChange((prev) => ({
+        ...prev,
+        docWidth: tpl.docWidth,
+        docHeight: tpl.docHeight,
+        backgroundColor: tpl.backgroundColor,
+        transparentBackground: Boolean(tpl.transparentBackground),
+        layers,
+        selectedLayerId: layers[layers.length - 1]?.id ?? null,
+        adjustments: {
+          ...DEFAULT_ADJUSTMENTS,
+          ...(tpl.adjustments ?? {}),
+        },
+        activePresetId: null,
+      }));
+      window.requestAnimationFrame(() =>
+        stageRef.current?.fitToScreen(tpl.docWidth, tpl.docHeight),
+      );
+      showToast(`Applied "${tpl.name}" template.`);
+    },
+    [commitDocChange, showToast],
+  );
+
+  const handleResizeCanvas = useCallback(
+    (docWidth: number, docHeight: number) => {
+      commitDocChange((prev) => ({
+        ...prev,
+        docWidth,
+        docHeight,
+      }));
+      window.requestAnimationFrame(() => stageRef.current?.fitToScreen(docWidth, docHeight));
+    },
+    [commitDocChange],
+  );
+
+  const handleChangeAdjustment = useCallback(
+    (key: keyof ColorAdjustments, value: number) => {
+      if (!targetImageLayer) return;
+      const targetId = targetImageLayer.id;
+      setProjectState((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) => {
+          if (l.id !== targetId || l.kind !== 'image') return l;
+          const cur = l.adjustments ?? {};
+          const nextAdj: Partial<ColorAdjustments> = {
+            exposure: cur.exposure ?? 0,
+            contrast: cur.contrast ?? 0,
+            highlights: cur.highlights ?? 0,
+            shadows: cur.shadows ?? 0,
+            temperature: cur.temperature ?? 0,
+            tint: cur.tint ?? 0,
+            vibrance: cur.vibrance ?? 0,
+            saturation: cur.saturation ?? 0,
+            ...cur,
+            [key]: value,
+          };
+          // Keep custom .cube LUT active while fine-tuning sliders; clear parametric preset highlight
+          const keepLut = l.activeLut?.cubeLut ? l.activeLut : null;
+          return {
+            ...l,
+            adjustments: nextAdj,
+            activeLut: keepLut,
+          };
+        }),
+      }));
+    },
+    [targetImageLayer, setProjectState],
+  );
+
+  const handleApplyColorPreset = useCallback(
+    (preset: SharedColorPreset) => {
+      if (!targetImageLayer) return;
+      const targetId = targetImageLayer.id;
+      setShowBefore(false);
+      commitDocChange((prev) => ({
+        ...prev,
+        activePresetId: preset.id,
+        layers: prev.layers.map((l) => {
+          if (l.id !== targetId || l.kind !== 'image') return l;
+          if (preset.cubeLut) {
+            return {
+              ...l,
+              adjustments: {
+                exposure: 0,
+                contrast: 0,
+                highlights: 0,
+                shadows: 0,
+                temperature: 0,
+                tint: 0,
+                vibrance: 0,
+                saturation: 0,
+              },
+              activeLut: {
+                id: preset.id,
+                name: preset.name,
+                intensity: 100,
+                cubeLut: preset.cubeLut,
+              },
+            };
+          }
+          const scaled = scalePhotoAdjustments(preset.photoAdjustments, 100);
+          return {
+            ...l,
+            adjustments: scaled,
+            activeLut: {
+              id: preset.id,
+              name: preset.name,
+              intensity: 100,
+              cubeLut: null,
+            },
+          };
+        }),
+      }));
+      showToast(`Applied "${preset.name}" to ${targetImageLayer.name}.`);
+    },
+    [targetImageLayer, commitDocChange, showToast],
+  );
+
+  const handleChangeLutIntensity = useCallback(
+    (intensity: number) => {
+      if (!targetImageLayer || !targetImageLayer.activeLut) return;
+      const targetId = targetImageLayer.id;
+      const lutId = targetImageLayer.activeLut.id;
+      const presetObj = colorPresets.find((p) => p.id === lutId) ?? null;
+      setProjectState((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) => {
+          if (l.id !== targetId || l.kind !== 'image' || !l.activeLut) return l;
+          return {
+            ...l,
+            activeLut: {
+              ...l.activeLut,
+              intensity,
+            },
+            adjustments:
+              presetObj && !presetObj.cubeLut
+                ? scalePhotoAdjustments(presetObj.photoAdjustments, intensity)
+                : l.adjustments,
+          };
+        }),
+      }));
+    },
+    [targetImageLayer, colorPresets, setProjectState],
+  );
+
+  const handleClearActiveLut = useCallback(() => {
+    if (!targetImageLayer) return;
+    const targetId = targetImageLayer.id;
+    commitDocChange((prev) => ({
+      ...prev,
+      activePresetId: null,
+      layers: prev.layers.map((l) =>
+        l.id === targetId && l.kind === 'image' ? { ...l, activeLut: null } : l,
+      ),
+    }));
+  }, [targetImageLayer, commitDocChange]);
+
+  const handleImportCubeFile = useCallback(
+    async (file: File) => {
+      try {
+        const preset = await importCubePreset(file);
+        handleApplyColorPreset(preset);
+        showToast(
+          `Loaded .cube LUT "${preset.name}" (${preset.cubeLut?.size ?? 33}³) via WebGL2.`,
         );
-      } else {
-        setCropRect(null);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Unable to parse .cube LUT file.');
       }
     },
-    [state.docWidth, state.docHeight],
+    [importCubePreset, handleApplyColorPreset, showToast],
   );
 
-  // Apply active Crop + Straighten
-  const handleApplyCrop = useCallback(async () => {
-    if (!cropRect) return;
-    const prevSnap = extractSnapshot(state);
-    const cropped = await applyCropToDocument(prevSnap, cropRect, imageCache);
-    setPast((p) => [...p.slice(-(MAX_HISTORY - 1)), prevSnap]);
-    setFuture([]);
-    setProjectState((prev) => ({
+  const handleResetAdjustments = useCallback(() => {
+    if (!targetImageLayer) return;
+    const targetId = targetImageLayer.id;
+    setShowBefore(false);
+    commitDocChange((prev) => ({
       ...prev,
-      ...cropped,
+      activePresetId: null,
+      adjustments: { ...DEFAULT_ADJUSTMENTS },
+      layers: prev.layers.map((l) =>
+        l.id === targetId && l.kind === 'image'
+          ? {
+              ...l,
+              adjustments: {
+                exposure: 0,
+                contrast: 0,
+                highlights: 0,
+                shadows: 0,
+                temperature: 0,
+                tint: 0,
+                vibrance: 0,
+                saturation: 0,
+              },
+              activeLut: null,
+            }
+          : l,
+      ),
     }));
-    setCropRect(null);
-    setActiveTool('select');
-    window.requestAnimationFrame(() => fitToScreen(cropped.docWidth, cropped.docHeight));
-  }, [cropRect, state, imageCache, setProjectState, fitToScreen]);
+    showToast(`Reset adjustments on ${targetImageLayer.name}.`);
+  }, [targetImageLayer, commitDocChange, showToast]);
 
-  const handleCancelCrop = useCallback(() => {
-    setCropRect(null);
-    setActiveTool('select');
-  }, []);
+  const handleSaveJson = useCallback(() => {
+    const json = serializePhotoDocument(extractSnapshot(state), projectName);
+    downloadTextFile(`${slugifyFilename(projectName)}.photo.json`, json, 'application/json');
+    showToast('Saved canvas state as JSON.');
+  }, [state, projectName, showToast]);
 
-  const activePresetObj = useMemo(
-    () => colorPresets.find((p) => p.id === state.activePresetId) ?? null,
-    [colorPresets, state.activePresetId],
+  const handleLoadJsonFile = useCallback(
+    async (e: ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const { name, snapshot } = parsePhotoDocumentJSON(text);
+        commitDocChange((prev) => ({
+          ...prev,
+          ...snapshot,
+        }));
+        if (name) setProjectName(name);
+        window.requestAnimationFrame(() =>
+          stageRef.current?.fitToScreen(snapshot.docWidth, snapshot.docHeight),
+        );
+        showToast(`Loaded "${file.name}" (${snapshot.layers.length} layers).`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to load JSON file.');
+      }
+    },
+    [commitDocChange, setProjectName, showToast],
   );
 
-  // Offscreen Compositor + Lightroom Color Grader + 3D .cube LUT + Brand Watermark + Live RGB Histogram
-  useEffect(() => {
-    const rafId = window.requestAnimationFrame(() => {
-      compositeLayers(
-        ungradedCanvas,
-        state.docWidth,
-        state.docHeight,
-        state.layers,
-        imageCache,
-        () => setImageReadyTick((t) => t + 1),
-        state.exportResampling,
-      );
-
-      const wmLogoSrc = activeKit.logos?.light ?? activeKit.logos?.dark ?? '';
-      const wmLogoImg =
-        state.brandWatermark.enabled &&
-        state.brandWatermark.mode === 'logo' &&
-        wmLogoSrc
-          ? imageCache.get(wmLogoSrc, () => setImageReadyTick((t) => t + 1))
-          : null;
-
-      const gradedData = renderGradedCanvas(
-        ungradedCanvas,
-        gradedCanvas,
-        state.adjustments,
-        activePresetObj?.cubeLut ?? null,
-        state.presetIntensity,
-        {
-          config: state.brandWatermark,
-          logoImage: wmLogoImg,
-          text: activeKit.watermarkText || activeKit.name,
-          accentColor: activeKit.accentColor,
-          textColor: activeKit.textColor,
-          fontFamily: activeKit.fonts.heading,
-        },
-      );
-      if (gradedData) {
-        setHistogram(computeHistogram(gradedData));
+  const handleExport = useCallback(
+    (mime: ExportMime) => {
+      const dataUrl = stageRef.current?.exportImage({
+        mime,
+        quality: state.exportQuality,
+        pixelRatio: 1,
+      });
+      if (!dataUrl) {
+        showToast('Could not export stage image.');
+        return;
       }
-      setRenderVersion((v) => v + 1);
-    });
-    return () => window.cancelAnimationFrame(rafId);
-  }, [
-    ungradedCanvas,
-    gradedCanvas,
-    state.docWidth,
-    state.docHeight,
-    state.layers,
-    state.adjustments,
-    state.presetIntensity,
-    state.brandWatermark,
-    state.exportResampling,
-    activePresetObj,
-    activeKit,
-    imageCache,
-    imageReadyTick,
-  ]);
+      const ext = mime === 'image/jpeg' ? 'jpg' : 'png';
+      downloadDataUrl(`${slugifyFilename(projectName)}.${ext}`, dataUrl);
+      showToast(`Exported ${ext.toUpperCase()} (${state.docWidth}×${state.docHeight}px).`);
+    },
+    [state.exportQuality, state.docWidth, state.docHeight, projectName, showToast],
+  );
 
-  // Keyboard shortcuts (Undo/Redo, Tools V/C/B/E/T/U/I/H/Z, X swap, 0 fit, Enter/Esc crop)
+  // ============================================================
+  // Keyboard Shortcuts
+  // ============================================================
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -528,7 +873,6 @@ export default function PhotoPage() {
       }
 
       const key = e.key.toLowerCase();
-
       if ((e.metaKey || e.ctrlKey) && key === 'z') {
         e.preventDefault();
         if (e.shiftKey) handleRedo();
@@ -540,639 +884,98 @@ export default function PhotoPage() {
         handleRedo();
         return;
       }
-
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-
-      if (activeTool === 'crop') {
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          void handleApplyCrop();
-          return;
-        }
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          handleCancelCrop();
-          return;
-        }
-      }
-
-      const toolMap: Record<string, PhotoTool> = {
-        v: 'select',
-        c: 'crop',
-        b: 'brush',
-        e: 'eraser',
-        t: 'text',
-        u: 'shape',
-        i: 'eyedropper',
-        h: 'hand',
-        z: 'zoom',
-      };
-      if (toolMap[key]) {
+      if ((e.metaKey || e.ctrlKey) && key === 'd' && selectedLayer) {
         e.preventDefault();
-        handleSelectTool(toolMap[key]);
+        handleDuplicateLayer(selectedLayer.id);
         return;
       }
+      if ((e.metaKey || e.ctrlKey) && key === 's') {
+        e.preventDefault();
+        handleSaveJson();
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
 
-      if (key === 'x') {
+      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedLayer && !selectedLayer.locked) {
         e.preventDefault();
-        handleSwapColors();
-      } else if (key === '0') {
+        handleDeleteLayer(selectedLayer.id);
+        return;
+      }
+      if (e.key === 'Escape') {
+        setProjectState((prev) => ({ ...prev, selectedLayerId: null }));
+        return;
+      }
+      if (key === '0') {
         e.preventDefault();
-        fitToScreen();
+        stageRef.current?.fitToScreen();
+        return;
+      }
+      if (
+        selectedLayer &&
+        !selectedLayer.locked &&
+        ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)
+      ) {
+        e.preventDefault();
+        const step = e.shiftKey ? 10 : 1;
+        const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+        const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+        handleUpdateLayer(selectedLayer.id, {
+          x: Math.round(selectedLayer.x + dx),
+          y: Math.round(selectedLayer.y + dy),
+        });
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
-    activeTool,
+    selectedLayer,
     handleUndo,
     handleRedo,
-    handleApplyCrop,
-    handleCancelCrop,
-    handleSelectTool,
-    handleSwapColors,
-    fitToScreen,
+    handleDuplicateLayer,
+    handleDeleteLayer,
+    handleSaveJson,
+    handleUpdateLayer,
+    setProjectState,
   ]);
 
-  // Layer operations
-  const handleAddRasterLayer = () => {
-    const dataUrl = createBlankRasterDataUrl(state.docWidth, state.docHeight);
-    const nextLayer: RasterLayer = {
-      id: createLayerId('raster'),
-      name: `Layer ${state.layers.length + 1}`,
-      kind: 'raster',
-      visible: true,
-      locked: false,
-      opacity: 100,
-      blendMode: 'normal',
-      x: 0,
-      y: 0,
-      width: state.docWidth,
-      height: state.docHeight,
-      rotation: 0,
-      flipX: false,
-      flipY: false,
-      dataUrl,
-      bitmapWidth: state.docWidth,
-      bitmapHeight: state.docHeight,
-    };
-    commitDocChange((prev) => ({
-      ...prev,
-      layers: [...prev.layers, nextLayer],
-      selectedLayerId: nextLayer.id,
-    }));
-  };
-
-  const handleAddTextLayer = () => {
-    const w = Math.min(420, Math.round(state.docWidth * 0.55));
-    const h = 76;
-    const nextLayer: TextLayer = {
-      id: createLayerId('text'),
-      name: `Text ${state.layers.length + 1}`,
-      kind: 'text',
-      visible: true,
-      locked: false,
-      opacity: 100,
-      blendMode: 'normal',
-      x: Math.round((state.docWidth - w) / 2),
-      y: Math.round((state.docHeight - h) / 2),
-      width: w,
-      height: h,
-      rotation: 0,
-      flipX: false,
-      flipY: false,
-      text: 'Studio Caption',
-      fontFamily: textSettings.fontFamily,
-      fontSize: textSettings.fontSize,
-      fontWeight: textSettings.fontWeight,
-      color: textSettings.color,
-      align: textSettings.align,
-      lineHeight: 1.2,
-      shadow: textSettings.shadow,
-    };
-    commitDocChange((prev) => ({
-      ...prev,
-      layers: [...prev.layers, nextLayer],
-      selectedLayerId: nextLayer.id,
-    }));
-    setActiveTool('select');
-  };
-
-  const handleAddShapeLayer = () => {
-    const w = Math.min(280, Math.round(state.docWidth * 0.28));
-    const h = Math.min(180, Math.round(state.docHeight * 0.24));
-    const nextLayer: ShapeLayer = {
-      id: createLayerId('shape'),
-      name: `Shape ${state.layers.length + 1}`,
-      kind: 'shape',
-      visible: true,
-      locked: false,
-      opacity: 85,
-      blendMode: 'normal',
-      x: Math.round((state.docWidth - w) / 2),
-      y: Math.round((state.docHeight - h) / 2),
-      width: w,
-      height: h,
-      rotation: 0,
-      flipX: false,
-      flipY: false,
-      shapeKind: shapeSettings.shapeKind,
-      fillColor: shapeSettings.fillColor,
-      fillEnabled: shapeSettings.fillEnabled,
-      strokeColor: shapeSettings.strokeColor,
-      strokeWidth: shapeSettings.strokeWidth,
-      cornerRadius: shapeSettings.cornerRadius,
-    };
-    commitDocChange((prev) => ({
-      ...prev,
-      layers: [...prev.layers, nextLayer],
-      selectedLayerId: nextLayer.id,
-    }));
-    setActiveTool('select');
-  };
-
-  const handleDuplicateLayer = (id: string) => {
-    const idx = state.layers.findIndex((l) => l.id === id);
-    if (idx < 0) return;
-    const orig = state.layers[idx];
-    const copy: PhotoLayer = {
-      ...orig,
-      id: createLayerId(orig.kind),
-      name: `${orig.name} Copy`,
-      x: orig.x + 18,
-      y: orig.y + 18,
-    };
-    commitDocChange((prev) => {
-      const next = [...prev.layers];
-      next.splice(idx + 1, 0, copy);
-      return { ...prev, layers: next, selectedLayerId: copy.id };
-    });
-  };
-
-  const handleMergeDown = async (id: string) => {
-    const idx = state.layers.findIndex((l) => l.id === id);
-    if (idx <= 0) return;
-    const lower = state.layers[idx - 1];
-    const upper = state.layers[idx];
-    const prevSnap = extractSnapshot(state);
-    const merged = await mergeLayersToRaster(
-      [lower, upper],
-      state.docWidth,
-      state.docHeight,
-      lower.name,
-      imageCache,
-    );
-    setPast((p) => [...p.slice(-(MAX_HISTORY - 1)), prevSnap]);
-    setFuture([]);
-    setProjectState((prev) => {
-      const next = [...prev.layers];
-      next.splice(idx - 1, 2, merged);
-      return { ...prev, layers: next, selectedLayerId: merged.id };
-    });
-  };
-
-  const handleFlattenAll = async () => {
-    if (state.layers.length <= 1) return;
-    const prevSnap = extractSnapshot(state);
-    const flattened = await mergeLayersToRaster(
-      state.layers,
-      state.docWidth,
-      state.docHeight,
-      'Flattened Image',
-      imageCache,
-    );
-    setPast((p) => [...p.slice(-(MAX_HISTORY - 1)), prevSnap]);
-    setFuture([]);
-    setProjectState((prev) => ({
-      ...prev,
-      layers: [flattened],
-      selectedLayerId: flattened.id,
-    }));
-  };
-
-  const handleDeleteLayer = (id: string) => {
-    if (state.layers.length <= 1) return;
-    commitDocChange((prev) => {
-      const idx = prev.layers.findIndex((l) => l.id === id);
-      const next = prev.layers.filter((l) => l.id !== id);
-      const nextSelected =
-        prev.selectedLayerId === id
-          ? (next[Math.max(0, idx - 1)]?.id ?? next[0]?.id ?? null)
-          : prev.selectedLayerId;
-      return { ...prev, layers: next, selectedLayerId: nextSelected };
-    });
-  };
-
-  const handleReorderLayers = (fromIndex: number, toIndex: number) => {
-    commitDocChange((prev) => {
-      const next = [...prev.layers];
-      const [moved] = next.splice(fromIndex, 1);
-      if (!moved) return prev;
-      next.splice(toIndex, 0, moved);
-      return { ...prev, layers: next };
-    });
-  };
-
-  const handleUpdateLayer = (
-    id: string,
-    patch: Partial<PhotoLayer>,
-    recordHistory = true,
-  ) => {
-    commitDocChange(
-      (prev) => ({
-        ...prev,
-        layers: prev.layers.map((l) =>
-          l.id === id ? ({ ...l, ...patch } as PhotoLayer) : l,
-        ),
-      }),
-      recordHistory,
-    );
-  };
-
-  const handleCreateLayerFromStage = (layer: PhotoLayer) => {
-    commitDocChange((prev) => ({
-      ...prev,
-      layers: [...prev.layers, layer],
-      selectedLayerId: layer.id,
-    }));
-  };
-
-  // Import image files (PNG, JPG, WebP, AVIF, SVG)
-  const importFiles = useCallback(
-    async (files: FileList, replaceDocument = false) => {
-      const list = Array.from(files).filter(
-        (f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp|avif|svg)$/i.test(f.name),
-      );
-      if (list.length === 0) return;
-
-      const prevSnap = extractSnapshot(state);
-      const importedLayers: RasterLayer[] = [];
-      let nextW = state.docWidth;
-      let nextH = state.docHeight;
-
-      for (let i = 0; i < list.length; i++) {
-        try {
-          const { layer, width, height } = await importImageFileAsRasterLayer(
-            list[i],
-            imageCache,
-          );
-          if (replaceDocument && i === 0) {
-            nextW = width;
-            nextH = height;
-            importedLayers.push(layer);
-          } else {
-            // Fit newly dropped layer nicely inside current document if oversized
-            const fitScale = Math.min(1, nextW / width, nextH / height);
-            const dw = Math.round(width * fitScale);
-            const dh = Math.round(height * fitScale);
-            importedLayers.push({
-              ...layer,
-              x: Math.round((nextW - dw) / 2),
-              y: Math.round((nextH - dh) / 2),
-              width: dw,
-              height: dh,
-            });
-          }
-        } catch {
-          // Ignore unreadable file gracefully
-        }
-      }
-
-      if (importedLayers.length === 0) return;
-
-      setPast((p) => [...p.slice(-(MAX_HISTORY - 1)), prevSnap]);
-      setFuture([]);
-      setProjectState((prev) => ({
-        ...prev,
-        docWidth: nextW,
-        docHeight: nextH,
-        layers: replaceDocument ? importedLayers : [...prev.layers, ...importedLayers],
-        selectedLayerId: importedLayers[importedLayers.length - 1].id,
-      }));
-      if (replaceDocument) {
-        window.requestAnimationFrame(() => fitToScreen(nextW, nextH));
-      }
-    },
-    [state, imageCache, setProjectState, fitToScreen],
+  const brandSwatches = useMemo(
+    () =>
+      [activeKit.accentColor, activeKit.secondaryColor, activeKit.textColor].filter(
+        (c): c is string => Boolean(c),
+      ),
+    [activeKit],
   );
 
-  const handleFileInputChange = (e: ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files.length > 0) {
-      void importFiles(e.target.files, false);
-      e.target.value = '';
-    }
-  };
-
-  const photoLocation = useLocation();
-  const photoHandoffRef = useRef(false);
-  useEffect(() => {
-    if (photoHandoffRef.current) return;
-    const handoff = photoLocation.state as StudioHandoffState | null;
-    if (!handoff) return;
-    photoHandoffRef.current = true;
-    queueMicrotask(() => {
-      if (handoff.studioFile) {
-        const file = handoff.studioFile;
-        const baseName = file.name.replace(/\.[^.]+$/, '') || 'Studio Photo';
-        setProjectName(baseName.slice(0, 40));
-        void importImageFileAsRasterLayer(file, imageCache).then(({ layer, width, height }) => {
-          setProjectState((prev) => ({
-            ...prev,
-            docWidth: width,
-            docHeight: height,
-            layers: [layer],
-            selectedLayerId: layer.id,
-          }));
-          window.requestAnimationFrame(() => fitToScreen(width, height));
-        });
-        return;
-      }
-      if (handoff.studioStarter === 'retouch' || handoff.studioPrompt) {
-        setRightDockCollapsed(false);
-        setAdjustmentsCollapsed(false);
-        if (handoff.studioPrompt && handoff.studioStarter === 'prompt') {
-          setProjectName(handoff.studioPrompt.trim().slice(0, 40));
-        }
-      }
-    });
-  }, [photoLocation.state, imageCache, setProjectName, setProjectState, fitToScreen]);
-
-  // Consume incoming cross-app handoff (?handoff=<id>) from Cut or Canvas
-  const isMountedRef = useRef(true);
-  useEffect(() => {
-    isMountedRef.current = true;
-    return () => {
-      isMountedRef.current = false;
-    };
-  }, []);
-
-  const handoffIdParam = searchParams.get('handoff');
-  useEffect(() => {
-    if (!handoffIdParam || consumedHandoffIdRef.current === handoffIdParam) return;
-    consumedHandoffIdRef.current = handoffIdParam;
-
-    void consumeStudioHandoff(handoffIdParam).then(async (payload) => {
-      if (!isMountedRef.current) return;
-      if (!payload) {
-        const nextParams = new URLSearchParams(window.location.search);
-        nextParams.delete('handoff');
-        setSearchParams(nextParams, { replace: true });
-        return;
-      }
-
-      const file = handoffPayloadToFile(payload);
-      const baseName = payload.name.replace(/\.[^.]+$/, '') || 'Studio Handoff';
-      setProjectName(baseName.slice(0, 40));
-      const { layer, width, height } = await importImageFileAsRasterLayer(
-        file,
-        imageCache,
-      );
-      if (!isMountedRef.current) return;
-      setProjectState((prev) => ({
-        ...prev,
-        docWidth: width,
-        docHeight: height,
-        layers: [layer],
-        selectedLayerId: layer.id,
-      }));
-      setRightDockCollapsed(false);
-      setAdjustmentsCollapsed(false);
-      showToast(`Loaded "${baseName}" from ${payload.sourceTool.toUpperCase()} — ready to grade!`);
-      window.requestAnimationFrame(() => fitToScreen(width, height));
-
-      const nextParams = new URLSearchParams(window.location.search);
-      nextParams.delete('handoff');
-      setSearchParams(nextParams, { replace: true });
-    });
-  }, [handoffIdParam, setSearchParams, imageCache, setProjectName, setProjectState, fitToScreen, showToast]);
-
-  // Adjustment mutations
-  const handleAdjustmentChange = (key: keyof ColorAdjustments, value: number) => {
-    setProjectState((prev) => ({
-      ...prev,
-      activePresetId: activePresetObj?.cubeLut ? prev.activePresetId : null,
-      adjustments: {
-        ...prev.adjustments,
-        [key]: value,
-      },
-    }));
-  };
-
-  const handleAdjustmentPointerUp = useCallback(() => {
-    commitContinuousEdit();
-  }, [commitContinuousEdit]);
-
-  useEffect(() => {
-    window.addEventListener('pointerup', handleAdjustmentPointerUp);
-    return () => window.removeEventListener('pointerup', handleAdjustmentPointerUp);
-  }, [handleAdjustmentPointerUp]);
-
-  const handleApplyPreset = (preset: SharedColorPreset, intensityPct = 100) => {
-    commitDocChange((prev) => ({
-      ...prev,
-      activePresetId: preset.id,
-      presetIntensity: intensityPct,
-      adjustments: preset.cubeLut
-        ? { ...DEFAULT_ADJUSTMENTS }
-        : scalePhotoAdjustments(preset.photoAdjustments, intensityPct),
-    }));
-    showToast(`Applied "${preset.name}" (${intensityPct}%).`);
-  };
-
-  const handleChangePresetIntensity = (intensityPct: number) => {
-    const preset = colorPresets.find((p) => p.id === state.activePresetId) ?? null;
-    setProjectState((prev) => ({
-      ...prev,
-      presetIntensity: intensityPct,
-      adjustments:
-        preset && !preset.cubeLut
-          ? scalePhotoAdjustments(preset.photoAdjustments, intensityPct)
-          : prev.adjustments,
-    }));
-  };
-
-  const handleImportCubeFile = async (file: File) => {
-    try {
-      const preset = await importCubePreset(file);
-      handleApplyPreset(preset, 100);
-      showToast(`Imported .cube LUT "${preset.name}" (now available in Photo & Cut).`);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to parse .cube LUT file.');
-    }
-  };
-
-  const handleSaveCurrentPreset = (name: string) => {
-    const saved = saveSharedPreset({
-      name,
-      photoAdjustments: state.adjustments,
-    });
-    setProjectState((prev) => ({
-      ...prev,
-      activePresetId: saved.id,
-      presetIntensity: 100,
-    }));
-    showToast(`Saved "${saved.name}" to shared Photo + Cut presets.`);
-  };
-
-  const handleChangeBrandWatermark = (patch: Partial<BrandWatermarkConfig>) => {
-    setProjectState((prev) => ({
-      ...prev,
-      brandWatermark: { ...prev.brandWatermark, ...patch },
-    }));
-  };
-
-  const handleResetAdjustments = () => {
-    commitDocChange((prev) => ({
-      ...prev,
-      activePresetId: null,
-      presetIntensity: 100,
-      adjustments: { ...DEFAULT_ADJUSTMENTS },
-    }));
-  };
-
-  const exportFlattenedPngBlob = (): Promise<Blob | null> =>
-    new Promise((resolve) => {
-      gradedCanvas.toBlob((blob) => resolve(blob), 'image/png', 0.95);
-    });
-
-  const handlePhotoHandoff = async (target: 'canvas' | 'cut') => {
-    setSendMenuOpen(false);
-    setHandoffBusy(true);
-    try {
-      const blob = await exportFlattenedPngBlob();
-      if (!blob) {
-        showToast('Could not flatten photo canvas.');
-        return;
-      }
-      const baseName = (projectName.trim() || 'Photo Edit').slice(0, 48);
-      const id = await createStudioHandoff({
-        sourceTool: 'photo',
-        targetTool: target,
-        mode: target === 'canvas' ? 'layer' : 'media',
-        name: `${baseName}.png`,
-        blob,
-        width: state.docWidth,
-        height: state.docHeight,
-      });
-      const dest =
-        target === 'canvas'
-          ? `/canvas/edit?handoff=${encodeURIComponent(id)}`
-          : `/cut?handoff=${encodeURIComponent(id)}`;
-      navigate(dest);
-    } finally {
-      setHandoffBusy(false);
-    }
-  };
-
-  const handlePhotoSaveDrive = async () => {
-    setSendMenuOpen(false);
-    setHandoffBusy(true);
-    try {
-      const blob = await exportFlattenedPngBlob();
-      if (!blob) return;
-      const slug =
-        (projectName.trim() || 'studio-photo')
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, '-') || 'studio-photo';
-      const res = await saveBlobToGleedwaveDrive(blob, `${slug}.png`);
-      showToast(res.message);
-    } finally {
-      setHandoffBusy(false);
-    }
-  };
-
-  const exportCurrentPhotoAsFile = async (): Promise<File | null> => {
-    const blob = await exportFlattenedPngBlob();
-    if (!blob) return null;
-    const slug =
-      (projectName.trim() || 'studio-photo')
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-') || 'studio-photo';
-    return new File([blob], `${slug}.png`, { type: 'image/png' });
-  };
-
-  const handleRemoveBackground = async () => {
-    if (bgRemoving) return;
-    const sourceBlob = await exportFlattenedPngBlob();
-    if (!sourceBlob) {
-      showToast('No photo layer available to segment.');
-      return;
-    }
-    setBgRemoving(true);
-    setBgCutoutReady(false);
-    setBgProgress({
-      stage: 'loading-engine',
-      percent: 5,
-      message: 'Initializing browser background remover…',
-    });
-    try {
-      const result = await removeBackgroundClientSide(sourceBlob, (p) => {
-        setBgProgress(p);
-      });
-      const layerId = createLayerId('cutout');
-      const cutoutLayer: RasterLayer = {
-        id: layerId,
-        kind: 'raster',
-        name: 'Subject Cutout (Transparent PNG)',
-        visible: true,
-        locked: false,
-        opacity: 100,
-        blendMode: 'normal',
-        x: 0,
-        y: 0,
-        width: state.docWidth,
-        height: state.docHeight,
-        rotation: 0,
-        flipX: false,
-        flipY: false,
-        dataUrl: result.dataUrl,
-        bitmapWidth: result.width,
-        bitmapHeight: result.height,
-      };
-      commitDocChange((prev) => ({
-        ...prev,
-        // Hide existing layers underneath so transparency checkerboard is immediately clear
-        layers: [
-          ...prev.layers.map((l) => ({ ...l, visible: false })),
-          cutoutLayer,
-        ],
-        selectedLayerId: layerId,
-      }));
-      setBgCutoutReady(true);
-      showToast(
-        result.engine === 'onnx-wasm'
-          ? 'Background removed via client-side ONNX WASM — transparent PNG layer added.'
-          : 'Background removed (offline edge cutout) — transparent PNG layer added.',
-      );
-    } catch {
-      showToast('Background removal failed. Please try again.');
-    } finally {
-      setBgRemoving(false);
-    }
-  };
-
-  const handleApplyDocumentResize = async (
-    width: number,
-    height: number,
-    quality: ResamplingQuality,
-  ) => {
-    const prevSnap = extractSnapshot(state);
-    const resized = await resizeDocument(prevSnap, width, height, quality, imageCache);
-    setPast((p) => [...p.slice(-(MAX_HISTORY - 1)), prevSnap]);
-    setFuture([]);
-    setProjectState((prev) => ({
-      ...prev,
-      ...resized,
-      exportResampling: quality,
-    }));
-    window.requestAnimationFrame(() => fitToScreen(resized.docWidth, resized.docHeight));
-  };
-
-  const selectedLayer = state.layers.find((l) => l.id === state.selectedLayerId) ?? null;
-
   return (
-    <div className={`photo-pro-shell photo-${state.theme}`}>
+    <div className={`photo-pro-shell photo-ws ${state.theme}`}>
+      {/* Hidden File Inputs */}
+      <input
+        ref={imageInputRef}
+        id="photo-upload-image-input"
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/avif,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg"
+        multiple
+        onChange={handleImageFileChange}
+        style={{ display: 'none' }}
+      />
+      <input
+        ref={replaceImageInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/avif,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg"
+        onChange={(e) => void handleReplaceSelectedImage(e)}
+        style={{ display: 'none' }}
+      />
+      <input
+        ref={jsonInputRef}
+        id="photo-load-json-input"
+        type="file"
+        accept="application/json,.json"
+        onChange={(e) => void handleLoadJsonFile(e)}
+        style={{ display: 'none' }}
+      />
+
+      {/* Top Toolbar */}
       <EditorToolbar
         toolId="photo"
         toolLabel="Photo"
@@ -1181,24 +984,18 @@ export default function PhotoPage() {
         saveStatus={saveStatus}
         actions={
           <>
-            <input
-              ref={fileInputRef}
-              id="photo-file-input"
-              type="file"
-              accept="image/png,image/jpeg,image/webp,image/avif,image/svg+xml,.png,.jpg,.jpeg,.webp,.avif,.svg"
-              multiple
-              onChange={handleFileInputChange}
-              style={{ display: 'none' }}
-            />
             <button
-              id="photo-upload-btn"
+              id="photo-import-btn"
               type="button"
               className="btn btn-sm"
-              onClick={() => fileInputRef.current?.click()}
-              title="Import PNG, JPG, WebP, AVIF, or SVG as layer"
+              onClick={() => imageInputRef.current?.click()}
+              title="Import local image layer (PNG, JPG, WebP, SVG)"
             >
               <Upload size={14} /> Import
             </button>
+
+            <div className="photo-toolbar-sep" />
+
             <button
               id="photo-undo-btn"
               type="button"
@@ -1219,45 +1016,30 @@ export default function PhotoPage() {
             >
               <Redo2 size={14} /> Redo
             </button>
+
+            <div className="photo-toolbar-sep" />
+
             <button
-              id="photo-resize-btn"
+              id="photo-save-json-btn"
               type="button"
               className="btn btn-sm"
-              onClick={() => {
-                setModalTab('resize');
-                setModalOpen(true);
-              }}
-              title="Image Resize"
+              onClick={handleSaveJson}
+              title="Save canvas state as JSON (Cmd/Ctrl+S)"
             >
-              <Maximize2 size={14} /> Resize
+              <FileJson size={14} /> Save JSON
             </button>
             <button
-              id="photo-batch-btn"
+              id="photo-load-json-btn"
               type="button"
               className="btn btn-sm"
-              onClick={() => setBatchOpen(true)}
-              title="Batch Export, Resize & Watermark to .ZIP"
+              onClick={() => jsonInputRef.current?.click()}
+              title="Load canvas state from JSON"
             >
-              <Archive size={14} /> Batch
+              <FolderOpen size={14} /> Load JSON
             </button>
-            <button
-              id="photo-remove-bg-btn"
-              type="button"
-              className="btn btn-sm"
-              disabled={bgRemoving}
-              onClick={() => void handleRemoveBackground()}
-              title="One-click client-side AI background remover (lazy WASM/ONNX)"
-            >
-              {bgRemoving ? (
-                <>
-                  <Loader2 size={14} className="spin" /> {bgProgress?.percent ?? 10}%
-                </>
-              ) : (
-                <>
-                  <Eraser size={14} /> Remove BG
-                </>
-              )}
-            </button>
+
+            <div className="photo-toolbar-sep" />
+
             <button
               id="photo-theme-toggle-btn"
               type="button"
@@ -1268,357 +1050,177 @@ export default function PhotoPage() {
                   theme: prev.theme === 'dark' ? 'light' : 'dark',
                 }))
               }
-              title={`Switch to ${state.theme === 'dark' ? 'Light' : 'Dark'} canvas theme`}
+              title={`Switch to ${state.theme === 'dark' ? 'Light' : 'Dark'} theme`}
             >
               {state.theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
               {state.theme === 'dark' ? 'Light' : 'Dark'}
             </button>
 
-            <div
-              className="studio-handoff-anchor"
-              onPointerDown={(e) => e.stopPropagation()}
+            <div className="photo-toolbar-sep" />
+
+            <button
+              id="photo-export-jpg-btn"
+              type="button"
+              className="btn btn-sm"
+              onClick={() => handleExport('image/jpeg')}
+              title="Export canvas as JPG"
             >
-              <button
-                id="photo-send-to-btn"
-                type="button"
-                className="btn btn-sm"
-                disabled={handoffBusy}
-                onClick={() => setSendMenuOpen((v) => !v)}
-                title="Send edited photo directly to Canvas, Cut, or Drive"
-              >
-                <Send size={13} /> Send to <ChevronDown size={12} />
-              </button>
-              {sendMenuOpen && (
-                <div className="studio-handoff-menu" role="menu">
-                  <button
-                    id="photo-handoff-canvas-btn"
-                    type="button"
-                    role="menuitem"
-                    className="studio-handoff-item"
-                    onClick={() => void handlePhotoHandoff('canvas')}
-                  >
-                    <LayoutTemplate size={14} color="#38bdf8" />
-                    <div>
-                      <strong>Open in Canvas</strong>
-                      <span>Place in poster / social post</span>
-                    </div>
-                  </button>
-                  <button
-                    id="photo-handoff-cut-btn"
-                    type="button"
-                    role="menuitem"
-                    className="studio-handoff-item"
-                    onClick={() => void handlePhotoHandoff('cut')}
-                  >
-                    <Scissors size={14} color="#facc15" />
-                    <div>
-                      <strong>Send to Cut</strong>
-                      <span>Drop into video Media Library</span>
-                    </div>
-                  </button>
-                  <div className="studio-handoff-sep" />
-                  <button
-                    id="photo-handoff-drive-btn"
-                    type="button"
-                    role="menuitem"
-                    className="studio-handoff-item"
-                    onClick={() => void handlePhotoSaveDrive()}
-                  >
-                    <CloudUpload size={14} color="#22c55e" />
-                    <div>
-                      <strong>Save to Drive</strong>
-                      <span>
-                        {DRIVE_API_ENDPOINT ? 'Upload to R2' : 'drive.gleedwave.ai'}
-                      </span>
-                    </div>
-                  </button>
-                </div>
-              )}
-            </div>
+              <Download size={14} /> JPG
+            </button>
           </>
         }
-        exportId="photo-export-btn"
-        exportLabel={`Export ${mimeToExt(state.exportFormat).toUpperCase()}`}
-        onExport={() => {
-          setModalTab('export');
-          setModalOpen(true);
-        }}
+        exportId="photo-export-png-btn"
+        exportLabel="Export PNG"
+        onExport={() => handleExport('image/png')}
       />
 
-      <div className={`photo-workspace-grid ${rightDockCollapsed ? 'right-collapsed' : ''}`}>
-        {/* Left Compact Tools Rail */}
-        <ToolsRail
-          activeTool={activeTool}
-          onSelectTool={handleSelectTool}
-          foregroundColor={foregroundColor}
-          backgroundColor={backgroundColor}
-          onForegroundChange={handleForegroundChange}
-          onBackgroundChange={setBackgroundColor}
-          onSwapColors={handleSwapColors}
-        />
-
-        {/* Center Options Bar + Full-Bleed Canvas Stage */}
-        <div className="photo-center-col">
-          <ToolOptionsBar
-            activeTool={activeTool}
-            selectedLayer={selectedLayer}
-            brandFonts={activeKit.fonts}
-            cropRect={cropRect}
-            onCropAspectChange={(aspect) =>
-              setCropRect((prev) =>
-                makeCenteredCropForAspect(
-                  state.docWidth,
-                  state.docHeight,
-                  aspect,
-                  prev?.straighten ?? 0,
-                ),
-              )
-            }
-            onCropStraightenChange={(deg) =>
-              setCropRect((prev) => (prev ? { ...prev, straighten: deg } : prev))
-            }
-            onApplyCrop={() => void handleApplyCrop()}
-            onCancelCrop={handleCancelCrop}
-            brushSettings={brushSettings}
-            onBrushChange={(patch) => setBrushSettings((b) => ({ ...b, ...patch }))}
-            shapeSettings={shapeSettings}
-            onShapeSettingsChange={(patch) => setShapeSettings((s) => ({ ...s, ...patch }))}
-            textSettings={textSettings}
-            onTextSettingsChange={(patch) => setTextSettings((t) => ({ ...t, ...patch }))}
-            onUpdateSelectedLayer={(patch, rec = true) => {
-              if (selectedLayer) handleUpdateLayer(selectedLayer.id, patch, rec);
-            }}
-            onRotateLayer90={(dir) => {
-              if (!selectedLayer || selectedLayer.locked) return;
-              handleUpdateLayer(selectedLayer.id, {
-                rotation: (selectedLayer.rotation + dir * 90 + 360) % 360,
-              });
-            }}
-            onFlipLayer={(axis) => {
-              if (!selectedLayer || selectedLayer.locked) return;
-              handleUpdateLayer(
-                selectedLayer.id,
-                axis === 'x'
-                  ? { flipX: !selectedLayer.flipX }
-                  : { flipY: !selectedLayer.flipY },
-              );
-            }}
-          />
-
-          <CanvasStage
-            docWidth={state.docWidth}
-            docHeight={state.docHeight}
-            layers={state.layers}
-            selectedLayerId={state.selectedLayerId}
-            activeTool={activeTool}
-            theme={state.theme}
-            showRulers={state.showRulers}
-            showGuides={state.showGuides}
-            beforeAfterEnabled={beforeAfterEnabled}
-            beforeAfterSplit={beforeAfterSplit}
-            onBeforeAfterToggle={() => setBeforeAfterEnabled((v) => !v)}
-            onBeforeAfterSplitChange={setBeforeAfterSplit}
-            onToggleRulers={() =>
-              setProjectState((prev) => ({ ...prev, showRulers: !prev.showRulers }))
-            }
-            onToggleGuides={() =>
-              setProjectState((prev) => ({ ...prev, showGuides: !prev.showGuides }))
-            }
-            zoom={zoom}
-            pan={pan}
-            onZoomChange={setZoom}
-            onPanChange={setPan}
-            onFitToScreen={() => fitToScreen()}
-            ungradedCanvas={ungradedCanvas}
-            gradedCanvas={gradedCanvas}
-            renderVersion={renderVersion}
-            imageCache={imageCache}
-            cropRect={cropRect}
-            onCropRectChange={setCropRect}
-            brushSettings={brushSettings}
-            shapeSettings={shapeSettings}
-            textSettings={textSettings}
-            onSelectLayer={(id) =>
-              setProjectState((prev) => ({ ...prev, selectedLayerId: id }))
-            }
-            onUpdateLayerLive={(id, patch) => handleUpdateLayer(id, patch, false)}
-            onBeginLayerInteraction={beginContinuousEdit}
-            onCommitLayerTransform={commitContinuousEdit}
-            onCreateLayer={handleCreateLayerFromStage}
-            onSampleColor={handleForegroundChange}
-            onDropFiles={(files) => void importFiles(files, false)}
-            viewportRef={viewportRef}
-          />
-        </div>
-
-        {/* Right Collapsible Panels: Adjustments & Layers */}
-        <aside
-          className={`photo-right-dock ${rightDockCollapsed ? 'collapsed' : ''}`}
-          aria-label="Photo adjustments and layers"
-        >
-          {rightDockCollapsed ? (
-            <button
-              id="photo-expand-right-dock"
-              type="button"
-              className="photo-icon-mini"
-              onClick={() => setRightDockCollapsed(false)}
-              title="Expand Adjustments & Layers"
-              aria-label="Expand right panels"
-            >
-              <PanelRightOpen size={15} />
-            </button>
-          ) : (
-            <>
-              <div className="photo-dock-topbar">
-                <span>Inspector</span>
-                <button
-                  id="photo-collapse-right-dock"
-                  type="button"
-                  className="photo-icon-mini"
-                  onClick={() => setRightDockCollapsed(true)}
-                  title="Collapse Right Panels"
-                  aria-label="Collapse right panels"
-                >
-                  <PanelRightClose size={14} />
-                </button>
-              </div>
-              <div className="photo-dock-scroll">
-                <AdjustmentsPanel
-                  adjustments={state.adjustments}
-                  activePresetId={state.activePresetId}
-                  presetIntensity={state.presetIntensity}
-                  presets={colorPresets}
-                  activeBrandKit={activeKit}
-                  brandWatermark={state.brandWatermark}
-                  histogram={histogram}
-                  theme={state.theme}
-                  collapsed={adjustmentsCollapsed}
-                  onToggleCollapse={() => setAdjustmentsCollapsed((v) => !v)}
-                  onChangeAdjustment={handleAdjustmentChange}
-                  onCommitAdjustmentStart={beginContinuousEdit}
-                  onApplyPreset={handleApplyPreset}
-                  onChangePresetIntensity={handleChangePresetIntensity}
-                  onImportCubeFile={(file) => void handleImportCubeFile(file)}
-                  onSaveCurrentPreset={handleSaveCurrentPreset}
-                  onDeleteCustomPreset={deleteSharedPreset}
-                  onChangeBrandWatermark={handleChangeBrandWatermark}
-                  onResetAdjustments={handleResetAdjustments}
-                />
-
-                <LayersPanel
-                  layers={state.layers}
-                  selectedLayerId={state.selectedLayerId}
-                  imageCache={imageCache}
-                  renderVersion={renderVersion}
-                  collapsed={layersCollapsed}
-                  onToggleCollapse={() => setLayersCollapsed((v) => !v)}
-                  onSelectLayer={(id) =>
-                    setProjectState((prev) => ({ ...prev, selectedLayerId: id }))
-                  }
-                  onAddRasterLayer={handleAddRasterLayer}
-                  onAddTextLayer={handleAddTextLayer}
-                  onAddShapeLayer={handleAddShapeLayer}
-                  onDuplicateLayer={handleDuplicateLayer}
-                  onMergeDown={(id) => void handleMergeDown(id)}
-                  onFlattenAll={() => void handleFlattenAll()}
-                  onDeleteLayer={handleDeleteLayer}
-                  onUpdateLayer={handleUpdateLayer}
-                  onBeginLayerEdit={beginContinuousEdit}
-                  onReorderLayers={handleReorderLayers}
-                />
-              </div>
-            </>
-          )}
-        </aside>
-      </div>
-
-      {(bgRemoving || bgCutoutReady) && (
-        <div
-          id="photo-bg-status-bar"
-          className="photo-bg-status-bar"
-          role="status"
-          aria-live="polite"
-        >
-          {bgRemoving && bgProgress ? (
-            <>
-              <Loader2 size={14} className="spin" />
-              <div className="photo-bg-progress-meta">
-                <span>{bgProgress.message}</span>
-                <div className="photo-bg-progress-track">
-                  <div
-                    className="photo-bg-progress-fill"
-                    style={{ width: `${bgProgress.percent}%` }}
-                  />
-                </div>
-              </div>
-              <span className="mono">{bgProgress.percent}%</span>
-            </>
-          ) : (
-            <>
-              <span>Transparent PNG cutout added as top layer.</span>
-              <div className="photo-bg-handoff-actions">
-                <button
-                  id="photo-cutout-open-canvas-btn"
-                  type="button"
-                  className="btn btn-sm"
-                  disabled={handoffBusy}
-                  onClick={() => void handlePhotoHandoff('canvas')}
-                >
-                  <LayoutTemplate size={13} /> Open in Canvas
-                </button>
-                <button
-                  id="photo-cutout-send-cut-btn"
-                  type="button"
-                  className="btn btn-sm"
-                  disabled={handoffBusy}
-                  onClick={() => void handlePhotoHandoff('cut')}
-                >
-                  <Scissors size={13} /> Send to Cut
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => setBgCutoutReady(false)}
-                >
-                  Dismiss
-                </button>
-              </div>
-            </>
-          )}
-        </div>
-      )}
-
-      {photoToast && (
-        <div className="studio-handoff-toast" role="status" aria-live="polite">
-          {photoToast}
-        </div>
-      )}
-
-      {/* Batch Export & Resize (.ZIP) Modal */}
-      <PhotoBatchModal
-        open={batchOpen}
-        onClose={() => setBatchOpen(false)}
-        onExportCurrentPhotoFile={exportCurrentPhotoAsFile}
-      />
-
-      {/* Image Resize & Export / Drive Modal */}
-      {modalOpen && (
-        <ResizeExportModal
-          open={modalOpen}
-          initialTab={modalTab}
-          onClose={() => setModalOpen(false)}
-          projectName={projectName}
+      {/* 3-Pane Workspace: Left Rail + Center Konva Stage + Right Properties Panel */}
+      <div className="photo-editor-body">
+        <LeftRail
+          activeTab={leftTab}
+          collapsed={leftCollapsed}
+          onSelectTab={(tab) => {
+            setLeftTab(tab);
+            setLeftCollapsed(false);
+          }}
+          onToggleCollapsed={() => setLeftCollapsed((v) => !v)}
           docWidth={state.docWidth}
           docHeight={state.docHeight}
-          gradedCanvas={gradedCanvas}
-          exportFormat={state.exportFormat}
-          exportQuality={state.exportQuality}
-          exportResampling={state.exportResampling}
-          onExportSettingsChange={(patch) =>
-            setProjectState((prev) => ({ ...prev, ...patch }))
+          onApplyTemplate={handleApplyTemplate}
+          onResizeCanvas={handleResizeCanvas}
+          onUploadImageClick={() => imageInputRef.current?.click()}
+          onAddShape={handleAddShape}
+          onQuickColorApply={(hex) => {
+            if (!selectedLayer || selectedLayer.locked) return;
+            if (selectedLayer.kind === 'text') {
+              handleUpdateLayer(selectedLayer.id, { color: hex });
+            } else if (selectedLayer.kind === 'shape') {
+              handleUpdateLayer(selectedLayer.id, { fillColor: hex, fillEnabled: true });
+            }
+          }}
+          brandColors={brandSwatches}
+          defaultFontFamily={defaultFontFamily}
+          brandFonts={activeKit.fonts}
+          selectedLayer={selectedLayer}
+          onDefaultFontChange={(cssFont) => {
+            setDefaultFontFamily(cssFont);
+            if (selectedLayer && selectedLayer.kind === 'text' && !selectedLayer.locked) {
+              handleUpdateLayer(selectedLayer.id, { fontFamily: cssFont });
+            }
+          }}
+          onAddTextPreset={handleAddTextPreset}
+          targetImageLayer={targetImageLayer}
+          colorPresets={colorPresets}
+          showBefore={showBefore}
+          onToggleBeforeAfter={() => setShowBefore((v) => !v)}
+          onBeginAdjustment={beginInteraction}
+          onChangeAdjustment={handleChangeAdjustment}
+          onApplyColorPreset={handleApplyColorPreset}
+          onChangeLutIntensity={handleChangeLutIntensity}
+          onClearActiveLut={handleClearActiveLut}
+          onImportCubeFile={(file) => void handleImportCubeFile(file)}
+          onDeleteCustomPreset={(id) => {
+            removeCustomPreset(id);
+            if (targetImageLayer?.activeLut?.id === id) {
+              handleClearActiveLut();
+            }
+          }}
+          onResetAdjustments={handleResetAdjustments}
+          layers={state.layers}
+          selectedLayerId={state.selectedLayerId}
+          onSelectLayer={(id) =>
+            setProjectState((prev) => ({ ...prev, selectedLayerId: id }))
           }
-          onApplyDocumentResize={handleApplyDocumentResize}
+          onToggleVisibility={(id) => {
+            const target = state.layers.find((l) => l.id === id);
+            if (target) handleUpdateLayer(id, { visible: !target.visible });
+          }}
+          onToggleLock={(id) => {
+            const target = state.layers.find((l) => l.id === id);
+            if (target) handleUpdateLayer(id, { locked: !target.locked });
+          }}
+          onRenameLayer={(id, name) => handleUpdateLayer(id, { name })}
+          onDuplicateLayer={handleDuplicateLayer}
+          onDeleteLayer={handleDeleteLayer}
+          onReorderLayers={handleReorderLayers}
+          onMoveLayerStep={(id, delta) =>
+            handleMoveZIndex(id, delta > 0 ? 'forward' : 'backward')
+          }
         />
+
+        <KonvaStage
+          ref={stageRef}
+          docWidth={state.docWidth}
+          docHeight={state.docHeight}
+          backgroundColor={state.backgroundColor}
+          transparentBackground={state.transparentBackground}
+          layers={state.layers}
+          selectedLayerId={state.selectedLayerId}
+          adjustments={state.adjustments}
+          bypassAdjustments={showBefore}
+          theme={state.theme}
+          snapEnabled={state.snapEnabled}
+          showGrid={state.showGrid}
+          onToggleSnap={() =>
+            setProjectState((prev) => ({ ...prev, snapEnabled: !prev.snapEnabled }))
+          }
+          onToggleGrid={() =>
+            setProjectState((prev) => ({ ...prev, showGrid: !prev.showGrid }))
+          }
+          onSelectLayer={(id) =>
+            setProjectState((prev) => ({ ...prev, selectedLayerId: id }))
+          }
+          onBeginInteraction={beginInteraction}
+          onUpdateLayerLive={(id, patch) => handleUpdateLayer(id, patch, false)}
+          onCommitInteraction={commitInteraction}
+          onCommitLayerPatch={(id, patch) => handleUpdateLayer(id, patch, true)}
+          onDropFiles={(files) => void importImageFiles(files, false)}
+        />
+
+        <PropertiesPanel
+          collapsed={rightCollapsed}
+          onToggleCollapsed={() => setRightCollapsed((v) => !v)}
+          docWidth={state.docWidth}
+          docHeight={state.docHeight}
+          backgroundColor={state.backgroundColor}
+          transparentBackground={state.transparentBackground}
+          snapEnabled={state.snapEnabled}
+          showGrid={state.showGrid}
+          exportQuality={state.exportQuality}
+          layers={state.layers}
+          selectedLayer={selectedLayer}
+          brandFonts={activeKit.fonts}
+          onUpdateDocument={(patch) => {
+            commitDocChange((prev) => ({
+              ...prev,
+              ...patch,
+            }));
+            if (patch.docWidth || patch.docHeight) {
+              window.requestAnimationFrame(() =>
+                stageRef.current?.fitToScreen(
+                  patch.docWidth ?? state.docWidth,
+                  patch.docHeight ?? state.docHeight,
+                ),
+              );
+            }
+          }}
+          onBeginEdit={beginInteraction}
+          onUpdateLayer={handleUpdateLayer}
+          onDuplicateLayer={handleDuplicateLayer}
+          onDeleteLayer={handleDeleteLayer}
+          onMoveZIndex={handleMoveZIndex}
+          onReplaceImageClick={() => replaceImageInputRef.current?.click()}
+          onExportPng={() => handleExport('image/png')}
+          onExportJpg={() => handleExport('image/jpeg')}
+          onSaveJson={handleSaveJson}
+          onLoadJsonClick={() => jsonInputRef.current?.click()}
+        />
+      </div>
+
+      {toast && (
+        <div className="photo-toast" role="status" aria-live="polite">
+          {toast}
+        </div>
       )}
     </div>
   );

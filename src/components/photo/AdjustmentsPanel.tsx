@@ -1,48 +1,34 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, type ChangeEvent } from 'react';
 import {
-  ChevronDown,
-  ChevronRight,
+  Check,
+  Image as ImageIcon,
   RotateCcw,
-  Sparkles,
-  Sun,
-  Palette,
-  Wand2,
-  Upload,
-  BookmarkPlus,
+  SplitSquareHorizontal,
   Trash2,
-  Stamp,
+  Upload,
+  X,
 } from 'lucide-react';
+import type { SharedColorPreset } from '../../lib/colorPresets';
 import {
   DEFAULT_ADJUSTMENTS,
-  type BrandWatermarkConfig,
-  type CanvasTheme,
+  isNeutralAdjustments,
   type ColorAdjustments,
-  type HistogramData,
-  type WatermarkCorner,
+  type ImageLayer,
 } from './types';
-import { drawHistogramToCanvas, isNeutralAdjustments } from './colorEngine';
-import type { SharedColorPreset } from '../../lib/colorPresets';
-import type { BrandKit } from '../../utils/brainStore';
+import { getColorGradingProcessor } from './renderPipeline';
 
 interface AdjustmentsPanelProps {
-  adjustments: ColorAdjustments;
-  activePresetId: string | null;
-  presetIntensity: number;
+  targetLayer: ImageLayer | null;
   presets: SharedColorPreset[];
-  activeBrandKit: BrandKit;
-  brandWatermark: BrandWatermarkConfig;
-  histogram: HistogramData | null;
-  theme: CanvasTheme;
-  collapsed: boolean;
-  onToggleCollapse: () => void;
+  showBefore: boolean;
+  onToggleBeforeAfter: () => void;
+  onBeginEdit: () => void;
   onChangeAdjustment: (key: keyof ColorAdjustments, value: number) => void;
-  onCommitAdjustmentStart: () => void;
-  onApplyPreset: (preset: SharedColorPreset, intensityPct?: number) => void;
-  onChangePresetIntensity: (intensityPct: number) => void;
+  onApplyPreset: (preset: SharedColorPreset) => void;
+  onChangeLutIntensity: (intensity: number) => void;
+  onClearActiveLut: () => void;
   onImportCubeFile: (file: File) => void;
-  onSaveCurrentPreset: (name: string) => void;
   onDeleteCustomPreset: (id: string) => void;
-  onChangeBrandWatermark: (patch: Partial<BrandWatermarkConfig>) => void;
   onResetAdjustments: () => void;
 }
 
@@ -52,7 +38,6 @@ interface SliderSpec {
   min: number;
   max: number;
   step?: number;
-  unit?: string;
 }
 
 const LIGHT_SLIDERS: SliderSpec[] = [
@@ -60,8 +45,6 @@ const LIGHT_SLIDERS: SliderSpec[] = [
   { key: 'contrast', label: 'Contrast', min: -100, max: 100 },
   { key: 'highlights', label: 'Highlights', min: -100, max: 100 },
   { key: 'shadows', label: 'Shadows', min: -100, max: 100 },
-  { key: 'whites', label: 'Whites', min: -100, max: 100 },
-  { key: 'blacks', label: 'Blacks', min: -100, max: 100 },
 ];
 
 const COLOR_SLIDERS: SliderSpec[] = [
@@ -71,433 +54,251 @@ const COLOR_SLIDERS: SliderSpec[] = [
   { key: 'saturation', label: 'Saturation', min: -100, max: 100 },
 ];
 
-const EFFECTS_SLIDERS: SliderSpec[] = [
-  { key: 'clarity', label: 'Clarity / Sharp', min: -100, max: 100 },
-  { key: 'blur', label: 'Blur', min: 0, max: 20, step: 0.5, unit: 'px' },
-  { key: 'vignette', label: 'Vignette', min: -100, max: 100 },
-  { key: 'grain', label: 'Grain', min: 0, max: 100 },
-  { key: 'fade', label: 'Fade', min: 0, max: 100 },
-];
-
 export function AdjustmentsPanel({
-  adjustments,
-  activePresetId,
-  presetIntensity,
+  targetLayer,
   presets,
-  activeBrandKit,
-  brandWatermark,
-  histogram,
-  theme,
-  collapsed,
-  onToggleCollapse,
+  showBefore,
+  onToggleBeforeAfter,
+  onBeginEdit,
   onChangeAdjustment,
-  onCommitAdjustmentStart,
   onApplyPreset,
-  onChangePresetIntensity,
+  onChangeLutIntensity,
+  onClearActiveLut,
   onImportCubeFile,
-  onSaveCurrentPreset,
   onDeleteCustomPreset,
-  onChangeBrandWatermark,
   onResetAdjustments,
 }: AdjustmentsPanelProps) {
-  const histCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const cubeInputRef = useRef<HTMLInputElement | null>(null);
-  const [savingPreset, setSavingPreset] = useState(false);
-  const [customPresetName, setCustomPresetName] = useState('');
-  const [openGroups, setOpenGroups] = useState({
-    presets: true,
-    watermark: true,
-    light: true,
-    color: true,
-    effects: false,
-  });
+  const processor = getColorGradingProcessor();
 
-  useEffect(() => {
-    const canvas = histCanvasRef.current;
-    if (!canvas || collapsed) return;
-    drawHistogramToCanvas(canvas, histogram, theme);
-  }, [histogram, theme, collapsed]);
-
-  const neutral = isNeutralAdjustments(adjustments) && !activePresetId;
-
-  const handleConfirmSavePreset = () => {
-    const name = customPresetName.trim();
-    if (!name) return;
-    onSaveCurrentPreset(name);
-    setCustomPresetName('');
-    setSavingPreset(false);
+  const handleCubeInputChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file) onImportCubeFile(file);
   };
 
-  const renderSliderGroup = (sliders: SliderSpec[]) => (
-    <div className="photo-slider-list">
-      {sliders.map((spec) => {
-        const val = adjustments[spec.key];
-        const formatted =
-          spec.unit === 'px'
-            ? `${val}px`
-            : val > 0 && spec.min < 0
-              ? `+${val}`
-              : String(val);
-        return (
-          <div key={spec.key} className="photo-adj-row">
-            <div className="photo-adj-label-row">
-              <span
-                className="photo-adj-name"
-                onDoubleClick={() => {
-                  onCommitAdjustmentStart();
-                  onChangeAdjustment(spec.key, DEFAULT_ADJUSTMENTS[spec.key]);
-                }}
-                title="Double-click to reset"
-              >
-                {spec.label}
-              </span>
-              <span className={`photo-adj-val mono ${val !== 0 ? 'modified' : ''}`}>
-                {formatted}
-              </span>
+  if (!targetLayer) {
+    return (
+      <div className="photo-empty-state">
+        <ImageIcon size={20} />
+        <strong>No Image Layer</strong>
+        <span>Import a photo or apply an image template to adjust color &amp; LUTs.</span>
+      </div>
+    );
+  }
+
+  const adj: ColorAdjustments = {
+    ...DEFAULT_ADJUSTMENTS,
+    ...(targetLayer.adjustments ?? {}),
+  };
+  const activeLut = targetLayer.activeLut ?? null;
+  const hasChanges = !isNeutralAdjustments(adj) || Boolean(activeLut);
+
+  const renderSliderGroup = (title: string, defs: SliderSpec[]) => (
+    <div className="photo-drawer-section">
+      <div className="photo-section-label">{title}</div>
+      <div className="photo-slider-list">
+        {defs.map((spec) => {
+          const val = adj[spec.key];
+          const isModified = val !== DEFAULT_ADJUSTMENTS[spec.key];
+          return (
+            <div key={spec.key} className="photo-slider-row">
+              <div className="photo-slider-head">
+                <span>{spec.label}</span>
+                <button
+                  type="button"
+                  className={`photo-slider-val mono ${isModified ? 'modified' : ''}`}
+                  title="Click to reset slider to 0"
+                  onClick={() => {
+                    onBeginEdit();
+                    onChangeAdjustment(spec.key, 0);
+                  }}
+                >
+                  {val > 0 ? `+${val}` : val}
+                </button>
+              </div>
+              <input
+                id={`photo-adj-${spec.key}`}
+                type="range"
+                min={spec.min}
+                max={spec.max}
+                step={spec.step ?? 1}
+                value={val}
+                disabled={showBefore}
+                onPointerDown={onBeginEdit}
+                onChange={(e) => onChangeAdjustment(spec.key, Number(e.target.value))}
+                className="photo-range"
+              />
             </div>
-            <input
-              id={`photo-adj-${spec.key}`}
-              type="range"
-              className="photo-range"
-              min={spec.min}
-              max={spec.max}
-              step={spec.step ?? 1}
-              value={val}
-              onPointerDown={onCommitAdjustmentStart}
-              onChange={(e) => onChangeAdjustment(spec.key, Number(e.target.value))}
-              aria-label={spec.label}
-            />
-          </div>
-        );
-      })}
+          );
+        })}
+      </div>
     </div>
   );
 
   return (
-    <section className="photo-panel-section" aria-label="Develop and Color Grading">
-      <div className="photo-panel-header">
-        <button
-          type="button"
-          className="photo-panel-toggle"
-          onClick={onToggleCollapse}
-          aria-expanded={!collapsed}
-        >
-          {collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
-          <span>Develop</span>
-        </button>
-        <button
-          id="photo-reset-adjustments-btn"
-          type="button"
-          className="photo-mini-btn"
-          onClick={onResetAdjustments}
-          disabled={neutral}
-          title="Reset all color adjustments"
-        >
-          <RotateCcw size={11} /> Reset
-        </button>
+    <>
+      <input
+        ref={cubeInputRef}
+        id="photo-cube-lut-input"
+        type="file"
+        accept=".cube,text/plain"
+        onChange={handleCubeInputChange}
+        style={{ display: 'none' }}
+      />
+
+      {/* Target Layer + Engine Badge + Before/After & Reset Controls */}
+      <div className="photo-drawer-section">
+        <div className="photo-section-head-row">
+          <span className="photo-adj-target" title={`Grading layer: ${targetLayer.name}`}>
+            <ImageIcon size={12} />
+            <span>{targetLayer.name}</span>
+          </span>
+          <span
+            id="photo-adj-engine-badge"
+            className="photo-pipeline-badge mono"
+            title={`Active client-side shader renderer: ${processor.id}`}
+          >
+            {processor.backend.toUpperCase()}
+          </span>
+        </div>
+
+        <div className="photo-adj-action-row">
+          <button
+            id="photo-before-after-btn"
+            type="button"
+            className={`photo-adj-toggle-btn ${showBefore ? 'active' : ''}`}
+            onClick={onToggleBeforeAfter}
+            aria-pressed={showBefore}
+            title="Toggle between original ungraded photo (Before) and live adjustments (After)"
+          >
+            <SplitSquareHorizontal size={13} />
+            <span>{showBefore ? 'Before (Original)' : 'Before / After'}</span>
+          </button>
+
+          <button
+            id="photo-reset-adjustments-btn"
+            type="button"
+            className="photo-adj-reset-btn"
+            disabled={!hasChanges}
+            onClick={onResetAdjustments}
+            title="Reset all adjustments and active LUT on this layer"
+          >
+            <RotateCcw size={12} />
+            <span>Reset</span>
+          </button>
+        </div>
+
+        {showBefore && (
+          <div className="photo-before-banner">
+            Previewing original unmodified image layer. Toggle off to resume editing.
+          </div>
+        )}
       </div>
 
-      {!collapsed && (
-        <div className="photo-panel-body">
-          {/* Live RGB Histogram */}
-          <div className="photo-histogram-card">
-            <div className="photo-histogram-head">
-              <span>RGB Histogram</span>
-              <div className="photo-hist-dots" aria-hidden="true">
-                <i style={{ background: '#ef4444' }} />
-                <i style={{ background: '#22c55e' }} />
-                <i style={{ background: '#3b82f6' }} />
-              </div>
-            </div>
-            <canvas
-              ref={histCanvasRef}
-              id="photo-rgb-histogram"
-              width={256}
-              height={76}
-              className="photo-histogram-canvas"
-              aria-label="Live RGB luminance histogram"
-            />
-          </div>
+      {/* Presets & Client-Side .cube LUT Import */}
+      <div className="photo-drawer-section">
+        <div className="photo-section-head-row">
+          <span className="photo-section-label">Presets &amp; 3D LUTs</span>
+          <button
+            id="photo-import-cube-btn"
+            type="button"
+            className="photo-cube-import-btn"
+            onClick={() => cubeInputRef.current?.click()}
+            title="Load a local .cube 3D LUT file (100% client-side)"
+          >
+            <Upload size={11} /> Load .cube
+          </button>
+        </div>
 
-          {/* Shared LUTs & Presets Strip (Synced Live with Cut) */}
-          <div className="photo-sub-group">
-            <button
-              type="button"
-              className="photo-sub-toggle"
-              onClick={() => setOpenGroups((g) => ({ ...g, presets: !g.presets }))}
-            >
-              <Sparkles size={12} />
-              <span>LUTs &amp; Presets ({presets.length})</span>
-              {openGroups.presets ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-            </button>
-            {openGroups.presets && (
-              <div className="photo-preset-section">
-                <div className="photo-preset-actions-row">
-                  <input
-                    ref={cubeInputRef}
-                    id="photo-import-cube-input"
-                    type="file"
-                    accept=".cube"
-                    style={{ display: 'none' }}
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) {
-                        onImportCubeFile(f);
-                        e.target.value = '';
-                      }
+        {activeLut && (
+          <div className="photo-active-lut-card">
+            <div className="photo-section-head-row">
+              <span className="photo-active-lut-name">
+                <strong>{activeLut.name}</strong>
+                {activeLut.cubeLut && (
+                  <em className="mono">{activeLut.cubeLut.size}³ LUT</em>
+                )}
+              </span>
+              <button
+                type="button"
+                className="photo-row-btn"
+                onClick={onClearActiveLut}
+                title="Clear active LUT"
+                aria-label="Clear active LUT"
+              >
+                <X size={12} />
+              </button>
+            </div>
+            <div className="photo-slider-row">
+              <div className="photo-slider-head">
+                <span>Intensity</span>
+                <span className="photo-slider-val mono">{activeLut.intensity}%</span>
+              </div>
+              <input
+                id="photo-lut-intensity"
+                type="range"
+                min={0}
+                max={100}
+                value={activeLut.intensity}
+                disabled={showBefore}
+                onPointerDown={onBeginEdit}
+                onChange={(e) => onChangeLutIntensity(Number(e.target.value))}
+                className="photo-range"
+              />
+            </div>
+          </div>
+        )}
+
+        <div className="photo-preset-strip">
+          {presets.map((preset) => {
+            const isActive = activeLut?.id === preset.id;
+            const isCustom = !preset.isBuiltIn;
+            return (
+              <div
+                key={preset.id}
+                className={`photo-look-chip-wrap ${isActive ? 'active' : ''}`}
+              >
+                <button
+                  id={`photo-preset-${preset.id}`}
+                  type="button"
+                  className={`photo-look-chip ${isActive ? 'active' : ''}`}
+                  onClick={() => onApplyPreset(preset)}
+                  title={preset.description || preset.name}
+                >
+                  <span
+                    className="photo-look-swatch"
+                    style={{
+                      background: `linear-gradient(135deg, ${preset.swatch[0]}, ${preset.swatch[1]}, ${preset.swatch[2]})`,
                     }}
                   />
+                  <span className="photo-look-name">{preset.name}</span>
+                  {preset.cubeLut && <em className="photo-lut-pill mono">LUT</em>}
+                  {isActive && <Check size={11} className="photo-look-check" />}
+                </button>
+                {isCustom && (
                   <button
-                    id="photo-import-cube-btn"
                     type="button"
-                    className="photo-mini-btn"
-                    onClick={() => cubeInputRef.current?.click()}
-                    title="Import a 3D .cube LUT (shared with Cut)"
+                    className="photo-look-del"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDeleteCustomPreset(preset.id);
+                    }}
+                    title={`Delete "${preset.name}"`}
+                    aria-label={`Delete ${preset.name}`}
                   >
-                    <Upload size={11} /> Import .cube
+                    <Trash2 size={11} />
                   </button>
-                  <button
-                    id="photo-save-preset-toggle-btn"
-                    type="button"
-                    className="photo-mini-btn"
-                    onClick={() => setSavingPreset((v) => !v)}
-                    title="Save current sliders as a shared Photo + Cut preset"
-                  >
-                    <BookmarkPlus size={11} /> Save Preset
-                  </button>
-                </div>
-
-                {savingPreset && (
-                  <div className="photo-save-preset-bar">
-                    <input
-                      id="photo-save-preset-name-input"
-                      type="text"
-                      className="photo-inline-input"
-                      placeholder="Preset name…"
-                      value={customPresetName}
-                      onChange={(e) => setCustomPresetName(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') handleConfirmSavePreset();
-                      }}
-                    />
-                    <button
-                      id="photo-save-preset-confirm-btn"
-                      type="button"
-                      className="photo-mini-btn primary"
-                      onClick={handleConfirmSavePreset}
-                    >
-                      Save
-                    </button>
-                  </div>
                 )}
-
-                <div className="photo-preset-grid">
-                  {presets.map((preset) => (
-                    <div
-                      key={preset.id}
-                      className={`photo-preset-chip-wrap ${activePresetId === preset.id ? 'active' : ''}`}
-                    >
-                      <button
-                        id={`photo-preset-${preset.id}`}
-                        type="button"
-                        className={`photo-preset-chip ${activePresetId === preset.id ? 'active' : ''}`}
-                        onClick={() => onApplyPreset(preset)}
-                        title={preset.description}
-                      >
-                        <span
-                          className="photo-preset-swatch"
-                          style={{
-                            background: `linear-gradient(135deg, ${preset.swatch[0]} 0%, ${preset.swatch[1]} 52%, ${preset.swatch[2]} 100%)`,
-                          }}
-                        />
-                        <span className="photo-preset-name">
-                          {preset.cubeLut ? `LUT · ${preset.name}` : preset.name}
-                        </span>
-                      </button>
-                      {!preset.isBuiltIn && (
-                        <button
-                          type="button"
-                          className="photo-preset-del"
-                          aria-label={`Delete ${preset.name}`}
-                          title="Delete custom preset"
-                          onClick={() => onDeleteCustomPreset(preset.id)}
-                        >
-                          <Trash2 size={10} />
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-
-                {/* Preset / LUT Intensity Slider (0-100%) */}
-                <div className="photo-adj-row" style={{ marginTop: 6 }}>
-                  <div className="photo-adj-label-row">
-                    <span className="photo-adj-name">Preset Intensity</span>
-                    <span className="photo-adj-val mono modified">{presetIntensity}%</span>
-                  </div>
-                  <input
-                    id="photo-preset-intensity-slider"
-                    type="range"
-                    className="photo-range"
-                    min={0}
-                    max={100}
-                    step={1}
-                    value={presetIntensity}
-                    disabled={!activePresetId}
-                    onChange={(e) => onChangePresetIntensity(Number(e.target.value))}
-                    aria-label="Preset Intensity"
-                  />
-                </div>
               </div>
-            )}
-          </div>
-
-          {/* Active Brand Kit Watermark Control */}
-          <div className="photo-sub-group">
-            <button
-              type="button"
-              className="photo-sub-toggle"
-              onClick={() => setOpenGroups((g) => ({ ...g, watermark: !g.watermark }))}
-            >
-              <Stamp size={12} />
-              <span>Brand Watermark</span>
-              {openGroups.watermark ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-            </button>
-            {openGroups.watermark && (
-              <div className="photo-watermark-card">
-                <div className="photo-wm-kit-row">
-                  <span className="photo-wm-kit-badge">
-                    <i style={{ background: activeBrandKit.primaryColor }} />
-                    <i style={{ background: activeBrandKit.accentColor }} />
-                    <span id="photo-active-brand-name">{activeBrandKit.name}</span>
-                  </span>
-                  <label className="photo-wm-toggle">
-                    <input
-                      id="photo-watermark-toggle"
-                      type="checkbox"
-                      checked={brandWatermark.enabled}
-                      onChange={(e) =>
-                        onChangeBrandWatermark({ enabled: e.target.checked })
-                      }
-                    />
-                    <span>{brandWatermark.enabled ? 'On' : 'Off'}</span>
-                  </label>
-                </div>
-
-                <div className="photo-wm-controls">
-                  <div className="photo-wm-seg">
-                    <button
-                      id="photo-wm-mode-logo"
-                      type="button"
-                      className={`photo-mini-btn ${brandWatermark.mode === 'logo' ? 'primary' : ''}`}
-                      onClick={() =>
-                        onChangeBrandWatermark({ mode: 'logo', enabled: true })
-                      }
-                    >
-                      Logo
-                    </button>
-                    <button
-                      id="photo-wm-mode-text"
-                      type="button"
-                      className={`photo-mini-btn ${brandWatermark.mode === 'text' ? 'primary' : ''}`}
-                      onClick={() =>
-                        onChangeBrandWatermark({ mode: 'text', enabled: true })
-                      }
-                    >
-                      Text
-                    </button>
-                  </div>
-
-                  <div className="photo-wm-corners" role="group" aria-label="Watermark corner">
-                    {(
-                      [
-                        ['top-left', 'TL'],
-                        ['top-right', 'TR'],
-                        ['bottom-left', 'BL'],
-                        ['bottom-right', 'BR'],
-                      ] as [WatermarkCorner, string][]
-                    ).map(([corner, label]) => (
-                      <button
-                        key={corner}
-                        id={`photo-wm-corner-${corner}`}
-                        type="button"
-                        className={`photo-mini-btn ${brandWatermark.corner === corner ? 'primary' : ''}`}
-                        onClick={() => onChangeBrandWatermark({ corner })}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="photo-adj-row">
-                  <div className="photo-adj-label-row">
-                    <span className="photo-adj-name">Watermark Opacity</span>
-                    <span className="photo-adj-val mono">
-                      {Math.round(brandWatermark.opacity * 100)}%
-                    </span>
-                  </div>
-                  <input
-                    id="photo-wm-opacity-slider"
-                    type="range"
-                    className="photo-range"
-                    min={0.1}
-                    max={1}
-                    step={0.05}
-                    value={brandWatermark.opacity}
-                    onChange={(e) =>
-                      onChangeBrandWatermark({ opacity: Number(e.target.value) })
-                    }
-                    aria-label="Watermark Opacity"
-                  />
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Light */}
-          <div className="photo-sub-group">
-            <button
-              type="button"
-              className="photo-sub-toggle"
-              onClick={() => setOpenGroups((g) => ({ ...g, light: !g.light }))}
-            >
-              <Sun size={12} />
-              <span>Light</span>
-              {openGroups.light ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-            </button>
-            {openGroups.light && renderSliderGroup(LIGHT_SLIDERS)}
-          </div>
-
-          {/* Color */}
-          <div className="photo-sub-group">
-            <button
-              type="button"
-              className="photo-sub-toggle"
-              onClick={() => setOpenGroups((g) => ({ ...g, color: !g.color }))}
-            >
-              <Palette size={12} />
-              <span>Color</span>
-              {openGroups.color ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-            </button>
-            {openGroups.color && renderSliderGroup(COLOR_SLIDERS)}
-          </div>
-
-          {/* Effects */}
-          <div className="photo-sub-group">
-            <button
-              type="button"
-              className="photo-sub-toggle"
-              onClick={() => setOpenGroups((g) => ({ ...g, effects: !g.effects }))}
-            >
-              <Wand2 size={12} />
-              <span>Effects</span>
-              {openGroups.effects ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-            </button>
-            {openGroups.effects && renderSliderGroup(EFFECTS_SLIDERS)}
-          </div>
+            );
+          })}
         </div>
-      )}
-    </section>
+      </div>
+
+      {/* Core Non-Destructive Lightroom Sliders */}
+      {renderSliderGroup('Light', LIGHT_SLIDERS)}
+      {renderSliderGroup('Color', COLOR_SLIDERS)}
+    </>
   );
 }
