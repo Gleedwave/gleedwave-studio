@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Play,
   RotateCcw,
@@ -16,6 +16,10 @@ import {
   ChevronDown,
   LayoutTemplate,
   Image as ImageIcon,
+  FileSearch,
+  WrapText,
+  Map as MapIcon,
+  Wand2,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { EditorToolbar } from '../components/EditorToolbar';
@@ -25,9 +29,27 @@ import {
   createStudioHandoff,
   saveBlobToGleedwaveDrive,
 } from '../lib/studioHandoff';
+import type {
+  MonacoCodeEditorHandle,
+  MonacoCursorPosition,
+  MonacoLanguage,
+} from '../code/MonacoCodeEditor';
+import '../code/code.css';
+
+const MonacoCodeEditor = lazy(() =>
+  import('../code/MonacoCodeEditor').then((m) => ({
+    default: m.MonacoCodeEditor,
+  })),
+);
+
+const BinaryInspectorPanel = lazy(() =>
+  import('../code/BinaryInspectorPanel').then((m) => ({
+    default: m.BinaryInspectorPanel,
+  })),
+);
 
 type EditorTab = 'html' | 'css' | 'js';
-type RuntimeMode = 'web' | 'pyodide';
+type RuntimeMode = 'web' | 'pyodide' | 'inspector';
 type PreviewViewport = 'desktop' | 'tablet' | 'mobile';
 
 interface ConsoleEntry {
@@ -400,9 +422,13 @@ export default function CodePage() {
   const [pyRunning, setPyRunning] = useState(false);
   const [handoffMenuOpen, setHandoffMenuOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [wordWrap, setWordWrap] = useState(true);
+  const [minimap, setMinimap] = useState(false);
+  const [cursorPos, setCursorPos] = useState<MonacoCursorPosition>({ lineNumber: 1, column: 1 });
 
   const didMountRef = useRef(false);
   const pyodideRef = useRef<PyodideInstance | null>(null);
+  const monacoRef = useRef<MonacoCodeEditorHandle | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -590,6 +616,13 @@ export default function CodePage() {
   const setEditorValue = (next: string) => {
     setCodeState((prev) => ({ ...prev, [activeTab]: next }));
   };
+  const activeMonacoLang: MonacoLanguage =
+    activeTab === 'html' ? 'html' : activeTab === 'css' ? 'css' : 'javascript';
+  const currentExportDoc = useMemo(
+    () =>
+      `<!doctype html>\n<html lang="en">\n<head>\n<meta charset="UTF-8" />\n<meta name="viewport" content="width=device-width, initial-scale=1.0" />\n<title>${projectName}</title>\n<style>\n${brandCss}${css}\n</style>\n</head>\n<body>\n${html}\n<script>\n${js}\n</script>\n</body>\n</html>\n`,
+    [projectName, brandCss, css, html, js],
+  );
 
   return (
     <div className="workspace-page">
@@ -616,6 +649,15 @@ export default function CodePage() {
               onClick={() => setRuntime('pyodide')}
             >
               <Cpu size={13} /> Python
+            </button>
+            <button
+              id="code-runtime-inspector"
+              type="button"
+              className={`btn btn-sm ${runtime === 'inspector' ? 'btn-active' : ''}`}
+              onClick={() => setRuntime('inspector')}
+              title="Inspect binaries, WebAssembly modules, archives, or your current bundle via Rust WASM"
+            >
+              <FileSearch size={13} /> Inspector
             </button>
             {runtime === 'web' && (
               <>
@@ -730,7 +772,21 @@ export default function CodePage() {
         onExport={handleExportHtml}
       />
 
-      {runtime === 'pyodide' ? (
+      {runtime === 'inspector' ? (
+        <Suspense
+          fallback={
+            <div className="code-monaco-fallback">
+              <Loader2 size={16} className="spin" /> Loading Gleedwave Code Binary Inspector…
+            </div>
+          }
+        >
+          <BinaryInspectorPanel
+            projectName={projectName}
+            currentBundleHtml={currentExportDoc}
+            currentPythonCode={pythonCode}
+          />
+        </Suspense>
+      ) : runtime === 'pyodide' ? (
         <div className="code-split">
           <section className="code-editor-pane" aria-label="Python Pyodide editor">
             <div className="code-tabs">
@@ -749,27 +805,63 @@ export default function CodePage() {
                   </button>
                 ))}
               </div>
-              <button
-                id="code-py-run-btn"
-                type="button"
-                className="btn btn-sm btn-primary"
-                disabled={pyRunning}
-                onClick={() => void handleRunPython()}
-              >
-                {pyRunning ? <Loader2 size={13} className="spin" /> : <Play size={13} />}
-                {pyRunning ? 'Running…' : 'Run Python'}
-              </button>
+              <div className="code-editor-tools">
+                <button
+                  type="button"
+                  className={`code-editor-mini-btn ${wordWrap ? 'active' : ''}`}
+                  onClick={() => setWordWrap((v) => !v)}
+                  title="Toggle word wrap"
+                >
+                  <WrapText size={12} /> Wrap
+                </button>
+                <button
+                  id="code-py-run-btn"
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  disabled={pyRunning}
+                  onClick={() => void handleRunPython()}
+                >
+                  {pyRunning ? <Loader2 size={13} className="spin" /> : <Play size={13} />}
+                  {pyRunning ? 'Running…' : 'Run Python'}
+                </button>
+              </div>
             </div>
-            <textarea
-              id="code-python-textarea"
-              className="code-textarea"
-              value={pythonCode}
-              onChange={(e) =>
-                setCodeState((prev) => ({ ...prev, pythonCode: e.target.value }))
-              }
-              spellCheck={false}
-              aria-label="Python source code"
-            />
+            <div className="code-monaco-wrap">
+              <Suspense
+                fallback={
+                  <div className="code-monaco-fallback">
+                    <Loader2 size={15} className="spin" /> Loading Monaco IDE…
+                  </div>
+                }
+              >
+                <MonacoCodeEditor
+                  ref={monacoRef}
+                  id="code-python-monaco"
+                  value={pythonCode}
+                  language="python"
+                  wordWrap={wordWrap}
+                  minimap={minimap}
+                  ariaLabel="Python source code"
+                  onChange={(next) =>
+                    setCodeState((prev) => ({ ...prev, pythonCode: next }))
+                  }
+                  onRunShortcut={() => void handleRunPython()}
+                  onCursorChange={setCursorPos}
+                />
+              </Suspense>
+            </div>
+            <div className="code-statusbar mono">
+              <span className="code-statusbar-group">
+                <span>Monaco IDE · Self-Hosted</span>
+                <span>Python</span>
+              </span>
+              <span className="code-statusbar-group">
+                <span>
+                  Ln {cursorPos.lineNumber}, Col {cursorPos.column}
+                </span>
+                <span>⌘/Ctrl+Enter Run</span>
+              </span>
+            </div>
           </section>
 
           <section className="code-preview-pane" aria-label="Python WASM console">
@@ -850,19 +942,74 @@ export default function CodePage() {
                   </button>
                 ))}
               </div>
-              <span className="mono code-meta-badge">
-                {injectBrandVars ? `Brand: ${activeKit.name}` : 'sandbox="allow-scripts"'}
-              </span>
+              <div className="code-editor-tools">
+                <button
+                  id="code-wrap-toggle"
+                  type="button"
+                  className={`code-editor-mini-btn ${wordWrap ? 'active' : ''}`}
+                  onClick={() => setWordWrap((v) => !v)}
+                  title="Toggle word wrap"
+                >
+                  <WrapText size={12} /> Wrap
+                </button>
+                <button
+                  id="code-minimap-toggle"
+                  type="button"
+                  className={`code-editor-mini-btn ${minimap ? 'active' : ''}`}
+                  onClick={() => setMinimap((v) => !v)}
+                  title="Toggle Monaco minimap"
+                >
+                  <MapIcon size={12} /> Map
+                </button>
+                <button
+                  id="code-format-btn"
+                  type="button"
+                  className="code-editor-mini-btn"
+                  onClick={() => monacoRef.current?.formatDocument()}
+                  title="Format active document"
+                >
+                  <Wand2 size={12} /> Format
+                </button>
+                <span className="mono code-meta-badge">
+                  {injectBrandVars ? `Brand: ${activeKit.name}` : 'sandbox="allow-scripts"'}
+                </span>
+              </div>
             </div>
 
-            <textarea
-              id="code-editor-textarea"
-              className="code-textarea"
-              value={editorValue}
-              onChange={(e) => setEditorValue(e.target.value)}
-              spellCheck={false}
-              aria-label={`${activeTab.toUpperCase()} source code`}
-            />
+            <div className="code-monaco-wrap">
+              <Suspense
+                fallback={
+                  <div className="code-monaco-fallback">
+                    <Loader2 size={15} className="spin" /> Loading Monaco IDE…
+                  </div>
+                }
+              >
+                <MonacoCodeEditor
+                  ref={monacoRef}
+                  id="code-editor-monaco"
+                  value={editorValue}
+                  language={activeMonacoLang}
+                  wordWrap={wordWrap}
+                  minimap={minimap}
+                  ariaLabel={`${activeTab.toUpperCase()} source code`}
+                  onChange={setEditorValue}
+                  onRunShortcut={handleManualRun}
+                  onCursorChange={setCursorPos}
+                />
+              </Suspense>
+            </div>
+            <div className="code-statusbar mono">
+              <span className="code-statusbar-group">
+                <span>Monaco IDE · Self-Hosted</span>
+                <span>{activeMonacoLang.toUpperCase()}</span>
+              </span>
+              <span className="code-statusbar-group">
+                <span>
+                  Ln {cursorPos.lineNumber}, Col {cursorPos.column}
+                </span>
+                <span>⌘/Ctrl+Enter Run</span>
+              </span>
+            </div>
           </section>
 
           <section className="code-preview-pane" aria-label="Live preview">
