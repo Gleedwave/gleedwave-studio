@@ -24,9 +24,6 @@ import {
   Volume2,
   VolumeX,
   Crop,
-  RotateCw,
-  Snowflake,
-  ArrowLeftRight,
   Mic,
   Square,
   Subtitles,
@@ -41,10 +38,18 @@ import {
   Lock,
   Unlock,
   MoveHorizontal,
-  ClipboardCopy,
-  ClipboardPaste,
+  GripVertical,
+  ChevronUp,
+  ChevronDown,
+  Film,
+  Layers,
+  Type,
+  Music,
+  Wand2,
 } from 'lucide-react';
 import {
+  DEFAULT_TRACK_ORDER,
+  TRACK_HEIGHT_PRESETS,
   type AudioChannelState,
   type AudioClip,
   type InspectorTabId,
@@ -53,6 +58,7 @@ import {
   type TextClip,
   type TimelineMarker,
   type TimelineTool,
+  type TrackHeightPreset,
   type TrackId,
   type VideoClip,
   clipKey,
@@ -98,6 +104,8 @@ interface MagneticTimelineProps {
   totalDuration: number;
   zoom: number;
   trackHeight?: number;
+  trackOrder?: TrackId[];
+  trackHeights?: Partial<Record<TrackId, number>>;
   lockedTracks?: Partial<Record<TrackId, boolean>>;
   trackColors?: Partial<Record<TrackId, string>>;
   inPoint?: number | null;
@@ -128,6 +136,10 @@ interface MagneticTimelineProps {
   onSetPlayhead: (time: number) => void;
   onSetZoom: (zoom: number) => void;
   onSetTrackHeight?: (px: number) => void;
+  onReorderTracks?: (nextOrder: TrackId[]) => void;
+  onSetTrackRowHeight?: (track: TrackId, px: number) => void;
+  onApplyTrackHeightPreset?: (preset: TrackHeightPreset) => void;
+  onOpenTransitions?: () => void;
   onToggleLockTrack?: (track: TrackId) => void;
   onSetInPoint?: () => void;
   onSetOutPoint?: () => void;
@@ -153,9 +165,9 @@ interface MagneticTimelineProps {
   onQuickAddAudio: () => void;
   onToggleKeyframe: () => void;
   onOpenInspectorTab: (tab: InspectorTabId) => void;
-  onQuickRotateV1: () => void;
-  onFreezeFrame: () => void;
-  onToggleReverseV1: () => void;
+  onQuickRotateV1?: () => void;
+  onFreezeFrame?: () => void;
+  onToggleReverseV1?: () => void;
   onToggleVoiceover: () => void;
   onSrtCaptions: () => void;
   onCycleCutTransition: (v1ClipId: string) => void;
@@ -190,7 +202,9 @@ export function MagneticTimeline({
   playhead,
   totalDuration,
   zoom,
-  trackHeight = 54,
+  trackHeight = 56,
+  trackOrder,
+  trackHeights,
   lockedTracks = {},
   trackColors = {},
   inPoint = null,
@@ -207,9 +221,7 @@ export function MagneticTimeline({
   canRedo,
   isRecordingVoiceover,
   activeInspectorTab,
-  activeV1Reverse = false,
   activeV1Keyframe = false,
-  hasCopiedAttributes = false,
   linkToggleState = 'disabled',
   onUndo,
   onRedo,
@@ -221,13 +233,15 @@ export function MagneticTimeline({
   onSetPlayhead,
   onSetZoom,
   onSetTrackHeight,
+  onReorderTracks,
+  onSetTrackRowHeight,
+  onApplyTrackHeightPreset,
+  onOpenTransitions,
   onToggleLockTrack,
   onSetInPoint,
   onSetOutPoint,
   onClearInOut,
   onRippleDelete,
-  onCopyAttributes,
-  onPasteAttributes,
   onFitZoom,
   onToggleSnap,
   onToggleMagnetic,
@@ -246,9 +260,6 @@ export function MagneticTimeline({
   onQuickAddAudio,
   onToggleKeyframe,
   onOpenInspectorTab,
-  onQuickRotateV1,
-  onFreezeFrame,
-  onToggleReverseV1,
   onToggleVoiceover,
   onSrtCaptions,
   onCycleCutTransition,
@@ -268,6 +279,97 @@ export function MagneticTimeline({
     x: number;
     label: string;
   } | null>(null);
+  const [draggingTrackId, setDraggingTrackId] = useState<TrackId | null>(null);
+  const [trackDropIndicator, setTrackDropIndicator] = useState<{
+    trackId: TrackId;
+    position: 'before' | 'after';
+  } | null>(null);
+
+  const orderedTracks: TrackId[] = useMemo(() => {
+    const base = trackOrder && trackOrder.length > 0 ? trackOrder : DEFAULT_TRACK_ORDER;
+    const unique: TrackId[] = [];
+    for (const id of base) {
+      if (!unique.includes(id)) unique.push(id);
+    }
+    for (const id of DEFAULT_TRACK_ORDER) {
+      if (!unique.includes(id)) unique.push(id);
+    }
+    return unique;
+  }, [trackOrder]);
+
+  const getTrackRowHeight = useCallback(
+    (trackId: TrackId): number => {
+      const explicit = trackHeights?.[trackId];
+      if (typeof explicit === 'number' && Number.isFinite(explicit)) {
+        return Math.max(24, Math.min(128, Math.round(explicit)));
+      }
+      return TRACK_HEIGHT_PRESETS.M[trackId];
+    },
+    [trackHeights],
+  );
+
+  const activeHeightPreset: TrackHeightPreset | null = useMemo(() => {
+    for (const preset of ['S', 'M', 'L'] as const) {
+      const map = TRACK_HEIGHT_PRESETS[preset];
+      if (DEFAULT_TRACK_ORDER.every((t) => Math.abs(getTrackRowHeight(t) - map[t]) <= 2)) {
+        return preset;
+      }
+    }
+    return null;
+  }, [getTrackRowHeight]);
+
+  const handleMoveTrack = useCallback(
+    (trackId: TrackId, direction: -1 | 1) => {
+      if (!onReorderTracks) return;
+      const idx = orderedTracks.indexOf(trackId);
+      if (idx === -1) return;
+      const targetIdx = idx + direction;
+      if (targetIdx < 0 || targetIdx >= orderedTracks.length) return;
+      const next = [...orderedTracks];
+      const [moved] = next.splice(idx, 1);
+      next.splice(targetIdx, 0, moved);
+      onReorderTracks(next);
+    },
+    [orderedTracks, onReorderTracks],
+  );
+
+  const handleTrackDropOnHeader = useCallback(
+    (sourceId: TrackId, targetId: TrackId, position: 'before' | 'after') => {
+      if (!onReorderTracks || sourceId === targetId) return;
+      const next = orderedTracks.filter((id) => id !== sourceId);
+      const targetIdx = next.indexOf(targetId);
+      if (targetIdx === -1) return;
+      const insertAt = position === 'before' ? targetIdx : targetIdx + 1;
+      next.splice(insertAt, 0, sourceId);
+      onReorderTracks(next);
+    },
+    [orderedTracks, onReorderTracks],
+  );
+
+  const startTrackHeightResize = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>, trackId: TrackId) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const startY = e.clientY;
+      const startH = getTrackRowHeight(trackId);
+
+      const onMove = (mv: PointerEvent) => {
+        const nextH = Math.max(24, Math.min(128, Math.round(startH + (mv.clientY - startY))));
+        if (onSetTrackRowHeight) {
+          onSetTrackRowHeight(trackId, nextH);
+        } else if (trackId === 'V1' && onSetTrackHeight) {
+          onSetTrackHeight(nextH);
+        }
+      };
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    },
+    [getTrackRowHeight, onSetTrackRowHeight, onSetTrackHeight],
+  );
 
   const v1Muted = Boolean(channels?.V1?.muted);
   const a1Muted = Boolean(channels?.A1?.muted);
@@ -630,9 +732,13 @@ export function MagneticTimeline({
     track: 'A1' | 'A2',
     clips: AudioClip[],
     muted: boolean,
+    rowHeight: number,
   ) => (
     <div
+      key={track}
+      data-track-lane={track}
       className={`cut-lane a1 ${muted ? 'muted-lane' : ''} ${lockedTracks?.[track] ? 'locked-lane' : ''} ${tool === 'blade' ? 'blade-cursor' : ''}`}
+      style={{ height: `${rowHeight}px`, minHeight: `${rowHeight}px` }}
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => handleLaneDrop(e, track)}
       onPointerDown={(e) => {
@@ -751,16 +857,606 @@ export function MagneticTimeline({
     </div>
   );
 
+  const renderTrackHeader = (trackId: TrackId, index: number) => {
+    const rowH = getTrackRowHeight(trackId);
+    const isLocked = Boolean(lockedTracks?.[trackId]);
+    const isDragging = draggingTrackId === trackId;
+    const dropPos =
+      trackDropIndicator?.trackId === trackId ? trackDropIndicator.position : null;
+
+    const meta: Record<
+      TrackId,
+      {
+        code: string;
+        short: string;
+        cls: string;
+        color: string;
+        count: number;
+        icon: React.ReactNode;
+        addTitle: string;
+        addId?: string;
+        onAdd?: () => void;
+        toggleTitle: string;
+        toggleId?: string;
+        isMutedOrHidden: boolean;
+        isEyeToggle: boolean;
+        onToggle?: () => void;
+      }
+    > = {
+      T1: {
+        code: 'T1',
+        short: 'Text',
+        cls: 't1',
+        color: trackColors?.T1 ?? '#f59e0b',
+        count: safeT1.length,
+        icon: <Type size={11} />,
+        addTitle: 'Add Title to T1',
+        addId: 'cut-add-text-btn',
+        onAdd: onAddQuickText,
+        toggleTitle: 'Toggle T1 visibility',
+        toggleId: 'cut-toggle-t1-btn',
+        isMutedOrHidden: !t1Visible,
+        isEyeToggle: true,
+        onToggle: onToggleT1Visible,
+      },
+      O1: {
+        code: 'O1',
+        short: 'Elem',
+        cls: 'o1',
+        color: trackColors?.O1 ?? '#ec4899',
+        count: safeO1.length,
+        icon: <Sparkles size={11} />,
+        addTitle: 'Add Overlay Element to O1',
+        addId: 'cut-add-overlay-btn',
+        onAdd: onAddQuickOverlay,
+        toggleTitle: 'Toggle O1 visibility',
+        toggleId: 'cut-toggle-o1-btn',
+        isMutedOrHidden: !o1Visible,
+        isEyeToggle: true,
+        onToggle: onToggleO1Visible,
+      },
+      V2: {
+        code: 'V2',
+        short: 'PIP',
+        cls: 'v2',
+        color: trackColors?.V2 ?? '#8b5cf6',
+        count: safeV2.length,
+        icon: <Layers size={11} />,
+        addTitle: 'Add Video to V2',
+        onAdd: onQuickAddVideo,
+        toggleTitle: 'Toggle V2 visibility',
+        toggleId: 'cut-toggle-v2-btn',
+        isMutedOrHidden: !v2Visible,
+        isEyeToggle: true,
+        onToggle: onToggleV2Visible,
+      },
+      V1: {
+        code: 'V1',
+        short: 'Video',
+        cls: 'v1',
+        color: trackColors?.V1 ?? '#3b82f6',
+        count: safeV1.length,
+        icon: <Film size={11} />,
+        addTitle: 'Import or add video to V1',
+        onAdd: onQuickAddVideo,
+        toggleTitle: 'Mute/Unmute V1',
+        toggleId: 'cut-mute-v1-btn',
+        isMutedOrHidden: v1Muted,
+        isEyeToggle: false,
+        onToggle: () => onToggleMuteTrack('V1'),
+      },
+      A1: {
+        code: 'A1',
+        short: 'Audio',
+        cls: 'a1',
+        color: trackColors?.A1 ?? '#10b981',
+        count: safeA1.length,
+        icon: <Music size={11} />,
+        addTitle: 'Browse Music / Audio for A1',
+        onAdd: onQuickAddAudio,
+        toggleTitle: 'Mute/Unmute A1',
+        toggleId: 'cut-mute-a1-btn',
+        isMutedOrHidden: a1Muted,
+        isEyeToggle: false,
+        onToggle: () => onToggleMuteTrack('A1'),
+      },
+      A2: {
+        code: 'A2',
+        short: 'SFX',
+        cls: 'a1',
+        color: trackColors?.A2 ?? '#06b6d4',
+        count: safeA2.length,
+        icon: <Mic size={11} />,
+        addTitle: 'Record Voiceover onto A2',
+        onAdd: onToggleVoiceover,
+        toggleTitle: 'Mute/Unmute A2',
+        toggleId: 'cut-mute-a2-btn',
+        isMutedOrHidden: a2Muted,
+        isEyeToggle: false,
+        onToggle: () => onToggleMuteTrack('A2'),
+      },
+    };
+
+    const info = meta[trackId];
+    return (
+      <div
+        key={trackId}
+        id={`cut-track-header-${trackId}`}
+        data-track-id={trackId}
+        draggable={Boolean(onReorderTracks)}
+        onDragStart={(e) => {
+          setDraggingTrackId(trackId);
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/gleedwave-track-reorder', trackId);
+        }}
+        onDragOver={(e) => {
+          if (!draggingTrackId || draggingTrackId === trackId) return;
+          e.preventDefault();
+          const rect = e.currentTarget.getBoundingClientRect();
+          const pos = e.clientY - rect.top < rect.height / 2 ? 'before' : 'after';
+          setTrackDropIndicator({ trackId, position: pos });
+        }}
+        onDragLeave={() => {
+          setTrackDropIndicator((prev) => (prev?.trackId === trackId ? null : prev));
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          const src =
+            (e.dataTransfer.getData('text/gleedwave-track-reorder') as TrackId) ||
+            draggingTrackId;
+          if (src && src !== trackId) {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const pos = e.clientY - rect.top < rect.height / 2 ? 'before' : 'after';
+            handleTrackDropOnHeader(src, trackId, pos);
+          }
+          setDraggingTrackId(null);
+          setTrackDropIndicator(null);
+        }}
+        onDragEnd={() => {
+          setDraggingTrackId(null);
+          setTrackDropIndicator(null);
+        }}
+        className={`cut-track-header ${info.cls} ${isLocked ? 'locked' : ''} ${isDragging ? 'dragging-track' : ''} ${dropPos ? `drop-${dropPos}` : ''}`}
+        style={{
+          borderLeftColor: info.color,
+          height: `${rowH}px`,
+          minHeight: `${rowH}px`,
+        }}
+      >
+        <div className="cut-track-left">
+          <span
+            className="cut-track-grip"
+            title={`Drag ${info.code} vertically to reorder track`}
+            aria-hidden="true"
+          >
+            <GripVertical size={10} />
+          </span>
+          <span className="cut-track-type-ico" style={{ color: info.color }}>
+            {info.icon}
+          </span>
+          <div className="cut-track-name">
+            <span className="cut-track-code">
+              {info.code} <small className="cut-track-role">{info.short}</small>
+            </span>
+          </div>
+        </div>
+
+        <div className="vn-track-btns">
+          {onReorderTracks && (
+            <div className="cut-track-reorder-btns">
+              <button
+                id={`cut-track-up-${trackId}`}
+                type="button"
+                className="cut-track-action reorder-arrow"
+                disabled={index === 0}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleMoveTrack(trackId, -1);
+                }}
+                title={`Move ${info.code} track up`}
+                aria-label={`Move ${info.code} track up`}
+              >
+                <ChevronUp size={10} />
+              </button>
+              <button
+                id={`cut-track-down-${trackId}`}
+                type="button"
+                className="cut-track-action reorder-arrow"
+                disabled={index === orderedTracks.length - 1}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleMoveTrack(trackId, 1);
+                }}
+                title={`Move ${info.code} track down`}
+                aria-label={`Move ${info.code} track down`}
+              >
+                <ChevronDown size={10} />
+              </button>
+            </div>
+          )}
+          {info.onAdd && (
+            <button
+              id={info.addId}
+              type="button"
+              className="cut-track-action"
+              onClick={info.onAdd}
+              title={info.addTitle}
+              aria-label={info.addTitle}
+            >
+              <Plus size={11} />
+            </button>
+          )}
+          {info.onToggle && (
+            <button
+              id={info.toggleId}
+              type="button"
+              className={`cut-track-action ${info.isMutedOrHidden ? 'muted' : ''}`}
+              onClick={info.onToggle}
+              title={info.toggleTitle}
+              aria-label={info.toggleTitle}
+            >
+              {info.isEyeToggle ? (
+                info.isMutedOrHidden ? (
+                  <EyeOff size={11} />
+                ) : (
+                  <Eye size={11} />
+                )
+              ) : info.isMutedOrHidden ? (
+                <VolumeX size={11} />
+              ) : (
+                <Volume2 size={11} />
+              )}
+            </button>
+          )}
+          {onToggleLockTrack && (
+            <button
+              id={`cut-lock-${trackId.toLowerCase()}-btn`}
+              type="button"
+              className={`cut-track-action ${isLocked ? 'locked-btn' : ''}`}
+              onClick={() => onToggleLockTrack(trackId)}
+              title={isLocked ? `Unlock ${info.code}` : `Lock ${info.code}`}
+              aria-label={isLocked ? `Unlock ${info.code}` : `Lock ${info.code}`}
+            >
+              {isLocked ? <Lock size={10} /> : <Unlock size={10} />}
+            </button>
+          )}
+        </div>
+
+        {/* Draggable Bottom Border to Resize Individual Track Height */}
+        <div
+          id={`cut-track-resize-${trackId}`}
+          className="cut-track-resize-handle"
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label={`Resize ${info.code} track height`}
+          title={`Drag to resize ${info.code} height (${rowH}px) · Double-click to reset`}
+          draggable={false}
+          onMouseDown={(e) => e.stopPropagation()}
+          onPointerDown={(e) => startTrackHeightResize(e, trackId)}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            onSetTrackRowHeight?.(trackId, TRACK_HEIGHT_PRESETS.M[trackId]);
+          }}
+        />
+      </div>
+    );
+  };
+
+  const renderTrackLane = (trackId: TrackId) => {
+    const rowH = getTrackRowHeight(trackId);
+    if (trackId === 'A1') return renderAudioLane('A1', safeA1, a1Muted, rowH);
+    if (trackId === 'A2') return renderAudioLane('A2', safeA2, a2Muted, rowH);
+
+    if (trackId === 'T1') {
+      return (
+        <div
+          key="T1"
+          data-track-lane="T1"
+          className={`cut-lane t1 ${!t1Visible ? 'muted-lane' : ''} ${lockedTracks?.T1 ? 'locked-lane' : ''} ${tool === 'blade' ? 'blade-cursor' : ''}`}
+          style={{ height: `${rowH}px`, minHeight: `${rowH}px` }}
+          onPointerDown={(e) => {
+            if (e.target === e.currentTarget) {
+              onSelectKeys([]);
+              onSetPlayhead(clientXToTime(e.clientX));
+            }
+          }}
+        >
+          {safeT1.map((tClip) => {
+            const key = clipKey('T1', tClip.id);
+            const isSel = safeSelected.includes(key);
+            return (
+              <div
+                key={tClip.id}
+                className={`cut-clip cut-clip-text ${isSel ? 'selected' : ''}`}
+                style={{
+                  left: `${tClip.start * zoom}px`,
+                  width: `${Math.max(44, tClip.duration * zoom - 2)}px`,
+                }}
+                onPointerDown={(e) => handleClipPointerDown(e, 'T1', tClip.id, 'move')}
+              >
+                <div className="cut-clip-badge-bar">
+                  <span className="cut-clip-label">{tClip.text || 'Title'}</span>
+                  <span className="cut-clip-dur">{tClip.duration.toFixed(1)}s</span>
+                </div>
+                <span
+                  className="cut-trim-handle left"
+                  onPointerDown={(e) => handleClipPointerDown(e, 'T1', tClip.id, 'trim-left')}
+                />
+                <span
+                  className="cut-trim-handle right"
+                  onPointerDown={(e) => handleClipPointerDown(e, 'T1', tClip.id, 'trim-right')}
+                />
+              </div>
+            );
+          })}
+        </div>
+      );
+    }
+
+    if (trackId === 'O1') {
+      return (
+        <div
+          key="O1"
+          data-track-lane="O1"
+          className={`cut-lane o1 ${!o1Visible ? 'muted-lane' : ''} ${lockedTracks?.O1 ? 'locked-lane' : ''} ${tool === 'blade' ? 'blade-cursor' : ''}`}
+          style={{ height: `${rowH}px`, minHeight: `${rowH}px` }}
+          onPointerDown={(e) => {
+            if (e.target === e.currentTarget) {
+              onSelectKeys([]);
+              onSetPlayhead(clientXToTime(e.clientX));
+            }
+          }}
+        >
+          {safeO1.map((oClip) => {
+            const key = clipKey('O1', oClip.id);
+            const isSel = safeSelected.includes(key);
+            return (
+              <div
+                key={oClip.id}
+                data-clip-track="O1"
+                data-clip-id={oClip.id}
+                className={`cut-clip cut-clip-overlay ${isSel ? 'selected' : ''}`}
+                style={{
+                  left: `${oClip.start * zoom}px`,
+                  width: `${Math.max(44, oClip.duration * zoom - 2)}px`,
+                }}
+                onPointerDown={(e) => handleClipPointerDown(e, 'O1', oClip.id, 'move')}
+              >
+                <div className="cut-clip-badge-bar">
+                  <span className="cut-clip-label">{oClip.label}</span>
+                  <span className="cut-clip-dur">{oClip.duration.toFixed(1)}s</span>
+                </div>
+                <span
+                  className="cut-trim-handle left"
+                  onPointerDown={(e) => handleClipPointerDown(e, 'O1', oClip.id, 'trim-left')}
+                />
+                <span
+                  className="cut-trim-handle right"
+                  onPointerDown={(e) => handleClipPointerDown(e, 'O1', oClip.id, 'trim-right')}
+                />
+              </div>
+            );
+          })}
+        </div>
+      );
+    }
+
+    if (trackId === 'V2') {
+      return (
+        <div
+          key="V2"
+          id="cut-lane-v2"
+          data-track-lane="V2"
+          className={`cut-lane v2 ${!v2Visible ? 'muted-lane' : ''} ${lockedTracks?.V2 ? 'locked-lane' : ''} ${tool === 'blade' ? 'blade-cursor' : ''}`}
+          style={{ height: `${rowH}px`, minHeight: `${rowH}px` }}
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => handleLaneDrop(e, 'V2')}
+          onPointerDown={(e) => {
+            if (e.target === e.currentTarget) {
+              onSelectKeys([]);
+              onSetPlayhead(clientXToTime(e.clientX));
+            }
+          }}
+        >
+          {sortedV2.map((clip) => {
+            const key = clipKey('V2', clip.id);
+            const isSel = safeSelected.includes(key);
+            const asset = mediaBinById.get(clip.mediaId);
+            const thumbs = asset?.thumbnails ?? [];
+            const clipW = Math.max(40, clip.duration * zoom - 2);
+            const tileCount = Math.max(1, Math.min(8, Math.ceil(clipW / 64)));
+            return (
+              <div
+                key={clip.id}
+                data-clip-track="V2"
+                data-clip-id={clip.id}
+                className={`cut-clip cut-clip-video v2-clip ${isSel ? 'selected' : ''}`}
+                style={{ left: `${clip.start * zoom}px`, width: `${clipW}px` }}
+                onPointerDown={(e) => handleClipPointerDown(e, 'V2', clip.id, 'move')}
+              >
+                {thumbs.length > 0 && (
+                  <div className="cut-clip-filmstrip">
+                    {Array.from({ length: tileCount }, (_, idx) => {
+                      const tIdx = Math.min(
+                        thumbs.length - 1,
+                        Math.floor((idx / tileCount) * thumbs.length),
+                      );
+                      return (
+                        <img key={idx} src={thumbs[tIdx]} alt="" draggable={false} />
+                      );
+                    })}
+                  </div>
+                )}
+                <div className="cut-clip-badge-bar">
+                  <span className="cut-clip-label">{clip.name}</span>
+                  <span className="cut-clip-dur">{clip.duration.toFixed(1)}s</span>
+                </div>
+                <span
+                  className="cut-trim-handle left"
+                  onPointerDown={(e) => handleClipPointerDown(e, 'V2', clip.id, 'trim-left')}
+                />
+                <span
+                  className="cut-trim-handle right"
+                  onPointerDown={(e) => handleClipPointerDown(e, 'V2', clip.id, 'trim-right')}
+                />
+              </div>
+            );
+          })}
+        </div>
+      );
+    }
+
+    // V1 Primary Video Lane
+    return (
+      <div
+        key="V1"
+        data-track-lane="V1"
+        className={`cut-lane v1 ${v1Muted ? 'muted-lane' : ''} ${lockedTracks?.V1 ? 'locked-lane' : ''} ${tool === 'blade' ? 'blade-cursor' : ''}`}
+        style={{ height: `${rowH}px`, minHeight: `${rowH}px` }}
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => handleLaneDrop(e, 'V1')}
+        onPointerDown={(e) => {
+          if (e.target === e.currentTarget) {
+            onSelectKeys([]);
+            onSetPlayhead(clientXToTime(e.clientX));
+          }
+        }}
+      >
+        {sortedV1.map((clip, index) => {
+          const key = clipKey('V1', clip.id);
+          const isSel = safeSelected.includes(key);
+          const asset = mediaBinById.get(clip.mediaId);
+          const thumbs = asset?.thumbnails ?? [];
+          const clipW = Math.max(40, clip.duration * zoom - 2);
+          const tileCount = Math.max(1, Math.min(12, Math.ceil(clipW / 64)));
+          const prevClip = index > 0 ? sortedV1[index - 1] : null;
+          const isAdjacentToPrev =
+            prevClip !== null &&
+            Math.abs(clip.start - (prevClip.start + prevClip.duration)) <= 0.15;
+          const kfCount = Object.values(clip.keyframes ?? {}).reduce(
+            (acc, list) => acc + (list?.length ?? 0),
+            0,
+          );
+
+          return (
+            <div key={clip.id}>
+              <div
+                data-clip-track="V1"
+                data-clip-id={clip.id}
+                className={`cut-clip cut-clip-video ${isSel ? 'selected' : ''}`}
+                style={{ left: `${clip.start * zoom}px`, width: `${clipW}px` }}
+                onPointerDown={(e) => handleClipPointerDown(e, 'V1', clip.id, 'move')}
+              >
+                {thumbs.length > 0 && (
+                  <div className="cut-clip-filmstrip">
+                    {Array.from({ length: tileCount }, (_, idx) => {
+                      const tIdx = Math.min(
+                        thumbs.length - 1,
+                        Math.floor((idx / tileCount) * thumbs.length),
+                      );
+                      return (
+                        <img key={idx} src={thumbs[tIdx]} alt="" draggable={false} />
+                      );
+                    })}
+                  </div>
+                )}
+
+                {clip.transitionIn !== 'none' && (
+                  <span className="cut-transition-pill">
+                    {clip.transitionIn === 'cross-dissolve'
+                      ? 'Dissolve'
+                      : clip.transitionIn === 'dip-to-black'
+                        ? 'Dip Black'
+                        : clip.transitionIn === 'dip-to-white'
+                          ? 'Dip White'
+                          : clip.transitionIn === 'whip-pan'
+                            ? 'Whip Pan'
+                            : clip.transitionIn === 'zoom-blur'
+                              ? 'Zoom Blur'
+                              : clip.transitionIn === 'glitch'
+                                ? 'Glitch'
+                                : clip.transitionIn === 'spin'
+                                  ? 'Spin'
+                                  : 'Slide'}
+                  </span>
+                )}
+
+                <div className="cut-clip-badge-bar">
+                  <span
+                    className="cut-clip-label"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                  >
+                    {clip.linkedGroupId && (
+                      <Link2 size={10} style={{ flexShrink: 0, opacity: 0.92 }} />
+                    )}
+                    {clip.name}
+                    {kfCount > 0 && (
+                      <span className="cut-kf-pill" title={`${kfCount} keyframes`}>
+                        ◆{kfCount}
+                      </span>
+                    )}
+                    {clip.speedRampPreset && clip.speedRampPreset !== 'constant' && (
+                      <span
+                        className="cut-ramp-pill"
+                        title={`Speed Ramp: ${clip.speedRampPreset}`}
+                      >
+                        RAMP
+                      </span>
+                    )}
+                  </span>
+                  <span className="cut-clip-dur">
+                    {clip.speed !== 1 ? `${clip.speed}x · ` : ''}
+                    {clip.reverse ? 'REV · ' : ''}
+                    {clip.duration.toFixed(1)}s
+                  </span>
+                </div>
+
+                <span
+                  className="cut-trim-handle left"
+                  onPointerDown={(e) => handleClipPointerDown(e, 'V1', clip.id, 'trim-left')}
+                />
+                <span
+                  className="cut-trim-handle right"
+                  onPointerDown={(e) => handleClipPointerDown(e, 'V1', clip.id, 'trim-right')}
+                />
+              </div>
+
+              {isAdjacentToPrev && (
+                <button
+                  type="button"
+                  className={`vn-cut-trans-btn ${clip.transitionIn !== 'none' ? 'active' : ''}`}
+                  style={{ left: `${clip.start * zoom}px` }}
+                  title={
+                    clip.transitionIn === 'none'
+                      ? 'Add Transition (click to cycle transitions)'
+                      : `Transition: ${clip.transitionIn} (click to cycle)`
+                  }
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onCycleCutTransition(clip.id);
+                  }}
+                >
+                  <Plus size={10} />
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
   return (
     <div className="cut-timeline-dock" style={{ height }}>
-      {/* DaVinci Resolve–Style Middle Action Toolbar (BETWEEN Monitor & Tracks) */}
+      {/* Clean Compact Timeline & Clip Action Toolbar */}
       <div
         id="vn-middle-toolbar"
         className="vn-middle-toolbar"
         role="toolbar"
         aria-label="Timeline Editing Toolbar"
       >
-        {/* LEFT GROUP: Undo, Redo, Select (A), Blade/Split, Duplicate, Delete, Magnet/Snap, Link */}
+        {/* LEFT GROUP: Undo/Redo, Select, Split, Trim/Slip, Duplicate, Delete, Snap, Link, Marker, I/O */}
         <div className="vn-tb-group left">
           <button
             id="cut-undo-btn"
@@ -802,7 +1498,7 @@ export function MagneticTimeline({
             type="button"
             className={`vn-tb-btn ${tool === 'blade' ? 'active' : ''}`}
             title="Blade / Split at playhead (B / S / Cmd+K)"
-            aria-label="Blade or split clip"
+            aria-label="Split clip"
             onClick={handleBladeOrSplitClick}
           >
             <Scissors size={13} />
@@ -812,7 +1508,7 @@ export function MagneticTimeline({
             type="button"
             className={`vn-tb-btn ${tool === 'slip' ? 'active' : ''}`}
             title="Slip Trim Tool (Y) — slide source media inside clip bounds"
-            aria-label="Slip trim tool"
+            aria-label="Trim / Slip tool"
             onClick={() => onSelectTool(tool === 'slip' ? 'select' : 'slip')}
           >
             <MoveHorizontal size={13} />
@@ -828,32 +1524,6 @@ export function MagneticTimeline({
           >
             <Copy size={13} />
           </button>
-          {onCopyAttributes && (
-            <button
-              id="cut-copy-attrs-btn"
-              type="button"
-              className="vn-tb-btn"
-              title="Copy Color/Transform Attributes (Cmd/Ctrl+Shift+C)"
-              aria-label="Copy clip attributes"
-              onClick={onCopyAttributes}
-              disabled={safeSelected.length !== 1}
-            >
-              <ClipboardCopy size={12} />
-            </button>
-          )}
-          {onPasteAttributes && (
-            <button
-              id="cut-paste-attrs-btn"
-              type="button"
-              className={`vn-tb-btn ${hasCopiedAttributes ? 'active' : ''}`}
-              title="Paste Attributes to selected clip (Cmd/Ctrl+Shift+V)"
-              aria-label="Paste clip attributes"
-              onClick={onPasteAttributes}
-              disabled={!hasCopiedAttributes || safeSelected.length === 0}
-            >
-              <ClipboardPaste size={12} />
-            </button>
-          )}
           <button
             id="cut-delete-btn"
             type="button"
@@ -868,12 +1538,15 @@ export function MagneticTimeline({
           >
             <Trash2 size={13} />
           </button>
+
+          <span className="vn-tb-sep" aria-hidden="true" />
+
           <button
             id="cut-snap-btn"
             type="button"
             className={`vn-tb-btn ${snapEnabled ? 'active' : ''}`}
-            title={`Magnet / Snap ${snapEnabled ? 'On' : 'Off'} (N) · Magnetic Ripple ${magneticRipple ? 'On' : 'Off'}`}
-            aria-label="Toggle magnetic snap"
+            title={`Magnet / Snap ${snapEnabled ? 'On' : 'Off'} (N) · Magnetic Ripple ${magneticRipple ? 'On' : 'Off'} (Shift-click)`}
+            aria-label="Toggle snap"
             onClick={(e) => {
               if (e.shiftKey) onToggleMagnetic();
               else onToggleSnap();
@@ -929,7 +1602,7 @@ export function MagneticTimeline({
           )}
         </div>
 
-        {/* CENTER GROUP: Transport Controls (Previous Cut | Play / Pause | Next Cut) */}
+        {/* CENTER GROUP: Transport Controls (Prev Cut | Play / Pause | Next Cut) */}
         <div className="vn-tb-group center">
           <button
             id="cut-prev-cut-btn"
@@ -963,28 +1636,8 @@ export function MagneticTimeline({
           </button>
         </div>
 
-        {/* RIGHT GROUP: Quick Clip Tools + Timeline Zoom (-, slider, +, Fit) */}
+        {/* RIGHT GROUP: Core Clip Tools (Speed, Volume, Transitions, Captions/SRT, Keyframe, Crop, Mic) + Zoom */}
         <div className="vn-tb-group right">
-          <button
-            id="vn-tool-keyframe"
-            type="button"
-            className={`vn-tb-btn ${activeV1Keyframe ? 'active-accent' : ''}`}
-            title="Keyframe — Toggle smooth Ken Burns zoom"
-            aria-label="Keyframe"
-            onClick={onToggleKeyframe}
-          >
-            <Diamond size={12} />
-          </button>
-          <button
-            id="vn-tool-filter"
-            type="button"
-            className={`vn-tb-btn ${activeInspectorTab === 'filters' ? 'active' : ''}`}
-            title="Filter & Color Looks"
-            aria-label="Filter"
-            onClick={() => onOpenInspectorTab('filters')}
-          >
-            <Sparkles size={13} />
-          </button>
           <button
             id="vn-tool-speed"
             type="button"
@@ -999,11 +1652,44 @@ export function MagneticTimeline({
             id="vn-tool-volume"
             type="button"
             className={`vn-tb-btn ${activeInspectorTab === 'volume' ? 'active' : ''}`}
-            title="Volume & Audio Fades"
+            title="Volume, Mute & Audio Fades"
             aria-label="Volume"
             onClick={() => onOpenInspectorTab('volume')}
           >
             <Volume2 size={13} />
+          </button>
+          <button
+            id="vn-tool-transitions"
+            type="button"
+            className="vn-tb-btn"
+            title="Video Transitions"
+            aria-label="Transitions"
+            onClick={() => {
+              if (onOpenTransitions) onOpenTransitions();
+              else onOpenInspectorTab('filters');
+            }}
+          >
+            <Wand2 size={13} />
+          </button>
+          <button
+            id="vn-tool-srt"
+            type="button"
+            className="vn-tb-btn"
+            title="Captions / SRT — Add subtitle at playhead (Shift-click to export .srt)"
+            aria-label="Captions / SRT"
+            onClick={onSrtCaptions}
+          >
+            <Subtitles size={13} />
+          </button>
+          <button
+            id="vn-tool-keyframe"
+            type="button"
+            className={`vn-tb-btn ${activeV1Keyframe ? 'active-accent' : ''}`}
+            title="Keyframe — Toggle smooth Ken Burns zoom"
+            aria-label="Keyframe"
+            onClick={onToggleKeyframe}
+          >
+            <Diamond size={12} />
           </button>
           <button
             id="vn-tool-crop"
@@ -1014,36 +1700,6 @@ export function MagneticTimeline({
             onClick={() => onOpenInspectorTab('crop')}
           >
             <Crop size={13} />
-          </button>
-          <button
-            id="vn-tool-rotate"
-            type="button"
-            className="vn-tb-btn"
-            title="Rotate +90° / Flip"
-            aria-label="Rotate or flip"
-            onClick={onQuickRotateV1}
-          >
-            <RotateCw size={13} />
-          </button>
-          <button
-            id="vn-tool-freeze"
-            type="button"
-            className="vn-tb-btn"
-            title="Freeze Frame (insert 2s still at playhead)"
-            aria-label="Freeze frame"
-            onClick={onFreezeFrame}
-          >
-            <Snowflake size={13} />
-          </button>
-          <button
-            id="vn-tool-reverse"
-            type="button"
-            className={`vn-tb-btn ${activeV1Reverse ? 'active-accent' : ''}`}
-            title="Reverse Playback"
-            aria-label="Reverse clip"
-            onClick={onToggleReverseV1}
-          >
-            <ArrowLeftRight size={13} />
           </button>
           <button
             id="vn-tool-voiceover"
@@ -1058,16 +1714,6 @@ export function MagneticTimeline({
             onClick={onToggleVoiceover}
           >
             {isRecordingVoiceover ? <Square size={11} /> : <Mic size={13} />}
-          </button>
-          <button
-            id="vn-tool-srt"
-            type="button"
-            className="vn-tb-btn"
-            title="SRT / Captions — Add subtitle at playhead (Shift-click to export .srt)"
-            aria-label="SRT Captions"
-            onClick={onSrtCaptions}
-          >
-            <Subtitles size={13} />
           </button>
 
           <span className="vn-tb-sep" aria-hidden="true" />
@@ -1118,271 +1764,51 @@ export function MagneticTimeline({
         </div>
       </div>
 
-      {/* Multi-Track Viewport */}
+      {/* Multi-Track Viewport (Synchronized vertical scroll for headers & lanes) */}
       <div
         className="cut-timeline-viewport"
         style={
           {
-            '--cut-track-h': `${Math.max(36, Math.min(82, trackHeight))}px`,
+            '--cut-track-h': `${Math.max(36, Math.min(88, trackHeight))}px`,
           } as React.CSSProperties
         }
       >
         <div className="cut-track-headers">
           <div className="cut-ruler-corner">
             <span>Tracks</span>
-            {onSetTrackHeight ? (
-              <input
-                id="cut-track-height-slider"
-                type="range"
-                min={38}
-                max={74}
-                step={2}
-                value={trackHeight}
-                onChange={(e) => onSetTrackHeight(Number(e.target.value))}
-                title={`Track Height (${trackHeight}px)`}
-                aria-label="Track height"
-                className="cut-track-height-range"
-              />
-            ) : (
-              <span className="mono">{safeMarkers.length}M</span>
-            )}
-          </div>
-
-          <div
-            className={`cut-track-header t1 ${lockedTracks?.T1 ? 'locked' : ''}`}
-            style={{ borderLeftColor: trackColors?.T1 ?? '#f59e0b' }}
-          >
-            <div className="cut-track-name">
-              <span className="cut-track-code">T1 · Titles</span>
-              <span className="cut-track-sub">{safeT1.length}</span>
-            </div>
-            <div className="vn-track-btns">
-              <button
-                id="cut-add-text-btn"
-                type="button"
-                className="cut-track-action"
-                onClick={onAddQuickText}
-                title="Add Title to T1"
-              >
-                <Plus size={11} />
-              </button>
-              <button
-                id="cut-toggle-t1-btn"
-                type="button"
-                className={`cut-track-action ${!t1Visible ? 'muted' : ''}`}
-                onClick={onToggleT1Visible}
-                title="Toggle T1 visibility"
-              >
-                {t1Visible ? <Eye size={12} /> : <EyeOff size={12} />}
-              </button>
-              {onToggleLockTrack && (
+            <div
+              className="cut-track-size-presets"
+              role="group"
+              aria-label="Track height presets"
+            >
+              {(['S', 'M', 'L'] as const).map((preset) => (
                 <button
-                  id="cut-lock-t1-btn"
+                  key={preset}
+                  id={`cut-track-size-${preset}`}
                   type="button"
-                  className={`cut-track-action ${lockedTracks?.T1 ? 'locked-btn' : ''}`}
-                  onClick={() => onToggleLockTrack('T1')}
-                  title={lockedTracks?.T1 ? 'Unlock T1' : 'Lock T1'}
+                  className={`cut-track-preset-btn ${activeHeightPreset === preset ? 'active' : ''}`}
+                  title={
+                    preset === 'S'
+                      ? 'Compact track heights'
+                      : preset === 'M'
+                        ? 'Default medium track heights'
+                        : 'Expanded tall track heights'
+                  }
+                  onClick={() => {
+                    if (onApplyTrackHeightPreset) {
+                      onApplyTrackHeightPreset(preset);
+                    } else if (onSetTrackHeight) {
+                      onSetTrackHeight(TRACK_HEIGHT_PRESETS[preset].V1);
+                    }
+                  }}
                 >
-                  {lockedTracks?.T1 ? <Lock size={11} /> : <Unlock size={11} />}
+                  {preset}
                 </button>
-              )}
+              ))}
             </div>
           </div>
 
-          <div
-            className={`cut-track-header o1 ${lockedTracks?.O1 ? 'locked' : ''}`}
-            style={{ borderLeftColor: trackColors?.O1 ?? '#ec4899' }}
-          >
-            <div className="cut-track-name">
-              <span className="cut-track-code">O1 · Overlay</span>
-              <span className="cut-track-sub">{safeO1.length}</span>
-            </div>
-            <div className="vn-track-btns">
-              <button
-                id="cut-add-overlay-btn"
-                type="button"
-                className="cut-track-action"
-                onClick={onAddQuickOverlay}
-                title="Add Overlay Element to O1"
-              >
-                <Plus size={11} />
-              </button>
-              <button
-                id="cut-toggle-o1-btn"
-                type="button"
-                className={`cut-track-action ${!o1Visible ? 'muted' : ''}`}
-                onClick={onToggleO1Visible}
-                title="Toggle O1 visibility"
-              >
-                {o1Visible ? <Eye size={12} /> : <EyeOff size={12} />}
-              </button>
-              {onToggleLockTrack && (
-                <button
-                  id="cut-lock-o1-btn"
-                  type="button"
-                  className={`cut-track-action ${lockedTracks?.O1 ? 'locked-btn' : ''}`}
-                  onClick={() => onToggleLockTrack('O1')}
-                  title={lockedTracks?.O1 ? 'Unlock O1' : 'Lock O1'}
-                >
-                  {lockedTracks?.O1 ? <Lock size={11} /> : <Unlock size={11} />}
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div
-            className={`cut-track-header v2 ${lockedTracks?.V2 ? 'locked' : ''}`}
-            style={{ borderLeftColor: trackColors?.V2 ?? '#8b5cf6' }}
-          >
-            <div className="cut-track-name">
-              <span className="cut-track-code">V2 · PIP/B-Roll</span>
-              <span className="cut-track-sub">{safeV2.length}</span>
-            </div>
-            <div className="vn-track-btns">
-              {onToggleV2Visible && (
-                <button
-                  id="cut-toggle-v2-btn"
-                  type="button"
-                  className={`cut-track-action ${!v2Visible ? 'muted' : ''}`}
-                  onClick={onToggleV2Visible}
-                  title="Toggle V2 visibility"
-                >
-                  {v2Visible ? <Eye size={12} /> : <EyeOff size={12} />}
-                </button>
-              )}
-              {onToggleLockTrack && (
-                <button
-                  id="cut-lock-v2-btn"
-                  type="button"
-                  className={`cut-track-action ${lockedTracks?.V2 ? 'locked-btn' : ''}`}
-                  onClick={() => onToggleLockTrack('V2')}
-                  title={lockedTracks?.V2 ? 'Unlock V2' : 'Lock V2'}
-                >
-                  {lockedTracks?.V2 ? <Lock size={11} /> : <Unlock size={11} />}
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div
-            className={`cut-track-header v1 ${lockedTracks?.V1 ? 'locked' : ''}`}
-            style={{ borderLeftColor: trackColors?.V1 ?? '#3b82f6' }}
-          >
-            <div className="cut-track-name">
-              <span className="cut-track-code">V1 · Video</span>
-              <span className="cut-track-sub">{safeV1.length} clips</span>
-            </div>
-            <div className="vn-track-btns">
-              <button
-                type="button"
-                className="cut-track-action"
-                onClick={onQuickAddVideo}
-                title="Import or add video to V1"
-              >
-                <Plus size={11} />
-              </button>
-              <button
-                id="cut-mute-v1-btn"
-                type="button"
-                className={`cut-track-action ${v1Muted ? 'muted' : ''}`}
-                onClick={() => onToggleMuteTrack('V1')}
-                title="Mute/Unmute V1"
-              >
-                {v1Muted ? <VolumeX size={12} /> : <Volume2 size={12} />}
-              </button>
-              {onToggleLockTrack && (
-                <button
-                  id="cut-lock-v1-btn"
-                  type="button"
-                  className={`cut-track-action ${lockedTracks?.V1 ? 'locked-btn' : ''}`}
-                  onClick={() => onToggleLockTrack('V1')}
-                  title={lockedTracks?.V1 ? 'Unlock V1' : 'Lock V1'}
-                >
-                  {lockedTracks?.V1 ? <Lock size={11} /> : <Unlock size={11} />}
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div
-            className={`cut-track-header a1 ${lockedTracks?.A1 ? 'locked' : ''}`}
-            style={{ borderLeftColor: trackColors?.A1 ?? '#10b981' }}
-          >
-            <div className="cut-track-name">
-              <span className="cut-track-code">A1 · Audio</span>
-              <span className="cut-track-sub">{safeA1.length} clips</span>
-            </div>
-            <div className="vn-track-btns">
-              <button
-                type="button"
-                className="cut-track-action"
-                onClick={onQuickAddAudio}
-                title="Browse Music / Audio for A1"
-              >
-                <Plus size={11} />
-              </button>
-              <button
-                id="cut-mute-a1-btn"
-                type="button"
-                className={`cut-track-action ${a1Muted ? 'muted' : ''}`}
-                onClick={() => onToggleMuteTrack('A1')}
-                title="Mute/Unmute A1"
-              >
-                {a1Muted ? <VolumeX size={12} /> : <Volume2 size={12} />}
-              </button>
-              {onToggleLockTrack && (
-                <button
-                  id="cut-lock-a1-btn"
-                  type="button"
-                  className={`cut-track-action ${lockedTracks?.A1 ? 'locked-btn' : ''}`}
-                  onClick={() => onToggleLockTrack('A1')}
-                  title={lockedTracks?.A1 ? 'Unlock A1' : 'Lock A1'}
-                >
-                  {lockedTracks?.A1 ? <Lock size={11} /> : <Unlock size={11} />}
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div
-            className={`cut-track-header a1 ${lockedTracks?.A2 ? 'locked' : ''}`}
-            style={{ borderLeftColor: trackColors?.A2 ?? '#06b6d4' }}
-          >
-            <div className="cut-track-name">
-              <span className="cut-track-code">A2 · SFX/VO</span>
-              <span className="cut-track-sub">{safeA2.length} clips</span>
-            </div>
-            <div className="vn-track-btns">
-              <button
-                type="button"
-                className="cut-track-action"
-                onClick={onToggleVoiceover}
-                title="Record Voiceover onto A2"
-              >
-                <Plus size={11} />
-              </button>
-              <button
-                id="cut-mute-a2-btn"
-                type="button"
-                className={`cut-track-action ${a2Muted ? 'muted' : ''}`}
-                onClick={() => onToggleMuteTrack('A2')}
-                title="Mute/Unmute A2"
-              >
-                {a2Muted ? <VolumeX size={12} /> : <Volume2 size={12} />}
-              </button>
-              {onToggleLockTrack && (
-                <button
-                  id="cut-lock-a2-btn"
-                  type="button"
-                  className={`cut-track-action ${lockedTracks?.A2 ? 'locked-btn' : ''}`}
-                  onClick={() => onToggleLockTrack('A2')}
-                  title={lockedTracks?.A2 ? 'Unlock A2' : 'Lock A2'}
-                >
-                  {lockedTracks?.A2 ? <Lock size={11} /> : <Unlock size={11} />}
-                </button>
-              )}
-            </div>
-          </div>
+          {orderedTracks.map((trackId, index) => renderTrackHeader(trackId, index))}
         </div>
 
         <div ref={scrollRef} className="cut-tracks-scroll">
@@ -1411,7 +1837,6 @@ export function MagneticTimeline({
                 setIsScrubbing(false);
               }}
             >
-              {/* In / Out Range Bar */}
               {(inPoint !== null || outPoint !== null) && (
                 <div
                   id="cut-inout-range-bar"
@@ -1451,283 +1876,8 @@ export function MagneticTimeline({
               ))}
             </div>
 
-            {/* T1 Titles Track */}
-            <div
-              className={`cut-lane t1 ${!t1Visible ? 'muted-lane' : ''} ${lockedTracks?.T1 ? 'locked-lane' : ''} ${tool === 'blade' ? 'blade-cursor' : ''}`}
-              onPointerDown={(e) => {
-                if (e.target === e.currentTarget) {
-                  onSelectKeys([]);
-                  onSetPlayhead(clientXToTime(e.clientX));
-                }
-              }}
-            >
-              {safeT1.map((tClip) => {
-                const key = clipKey('T1', tClip.id);
-                const isSel = safeSelected.includes(key);
-                return (
-                  <div
-                    key={tClip.id}
-                    className={`cut-clip cut-clip-text ${isSel ? 'selected' : ''}`}
-                    style={{
-                      left: `${tClip.start * zoom}px`,
-                      width: `${Math.max(44, tClip.duration * zoom - 2)}px`,
-                    }}
-                    onPointerDown={(e) => handleClipPointerDown(e, 'T1', tClip.id, 'move')}
-                  >
-                    <div className="cut-clip-badge-bar">
-                      <span className="cut-clip-label">{tClip.text || 'Title'}</span>
-                      <span className="cut-clip-dur">{tClip.duration.toFixed(1)}s</span>
-                    </div>
-                    <span
-                      className="cut-trim-handle left"
-                      onPointerDown={(e) => handleClipPointerDown(e, 'T1', tClip.id, 'trim-left')}
-                    />
-                    <span
-                      className="cut-trim-handle right"
-                      onPointerDown={(e) => handleClipPointerDown(e, 'T1', tClip.id, 'trim-right')}
-                    />
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* O1 Overlay / Elements Track */}
-            <div
-              className={`cut-lane o1 ${!o1Visible ? 'muted-lane' : ''} ${lockedTracks?.O1 ? 'locked-lane' : ''} ${tool === 'blade' ? 'blade-cursor' : ''}`}
-              onPointerDown={(e) => {
-                if (e.target === e.currentTarget) {
-                  onSelectKeys([]);
-                  onSetPlayhead(clientXToTime(e.clientX));
-                }
-              }}
-            >
-              {safeO1.map((oClip) => {
-                const key = clipKey('O1', oClip.id);
-                const isSel = safeSelected.includes(key);
-                return (
-                  <div
-                    key={oClip.id}
-                    data-clip-track="O1"
-                    data-clip-id={oClip.id}
-                    className={`cut-clip cut-clip-overlay ${isSel ? 'selected' : ''}`}
-                    style={{
-                      left: `${oClip.start * zoom}px`,
-                      width: `${Math.max(44, oClip.duration * zoom - 2)}px`,
-                    }}
-                    onPointerDown={(e) => handleClipPointerDown(e, 'O1', oClip.id, 'move')}
-                  >
-                    <div className="cut-clip-badge-bar">
-                      <span className="cut-clip-label">{oClip.label}</span>
-                      <span className="cut-clip-dur">{oClip.duration.toFixed(1)}s</span>
-                    </div>
-                    <span
-                      className="cut-trim-handle left"
-                      onPointerDown={(e) => handleClipPointerDown(e, 'O1', oClip.id, 'trim-left')}
-                    />
-                    <span
-                      className="cut-trim-handle right"
-                      onPointerDown={(e) => handleClipPointerDown(e, 'O1', oClip.id, 'trim-right')}
-                    />
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* V2 Secondary Video / B-Roll / PIP Lane */}
-            <div
-              id="cut-lane-v2"
-              className={`cut-lane v2 ${!v2Visible ? 'muted-lane' : ''} ${lockedTracks?.V2 ? 'locked-lane' : ''} ${tool === 'blade' ? 'blade-cursor' : ''}`}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => handleLaneDrop(e, 'V2')}
-              onPointerDown={(e) => {
-                if (e.target === e.currentTarget) {
-                  onSelectKeys([]);
-                  onSetPlayhead(clientXToTime(e.clientX));
-                }
-              }}
-            >
-              {sortedV2.map((clip) => {
-                const key = clipKey('V2', clip.id);
-                const isSel = safeSelected.includes(key);
-                const asset = mediaBinById.get(clip.mediaId);
-                const thumbs = asset?.thumbnails ?? [];
-                const clipW = Math.max(40, clip.duration * zoom - 2);
-                const tileCount = Math.max(1, Math.min(8, Math.ceil(clipW / 64)));
-                return (
-                  <div
-                    key={clip.id}
-                    data-clip-track="V2"
-                    data-clip-id={clip.id}
-                    className={`cut-clip cut-clip-video v2-clip ${isSel ? 'selected' : ''}`}
-                    style={{ left: `${clip.start * zoom}px`, width: `${clipW}px` }}
-                    onPointerDown={(e) => handleClipPointerDown(e, 'V2', clip.id, 'move')}
-                  >
-                    {thumbs.length > 0 && (
-                      <div className="cut-clip-filmstrip">
-                        {Array.from({ length: tileCount }, (_, idx) => {
-                          const tIdx = Math.min(
-                            thumbs.length - 1,
-                            Math.floor((idx / tileCount) * thumbs.length),
-                          );
-                          return (
-                            <img key={idx} src={thumbs[tIdx]} alt="" draggable={false} />
-                          );
-                        })}
-                      </div>
-                    )}
-                    <div className="cut-clip-badge-bar">
-                      <span className="cut-clip-label">{clip.name}</span>
-                      <span className="cut-clip-dur">{clip.duration.toFixed(1)}s</span>
-                    </div>
-                    <span
-                      className="cut-trim-handle left"
-                      onPointerDown={(e) => handleClipPointerDown(e, 'V2', clip.id, 'trim-left')}
-                    />
-                    <span
-                      className="cut-trim-handle right"
-                      onPointerDown={(e) => handleClipPointerDown(e, 'V2', clip.id, 'trim-right')}
-                    />
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* V1 Primary Video Lane (Filmstrips + Clickable '+' Transition Squares Between Clips) */}
-            <div
-              className={`cut-lane v1 ${v1Muted ? 'muted-lane' : ''} ${lockedTracks?.V1 ? 'locked-lane' : ''} ${tool === 'blade' ? 'blade-cursor' : ''}`}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => handleLaneDrop(e, 'V1')}
-              onPointerDown={(e) => {
-                if (e.target === e.currentTarget) {
-                  onSelectKeys([]);
-                  onSetPlayhead(clientXToTime(e.clientX));
-                }
-              }}
-            >
-              {sortedV1.map((clip, index) => {
-                const key = clipKey('V1', clip.id);
-                const isSel = safeSelected.includes(key);
-                const asset = mediaBinById.get(clip.mediaId);
-                const thumbs = asset?.thumbnails ?? [];
-                const clipW = Math.max(40, clip.duration * zoom - 2);
-                const tileCount = Math.max(1, Math.min(12, Math.ceil(clipW / 64)));
-                const prevClip = index > 0 ? sortedV1[index - 1] : null;
-                const isAdjacentToPrev =
-                  prevClip !== null &&
-                  Math.abs(clip.start - (prevClip.start + prevClip.duration)) <= 0.15;
-                const kfCount = Object.values(clip.keyframes ?? {}).reduce(
-                  (acc, list) => acc + (list?.length ?? 0),
-                  0,
-                );
-
-                return (
-                  <div key={clip.id}>
-                    <div
-                      data-clip-track="V1"
-                      data-clip-id={clip.id}
-                      className={`cut-clip cut-clip-video ${isSel ? 'selected' : ''}`}
-                      style={{ left: `${clip.start * zoom}px`, width: `${clipW}px` }}
-                      onPointerDown={(e) => handleClipPointerDown(e, 'V1', clip.id, 'move')}
-                    >
-                      {thumbs.length > 0 && (
-                        <div className="cut-clip-filmstrip">
-                          {Array.from({ length: tileCount }, (_, idx) => {
-                            const tIdx = Math.min(
-                              thumbs.length - 1,
-                              Math.floor((idx / tileCount) * thumbs.length),
-                            );
-                            return (
-                              <img key={idx} src={thumbs[tIdx]} alt="" draggable={false} />
-                            );
-                          })}
-                        </div>
-                      )}
-
-                      {clip.transitionIn !== 'none' && (
-                        <span className="cut-transition-pill">
-                          {clip.transitionIn === 'cross-dissolve'
-                            ? 'Dissolve'
-                            : clip.transitionIn === 'dip-to-black'
-                              ? 'Dip Black'
-                              : clip.transitionIn === 'dip-to-white'
-                                ? 'Dip White'
-                                : clip.transitionIn === 'whip-pan'
-                                  ? 'Whip Pan'
-                                  : clip.transitionIn === 'zoom-blur'
-                                    ? 'Zoom Blur'
-                                    : clip.transitionIn === 'glitch'
-                                      ? 'Glitch'
-                                      : clip.transitionIn === 'spin'
-                                        ? 'Spin'
-                                        : 'Slide'}
-                        </span>
-                      )}
-
-                      <div className="cut-clip-badge-bar">
-                        <span
-                          className="cut-clip-label"
-                          style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                        >
-                          {clip.linkedGroupId && (
-                            <Link2 size={10} style={{ flexShrink: 0, opacity: 0.92 }} />
-                          )}
-                          {clip.name}
-                          {kfCount > 0 && (
-                            <span className="cut-kf-pill" title={`${kfCount} keyframes`}>
-                              ◆{kfCount}
-                            </span>
-                          )}
-                          {clip.speedRampPreset && clip.speedRampPreset !== 'constant' && (
-                            <span className="cut-ramp-pill" title={`Speed Ramp: ${clip.speedRampPreset}`}>
-                              RAMP
-                            </span>
-                          )}
-                        </span>
-                        <span className="cut-clip-dur">
-                          {clip.speed !== 1 ? `${clip.speed}x · ` : ''}
-                          {clip.reverse ? 'REV · ' : ''}
-                          {clip.duration.toFixed(1)}s
-                        </span>
-                      </div>
-
-                      <span
-                        className="cut-trim-handle left"
-                        onPointerDown={(e) => handleClipPointerDown(e, 'V1', clip.id, 'trim-left')}
-                      />
-                      <span
-                        className="cut-trim-handle right"
-                        onPointerDown={(e) => handleClipPointerDown(e, 'V1', clip.id, 'trim-right')}
-                      />
-                    </div>
-
-                    {/* VN-Style '+' Transition Square Button Between Adjacent V1 Clips */}
-                    {isAdjacentToPrev && (
-                      <button
-                        type="button"
-                        className={`vn-cut-trans-btn ${clip.transitionIn !== 'none' ? 'active' : ''}`}
-                        style={{ left: `${clip.start * zoom}px` }}
-                        title={
-                          clip.transitionIn === 'none'
-                            ? 'Add Transition (click to cycle transitions)'
-                            : `Transition: ${clip.transitionIn} (click to cycle)`
-                        }
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onCycleCutTransition(clip.id);
-                        }}
-                      >
-                        <Plus size={10} />
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* A1 & A2 Audio Lanes */}
-            {renderAudioLane('A1', safeA1, a1Muted)}
-            {renderAudioLane('A2', safeA2, a2Muted)}
+            {/* Dynamically Ordered & Sized Track Lanes */}
+            {orderedTracks.map((trackId) => renderTrackLane(trackId))}
 
             {/* Live Trim / Fade Duration Tooltip */}
             {trimTooltip && (

@@ -8913,3 +8913,694 @@ a {
     gap: 6px 8px;
   }
 }
+
+/* ============================================================================
+   7. CLEAN DESKTOP NLE REDESIGN (/cut): MINIMAL TOP BAR, 4-TAB BOTTOM SWITCHER,
+      UNIFIED MEDIA BROWSER, COMPACT RESIZABLE PREVIEW & REORDERABLE TRACKS
+   ============================================================================ */
+
+/* Minimal Top Header Bar */
+.vn-top-bar.resolve-pro-bar.minimal-bar {
+  height: 40px;
+  min-height: 40px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.vn-top-bar.resolve-pro-bar.minimal-bar .vn-title-input.compact {
+  width: 138px;
+  max-width: 170px;
+  text-align: left;
+}
+
+.cut-top-stats-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.65rem;
+  font-weight: 600;
+  color: var(--nle-muted);
+  background: var(--nle-panel-elev);
+  border: 1px solid var(--nle-border);
+  white-space: nowrap;
+}
+
+.vn-export-btn.active {
+  box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.55);
+}
+
+/* DaVinci Resolve-Style 4-Page Bottom Switcher (Media · Edit · Color · Deliver) */
+.cut-pro-shell .cut-resolve-switcher.four-page {
+  height: 44px;
+  padding: 4px 14px;
+  gap: 10px;
+  background: var(--nle-panel-elev);
+  border-top: 1px solid var(--nle-border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cut-pro-shell .cut-resolve-switcher.four-page .cut-resolve-tab {
+  position: relative;
+  min-width: 104px;
+  height: 34px;
+  padding: 0 16px;
+  border-radius: 9px;
+  gap: 7px;
+  font-size: 0.8rem;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  justify-content: center;
+  color: var(--nle-muted);
+  border: 1px solid transparent;
+  background: transparent;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.cut-pro-shell .cut-resolve-switcher.four-page .cut-resolve-tab:hover {
+  color: var(--nle-ink);
+  background: var(--nle-btn-bg);
+}
+
+.cut-pro-shell.cut-dark .cut-resolve-switcher.four-page .cut-resolve-tab.active {
+  color: #ffffff;
+  background: linear-gradient(135deg, rgba(37, 99, 235, 0.34), rgba(56, 189, 248, 0.22));
+  border-color: rgba(96, 165, 250, 0.55);
+  box-shadow: inset 0 -2px 0 #38bdf8, 0 2px 10px rgba(37, 99, 235, 0.25);
+}
+
+.cut-pro-shell.cut-light .cut-resolve-switcher.four-page .cut-resolve-tab.active {
+  color: #1d4ed8;
+  background: rgba(37, 99, 235, 0.12);
+  border-color: rgba(37, 99, 235, 0.36);
+  box-shadow: inset 0 -2px 0 #2563eb;
+}
+
+/* Unified Left Media & Asset Browser */
+.nle-media-browser {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--nle-panel);
+  border-right: 1px solid var(--nle-border);
+}
+
+.nle-top-icon-tabs {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  padding: 2px 4px 0;
+  gap: 2px;
+  background: var(--nle-panel-elev);
+  border-bottom: 1px solid var(--nle-border);
+  flex-shrink: 0;
+}
+
+.nle-top-icon-tabs .vn-lib-tab {
+  padding: 7px 2px 6px;
+  gap: 3px;
+  font-size: 0.63rem;
+  font-weight: 650;
+  border-radius: 6px 6px 0 0;
+}
+
+.nle-browser-body {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.nle-media-controls-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--nle-border);
+  background: var(--nle-panel);
+  flex-shrink: 0;
+}
+
+.nle-media-controls-bar.photos-head {
+  justify-content: space-between;
+}
+
+.nle-search-pill {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--nle-border);
+  background: var(--nle-input-bg);
+  color: var(--nle-muted);
+}
+
+.nle-search-pill.full {
+  width: 100%;
+}
+
+.nle-search-pill input {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--nle-ink);
+  font-size: 0.69rem;
+}
+
+.nle-split-browser {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.nle-sub-sidebar {
+  width: 78px;
+  flex-shrink: 0;
+  border-right: 1px solid var(--nle-border);
+  background: var(--nle-panel-elev);
+  padding: 6px 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  overflow-y: auto;
+}
+
+.nle-sub-nav-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 7px 4px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--nle-muted);
+  font-size: 0.61rem;
+  font-weight: 600;
+  text-align: center;
+  line-height: 1.15;
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
+}
+
+.nle-sub-nav-btn:hover {
+  color: var(--nle-ink);
+  background: var(--nle-btn-bg);
+}
+
+.cut-pro-shell.cut-dark .nle-sub-nav-btn.active {
+  color: #38bdf8;
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.32);
+}
+
+.cut-pro-shell.cut-light .nle-sub-nav-btn.active {
+  color: #1d4ed8;
+  background: rgba(37, 99, 235, 0.1);
+  border-color: rgba(37, 99, 235, 0.28);
+}
+
+.nle-sub-filter-tag {
+  margin-top: auto;
+  padding: 3px 4px;
+  border-radius: 5px;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: rgba(56, 189, 248, 0.12);
+  color: #38bdf8;
+  font-size: 0.58rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.cut-pro-shell.cut-light .nle-sub-filter-tag {
+  color: #1d4ed8;
+  background: rgba(37, 99, 235, 0.1);
+  border-color: rgba(37, 99, 235, 0.3);
+}
+
+.nle-grid-pane {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.nle-empty-bin {
+  flex: 1;
+  min-height: 140px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-align: center;
+  color: var(--nle-muted);
+  font-size: 0.72rem;
+  padding: 16px 10px;
+}
+
+/* Embedded StockPhotoPicker inside Photos Tab */
+.nle-photos-pane {
+  min-height: 0;
+}
+
+.nle-embedded-stock-wrap {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.nle-embedded-stock-wrap .spp-surface.spp-embedded {
+  height: 100%;
+  max-height: 100%;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+.nle-embedded-stock-wrap .spp-header {
+  display: none;
+}
+
+.nle-embedded-stock-wrap .spp-toolbar {
+  padding: 6px 8px;
+  gap: 5px;
+}
+
+.nle-embedded-stock-wrap .spp-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 6px 8px;
+}
+
+.spp-target-seg.compact {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.spp-target-seg.compact .spp-target-btn {
+  padding: 2px 7px;
+  font-size: 0.65rem;
+}
+
+/* Compact Preview Monitor & Draggable Resizable Splitters */
+.cut-pro-shell .cut-stage-canvas-area {
+  padding: 14px 18px 10px;
+}
+
+.cut-pro-shell.cut-light .cut-center-stage {
+  background: radial-gradient(circle at 50% 42%, #e2e8f0 0%, #cbd5e1 100%);
+}
+
+.cut-pro-shell .cut-preview-box-16x9.ratio-16x9 {
+  width: min(92cqw, calc(92cqh * 16 / 9));
+  height: min(92cqh, calc(92cqw * 9 / 16));
+}
+
+.cut-pro-shell .cut-preview-box-16x9.ratio-9x16 {
+  width: min(92cqw, calc(92cqh * 9 / 16));
+  height: min(92cqh, calc(92cqw * 16 / 9));
+}
+
+.cut-pro-shell .cut-preview-box-16x9.ratio-1x1 {
+  width: min(92cqw, 92cqh);
+  height: min(92cqw, 92cqh);
+}
+
+.cut-pro-shell .cut-preview-box-16x9.ratio-4x5 {
+  width: min(92cqw, calc(92cqh * 4 / 5));
+  height: min(92cqh, calc(92cqw * 5 / 4));
+}
+
+.cut-pro-shell .cut-preview-box-16x9.ratio-21x9 {
+  width: min(92cqw, calc(92cqh * 21 / 9));
+  height: min(92cqh, calc(92cqw * 9 / 21));
+}
+
+/* Monitor Info Strip Light & Dark Polish */
+.cut-pro-shell .vn-monitor-info-strip {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 8px;
+  gap: 5px;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.cut-pro-shell.cut-light .vn-monitor-info-strip {
+  background: #f1f5f9;
+  border-top: 1px solid rgba(15, 23, 42, 0.1);
+  color: #334155;
+}
+
+.cut-pro-shell.cut-light .vn-monitor-time .current {
+  color: #0f172a;
+}
+
+.cut-pro-shell.cut-light .vn-aspect-select {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.16);
+  color: #0f172a;
+}
+
+.cut-pro-shell.cut-light .vn-aspect-select option {
+  background: #ffffff;
+  color: #0f172a;
+}
+
+.cut-pro-shell.cut-light .vn-strip-btn {
+  color: #475569;
+}
+
+.cut-pro-shell.cut-light .vn-strip-btn:hover:not(:disabled) {
+  color: #0f172a;
+  background: rgba(15, 23, 42, 0.08);
+}
+
+.cut-pro-shell.cut-light .vn-strip-btn.active {
+  color: #1d4ed8;
+  background: rgba(37, 99, 235, 0.12);
+  border-color: rgba(37, 99, 235, 0.35);
+}
+
+.vn-monitor-left-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.cut-pro-shell .vn-monitor-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 3px;
+  min-width: 0;
+  flex-shrink: 1;
+}
+
+.cut-pro-shell .vn-monitor-controls .vn-strip-btn {
+  width: 21px;
+  height: 21px;
+  flex-shrink: 0;
+}
+
+.cut-pro-shell .vn-monitor-controls .vn-aspect-select {
+  height: 21px;
+  padding: 0 4px;
+  font-size: 0.64rem;
+  flex-shrink: 0;
+}
+
+@media (max-width: 1360px) {
+  .cut-pro-shell .vn-monitor-info-strip {
+    height: 32px;
+    padding: 0 6px;
+    flex-wrap: nowrap;
+  }
+  .cut-pro-shell .vn-monitor-controls {
+    width: auto;
+    justify-content: flex-end;
+    flex-wrap: nowrap;
+  }
+  .cut-pro-shell .vn-monitor-controls #cut-thirds-toggle-btn,
+  .cut-pro-shell .vn-monitor-controls #cut-split-wipe-toggle {
+    display: none;
+  }
+}
+
+/* Enhanced Draggable Splitters with Subtle Grip Indicator */
+.cut-pro-shell .cut-splitter-v {
+  width: 6px;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cut-pro-shell .cut-splitter-v::after {
+  content: '';
+  width: 2px;
+  height: 28px;
+  border-radius: 99px;
+  background: var(--nle-border);
+  opacity: 0.7;
+  transition: background-color 120ms ease, height 120ms ease, opacity 120ms ease;
+}
+
+.cut-pro-shell .cut-splitter-v:hover {
+  background: rgba(59, 130, 246, 0.18);
+}
+
+.cut-pro-shell .cut-splitter-v:hover::after {
+  height: 44px;
+  background: #3b82f6;
+  opacity: 1;
+}
+
+.cut-pro-shell .cut-splitter-h {
+  height: 6px;
+  background: var(--nle-panel);
+  border-top: 1px solid var(--nle-border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+
+.cut-pro-shell .cut-splitter-h::after {
+  content: '';
+  width: 36px;
+  height: 2px;
+  border-radius: 99px;
+  background: var(--nle-muted);
+  opacity: 0.45;
+  transition: background-color 120ms ease, width 120ms ease, opacity 120ms ease;
+}
+
+.cut-pro-shell .cut-splitter-h:hover {
+  background: rgba(59, 130, 246, 0.18);
+}
+
+.cut-pro-shell .cut-splitter-h:hover::after {
+  width: 56px;
+  background: #3b82f6;
+  opacity: 1;
+}
+
+/* Multi-Track Timeline: Synchronized Scroll, S/M/L Presets, Reorder & Per-Track Resize */
+.cut-pro-shell .cut-timeline-viewport {
+  overflow-y: auto;
+  overflow-x: hidden;
+  align-items: flex-start;
+}
+
+.cut-pro-shell .cut-track-headers {
+  width: 188px;
+  min-height: 100%;
+  height: max-content;
+  flex-shrink: 0;
+}
+
+.cut-pro-shell .cut-tracks-scroll {
+  min-height: 100%;
+  height: max-content;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.cut-pro-shell .cut-ruler-corner,
+.cut-pro-shell .cut-ruler {
+  position: sticky;
+  top: 0;
+  z-index: 14;
+}
+
+.cut-pro-shell .cut-ruler-corner {
+  padding: 0 7px 0 8px;
+}
+
+.cut-track-size-presets {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px;
+  border-radius: 5px;
+  background: var(--nle-input-bg);
+  border: 1px solid var(--nle-border);
+}
+
+.cut-track-preset-btn {
+  width: 18px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--nle-muted);
+  font-size: 0.58rem;
+  font-weight: 750;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.cut-track-preset-btn:hover {
+  color: var(--nle-ink);
+}
+
+.cut-track-preset-btn.active {
+  background: #2563eb;
+  color: #ffffff;
+}
+
+.cut-pro-shell .cut-track-header {
+  position: relative;
+  padding: 0 5px 0 5px;
+  gap: 3px;
+  box-sizing: border-box;
+  flex-shrink: 0;
+  transition: background-color 110ms ease, opacity 110ms ease;
+}
+
+.cut-pro-shell .cut-track-header.dragging-track {
+  opacity: 0.45;
+}
+
+.cut-pro-shell .cut-track-header.drop-before {
+  box-shadow: inset 0 2px 0 0 #38bdf8;
+}
+
+.cut-pro-shell .cut-track-header.drop-after {
+  box-shadow: inset 0 -2px 0 0 #38bdf8;
+}
+
+.cut-track-left {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.cut-track-grip {
+  display: inline-flex;
+  align-items: center;
+  color: var(--nle-muted);
+  opacity: 0.45;
+  cursor: grab;
+  flex-shrink: 0;
+}
+
+.cut-track-header:hover .cut-track-grip {
+  opacity: 0.95;
+}
+
+.cut-track-type-ico {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.cut-track-role {
+  font-size: 0.6rem;
+  font-weight: 500;
+  color: var(--nle-muted);
+  margin-left: 2px;
+}
+
+.cut-pro-shell .vn-track-btns {
+  gap: 1px;
+}
+
+.cut-pro-shell .vn-track-btns .cut-track-action {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+}
+
+.cut-track-reorder-btns {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  width: 14px;
+  opacity: 0.3;
+  transition: opacity 110ms ease;
+}
+
+.cut-track-header:hover .cut-track-reorder-btns,
+.cut-track-header:focus-within .cut-track-reorder-btns {
+  opacity: 1;
+}
+
+.cut-pro-shell .vn-track-btns .cut-track-action.reorder-arrow {
+  width: 14px;
+  height: 11px;
+  border-radius: 3px;
+}
+
+.cut-track-action.reorder-arrow:disabled {
+  opacity: 0.25;
+  cursor: not-allowed;
+}
+
+/* Draggable Bottom Border on Every Track Header */
+.cut-track-resize-handle {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 5px;
+  cursor: ns-resize;
+  z-index: 6;
+  background: transparent;
+  transition: background-color 110ms ease;
+}
+
+.cut-track-resize-handle:hover {
+  background: rgba(59, 130, 246, 0.55);
+}
+
+.cut-pro-shell .cut-lane {
+  box-sizing: border-box;
+  flex-shrink: 0;
+}
+
+/* Deliver Page Light/Dark Polish when Full-Page */
+.cut-pro-shell .cut-deliver-page {
+  flex: 1 1 0;
+  min-height: 0;
+  background: var(--nle-bg, #0d0f14);
+}
+
+.cut-pro-shell.cut-light .cut-deliver-page {
+  background: #f8fafc;
+}

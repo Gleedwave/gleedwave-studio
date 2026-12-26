@@ -46,7 +46,6 @@ import {
   useColorPresetsStore,
   type SharedColorPreset,
 } from '../lib/colorPresets';
-import type { GoogleFontItem } from '../lib/googleFonts';
 import {
   DRIVE_API_ENDPOINT,
   consumeStudioHandoff,
@@ -63,9 +62,11 @@ import {
   DEFAULT_COLOR_GRADE,
   DEFAULT_CUT_PERSISTED_STATE,
   DEFAULT_T1_CLIPS,
+  DEFAULT_TRACK_ORDER,
   DEFAULT_TRANSFORM,
   DELIVER_PRESETS,
   OVERLAY_ELEMENT_PRESETS,
+  TRACK_HEIGHT_PRESETS,
   type AspectRatioPreset,
   type AudioChannelState,
   type AudioClip,
@@ -88,6 +89,7 @@ import {
   type TimelineMarker,
   type TimelineSnapshot,
   type TimelineTool,
+  type TrackHeightPreset,
   type TrackId,
   type TransitionKind,
   type VideoClip,
@@ -97,6 +99,7 @@ import {
   clipKey,
   computeFadeMultiplier,
   dbToGain,
+  fmtMonitorTime,
   fmtShortTime,
   makeId,
   normalizeCutPersistedState,
@@ -439,11 +442,44 @@ export default function CutPage() {
     },
   });
 
+  const CUT_LAYOUT_STORAGE_KEY = 'gleedwave-cut-layout-v2';
+  const DEFAULT_LEFT_WIDTH = 316;
+  const DEFAULT_RIGHT_WIDTH = 232;
+  const DEFAULT_TIMELINE_HEIGHT = 266;
+
+  const readStoredLayout = () => {
+    try {
+      const raw = window.localStorage.getItem(CUT_LAYOUT_STORAGE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as Partial<{
+        leftWidth: number;
+        rightWidth: number;
+        timelineHeight: number;
+      }>;
+      return {
+        leftWidth:
+          typeof parsed.leftWidth === 'number' && Number.isFinite(parsed.leftWidth)
+            ? Math.max(220, Math.min(520, Math.round(parsed.leftWidth)))
+            : DEFAULT_LEFT_WIDTH,
+        rightWidth:
+          typeof parsed.rightWidth === 'number' && Number.isFinite(parsed.rightWidth)
+            ? Math.max(190, Math.min(440, Math.round(parsed.rightWidth)))
+            : DEFAULT_RIGHT_WIDTH,
+        timelineHeight:
+          typeof parsed.timelineHeight === 'number' && Number.isFinite(parsed.timelineHeight)
+            ? Math.max(168, Math.min(480, Math.round(parsed.timelineHeight)))
+            : DEFAULT_TIMELINE_HEIGHT,
+      };
+    } catch {
+      return null;
+    }
+  };
+
   const [showSubtitleModal, setShowSubtitleModal] = useState(false);
-  const [deliverModalOpen, setDeliverModalOpen] = useState(false);
   const [audioMixerOpen, setAudioMixerOpen] = useState(false);
   const [activePage, setActivePage] = useState<CutPageTab>('edit');
-  const [libraryTab, setLibraryTab] = useState<VnLibraryTab>('titles');
+  const [libraryTab, setLibraryTab] = useState<VnLibraryTab>('media');
+  const [librarySubTab, setLibrarySubTab] = useState<string | null>(null);
   const [inspectorTab, setInspectorTab] = useState<InspectorTabId>('filters');
   const [scopeMode, setScopeMode] = useState<ScopeMode>('vectorscope');
   const [timelineTool, setTimelineTool] = useState<TimelineTool>('select');
@@ -455,12 +491,29 @@ export default function CutPage() {
   const [hoverPreviewEffect, setHoverPreviewEffect] = useState<VideoEffectId | null>(null);
   const [hoverPreviewLabel, setHoverPreviewLabel] = useState<string | null>(null);
 
-  // Resizable panel dimensions tuned for sleek Resolve 3-column desktop proportions
-  const [leftWidth, setLeftWidth] = useState(268);
-  const [rightWidth, setRightWidth] = useState(244);
-  const [timelineHeight, setTimelineHeight] = useState(236);
+  // Resizable panel dimensions persisted to localStorage (compact preview by default)
+  const [leftWidth, setLeftWidth] = useState(
+    () => readStoredLayout()?.leftWidth ?? DEFAULT_LEFT_WIDTH,
+  );
+  const [rightWidth, setRightWidth] = useState(
+    () => readStoredLayout()?.rightWidth ?? DEFAULT_RIGHT_WIDTH,
+  );
+  const [timelineHeight, setTimelineHeight] = useState(
+    () => readStoredLayout()?.timelineHeight ?? DEFAULT_TIMELINE_HEIGHT,
+  );
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [rightCollapsed, setRightCollapsed] = useState(false);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        CUT_LAYOUT_STORAGE_KEY,
+        JSON.stringify({ leftWidth, rightWidth, timelineHeight }),
+      );
+    } catch {
+      // Ignore storage quota / private mode errors.
+    }
+  }, [leftWidth, rightWidth, timelineHeight]);
   const [viewerZoom, setViewerZoom] = useState<ViewerZoomMode>('fit');
   const [transformMode, setTransformMode] = useState(false);
   const [loopPlayback, setLoopPlayback] = useState(false);
@@ -527,7 +580,9 @@ export default function CutPage() {
   const {
     darkMode,
     zoom,
-    trackHeight = 48,
+    trackHeight = 56,
+    trackOrder = DEFAULT_TRACK_ORDER,
+    trackHeights = TRACK_HEIGHT_PRESETS.M,
     lockedTracks = {},
     trackColors,
     snapEnabled,
@@ -1575,7 +1630,7 @@ export default function CutPage() {
       if (payload) {
         const file = handoffPayloadToFile(payload);
         setActivePage('edit');
-        setLibraryTab(payload.sourceTool === 'audio' ? 'sfx' : 'titles');
+        setLibraryTab(payload.sourceTool === 'audio' ? 'audio' : 'media');
         setLeftCollapsed(false);
         await registerFilesToBin([file], true);
         if (!isMountedRef.current) return;
@@ -1702,70 +1757,6 @@ export default function CutPage() {
       showCutToast(msg);
     },
     [playhead, t1Clips, currentSnapshot, pushHistory, patchPersisted, showCutToast],
-  );
-
-  const handleAddTextWithFont = useCallback(
-    (fontItem: GoogleFontItem) => {
-      pushHistory(currentSnapshot());
-      const clip: TextClip = {
-        id: makeId('t1'),
-        track: 'T1',
-        text: fontItem.family,
-        subtitle: 'GLEEDWAVE STUDIO',
-        start: Number(Math.max(0, playhead).toFixed(2)),
-        duration: 3.5,
-        color: '#ffffff',
-        bgColor: 'rgba(15, 23, 42, 0.78)',
-        pillBg: true,
-        textShadow: true,
-        fontFamily: fontItem.cssFamily,
-        fontSize: 30,
-        position: 'center',
-        posX: 50,
-        posY: 50,
-        opacity: 1,
-        fadeIn: 0.2,
-        fadeOut: 0.2,
-        animation: 'fade',
-      };
-      patchPersisted({ t1Visible: true, t1Clips: [...t1Clips, clip] });
-      setSelectedKeys([clipKey('T1', clip.id)]);
-      setInspectorTab('text');
-      const msg = `Added text using "${fontItem.family}" on T1.`;
-      setStatusMessage(msg);
-      showCutToast(msg);
-    },
-    [playhead, t1Clips, currentSnapshot, pushHistory, patchPersisted, showCutToast],
-  );
-
-  const handleApplyFontToSelectedTitle = useCallback(
-    (fontItem: GoogleFontItem) => {
-      const target = selectedT1 ?? t1Clips[0] ?? null;
-      if (!target) {
-        handleAddTextWithFont(fontItem);
-        return;
-      }
-      pushHistory(currentSnapshot());
-      patchPersisted({
-        t1Clips: (t1Clips ?? []).map((c) =>
-          c.id === target.id ? { ...c, fontFamily: fontItem.cssFamily } : c,
-        ),
-      });
-      setSelectedKeys([clipKey('T1', target.id)]);
-      setInspectorTab('text');
-      const msg = `Applied font "${fontItem.family}" to "${target.text}".`;
-      setStatusMessage(msg);
-      showCutToast(msg);
-    },
-    [
-      selectedT1,
-      t1Clips,
-      handleAddTextWithFont,
-      currentSnapshot,
-      pushHistory,
-      patchPersisted,
-      showCutToast,
-    ],
   );
 
   const handleToggleEffect = useCallback(
@@ -2971,7 +2962,8 @@ export default function CutPage() {
 
   const handleSrtCaptions = useCallback(() => {
     setActivePage('edit');
-    setLibraryTab('captions');
+    setLibraryTab('text');
+    setLibrarySubTab('srt');
     setLeftCollapsed(false);
     setStatusMessage('Opened SRT Captions editor — import .srt/.vtt or add cues inline.');
   }, []);
@@ -3453,7 +3445,14 @@ export default function CutPage() {
     }
   }, [captureCurrentPlayheadFramePng, projectName, showCutToast]);
 
-  // Resizable splitter drag helper
+  // Resizable splitter drag helper (persists via localStorage + double-click reset)
+  const resetLayoutSizes = useCallback(() => {
+    setLeftWidth(DEFAULT_LEFT_WIDTH);
+    setRightWidth(DEFAULT_RIGHT_WIDTH);
+    setTimelineHeight(DEFAULT_TIMELINE_HEIGHT);
+    showCutToast('Reset workspace panel sizes to default.');
+  }, [showCutToast]);
+
   const startSplitterDrag = (
     e: ReactPointerEvent<HTMLDivElement>,
     kind: 'left' | 'right' | 'timeline',
@@ -3466,11 +3465,13 @@ export default function CutPage() {
 
     const onMove = (mv: PointerEvent) => {
       if (kind === 'left') {
-        setLeftWidth(Math.max(200, Math.min(360, startVal + (mv.clientX - startX))));
+        setLeftWidth(Math.max(220, Math.min(520, Math.round(startVal + (mv.clientX - startX)))));
       } else if (kind === 'right') {
-        setRightWidth(Math.max(210, Math.min(360, startVal - (mv.clientX - startX))));
+        setRightWidth(Math.max(190, Math.min(440, Math.round(startVal - (mv.clientX - startX)))));
       } else {
-        setTimelineHeight(Math.max(176, Math.min(380, startVal - (mv.clientY - startY))));
+        setTimelineHeight(
+          Math.max(168, Math.min(480, Math.round(startVal - (mv.clientY - startY)))),
+        );
       }
     };
     const onUp = () => {
@@ -3857,8 +3858,8 @@ export default function CutPage() {
       <audio ref={audioA1Ref} style={{ display: 'none' }} />
       <audio ref={audioA2Ref} style={{ display: 'none' }} />
 
-      {/* 1. Resolve-Style Top Header Bar (Clean 3-Page Tabs: Media | Edit | Color + Export Modal) */}
-      <header className="vn-top-bar resolve-pro-bar" aria-label="Project Header">
+      {/* 1. Minimal Top Header Bar (Workspace tabs moved to Resolve-style bottom switcher) */}
+      <header className="vn-top-bar resolve-pro-bar minimal-bar" aria-label="Project Header">
         <div className="vn-top-left">
           <button
             id="vn-back-home-btn"
@@ -3878,20 +3879,6 @@ export default function CutPage() {
             aria-label="Project Title"
             placeholder="Untitled Project"
           />
-          <select
-            id="cut-header-aspect-select"
-            className="cut-header-select mono"
-            aria-label="Project Aspect Ratio"
-            value={aspectRatio}
-            onChange={(e) => handleChangeAspectRatio(e.target.value as AspectRatioPreset)}
-            title="Canvas Aspect Ratio (16:9, 9:16, 1:1, 4:5, 21:9)"
-          >
-            <option value="16:9">16:9</option>
-            <option value="9:16">9:16</option>
-            <option value="1:1">1:1</option>
-            <option value="4:5">4:5</option>
-            <option value="21:9">21:9</option>
-          </select>
           <div className="cut-header-undoredo">
             <button
               id="cut-header-undo-btn"
@@ -3923,29 +3910,10 @@ export default function CutPage() {
               <Check size={10} color="#22c55e" />
             )}
           </span>
+          <span className="cut-top-stats-pill mono" title="Sequence duration & clip count">
+            {aspectRatio} · {fmtMonitorTime(totalDuration)} · {v1Clips.length + v2Clips.length}V/{a1Clips.length + a2Clips.length}A
+          </span>
         </div>
-
-        {/* Center: Clean 3-Page Navigation (Media | Edit | Color) */}
-        <nav className="cut-header-page-tabs three-page" aria-label="Primary Workspace Tabs">
-          {(
-            [
-              ['media', 'Media', FolderOpen],
-              ['edit', 'Edit', Scissors],
-              ['color', 'Color', Palette],
-            ] as const
-          ).map(([id, label, Icon]) => (
-            <button
-              key={id}
-              id={`cut-top-tab-${id}`}
-              type="button"
-              className={`cut-header-tab ${activePage === id ? 'active' : ''}`}
-              onClick={() => handleSwitchPage(id)}
-            >
-              <Icon size={12} />
-              <span>{label}</span>
-            </button>
-          ))}
-        </nav>
 
         <div className="vn-top-right">
           <button
@@ -3985,7 +3953,7 @@ export default function CutPage() {
                 id="cut-toolbar-toggle-left"
                 type="button"
                 className={`vn-top-btn ${!leftCollapsed ? 'active' : ''}`}
-                title={leftCollapsed ? 'Show Media Pool & Toolbox' : 'Hide Media Pool & Toolbox'}
+                title={leftCollapsed ? 'Show Media Browser' : 'Hide Media Browser'}
                 onClick={() => setLeftCollapsed((v) => !v)}
               >
                 {leftCollapsed ? <PanelLeftOpen size={13} /> : <PanelLeftClose size={13} />}
@@ -4089,10 +4057,10 @@ export default function CutPage() {
           <button
             id="cut-export-btn"
             type="button"
-            className="vn-export-btn"
+            className={`vn-export-btn ${activePage === 'deliver' ? 'active' : ''}`}
             disabled={isBusy}
-            onClick={() => setDeliverModalOpen(true)}
-            title="Open Deliver / Export Modal (MP4, WebM, GIF, Audio)"
+            onClick={() => handleSwitchPage('deliver')}
+            title="Open Deliver Workspace (MP4, WebM, GIF, Audio)"
           >
             <Rocket size={12} />
             <span>Export</span>
@@ -4100,9 +4068,9 @@ export default function CutPage() {
         </div>
       </header>
 
-      {/* Main Active Resolve 3-Page Workspace */}
+      {/* Main Active Resolve 4-Page Workspace */}
       <div className="cut-nle-root">
-        {/* 1. MEDIA / CUT PAGE: Compact Media Pool + Program Viewer + Dual Timeline Overview Strip */}
+        {/* 1. MEDIA PAGE: Compact Media Pool + Program Viewer + Dual Timeline Overview Strip */}
         {activePage === 'media' && (
           <MediaPoolView
             viewerNode={renderProgramViewer({ hideTransport: false })}
@@ -4147,7 +4115,7 @@ export default function CutPage() {
           />
         )}
 
-        {/* 2. EDIT PAGE: Top-Left Media Pool + Bottom-Left Toolbox | Center Source/Timeline Viewer | Right Inspector */}
+        {/* 2. EDIT PAGE: Left Media Browser | Compact Center Preview Monitor | Right Inspector with Vertical Icon Rail */}
         {activePage === 'edit' && (
           <div className="cut-upper-flex">
             {!leftCollapsed && (
@@ -4155,18 +4123,24 @@ export default function CutPage() {
                 <VnMediaLibrary
                   width={leftWidth}
                   activeTab={libraryTab}
-                  onChangeTab={setLibraryTab}
+                  requestedSubTab={librarySubTab}
+                  onChangeTab={(nextTab) => {
+                    setLibraryTab(nextTab);
+                    setLibrarySubTab(null);
+                  }}
                   mediaBin={mediaBin}
                   importingMedia={importingMedia}
                   generatingSampleId={generatingSampleId}
                   generatingSfxId={generatingSfxId}
                   activeTargetV1={gradingTargetV1}
-                  selectedT1={selectedT1}
                   activeBrandKit={activeBrandKit}
                   playhead={playhead}
                   captionCues={captionCues}
                   captionStyle={captionStyle}
                   captionsVisible={captionsVisible}
+                  stockPhotoTarget={stockPhotoTarget}
+                  onChangeStockPhotoTarget={setStockPhotoTarget}
+                  onSelectStockPhoto={handleSelectStockPhoto}
                   onToggleCaptionsVisible={() =>
                     patchPersisted({ captionsVisible: !captionsVisible })
                   }
@@ -4195,8 +4169,6 @@ export default function CutPage() {
                   onPreviewSourceAsset={(asset) => setSourcePreviewAsset(asset)}
                   onAddOverlayPreset={handleAddOverlayPreset}
                   onAddTitlePreset={handleAddTitlePreset}
-                  onAddTextWithFont={handleAddTextWithFont}
-                  onApplyFontToSelectedTitle={handleApplyFontToSelectedTitle}
                   onToggleEffect={handleToggleEffect}
                   onApplyFilterPreset={handleApplyFilterPreset}
                   onHoverGradePreview={handleHoverGradePreview}
@@ -4219,20 +4191,30 @@ export default function CutPage() {
                   }}
                 />
                 <div
+                  id="cut-splitter-left"
                   className="cut-splitter-v"
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label="Resize Media panel and Preview"
                   onPointerDown={(e) => startSplitterDrag(e, 'left')}
-                  title="Drag to resize Media Pool & Toolbox"
+                  onDoubleClick={resetLayoutSizes}
+                  title="Drag to resize Media panel ↔ Preview · Double-click to reset defaults"
                 />
               </>
             )}
 
-            {renderProgramViewer({ allowSourceToggle: true })}
+            {renderProgramViewer({ allowSourceToggle: true, hideTransport: true })}
 
             {!rightCollapsed && (
               <div
+                id="cut-splitter-right"
                 className="cut-splitter-v"
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize Preview and Inspector"
                 onPointerDown={(e) => startSplitterDrag(e, 'right')}
-                title="Drag to resize Context Inspector"
+                onDoubleClick={resetLayoutSizes}
+                title="Drag to resize Preview ↔ Inspector · Double-click to reset defaults"
               />
             )}
 
@@ -4339,13 +4321,68 @@ export default function CutPage() {
           </Suspense>
         )}
 
-        {/* DaVinci Resolve–Style Middle Action Toolbar + Multi-Track Timeline (on Media & Edit Pages) */}
+        {/* 4. DELIVER PAGE: Full DaVinci Resolve-Style Export Suite (Client-Side ffmpeg.wasm) */}
+        {activePage === 'deliver' && (
+          <Suspense
+            fallback={
+              <div className="cut-lazy-loader">
+                <Loader2 size={18} className="spin" /> Loading Deliver Export Engine…
+              </div>
+            }
+          >
+            <DeliverView
+              projectName={projectName}
+              settings={deliver}
+              aspectRatio={aspectRatio}
+              reframeMode={reframeMode}
+              totalDuration={totalDuration}
+              inPoint={inPoint}
+              outPoint={outPoint}
+              v1Count={v1Clips.length}
+              a1Count={a1Clips.length}
+              a2Count={a2Clips.length}
+              t1Count={t1Clips.length}
+              captionCount={(captionCues ?? []).length}
+              isolated={isolated}
+              ffmpegStatus={ffmpegStatus}
+              progress={progress}
+              etaSeconds={renderEtaSeconds}
+              statusMessage={statusMessage}
+              lastLog={lastLog}
+              queue={queue}
+              onChangeSettings={(next) => patchPersisted({ deliver: next })}
+              onDownloadSrt={handleExportSrt}
+              onPreloadCore={() =>
+                void ensureFfmpegLoaded().catch((err) => {
+                  setFfmpegStatus('error');
+                  setStatusMessage(
+                    err instanceof Error ? err.message : 'FFmpeg load failed.',
+                  );
+                })
+              }
+              onAddToQueue={handleAddQueueJob}
+              onRemoveFromQueue={(id) =>
+                setQueue((prev) => prev.filter((q) => q.id !== id))
+              }
+              onRenderQueue={() => void handleRenderAllQueue()}
+              onRenderImmediate={() => void executeDeliverJob(deliver)}
+              onCancelRender={handleCancelRender}
+            />
+          </Suspense>
+        )}
+
+        {/* Middle Action Toolbar + Multi-Track Timeline (on Media & Edit Pages) */}
         {showTimeline && (
           <>
             <div
+              id="cut-splitter-timeline"
               className="cut-splitter-h"
+              role="separator"
+              aria-orientation="horizontal"
+              aria-label="Resize Top workspace and Timeline"
               onPointerDown={(e) => startSplitterDrag(e, 'timeline')}
-              title="Drag to resize timeline height"
+              onDoubleClick={resetLayoutSizes}
+              title="Drag to resize Workspace ↔ Timeline · Double-click to reset defaults"
             />
             <MagneticTimeline
               height={activePage === 'media' ? Math.max(192, timelineHeight - 16) : timelineHeight}
@@ -4362,6 +4399,8 @@ export default function CutPage() {
               totalDuration={totalDuration}
               zoom={zoom}
               trackHeight={trackHeight}
+              trackOrder={trackOrder}
+              trackHeights={trackHeights}
               lockedTracks={lockedTracks}
               trackColors={trackColors}
               inPoint={inPoint}
@@ -4395,6 +4434,25 @@ export default function CutPage() {
               }}
               onSetZoom={(nextZoom) => patchPersisted({ zoom: nextZoom })}
               onSetTrackHeight={(nextH) => patchPersisted({ trackHeight: nextH })}
+              onReorderTracks={(nextOrder) => patchPersisted({ trackOrder: nextOrder })}
+              onSetTrackRowHeight={(track, px) =>
+                patchPersisted({
+                  trackHeights: { ...trackHeights, [track]: px },
+                  ...(track === 'V1' ? { trackHeight: px } : {}),
+                })
+              }
+              onApplyTrackHeightPreset={(preset: TrackHeightPreset) =>
+                patchPersisted({
+                  trackHeights: { ...TRACK_HEIGHT_PRESETS[preset] },
+                  trackHeight: TRACK_HEIGHT_PRESETS[preset].V1,
+                })
+              }
+              onOpenTransitions={() => {
+                setActivePage('edit');
+                setLibraryTab('elements');
+                setLibrarySubTab('transitions');
+                setLeftCollapsed(false);
+              }}
               onToggleLockTrack={handleToggleTrackLock}
               onSetInPoint={handleSetInPoint}
               onSetOutPoint={handleSetOutPoint}
@@ -4468,11 +4526,13 @@ export default function CutPage() {
               }
               onQuickAddVideo={() => {
                 setActivePage('edit');
+                setLibraryTab('media');
                 setLeftCollapsed(false);
               }}
               onQuickAddAudio={() => {
                 setActivePage('edit');
-                setLibraryTab('sfx');
+                setLibraryTab('audio');
+                setLibrarySubTab('sfx');
                 setLeftCollapsed(false);
               }}
               onToggleKeyframe={() => {
@@ -4615,108 +4675,34 @@ export default function CutPage() {
           </>
         )}
 
-        {/* DaVinci Resolve–Style 3-Page Bottom Switcher (Media | Edit | Color) */}
-        <nav className="cut-resolve-switcher three-page" aria-label="Workspace Pages">
+        {/* DaVinci Resolve–Style 4-Page Bottom Switcher (Media · Edit · Color · Deliver) */}
+        <nav
+          id="cut-bottom-page-switcher"
+          className="cut-resolve-switcher four-page"
+          aria-label="Workspace Pages"
+        >
           {(
             [
               ['media', 'Media', FolderOpen],
               ['edit', 'Edit', Scissors],
               ['color', 'Color', Palette],
+              ['deliver', 'Deliver', Rocket],
             ] as const
           ).map(([id, label, Icon]) => (
             <button
               key={id}
               id={`cut-page-tab-${id}`}
               type="button"
+              aria-current={activePage === id ? 'page' : undefined}
               className={`cut-resolve-tab ${activePage === id ? 'active' : ''}`}
               onClick={() => handleSwitchPage(id)}
             >
-              <Icon size={14} />
+              <Icon size={16} />
               <span>{label}</span>
             </button>
           ))}
         </nav>
       </div>
-
-      {/* Deliver / Export Modal (opened from Top-Right Export button) */}
-      {deliverModalOpen && (
-        <div
-          id="cut-deliver-modal-backdrop"
-          className="cut-modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Deliver and Export Video"
-          onClick={() => setDeliverModalOpen(false)}
-        >
-          <div
-            className="cut-modal-card cut-deliver-modal-card"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="cut-modal-head">
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontWeight: 700 }}>
-                <Rocket size={15} color="#38bdf8" /> Deliver &amp; Export (Client-Side ffmpeg.wasm)
-              </span>
-              <button
-                id="cut-deliver-close-btn"
-                type="button"
-                className="cut-micro-btn"
-                aria-label="Close export modal"
-                onClick={() => setDeliverModalOpen(false)}
-              >
-                <X size={13} />
-              </button>
-            </div>
-            <div className="cut-deliver-modal-body">
-              <Suspense
-                fallback={
-                  <div className="cut-lazy-loader">
-                    <Loader2 size={18} className="spin" /> Loading Deliver Export Engine…
-                  </div>
-                }
-              >
-                <DeliverView
-                  projectName={projectName}
-                  settings={deliver}
-                  aspectRatio={aspectRatio}
-                  reframeMode={reframeMode}
-                  totalDuration={totalDuration}
-                  inPoint={inPoint}
-                  outPoint={outPoint}
-                  v1Count={v1Clips.length}
-                  a1Count={a1Clips.length}
-                  a2Count={a2Clips.length}
-                  t1Count={t1Clips.length}
-                  captionCount={(captionCues ?? []).length}
-                  isolated={isolated}
-                  ffmpegStatus={ffmpegStatus}
-                  progress={progress}
-                  etaSeconds={renderEtaSeconds}
-                  statusMessage={statusMessage}
-                  lastLog={lastLog}
-                  queue={queue}
-                  onChangeSettings={(next) => patchPersisted({ deliver: next })}
-                  onDownloadSrt={handleExportSrt}
-                  onPreloadCore={() =>
-                    void ensureFfmpegLoaded().catch((err) => {
-                      setFfmpegStatus('error');
-                      setStatusMessage(
-                        err instanceof Error ? err.message : 'FFmpeg load failed.',
-                      );
-                    })
-                  }
-                  onAddToQueue={handleAddQueueJob}
-                  onRemoveFromQueue={(id) =>
-                    setQueue((prev) => prev.filter((q) => q.id !== id))
-                  }
-                  onRenderQueue={() => void handleRenderAllQueue()}
-                  onRenderImmediate={() => void executeDeliverJob(deliver)}
-                  onCancelRender={handleCancelRender}
-                />
-              </Suspense>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Fairlight Audio Mixer Modal (opened from Header or Audio Inspector) */}
       {audioMixerOpen && (

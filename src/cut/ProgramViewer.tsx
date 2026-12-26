@@ -1437,9 +1437,9 @@ export function ProgramViewer({
         </div>
       </div>
 
-      {/* VN-Style Slim Info Strip Directly Beneath Preview Frame */}
+      {/* Compact Transport & Info Strip Directly Beneath Preview Frame */}
       <div className="vn-monitor-info-strip" aria-label="Monitor Info Strip">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div className="vn-monitor-left-group">
           {onChangeViewerMode && (
             <div className="cut-zoom-segmented" role="group" aria-label="Viewer source mode">
               <button
@@ -1449,7 +1449,7 @@ export function ProgramViewer({
                 onClick={() => onChangeViewerMode('source')}
                 title="Inspect selected Media Pool clip"
               >
-                Source
+                Src
               </button>
               <button
                 id="cut-viewer-mode-timeline"
@@ -1458,17 +1458,21 @@ export function ProgramViewer({
                 onClick={() => onChangeViewerMode('timeline')}
                 title="Program Timeline output"
               >
-                Timeline
+                Prog
               </button>
             </div>
           )}
 
-          <div className="vn-monitor-time mono" id="vn-monitor-timecode">
-            <span className="current">{fmtTimecode(playhead)}</span>
+          <div
+            className="vn-monitor-time mono"
+            id="vn-monitor-timecode"
+            title={`SMPTE: ${fmtTimecode(playhead)} / ${fmtTimecode(totalDuration)}`}
+          >
+            <span className="current">{fmtMonitorTime(playhead)}</span>
             <span className="sep">/</span>
-            <span className="total">{fmtTimecode(totalDuration)}</span>
+            <span className="total">{fmtMonitorTime(totalDuration)}</span>
             {shuttleRate !== 0 && (
-              <span className="cut-shuttle-badge mono" style={{ marginLeft: 6 }}>
+              <span className="cut-shuttle-badge mono" style={{ marginLeft: 4 }}>
                 {shuttleRate > 0 ? `+${shuttleRate}x` : `${shuttleRate}x`}
               </span>
             )}
@@ -1485,27 +1489,29 @@ export function ProgramViewer({
               onChange={(e) =>
                 onChangeAspectRatio(e.target.value as AspectRatioPreset)
               }
+              title="Canvas Aspect Ratio"
             >
-              <option value="16:9">16:9 · Landscape</option>
-              <option value="9:16">9:16 · Shorts/Reels</option>
-              <option value="1:1">1:1 · Square</option>
-              <option value="4:5">4:5 · Portrait</option>
-              <option value="21:9">21:9 · Cinema</option>
+              <option value="16:9">16:9</option>
+              <option value="9:16">9:16</option>
+              <option value="1:1">1:1</option>
+              <option value="4:5">4:5</option>
+              <option value="21:9">21:9</option>
             </select>
           )}
 
-          {onChangeReframeMode && (
-            <button
-              id="cut-reframe-mode-btn"
-              type="button"
-              className={`vn-reframe-pill ${reframeMode === 'fill' ? 'active' : ''}`}
-              title="Toggle Reframe scaling: Fit (letterbox) vs Fill (crop to frame)"
-              onClick={() =>
-                onChangeReframeMode(reframeMode === 'fill' ? 'fit' : 'fill')
-              }
+          {onChangeViewerZoom && (
+            <select
+              id="cut-viewer-zoom-select"
+              className="vn-aspect-select mono"
+              aria-label="Preview zoom"
+              value={viewerZoom}
+              onChange={(e) => onChangeViewerZoom(e.target.value as ViewerZoomMode)}
+              title="Preview Fit / Zoom"
             >
-              {reframeMode === 'fill' ? 'Fill' : 'Fit'}
-            </button>
+              <option value="fit">Fit</option>
+              <option value="50">50%</option>
+              <option value="100">100%</option>
+            </select>
           )}
 
           {onChangeReframeFocus && (
@@ -1513,8 +1519,8 @@ export function ProgramViewer({
               <button
                 id="cut-reframe-focal-btn"
                 type="button"
-                className={`vn-strip-btn ${reframePopoverOpen ? 'active' : ''}`}
-                title={`Reframe Focal Point (X ${reframeFocusX}%, Y ${reframeFocusY}%)`}
+                className={`vn-strip-btn ${reframePopoverOpen || reframeMode === 'fill' ? 'active' : ''}`}
+                title={`Reframe (${reframeMode === 'fill' ? 'Fill' : 'Fit'} · Focus ${reframeFocusX}%, ${reframeFocusY}%)`}
                 onClick={() => setReframePopoverOpen((v) => !v)}
               >
                 <Crosshair size={12} />
@@ -1526,16 +1532,30 @@ export function ProgramViewer({
                   onClick={(e) => e.stopPropagation()}
                 >
                   <div className="vn-reframe-pop-head">
-                    <span>Auto-Reframe Focus</span>
-                    <button
-                      id="cut-reframe-reset-btn"
-                      type="button"
-                      className="cut-micro-btn"
-                      title="Center focal point"
-                      onClick={() => onChangeReframeFocus(50, 50)}
-                    >
-                      <RotateCcw size={10} /> Center
-                    </button>
+                    <span>Reframe &amp; Focus</span>
+                    <div style={{ display: 'flex', gap: 4 }}>
+                      {onChangeReframeMode && (
+                        <button
+                          id="cut-reframe-mode-btn"
+                          type="button"
+                          className="cut-micro-btn"
+                          onClick={() =>
+                            onChangeReframeMode(reframeMode === 'fill' ? 'fit' : 'fill')
+                          }
+                        >
+                          {reframeMode === 'fill' ? 'Fill' : 'Fit'}
+                        </button>
+                      )}
+                      <button
+                        id="cut-reframe-reset-btn"
+                        type="button"
+                        className="cut-micro-btn"
+                        title="Center focal point"
+                        onClick={() => onChangeReframeFocus(50, 50)}
+                      >
+                        <RotateCcw size={10} />
+                      </button>
+                    </div>
                   </div>
                   <label className="vn-reframe-slider-row">
                     <span>Focus X</span>
@@ -1571,28 +1591,6 @@ export function ProgramViewer({
                   </label>
                 </div>
               )}
-            </div>
-          )}
-
-          {onChangeViewerZoom && (
-            <div className="cut-zoom-segmented" role="group" aria-label="Viewer zoom">
-              {(
-                [
-                  ['fit', 'Fit'],
-                  ['50', '50%'],
-                  ['100', '100%'],
-                ] as const
-              ).map(([mode, label]) => (
-                <button
-                  key={mode}
-                  id={`cut-viewer-zoom-${mode}`}
-                  type="button"
-                  className={`cut-zoom-seg-btn ${viewerZoom === mode ? 'active' : ''}`}
-                  onClick={() => onChangeViewerZoom(mode)}
-                >
-                  {label}
-                </button>
-              ))}
             </div>
           )}
 

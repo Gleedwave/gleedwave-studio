@@ -6,8 +6,15 @@ import {
 
 export type MediaKind = 'video' | 'audio' | 'image';
 export type TrackId = 'V2' | 'V1' | 'A1' | 'A2' | 'T1' | 'O1';
+export type TrackHeightPreset = 'S' | 'M' | 'L';
+export const DEFAULT_TRACK_ORDER: TrackId[] = ['T1', 'O1', 'V2', 'V1', 'A1', 'A2'];
+export const TRACK_HEIGHT_PRESETS: Record<TrackHeightPreset, Record<TrackId, number>> = {
+  S: { T1: 26, O1: 26, V2: 34, V1: 40, A1: 30, A2: 28 },
+  M: { T1: 32, O1: 32, V2: 44, V1: 56, A1: 42, A2: 38 },
+  L: { T1: 42, O1: 42, V2: 64, V1: 84, A1: 62, A2: 56 },
+};
 export type OverlayPosition = 'top' | 'center' | 'bottom';
-export type CutPageTab = 'media' | 'edit' | 'color';
+export type CutPageTab = 'media' | 'edit' | 'color' | 'deliver';
 export type TimelineTool = 'select' | 'blade' | 'slip';
 export type ProxyQuality = 'full' | 'half' | 'quarter';
 export type TransitionKind =
@@ -465,6 +472,8 @@ export interface CutPersistedState {
   darkMode: boolean;
   zoom: number;
   trackHeight?: number; // 36 .. 80 px
+  trackOrder?: TrackId[];
+  trackHeights?: Partial<Record<TrackId, number>>;
   lockedTracks?: Partial<Record<TrackId, boolean>>;
   trackColors?: Partial<Record<TrackId, string>>;
   snapEnabled: boolean;
@@ -833,7 +842,9 @@ export const DEFAULT_DELIVER_SETTINGS: DeliverSettings = {
 export const DEFAULT_CUT_PERSISTED_STATE: CutPersistedState = {
   darkMode: true,
   zoom: 95,
-  trackHeight: 54,
+  trackHeight: 56,
+  trackOrder: [...DEFAULT_TRACK_ORDER],
+  trackHeights: { ...TRACK_HEIGHT_PRESETS.M },
   lockedTracks: {},
   trackColors: {
     V2: '#6366f1',
@@ -1176,10 +1187,40 @@ export function normalizeCutPersistedState(raw: unknown): CutPersistedState {
       ? rawProxy
       : 'full';
 
+  const rawTrackOrder = Array.isArray(r.trackOrder) ? r.trackOrder : [];
+  const validTrackOrder: TrackId[] = [];
+  for (const t of rawTrackOrder) {
+    if (
+      (t === 'T1' || t === 'O1' || t === 'V2' || t === 'V1' || t === 'A1' || t === 'A2') &&
+      !validTrackOrder.includes(t)
+    ) {
+      validTrackOrder.push(t);
+    }
+  }
+  for (const t of DEFAULT_TRACK_ORDER) {
+    if (!validTrackOrder.includes(t)) validTrackOrder.push(t);
+  }
+
+  const rawTrackHeights =
+    r.trackHeights && typeof r.trackHeights === 'object'
+      ? (r.trackHeights as Record<string, unknown>)
+      : {};
+  const normalizedTrackHeights: Partial<Record<TrackId, number>> = {
+    ...TRACK_HEIGHT_PRESETS.M,
+  };
+  for (const t of DEFAULT_TRACK_ORDER) {
+    const val = rawTrackHeights[t];
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      normalizedTrackHeights[t] = Math.max(24, Math.min(128, Math.round(val)));
+    }
+  }
+
   return {
     darkMode: asBoolean(r.darkMode, DEFAULT_CUT_PERSISTED_STATE.darkMode),
     zoom: Math.max(30, Math.min(220, asFiniteNumber(r.zoom, DEFAULT_CUT_PERSISTED_STATE.zoom))),
-    trackHeight: Math.max(36, Math.min(84, asFiniteNumber(r.trackHeight, 54))),
+    trackHeight: Math.max(36, Math.min(88, asFiniteNumber(r.trackHeight, 56))),
+    trackOrder: validTrackOrder,
+    trackHeights: normalizedTrackHeights,
     lockedTracks:
       r.lockedTracks && typeof r.lockedTracks === 'object'
         ? (r.lockedTracks as Partial<Record<TrackId, boolean>>)
