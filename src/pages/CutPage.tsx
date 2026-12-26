@@ -37,7 +37,6 @@ import {
   LayoutTemplate,
   Undo2,
   Redo2,
-  Type,
 } from 'lucide-react';
 import { useStudioProject } from '../utils/projectStore';
 import { SubtitleStylerPanel } from '../components/cut/SubtitleStylerModal';
@@ -47,6 +46,7 @@ import {
   useColorPresetsStore,
   type SharedColorPreset,
 } from '../lib/colorPresets';
+import type { GoogleFontItem } from '../lib/googleFonts';
 import {
   DRIVE_API_ENDPOINT,
   consumeStudioHandoff,
@@ -89,6 +89,7 @@ import {
   type TrackId,
   type TransitionKind,
   type VideoClip,
+  type VideoEffectId,
   type ViewerZoomMode,
   type VoiceEffectId,
   clipKey,
@@ -98,6 +99,11 @@ import {
   makeId,
   normalizeCutPersistedState,
 } from '../cut/types';
+import {
+  RESOLVE_EFFECT_CATALOG,
+  type ResolveFilterPreset,
+  type ResolveLutPreset,
+} from '../cut/libraryCatalog';
 import { downloadSrtFile, parseSrtOrVtt } from '../cut/srtUtils';
 import {
   SAMPLE_CLIP_CATALOG,
@@ -432,16 +438,25 @@ export default function CutPage() {
   });
 
   const [showSubtitleModal, setShowSubtitleModal] = useState(false);
+  const [deliverModalOpen, setDeliverModalOpen] = useState(false);
+  const [audioMixerOpen, setAudioMixerOpen] = useState(false);
   const [activePage, setActivePage] = useState<CutPageTab>('edit');
-  const [libraryTab, setLibraryTab] = useState<VnLibraryTab>('media');
-  const [inspectorTab, setInspectorTab] = useState<InspectorTabId>('voice');
-  const [scopeMode, setScopeMode] = useState<ScopeMode>('parade');
+  const [libraryTab, setLibraryTab] = useState<VnLibraryTab>('titles');
+  const [inspectorTab, setInspectorTab] = useState<InspectorTabId>('filters');
+  const [scopeMode, setScopeMode] = useState<ScopeMode>('vectorscope');
   const [timelineTool, setTimelineTool] = useState<TimelineTool>('select');
 
-  // Resizable panel dimensions tuned for sleek Resolve + VN 3-column desktop proportions
-  const [leftWidth, setLeftWidth] = useState(240);
+  // Viewer Source/Timeline toggle & Live Hover Preview (Filters / LUTs / Effects)
+  const [viewerMode, setViewerMode] = useState<'timeline' | 'source'>('timeline');
+  const [sourcePreviewAsset, setSourcePreviewAsset] = useState<MediaAsset | null>(null);
+  const [hoverPreviewGrade, setHoverPreviewGrade] = useState<ClipColorGrade | null>(null);
+  const [hoverPreviewEffect, setHoverPreviewEffect] = useState<VideoEffectId | null>(null);
+  const [hoverPreviewLabel, setHoverPreviewLabel] = useState<string | null>(null);
+
+  // Resizable panel dimensions tuned for sleek Resolve 3-column desktop proportions
+  const [leftWidth, setLeftWidth] = useState(268);
   const [rightWidth, setRightWidth] = useState(244);
-  const [timelineHeight, setTimelineHeight] = useState(242);
+  const [timelineHeight, setTimelineHeight] = useState(236);
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [rightCollapsed, setRightCollapsed] = useState(false);
   const [viewerZoom, setViewerZoom] = useState<ViewerZoomMode>('fit');
@@ -1191,11 +1206,11 @@ export default function CutPage() {
     return () => cancelAnimationFrame(rafId);
   }, [shuttleRate, totalDuration, loopPlayback]);
 
-  // Live Color Scopes rendering loop
+  // Live Color Scopes rendering loop (updates on clip grade, playhead, or live LUT hover)
   useEffect(() => {
     if (activePage !== 'color') return;
     let rafId = 0;
-    const grade = gradingTargetV1?.color ?? DEFAULT_COLOR_GRADE;
+    const grade = hoverPreviewGrade ?? gradingTargetV1?.color ?? DEFAULT_COLOR_GRADE;
 
     const draw = () => {
       const canvas = scopeCanvasRef.current;
@@ -1219,15 +1234,16 @@ export default function CutPage() {
     activePage,
     scopeMode,
     gradingTargetV1,
+    hoverPreviewGrade,
     activeV1Clip,
     playhead,
     shuttleRate,
     scopeRedrawTick,
   ]);
 
-  // Fairlight Peak Meter polling loop
+  // Fairlight Peak Meter polling loop (active when Fairlight Audio Mixer modal is open)
   useEffect(() => {
-    if (activePage !== 'audio') return;
+    if (!audioMixerOpen) return;
     const dataArr = new Uint8Array(128);
     const interval = window.setInterval(() => {
       const readAnalyser = (track: 'A1' | 'A2'): number => {
@@ -1281,7 +1297,7 @@ export default function CutPage() {
     }, 80);
     return () => window.clearInterval(interval);
   }, [
-    activePage,
+    audioMixerOpen,
     shuttleRate,
     activeV1Clip,
     activeA1Clip,
@@ -1534,7 +1550,7 @@ export default function CutPage() {
       if (payload) {
         const file = handoffPayloadToFile(payload);
         setActivePage('edit');
-        setLibraryTab(payload.sourceTool === 'audio' ? 'audio' : 'media');
+        setLibraryTab(payload.sourceTool === 'audio' ? 'sfx' : 'titles');
         setLeftCollapsed(false);
         await registerFilesToBin([file], true);
         if (!isMountedRef.current) return;
@@ -1578,7 +1594,11 @@ export default function CutPage() {
   }, [handoffIdParam, setSearchParams, registerFilesToBin, showCutToast, patchPersisted]);
 
   const handleGenerateSample = useCallback(
-    async (sampleId: SampleClipId, autoAdd = true) => {
+    async (
+      sampleId: SampleClipId,
+      autoAdd = true,
+      targetTrack?: 'V1' | 'V2',
+    ) => {
       try {
         setGeneratingSampleId(sampleId);
         const meta =
@@ -1592,11 +1612,17 @@ export default function CutPage() {
         }
         mediaBinMapRef.current.set(primary.id, primary);
         setMediaBin((prev) => [primary, ...prev]);
+        setSourcePreviewAsset(primary);
         void persistCutAsset(primary);
         if (autoAdd) {
-          addAssetToTimeline(primary);
+          const explicitTrack =
+            primary.kind === 'audio' ? 'A1' : (targetTrack ?? 'V1');
+          addAssetToTimeline(primary, explicitTrack);
+          showCutToast(`Added "${meta.label}" to ${explicitTrack}.`);
         } else {
-          setStatusMessage(`Added "${meta.label}" to Media Pool.`);
+          const msg = `Added "${meta.label}" to Media Pool.`;
+          setStatusMessage(msg);
+          showCutToast(msg);
         }
       } catch (err) {
         setStatusMessage(
@@ -1606,7 +1632,7 @@ export default function CutPage() {
         setGeneratingSampleId(null);
       }
     },
-    [addAssetToTimeline],
+    [addAssetToTimeline, showCutToast],
   );
 
   const handleGenerateSfx = useCallback(
@@ -1635,7 +1661,7 @@ export default function CutPage() {
   );
 
   const handleAddTitlePreset = useCallback(
-    (preset: Omit<TextClip, 'id' | 'track' | 'start'>) => {
+    (preset: Omit<TextClip, 'id' | 'track' | 'start'>, label?: string) => {
       pushHistory(currentSnapshot());
       const clip: TextClip = {
         ...preset,
@@ -1646,9 +1672,229 @@ export default function CutPage() {
       patchPersisted({ t1Visible: true, t1Clips: [...t1Clips, clip] });
       setSelectedKeys([clipKey('T1', clip.id)]);
       setInspectorTab('text');
-      setStatusMessage(`Inserted "${clip.text}" on T1.`);
+      const msg = `Added "${label || clip.text}" to T1.`;
+      setStatusMessage(msg);
+      showCutToast(msg);
     },
-    [playhead, t1Clips, currentSnapshot, pushHistory, patchPersisted],
+    [playhead, t1Clips, currentSnapshot, pushHistory, patchPersisted, showCutToast],
+  );
+
+  const handleAddTextWithFont = useCallback(
+    (fontItem: GoogleFontItem) => {
+      pushHistory(currentSnapshot());
+      const clip: TextClip = {
+        id: makeId('t1'),
+        track: 'T1',
+        text: fontItem.family,
+        subtitle: 'GLEEDWAVE STUDIO',
+        start: Number(Math.max(0, playhead).toFixed(2)),
+        duration: 3.5,
+        color: '#ffffff',
+        bgColor: 'rgba(15, 23, 42, 0.78)',
+        pillBg: true,
+        textShadow: true,
+        fontFamily: fontItem.cssFamily,
+        fontSize: 30,
+        position: 'center',
+        posX: 50,
+        posY: 50,
+        opacity: 1,
+        fadeIn: 0.2,
+        fadeOut: 0.2,
+        animation: 'fade',
+      };
+      patchPersisted({ t1Visible: true, t1Clips: [...t1Clips, clip] });
+      setSelectedKeys([clipKey('T1', clip.id)]);
+      setInspectorTab('text');
+      const msg = `Added text using "${fontItem.family}" on T1.`;
+      setStatusMessage(msg);
+      showCutToast(msg);
+    },
+    [playhead, t1Clips, currentSnapshot, pushHistory, patchPersisted, showCutToast],
+  );
+
+  const handleApplyFontToSelectedTitle = useCallback(
+    (fontItem: GoogleFontItem) => {
+      const target = selectedT1 ?? t1Clips[0] ?? null;
+      if (!target) {
+        handleAddTextWithFont(fontItem);
+        return;
+      }
+      pushHistory(currentSnapshot());
+      patchPersisted({
+        t1Clips: (t1Clips ?? []).map((c) =>
+          c.id === target.id ? { ...c, fontFamily: fontItem.cssFamily } : c,
+        ),
+      });
+      setSelectedKeys([clipKey('T1', target.id)]);
+      setInspectorTab('text');
+      const msg = `Applied font "${fontItem.family}" to "${target.text}".`;
+      setStatusMessage(msg);
+      showCutToast(msg);
+    },
+    [
+      selectedT1,
+      t1Clips,
+      handleAddTextWithFont,
+      currentSnapshot,
+      pushHistory,
+      patchPersisted,
+      showCutToast,
+    ],
+  );
+
+  const handleToggleEffect = useCallback(
+    (effectId: VideoEffectId) => {
+      const target = gradingTargetV1;
+      const meta = RESOLVE_EFFECT_CATALOG.find((m) => m.id === effectId);
+      if (!target) {
+        showCutToast('Add a video clip to V1 first to apply effects.');
+        return;
+      }
+      pushHistory(currentSnapshot());
+      const prevFx = target.effects ?? [];
+      const exists = prevFx.some((e) => e.id === effectId);
+      const nextFx = exists
+        ? prevFx.filter((e) => e.id !== effectId)
+        : [
+            ...prevFx,
+            {
+              id: effectId,
+              enabled: true,
+              intensity: meta?.defaultIntensity ?? 50,
+            },
+          ];
+      if (target.track === 'V2') {
+        setV2Clips((prev) =>
+          prev.map((c) => (c.id === target.id ? { ...c, effects: nextFx } : c)),
+        );
+      } else {
+        setV1Clips((prev) =>
+          prev.map((c) => (c.id === target.id ? { ...c, effects: nextFx } : c)),
+        );
+      }
+      const msg = exists
+        ? `Removed "${meta?.label ?? effectId}" from ${target.name}.`
+        : `Applied "${meta?.label ?? effectId}" to ${target.name}.`;
+      setStatusMessage(msg);
+      showCutToast(msg);
+      setScopeRedrawTick((n) => n + 1);
+    },
+    [gradingTargetV1, currentSnapshot, pushHistory, showCutToast],
+  );
+
+  const handleUpdateEffectIntensity = useCallback(
+    (effectId: VideoEffectId, intensity: number) => {
+      const target = gradingTargetV1;
+      if (!target) return;
+      const nextFx = (target.effects ?? []).map((e) =>
+        e.id === effectId ? { ...e, intensity } : e,
+      );
+      if (target.track === 'V2') {
+        setV2Clips((prev) =>
+          prev.map((c) => (c.id === target.id ? { ...c, effects: nextFx } : c)),
+        );
+      } else {
+        setV1Clips((prev) =>
+          prev.map((c) => (c.id === target.id ? { ...c, effects: nextFx } : c)),
+        );
+      }
+    },
+    [gradingTargetV1],
+  );
+
+  const handleApplyFilterPreset = useCallback(
+    (preset: ResolveFilterPreset) => {
+      const target = gradingTargetV1;
+      if (!target) {
+        showCutToast('Add a video clip to V1 first to apply filters.');
+        return;
+      }
+      pushHistory(currentSnapshot());
+      const nextGrade: ClipColorGrade = {
+        ...structuredClone(DEFAULT_COLOR_GRADE),
+        ...preset.grade,
+        lift: { ...DEFAULT_COLOR_GRADE.lift, ...(preset.grade.lift ?? {}) },
+        gamma: { ...DEFAULT_COLOR_GRADE.gamma, ...(preset.grade.gamma ?? {}) },
+        gain: { ...DEFAULT_COLOR_GRADE.gain, ...(preset.grade.gain ?? {}) },
+        offset: {
+          ...(DEFAULT_COLOR_GRADE.offset ?? { r: 0, g: 0, b: 0, y: 0 }),
+          ...(preset.grade.offset ?? {}),
+        },
+      };
+      if (target.track === 'V2') {
+        setV2Clips((prev) =>
+          prev.map((c) =>
+            c.id === target.id
+              ? { ...c, color: nextGrade, colorPresetId: preset.id, colorPresetIntensity: 100 }
+              : c,
+          ),
+        );
+      } else {
+        setV1Clips((prev) =>
+          prev.map((c) =>
+            c.id === target.id
+              ? { ...c, color: nextGrade, colorPresetId: preset.id, colorPresetIntensity: 100 }
+              : c,
+          ),
+        );
+      }
+      const msg = `Applied filter "${preset.label}" to ${target.name}.`;
+      setStatusMessage(msg);
+      showCutToast(msg);
+      setScopeRedrawTick((n) => n + 1);
+    },
+    [gradingTargetV1, currentSnapshot, pushHistory, showCutToast],
+  );
+
+  const handleApplyLutPreset = useCallback(
+    (lut: ResolveLutPreset) => {
+      const target = gradingTargetV1;
+      if (!target) {
+        showCutToast('Add a video clip to V1 first to apply LUTs.');
+        return;
+      }
+      pushHistory(currentSnapshot());
+      const nextGrade = structuredClone(lut.grade);
+      if (target.track === 'V2') {
+        setV2Clips((prev) =>
+          prev.map((c) =>
+            c.id === target.id
+              ? { ...c, color: nextGrade, colorPresetId: lut.id, colorPresetIntensity: 100 }
+              : c,
+          ),
+        );
+      } else {
+        setV1Clips((prev) =>
+          prev.map((c) =>
+            c.id === target.id
+              ? { ...c, color: nextGrade, colorPresetId: lut.id, colorPresetIntensity: 100 }
+              : c,
+          ),
+        );
+      }
+      const msg = `Applied LUT "${lut.name}" (${lut.category}) to ${target.name}.`;
+      setStatusMessage(msg);
+      showCutToast(msg);
+      setScopeRedrawTick((n) => n + 1);
+    },
+    [gradingTargetV1, currentSnapshot, pushHistory, showCutToast],
+  );
+
+  const handleHoverGradePreview = useCallback(
+    (grade: ClipColorGrade | null, label?: string | null) => {
+      setHoverPreviewGrade(grade);
+      setHoverPreviewLabel(label ?? null);
+    },
+    [],
+  );
+
+  const handleHoverEffectPreview = useCallback(
+    (effectId: VideoEffectId | null, label?: string | null) => {
+      setHoverPreviewEffect(effectId);
+      setHoverPreviewLabel(label ?? null);
+    },
+    [],
   );
 
   const handleAddOverlayPreset = useCallback(
@@ -2711,7 +2957,7 @@ export default function CutPage() {
         const asset = await createMediaAssetFromBlob(blob, filename);
         mediaBinMapRef.current.set(asset.id, asset);
         setMediaBin((prev) => [asset, ...prev]);
-        setLibraryTab('media');
+        setSourcePreviewAsset(asset);
         setLeftCollapsed(false);
         const msg = `Recorded "${filename}" into Media Library.`;
         setStatusMessage(msg);
@@ -3429,9 +3675,7 @@ export default function CutPage() {
   };
 
   const isBusy = ffmpegStatus === 'loading' || ffmpegStatus === 'processing';
-  const isEditLike = activePage === 'edit' || activePage === 'titles';
-  const showTimeline =
-    isEditLike || activePage === 'color' || activePage === 'audio';
+  const showTimeline = activePage === 'media' || activePage === 'edit';
 
   const handleSwitchPage = useCallback(
     (nextPage: CutPageTab) => {
@@ -3439,12 +3683,9 @@ export default function CutPage() {
         setShuttleRate(0);
         setPlayhead(Number((gradingTargetV1.start + 0.05).toFixed(2)));
       }
-      if (nextPage === 'titles') {
-        setLibraryTab('text');
-        setInspectorTab('text');
-        setLeftCollapsed(false);
-        setRightCollapsed(false);
-      }
+      setHoverPreviewGrade(null);
+      setHoverPreviewEffect(null);
+      setHoverPreviewLabel(null);
       setActivePage(nextPage);
       if (nextPage === 'color') {
         setScopeRedrawTick((n) => n + 1);
@@ -3480,6 +3721,102 @@ export default function CutPage() {
     [markers],
   );
 
+  const renderProgramViewer = (options?: {
+    forColor?: boolean;
+    allowSourceToggle?: boolean;
+    hideTransport?: boolean;
+  }) => {
+    const displayClip = options?.forColor ? colorDisplayClip : activeV1Clip;
+    const displayAsset = options?.forColor ? colorDisplayAsset : activeV1Asset;
+    return (
+      <ProgramViewer
+        videoRef={videoRef}
+        imageRef={imageRef}
+        activeV1Clip={displayClip}
+        activeV1Asset={displayAsset}
+        activeV2Clip={activeV2Clip}
+        activeV2Asset={activeV2Asset}
+        v2Visible={v2Visible}
+        outgoingV1Clip={outgoingV1Clip}
+        outgoingV1Asset={outgoingV1Asset}
+        activeT1Clips={activeT1Clips}
+        activeO1Clips={activeO1Clips}
+        activeCaptions={activeCaptions}
+        captionStyle={captionStyle}
+        brandAccentColor={activeBrandKit.accentColor}
+        selectedT1Id={selectedT1?.id ?? null}
+        selectedO1Id={selectedO1?.id ?? null}
+        v1ClipsCount={v1Clips.length}
+        v1Muted={
+          !isTrackAudible('V1', channels) || Boolean(displayClip?.audioDetached)
+        }
+        playhead={playhead}
+        totalDuration={totalDuration}
+        shuttleRate={shuttleRate}
+        safeGuides={safeGuides}
+        ruleOfThirds={ruleOfThirds}
+        onToggleRuleOfThirds={() =>
+          patchPersisted({ ruleOfThirds: !ruleOfThirds })
+        }
+        splitWipeEnabled={splitWipeEnabled}
+        splitWipePos={splitWipePos}
+        onToggleSplitWipe={() => setSplitWipeEnabled((v) => !v)}
+        onChangeSplitWipePos={setSplitWipePos}
+        proxyQuality={proxyQuality}
+        aspectRatio={aspectRatio}
+        onChangeAspectRatio={handleChangeAspectRatio}
+        reframeMode={reframeMode}
+        reframeFocusX={reframeFocusX}
+        reframeFocusY={reframeFocusY}
+        onChangeReframeMode={(mode: ReframeMode) =>
+          patchPersisted({ reframeMode: mode })
+        }
+        onChangeReframeFocus={(x, y) =>
+          patchPersisted({ reframeFocusX: x, reframeFocusY: y })
+        }
+        loopPlayback={loopPlayback}
+        onToggleLoop={() => setLoopPlayback((v) => !v)}
+        hideTransport={options?.hideTransport}
+        viewerZoom={viewerZoom}
+        onChangeViewerZoom={setViewerZoom}
+        viewerMode={options?.allowSourceToggle ? viewerMode : 'timeline'}
+        onChangeViewerMode={options?.allowSourceToggle ? setViewerMode : undefined}
+        sourcePreviewAsset={sourcePreviewAsset}
+        onInsertSourceAsset={(asset) => {
+          addAssetToTimeline(asset, 'V1');
+          setViewerMode('timeline');
+        }}
+        hoverPreviewGrade={hoverPreviewGrade}
+        hoverPreviewEffect={hoverPreviewEffect}
+        hoverPreviewLabel={hoverPreviewLabel}
+        transformMode={transformMode}
+        onToggleTransformMode={() => setTransformMode((v) => !v)}
+        onUpdateV1Transform={patchV1Transform}
+        onMediaFrameReady={() => setScopeRedrawTick((n) => n + 1)}
+        onTogglePlay={handleTogglePlay}
+        onShuttle={handleShuttle}
+        onStepFrame={handleStepFrame}
+        onJump={(t) => {
+          setShuttleRate(0);
+          setPlayhead(t);
+        }}
+        onToggleSafeGuides={() => patchPersisted({ safeGuides: !safeGuides })}
+        onSelectTextOverlay={(id) => {
+          setSelectedKeys([clipKey('T1', id)]);
+          setInspectorTab('text');
+        }}
+        onDragTextOverlay={(id, posX, posY) => patchT1Clip(id, { posX, posY })}
+        onResizeTextOverlay={(id, fontSize) => patchT1Clip(id, { fontSize })}
+        onEditTextOverlay={(id, text) => patchT1Clip(id, { text })}
+        onSelectOverlayElement={(id) => {
+          setSelectedKeys([clipKey('O1', id)]);
+          setInspectorTab('text');
+        }}
+        onDragOverlayElement={(id, posX, posY) => patchO1Clip(id, { posX, posY })}
+      />
+    );
+  };
+
   return (
     <div className={`workspace-page cut-pro-shell ${darkMode ? 'cut-dark' : 'cut-light'}`}>
       {/* Hidden file input (supports video, audio, images & SVG overlays) & A1/A2 audio engines */}
@@ -3495,7 +3832,7 @@ export default function CutPage() {
       <audio ref={audioA1Ref} style={{ display: 'none' }} />
       <audio ref={audioA2Ref} style={{ display: 'none' }} />
 
-      {/* 1. Pro Resolve-Inspired Top Header Bar (zero overflow at 1280px & 1440px) */}
+      {/* 1. Resolve-Style Top Header Bar (Clean 3-Page Tabs: Media | Edit | Color + Export Modal) */}
       <header className="vn-top-bar resolve-pro-bar" aria-label="Project Header">
         <div className="vn-top-left">
           <button
@@ -3563,15 +3900,13 @@ export default function CutPage() {
           </span>
         </div>
 
-        {/* Center: Compact Workspace Page Tabs (Edit | Color | Audio | Titles & FX | Deliver) */}
-        <nav className="cut-header-page-tabs" aria-label="Primary Workspace Tabs">
+        {/* Center: Clean 3-Page Navigation (Media | Edit | Color) */}
+        <nav className="cut-header-page-tabs three-page" aria-label="Primary Workspace Tabs">
           {(
             [
+              ['media', 'Media', FolderOpen],
               ['edit', 'Edit', Scissors],
               ['color', 'Color', Palette],
-              ['audio', 'Audio', Sliders],
-              ['titles', 'Titles & FX', Type],
-              ['deliver', 'Deliver', Rocket],
             ] as const
           ).map(([id, label, Icon]) => (
             <button
@@ -3593,10 +3928,20 @@ export default function CutPage() {
             type="button"
             className={`vn-top-btn mono ${proxyQuality !== 'full' ? 'active' : ''}`}
             style={{ width: 'auto', padding: '0 7px', fontSize: '0.66rem', fontWeight: 700 }}
-            title={`Proxy Quality: ${proxyQuality.toUpperCase()} — click to cycle Full / Half / Quarter for zero-lag scrubbing`}
+            title={`Proxy Quality: ${proxyQuality.toUpperCase()} — click to cycle Full / Half / Quarter`}
             onClick={cycleProxyQuality}
           >
             {proxyQuality === 'full' ? 'Full' : proxyQuality === 'half' ? '½x' : '¼x'}
+          </button>
+
+          <button
+            id="cut-audio-mixer-btn"
+            type="button"
+            className={`vn-top-btn ${audioMixerOpen ? 'active' : ''}`}
+            title="Fairlight Audio Mixer, 3-Band EQ & Beat Detection"
+            onClick={() => setAudioMixerOpen((v) => !v)}
+          >
+            <Sliders size={13} />
           </button>
 
           <button
@@ -3609,13 +3954,13 @@ export default function CutPage() {
             <Subtitles size={13} />
           </button>
 
-          {isEditLike && (
+          {activePage === 'edit' && (
             <>
               <button
                 id="cut-toolbar-toggle-left"
                 type="button"
                 className={`vn-top-btn ${!leftCollapsed ? 'active' : ''}`}
-                title={leftCollapsed ? 'Show Media Library' : 'Hide Media Library'}
+                title={leftCollapsed ? 'Show Media Pool & Toolbox' : 'Hide Media Pool & Toolbox'}
                 onClick={() => setLeftCollapsed((v) => !v)}
               >
                 {leftCollapsed ? <PanelLeftOpen size={13} /> : <PanelLeftClose size={13} />}
@@ -3721,34 +4066,42 @@ export default function CutPage() {
             type="button"
             className="vn-export-btn"
             disabled={isBusy}
-            onClick={() => {
-              if (activePage === 'deliver') {
-                void executeDeliverJob(deliver);
-              } else {
-                handleSwitchPage('deliver');
-              }
-            }}
+            onClick={() => setDeliverModalOpen(true)}
+            title="Open Deliver / Export Modal (MP4, WebM, GIF, Audio)"
           >
             <Rocket size={12} />
-            <span>{activePage === 'deliver' ? 'Render' : 'Export'}</span>
+            <span>Export</span>
           </button>
         </div>
       </header>
 
-      {/* Main Active Resolve Page Area */}
+      {/* Main Active Resolve 3-Page Workspace */}
       <div className="cut-nle-root">
+        {/* 1. MEDIA / CUT PAGE: Compact Media Pool + Program Viewer + Dual Timeline Overview Strip */}
         {activePage === 'media' && (
           <MediaPoolView
+            viewerNode={renderProgramViewer({ hideTransport: false })}
             mediaBin={mediaBin}
+            v1Clips={v1Clips}
+            v2Clips={v2Clips}
+            a1Clips={a1Clips}
+            a2Clips={a2Clips}
+            t1Clips={t1Clips}
+            markers={markers}
+            playhead={playhead}
+            totalDuration={totalDuration}
             importing={importingMedia}
             generatingSampleId={generatingSampleId}
             onTriggerImport={() => mediaInputRef.current?.click()}
-            onDropFiles={(files) => void registerFilesToBin(files, false)}
-            onGenerateSample={(sampleId) => void handleGenerateSample(sampleId, false)}
-            onAddToTimeline={(asset) => {
-              addAssetToTimeline(asset);
-              handleSwitchPage('edit');
+            onOpenRecorder={() => setRecorderOpen(true)}
+            onDropFiles={(files) => void registerFilesToBin(files, true)}
+            onGenerateSample={(sampleId, targetTrack) =>
+              void handleGenerateSample(sampleId, true, targetTrack)
+            }
+            onAddToTimeline={(asset, explicitTrack) => {
+              addAssetToTimeline(asset, explicitTrack);
             }}
+            onPreviewAsset={(asset) => setSourcePreviewAsset(asset)}
             onDeleteAsset={(assetId) => {
               const target = mediaBinMapRef.current.get(assetId);
               if (target) {
@@ -3758,11 +4111,15 @@ export default function CutPage() {
               void removePersistedCutAsset(assetId);
               setMediaBin((prev) => prev.filter((a) => a.id !== assetId));
             }}
+            onSeekTo={(t) => {
+              setShuttleRate(0);
+              setPlayhead(t);
+            }}
           />
         )}
 
-        {/* EDIT & TITLES/FX PAGE: Resolve + VN 3-Column Upper Workspace */}
-        {isEditLike && (
+        {/* 2. EDIT PAGE: Top-Left Media Pool + Bottom-Left Toolbox | Center Source/Timeline Viewer | Right Inspector */}
+        {activePage === 'edit' && (
           <div className="cut-upper-flex">
             {!leftCollapsed && (
               <>
@@ -3774,9 +4131,8 @@ export default function CutPage() {
                   importingMedia={importingMedia}
                   generatingSampleId={generatingSampleId}
                   generatingSfxId={generatingSfxId}
-                  titlePresets={TITLE_PRESETS}
-                  transitionPresets={TRANSITION_PRESETS}
                   activeTargetV1={gradingTargetV1}
+                  selectedT1={selectedT1}
                   activeBrandKit={activeBrandKit}
                   playhead={playhead}
                   captionCues={captionCues}
@@ -3798,113 +4154,46 @@ export default function CutPage() {
                   onStatus={setStatusMessage}
                   onOpenRecorder={() => setRecorderOpen(true)}
                   onTriggerImport={() => mediaInputRef.current?.click()}
-                  onGenerateSample={(id) => void handleGenerateSample(id, true)}
+                  onGenerateSample={(id, track) =>
+                    void handleGenerateSample(id, true, track)
+                  }
                   onGenerateSfx={(id) => void handleGenerateSfx(id)}
                   onAddAssetToTimeline={addAssetToTimeline}
+                  onPreviewSourceAsset={(asset) => setSourcePreviewAsset(asset)}
                   onAddOverlayPreset={handleAddOverlayPreset}
                   onAddTitlePreset={handleAddTitlePreset}
+                  onAddTextWithFont={handleAddTextWithFont}
+                  onApplyFontToSelectedTitle={handleApplyFontToSelectedTitle}
+                  onToggleEffect={handleToggleEffect}
+                  onApplyFilterPreset={handleApplyFilterPreset}
+                  onHoverGradePreview={handleHoverGradePreview}
+                  onHoverEffectPreview={handleHoverEffectPreview}
                   onDropBrandLogo={handleDropBrandLogo}
                   onAddBrandIntroCard={handleAddBrandIntroCard}
                   onApplyTransition={(kind, duration, label) => {
-                    if (!gradingTargetV1) return;
+                    if (!gradingTargetV1) {
+                      showCutToast('Add a video clip to V1 first to apply transitions.');
+                      return;
+                    }
                     patchV1Clip(
                       gradingTargetV1.id,
                       { transitionIn: kind, transitionDuration: duration },
                       true,
                     );
-                    setStatusMessage(`Applied ${label} to ${gradingTargetV1.name}.`);
+                    const msg = `Applied ${label} to ${gradingTargetV1.name}.`;
+                    setStatusMessage(msg);
+                    showCutToast(msg);
                   }}
                 />
                 <div
                   className="cut-splitter-v"
                   onPointerDown={(e) => startSplitterDrag(e, 'left')}
-                  title="Drag to resize Media Library"
+                  title="Drag to resize Media Pool & Toolbox"
                 />
               </>
             )}
 
-            <ProgramViewer
-              videoRef={videoRef}
-              imageRef={imageRef}
-              activeV1Clip={activeV1Clip}
-              activeV1Asset={activeV1Asset}
-              activeV2Clip={activeV2Clip}
-              activeV2Asset={activeV2Asset}
-              outgoingV1Clip={outgoingV1Clip}
-              outgoingV1Asset={outgoingV1Asset}
-              activeT1Clips={activeT1Clips}
-              activeO1Clips={activeO1Clips}
-              activeCaptions={activeCaptions}
-              captionStyle={captionStyle}
-              brandAccentColor={activeBrandKit.accentColor}
-              selectedT1Id={selectedT1?.id ?? null}
-              selectedO1Id={selectedO1?.id ?? null}
-              v1ClipsCount={v1Clips.length}
-              v1Muted={
-                !isTrackAudible('V1', channels) ||
-                Boolean(activeV1Clip?.audioDetached)
-              }
-              playhead={playhead}
-              totalDuration={totalDuration}
-              shuttleRate={shuttleRate}
-              safeGuides={safeGuides}
-              ruleOfThirds={ruleOfThirds}
-              onToggleRuleOfThirds={() =>
-                patchPersisted({ ruleOfThirds: !ruleOfThirds })
-              }
-              splitWipeEnabled={splitWipeEnabled}
-              splitWipePos={splitWipePos}
-              onToggleSplitWipe={() => setSplitWipeEnabled((v) => !v)}
-              onChangeSplitWipePos={setSplitWipePos}
-              proxyQuality={proxyQuality}
-              aspectRatio={aspectRatio}
-              onChangeAspectRatio={handleChangeAspectRatio}
-              reframeMode={reframeMode}
-              reframeFocusX={reframeFocusX}
-              reframeFocusY={reframeFocusY}
-              onChangeReframeMode={(mode: ReframeMode) =>
-                patchPersisted({ reframeMode: mode })
-              }
-              onChangeReframeFocus={(x, y) =>
-                patchPersisted({ reframeFocusX: x, reframeFocusY: y })
-              }
-              loopPlayback={loopPlayback}
-              onToggleLoop={() => setLoopPlayback((v) => !v)}
-              viewerZoom={viewerZoom}
-              onChangeViewerZoom={setViewerZoom}
-              transformMode={transformMode}
-              onToggleTransformMode={() => setTransformMode((v) => !v)}
-              onUpdateV1Transform={patchV1Transform}
-              onMediaFrameReady={() => setScopeRedrawTick((n) => n + 1)}
-              onTogglePlay={handleTogglePlay}
-              onShuttle={handleShuttle}
-              onStepFrame={handleStepFrame}
-              onJump={(t) => {
-                setShuttleRate(0);
-                setPlayhead(t);
-              }}
-              onToggleSafeGuides={() =>
-                patchPersisted({ safeGuides: !safeGuides })
-              }
-              onSelectTextOverlay={(id) => {
-                setSelectedKeys([clipKey('T1', id)]);
-                setInspectorTab('text');
-              }}
-              onDragTextOverlay={(id, posX, posY) =>
-                patchT1Clip(id, { posX, posY })
-              }
-              onResizeTextOverlay={(id, fontSize) =>
-                patchT1Clip(id, { fontSize })
-              }
-              onEditTextOverlay={(id, text) => patchT1Clip(id, { text })}
-              onSelectOverlayElement={(id) => {
-                setSelectedKeys([clipKey('O1', id)]);
-                setInspectorTab('text');
-              }}
-              onDragOverlayElement={(id, posX, posY) =>
-                patchO1Clip(id, { posX, posY })
-              }
-            />
+            {renderProgramViewer({ allowSourceToggle: true })}
 
             {!rightCollapsed && (
               <div
@@ -3943,6 +4232,8 @@ export default function CutPage() {
               onApplyVoiceEffect={handleApplyVoiceEffect}
               onApplySharedColorPreset={handleApplySharedColorPreset}
               onChangePresetIntensity={handleChangePresetIntensity}
+              onToggleEffect={handleToggleEffect}
+              onUpdateEffectIntensity={handleUpdateEffectIntensity}
               onImportCubeFile={(file) => void handleImportCubeFile(file)}
               onSaveCurrentColorPreset={handleSaveCurrentColorPreset}
               onDeleteCustomColorPreset={handleDeleteCustomColorPreset}
@@ -3950,12 +4241,13 @@ export default function CutPage() {
               onAddBrandIntroCard={handleAddBrandIntroCard}
               onFreezeFrame={() => void handleFreezeFrame()}
               onOpenColorPage={() => handleSwitchPage('color')}
+              onOpenAudioMixer={() => setAudioMixerOpen(true)}
               onStatus={setStatusMessage}
             />
           </div>
         )}
 
-        {/* COLOR PAGE: Lazy Resolve-Style Grading Suite (4 Wheels, Curves, LUTs, Chroma/Masks, Live Scopes, Before/After) */}
+        {/* 3. COLOR PAGE: Categorized Live LUT Gallery | Viewer | Serial Node Pipeline & Color FX | Clip Strip | Wheels + HSL Qualifier + Scopes */}
         {activePage === 'color' && (
           <Suspense
             fallback={
@@ -3965,87 +4257,10 @@ export default function CutPage() {
             }
           >
             <ColorGradingView
-              viewerNode={
-                <ProgramViewer
-                  videoRef={videoRef}
-                  imageRef={imageRef}
-                  activeV1Clip={colorDisplayClip}
-                  activeV1Asset={colorDisplayAsset}
-                  activeV2Clip={activeV2Clip}
-                  activeV2Asset={activeV2Asset}
-                  outgoingV1Clip={outgoingV1Clip}
-                  outgoingV1Asset={outgoingV1Asset}
-                  activeT1Clips={activeT1Clips}
-                  activeO1Clips={activeO1Clips}
-                  activeCaptions={activeCaptions}
-                  captionStyle={captionStyle}
-                  brandAccentColor={activeBrandKit.accentColor}
-                  selectedT1Id={selectedT1?.id ?? null}
-                  selectedO1Id={selectedO1?.id ?? null}
-                  v1ClipsCount={v1Clips.length}
-                  v1Muted={
-                    !isTrackAudible('V1', channels) ||
-                    Boolean(colorDisplayClip?.audioDetached)
-                  }
-                  playhead={playhead}
-                  totalDuration={totalDuration}
-                  shuttleRate={shuttleRate}
-                  safeGuides={safeGuides}
-                  ruleOfThirds={ruleOfThirds}
-                  onToggleRuleOfThirds={() =>
-                    patchPersisted({ ruleOfThirds: !ruleOfThirds })
-                  }
-                  splitWipeEnabled={splitWipeEnabled}
-                  splitWipePos={splitWipePos}
-                  onToggleSplitWipe={() => setSplitWipeEnabled((v) => !v)}
-                  onChangeSplitWipePos={setSplitWipePos}
-                  proxyQuality={proxyQuality}
-                  aspectRatio={aspectRatio}
-                  onChangeAspectRatio={handleChangeAspectRatio}
-                  reframeMode={reframeMode}
-                  reframeFocusX={reframeFocusX}
-                  reframeFocusY={reframeFocusY}
-                  onChangeReframeMode={(mode: ReframeMode) =>
-                    patchPersisted({ reframeMode: mode })
-                  }
-                  onChangeReframeFocus={(x, y) =>
-                    patchPersisted({ reframeFocusX: x, reframeFocusY: y })
-                  }
-                  loopPlayback={loopPlayback}
-                  onToggleLoop={() => setLoopPlayback((v) => !v)}
-                  viewerZoom={viewerZoom}
-                  onChangeViewerZoom={setViewerZoom}
-                  transformMode={transformMode}
-                  onToggleTransformMode={() => setTransformMode((v) => !v)}
-                  onUpdateV1Transform={patchV1Transform}
-                  onMediaFrameReady={() => setScopeRedrawTick((n) => n + 1)}
-                  onTogglePlay={handleTogglePlay}
-                  onShuttle={handleShuttle}
-                  onStepFrame={handleStepFrame}
-                  onJump={(t) => {
-                    setShuttleRate(0);
-                    setPlayhead(t);
-                  }}
-                  onToggleSafeGuides={() =>
-                    patchPersisted({ safeGuides: !safeGuides })
-                  }
-                  onSelectTextOverlay={(id) => setSelectedKeys([clipKey('T1', id)])}
-                  onDragTextOverlay={(id, posX, posY) =>
-                    patchT1Clip(id, { posX, posY })
-                  }
-                  onResizeTextOverlay={(id, fontSize) =>
-                    patchT1Clip(id, { fontSize })
-                  }
-                  onEditTextOverlay={(id, text) => patchT1Clip(id, { text })}
-                  onSelectOverlayElement={(id) =>
-                    setSelectedKeys([clipKey('O1', id)])
-                  }
-                  onDragOverlayElement={(id, posX, posY) =>
-                    patchO1Clip(id, { posX, posY })
-                  }
-                />
-              }
+              viewerNode={renderProgramViewer({ forColor: true, hideTransport: false })}
               scopeCanvasRef={scopeCanvasRef}
+              videoRef={videoRef}
+              imageRef={imageRef}
               scopeMode={scopeMode}
               onChangeScopeMode={setScopeMode}
               splitWipeEnabled={splitWipeEnabled}
@@ -4053,14 +4268,25 @@ export default function CutPage() {
               onToggleSplitWipe={() => setSplitWipeEnabled((v) => !v)}
               onChangeSplitWipePos={setSplitWipePos}
               gradingTargetV1={gradingTargetV1}
+              v1Clips={v1Clips}
+              mediaBin={mediaBin}
               sharedColorPresets={sharedColorPresets}
+              onSelectClip={(clip) => {
+                setSelectedKeys([clipKey('V1', clip.id)]);
+                setShuttleRate(0);
+                setPlayhead(Number((clip.start + 0.05).toFixed(2)));
+                setScopeRedrawTick((n) => n + 1);
+              }}
               onPatchColor={patchV1Color}
               onPatchClip={patchV1Clip}
               onResetAllGrade={(clipId) => {
                 pushHistory(currentSnapshot());
                 patchV1Color(clipId, structuredClone(DEFAULT_COLOR_GRADE));
+                patchV1Clip(clipId, { colorPresetId: null, effects: [] }, false);
+                showCutToast('Reset color grade and effects.');
               }}
-              onApplyPreset={(presetId) => {
+              onApplyLutPreset={handleApplyLutPreset}
+              onApplySharedPreset={(presetId) => {
                 if (!presetId) {
                   if (gradingTargetV1) {
                     patchV1Clip(gradingTargetV1.id, { colorPresetId: null });
@@ -4073,84 +4299,14 @@ export default function CutPage() {
               }}
               onChangePresetIntensity={handleChangePresetIntensity}
               onImportCubeFile={(file) => void handleImportCubeFile(file)}
+              onToggleEffect={handleToggleEffect}
+              onHoverGradePreview={handleHoverGradePreview}
+              onHoverEffectPreview={handleHoverEffectPreview}
             />
           </Suspense>
         )}
 
-        {/* AUDIO PAGE: Lazy Fairlight-Lite Mixer & FX + Beat Detection */}
-        {activePage === 'audio' && (
-          <Suspense
-            fallback={
-              <div className="cut-lazy-loader">
-                <Loader2 size={18} className="spin" /> Loading Fairlight Audio Mixer…
-              </div>
-            }
-          >
-            <AudioMixerView
-              channels={channels}
-              meterLevels={meterLevels}
-              beatMarkerCount={beatMarkerCount}
-              onUpdateChannel={updateChannel}
-              onAutoDetectBeats={handleAutoDetectBeats}
-              onTapBeat={handleAddMarker}
-              onResetMixer={() =>
-                patchPersisted({ channels: structuredClone(DEFAULT_AUDIO_CHANNELS) })
-              }
-            />
-          </Suspense>
-        )}
-
-        {/* DELIVER PAGE: Lazy Export Modal & Queue */}
-        {activePage === 'deliver' && (
-          <Suspense
-            fallback={
-              <div className="cut-lazy-loader">
-                <Loader2 size={18} className="spin" /> Loading Deliver Export Engine…
-              </div>
-            }
-          >
-            <DeliverView
-              projectName={projectName}
-              settings={deliver}
-              aspectRatio={aspectRatio}
-              reframeMode={reframeMode}
-              totalDuration={totalDuration}
-              inPoint={inPoint}
-              outPoint={outPoint}
-              v1Count={v1Clips.length}
-              a1Count={a1Clips.length}
-              a2Count={a2Clips.length}
-              t1Count={t1Clips.length}
-              captionCount={(captionCues ?? []).length}
-              isolated={isolated}
-              ffmpegStatus={ffmpegStatus}
-              progress={progress}
-              etaSeconds={renderEtaSeconds}
-              statusMessage={statusMessage}
-              lastLog={lastLog}
-              queue={queue}
-              onChangeSettings={(next) => patchPersisted({ deliver: next })}
-              onDownloadSrt={handleExportSrt}
-              onPreloadCore={() =>
-                void ensureFfmpegLoaded().catch((err) => {
-                  setFfmpegStatus('error');
-                  setStatusMessage(
-                    err instanceof Error ? err.message : 'FFmpeg load failed.',
-                  );
-                })
-              }
-              onAddToQueue={handleAddQueueJob}
-              onRemoveFromQueue={(id) =>
-                setQueue((prev) => prev.filter((q) => q.id !== id))
-              }
-              onRenderQueue={() => void handleRenderAllQueue()}
-              onRenderImmediate={() => void executeDeliverJob(deliver)}
-              onCancelRender={handleCancelRender}
-            />
-          </Suspense>
-        )}
-
-        {/* DaVinci Resolve–Style Middle Action Toolbar + Multi-Track Timeline */}
+        {/* DaVinci Resolve–Style Middle Action Toolbar + Multi-Track Timeline (on Media & Edit Pages) */}
         {showTimeline && (
           <>
             <div
@@ -4159,7 +4315,7 @@ export default function CutPage() {
               title="Drag to resize timeline height"
             />
             <MagneticTimeline
-              height={timelineHeight}
+              height={activePage === 'media' ? Math.max(192, timelineHeight - 16) : timelineHeight}
               v1Clips={v1Clips}
               v2Clips={v2Clips}
               a1Clips={a1Clips}
@@ -4278,11 +4434,12 @@ export default function CutPage() {
                 handleAddOverlayPreset(OVERLAY_ELEMENT_PRESETS[0])
               }
               onQuickAddVideo={() => {
-                setLibraryTab('media');
+                setActivePage('edit');
                 setLeftCollapsed(false);
               }}
               onQuickAddAudio={() => {
-                setLibraryTab('audio');
+                setActivePage('edit');
+                setLibraryTab('sfx');
                 setLeftCollapsed(false);
               }}
               onToggleKeyframe={() => {
@@ -4425,16 +4582,13 @@ export default function CutPage() {
           </>
         )}
 
-        {/* DaVinci Resolve–Style Bottom Page Switcher */}
-        <nav className="cut-resolve-switcher" aria-label="Workspace Pages">
+        {/* DaVinci Resolve–Style 3-Page Bottom Switcher (Media | Edit | Color) */}
+        <nav className="cut-resolve-switcher three-page" aria-label="Workspace Pages">
           {(
             [
               ['media', 'Media', FolderOpen],
               ['edit', 'Edit', Scissors],
               ['color', 'Color', Palette],
-              ['audio', 'Audio', Sliders],
-              ['titles', 'Titles & FX', Type],
-              ['deliver', 'Deliver', Rocket],
             ] as const
           ).map(([id, label, Icon]) => (
             <button
@@ -4450,6 +4604,139 @@ export default function CutPage() {
           ))}
         </nav>
       </div>
+
+      {/* Deliver / Export Modal (opened from Top-Right Export button) */}
+      {deliverModalOpen && (
+        <div
+          id="cut-deliver-modal-backdrop"
+          className="cut-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Deliver and Export Video"
+          onClick={() => setDeliverModalOpen(false)}
+        >
+          <div
+            className="cut-modal-card cut-deliver-modal-card"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="cut-modal-head">
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontWeight: 700 }}>
+                <Rocket size={15} color="#38bdf8" /> Deliver &amp; Export (Client-Side ffmpeg.wasm)
+              </span>
+              <button
+                id="cut-deliver-close-btn"
+                type="button"
+                className="cut-micro-btn"
+                aria-label="Close export modal"
+                onClick={() => setDeliverModalOpen(false)}
+              >
+                <X size={13} />
+              </button>
+            </div>
+            <div className="cut-deliver-modal-body">
+              <Suspense
+                fallback={
+                  <div className="cut-lazy-loader">
+                    <Loader2 size={18} className="spin" /> Loading Deliver Export Engine…
+                  </div>
+                }
+              >
+                <DeliverView
+                  projectName={projectName}
+                  settings={deliver}
+                  aspectRatio={aspectRatio}
+                  reframeMode={reframeMode}
+                  totalDuration={totalDuration}
+                  inPoint={inPoint}
+                  outPoint={outPoint}
+                  v1Count={v1Clips.length}
+                  a1Count={a1Clips.length}
+                  a2Count={a2Clips.length}
+                  t1Count={t1Clips.length}
+                  captionCount={(captionCues ?? []).length}
+                  isolated={isolated}
+                  ffmpegStatus={ffmpegStatus}
+                  progress={progress}
+                  etaSeconds={renderEtaSeconds}
+                  statusMessage={statusMessage}
+                  lastLog={lastLog}
+                  queue={queue}
+                  onChangeSettings={(next) => patchPersisted({ deliver: next })}
+                  onDownloadSrt={handleExportSrt}
+                  onPreloadCore={() =>
+                    void ensureFfmpegLoaded().catch((err) => {
+                      setFfmpegStatus('error');
+                      setStatusMessage(
+                        err instanceof Error ? err.message : 'FFmpeg load failed.',
+                      );
+                    })
+                  }
+                  onAddToQueue={handleAddQueueJob}
+                  onRemoveFromQueue={(id) =>
+                    setQueue((prev) => prev.filter((q) => q.id !== id))
+                  }
+                  onRenderQueue={() => void handleRenderAllQueue()}
+                  onRenderImmediate={() => void executeDeliverJob(deliver)}
+                  onCancelRender={handleCancelRender}
+                />
+              </Suspense>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Fairlight Audio Mixer Modal (opened from Header or Audio Inspector) */}
+      {audioMixerOpen && (
+        <div
+          id="cut-audio-mixer-modal"
+          className="cut-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Fairlight Audio Mixer"
+          onClick={() => setAudioMixerOpen(false)}
+        >
+          <div
+            className="cut-modal-card cut-deliver-modal-card"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="cut-modal-head">
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontWeight: 700 }}>
+                <Sliders size={15} color="#2dd4bf" /> Fairlight Audio Mixer · 3-Band EQ &amp; Beat Detection
+              </span>
+              <button
+                id="cut-audio-mixer-close-btn"
+                type="button"
+                className="cut-micro-btn"
+                aria-label="Close audio mixer"
+                onClick={() => setAudioMixerOpen(false)}
+              >
+                <X size={13} />
+              </button>
+            </div>
+            <div className="cut-deliver-modal-body">
+              <Suspense
+                fallback={
+                  <div className="cut-lazy-loader">
+                    <Loader2 size={18} className="spin" /> Loading Fairlight Audio Mixer…
+                  </div>
+                }
+              >
+                <AudioMixerView
+                  channels={channels}
+                  meterLevels={meterLevels}
+                  beatMarkerCount={beatMarkerCount}
+                  onUpdateChannel={updateChannel}
+                  onAutoDetectBeats={handleAutoDetectBeats}
+                  onTapBeat={handleAddMarker}
+                  onResetMixer={() =>
+                    patchPersisted({ channels: structuredClone(DEFAULT_AUDIO_CHANNELS) })
+                  }
+                />
+              </Suspense>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Keyboard Shortcuts Cheatsheet Modal */}
       {showShortcutsModal && (

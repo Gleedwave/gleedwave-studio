@@ -13,40 +13,94 @@ export interface SampleClipMeta {
 
 export const SAMPLE_CLIP_CATALOG: SampleClipMeta[] = [
   {
-    id: 'windy-horizon',
-    label: 'Windy Horizon',
-    kind: 'video',
-    duration: 4,
-    tagline: 'Ocean waves, sky sweep + breeze audio',
-    swatch: 'linear-gradient(135deg, #0ea5e9, #1e3a8a)',
-    fileName: 'windy-horizon.webm',
-  },
-  {
-    id: 'neon-city-grid',
-    label: 'Neon City Grid',
-    kind: 'video',
-    duration: 4,
-    tagline: 'Cyber perspective grid + synth arp',
-    swatch: 'linear-gradient(135deg, #ec4899, #4f46e5)',
-    fileName: 'neon-city-grid.webm',
-  },
-  {
     id: 'warm-sunset',
-    label: 'Warm Sunset',
+    label: 'Warm Sunset Gradient',
     kind: 'video',
-    duration: 4,
-    tagline: 'Amber dusk bokeh + warm pad',
+    duration: 3,
+    tagline: 'Golden dusk bokeh + calibration strip',
     swatch: 'linear-gradient(135deg, #f97316, #be123c)',
-    fileName: 'warm-sunset.webm',
+    fileName: 'warm-sunset-gradient.webm',
   },
   {
-    id: 'minimal-title-card',
-    label: 'Minimal Title Card',
+    id: 'dark-studio-grid',
+    label: 'Dark Studio Grid',
     kind: 'video',
-    duration: 4,
-    tagline: 'Editorial kinetic card + chime swell',
+    duration: 3,
+    tagline: '3D neon perspective grid + scan sweep',
+    swatch: 'linear-gradient(135deg, #0f172a, #4f46e5)',
+    fileName: 'dark-studio-grid.webm',
+  },
+  {
+    id: 'abstract-motion-waves',
+    label: 'Abstract Motion Waves',
+    kind: 'video',
+    duration: 3,
+    tagline: 'Flowing aurora sine ribbons in motion',
+    swatch: 'linear-gradient(135deg, #0ea5e9, #1e3a8a)',
+    fileName: 'abstract-motion-waves.webm',
+  },
+  {
+    id: 'neon-light-leaks',
+    label: 'Neon Light Leaks',
+    kind: 'video',
+    duration: 3,
+    tagline: 'Anamorphic magenta & amber prism flares',
+    swatch: 'linear-gradient(135deg, #ec4899, #f59e0b)',
+    fileName: 'neon-light-leaks.webm',
+  },
+  {
+    id: 'film-grain-overlay',
+    label: 'Film Grain Overlay',
+    kind: 'video',
+    duration: 3,
+    tagline: '35mm organic grain + dust speckle loop',
+    swatch: 'linear-gradient(135deg, #475569, #09090b)',
+    fileName: 'film-grain-overlay.webm',
+  },
+  {
+    id: 'color-bars-tone',
+    label: 'Color Bars & Tone',
+    kind: 'video',
+    duration: 3,
+    tagline: 'SMPTE HD color bars + 1 kHz reference tone',
+    swatch: 'linear-gradient(90deg, #e2e8f0 0 14%, #eab308 14% 28%, #06b6d4 28% 42%, #22c55e 42% 57%, #d946ef 57% 71%, #ef4444 71% 85%, #2563eb 85% 100%)',
+    fileName: 'color-bars-tone.webm',
+  },
+  {
+    id: 'countdown-leader',
+    label: 'Countdown Leader (5→1)',
+    kind: 'video',
+    duration: 3,
+    tagline: 'Classic Academy 5→1 radar sweep leader',
     swatch: 'linear-gradient(135deg, #334155, #0f172a)',
-    fileName: 'minimal-title-card.webm',
+    fileName: 'countdown-leader.webm',
+  },
+  {
+    id: 'talking-head-card',
+    label: 'Talking-Head Test Card',
+    kind: 'video',
+    duration: 3,
+    tagline: 'Eye-line rule-of-thirds & skin-tone chart',
+    swatch: 'linear-gradient(135deg, #0f766e, #1e293b)',
+    fileName: 'talking-head-test-card.webm',
+  },
+  {
+    id: 'split-screen-bg',
+    label: 'Split-Screen Background',
+    kind: 'video',
+    duration: 3,
+    tagline: 'Dual-pane editorial comparison backdrop',
+    swatch: 'linear-gradient(90deg, #1e3a8a 50%, #7c2d12 50%)',
+    fileName: 'split-screen-bg.webm',
+  },
+  {
+    id: 'matte-solid',
+    label: 'Matte Black / Solid',
+    kind: 'video',
+    duration: 3,
+    tagline: 'Clean deep charcoal matte generator',
+    swatch: 'linear-gradient(135deg, #111827, #020617)',
+    fileName: 'matte-black-solid.webm',
   },
   {
     id: 'stereo-synth-loop',
@@ -750,6 +804,298 @@ function drawSampleFrame(
     return;
   }
 
+  if (sampleId === 'dark-studio-grid') {
+    const bg = ctx.createLinearGradient(0, 0, 0, H);
+    bg.addColorStop(0, '#020617');
+    bg.addColorStop(0.55, '#0f172a');
+    bg.addColorStop(1, '#1e1b4b');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // Horizon glow
+    const glow = ctx.createRadialGradient(W / 2, H * 0.46, 10, W / 2, H * 0.46, 220);
+    glow.addColorStop(0, 'rgba(99, 102, 241, 0.55)');
+    glow.addColorStop(0.6, 'rgba(56, 189, 248, 0.18)');
+    glow.addColorStop(1, 'rgba(15, 23, 42, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, W, H);
+
+    // Perspective floor grid
+    const horizonY = H * 0.48;
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.42)';
+    ctx.lineWidth = 1.2;
+    for (let i = -8; i <= 8; i += 1) {
+      ctx.beginPath();
+      ctx.moveTo(W / 2 + i * 24, horizonY);
+      ctx.lineTo(W / 2 + i * 115, H);
+      ctx.stroke();
+    }
+    for (let r = 0; r < 10; r += 1) {
+      const p = ((r / 10 + t * 0.8) % 1) ** 1.8;
+      const y = horizonY + p * (H - horizonY);
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(W, y);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#e0f2fe';
+    ctx.font = '700 24px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillText('DARK STUDIO GRID', 28, 48);
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
+    ctx.font = '600 13px ui-monospace, monospace';
+    ctx.fillText(`3D STAGE · ${elapsedSec.toFixed(2)}s`, 28, 70);
+    return;
+  }
+
+  if (sampleId === 'abstract-motion-waves') {
+    const bg = ctx.createLinearGradient(0, 0, W, H);
+    bg.addColorStop(0, '#042f2e');
+    bg.addColorStop(0.5, '#0c4a6e');
+    bg.addColorStop(1, '#312e81');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    const colors = [
+      'rgba(56, 189, 248, 0.55)',
+      'rgba(45, 212, 191, 0.48)',
+      'rgba(167, 139, 250, 0.45)',
+      'rgba(244, 114, 182, 0.36)',
+    ];
+    for (let w = 0; w < 4; w += 1) {
+      ctx.beginPath();
+      ctx.moveTo(0, H);
+      for (let x = 0; x <= W; x += 12) {
+        const y =
+          120 +
+          w * 46 +
+          Math.sin(x * 0.014 + t * Math.PI * 2 * (1.2 + w * 0.35) + w * 1.4) * 34 +
+          Math.cos(x * 0.008 - t * Math.PI * 2) * 16;
+        ctx.lineTo(x, y);
+      }
+      ctx.lineTo(W, H);
+      ctx.closePath();
+      ctx.fillStyle = colors[w];
+      ctx.fill();
+    }
+    ctx.fillStyle = '#f0f9ff';
+    ctx.font = '700 24px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillText('ABSTRACT MOTION WAVES', 28, 48);
+    return;
+  }
+
+  if (sampleId === 'neon-light-leaks') {
+    ctx.fillStyle = '#09090b';
+    ctx.fillRect(0, 0, W, H);
+    const orbs = [
+      { x: 120 + Math.sin(t * Math.PI * 2) * 120, y: 120 + Math.cos(t * Math.PI * 2) * 45, r: 210, c: 'rgba(236, 72, 153, 0.72)' },
+      { x: 480 + Math.cos(t * Math.PI * 2) * 110, y: 210 - Math.sin(t * Math.PI * 2) * 60, r: 230, c: 'rgba(249, 115, 22, 0.68)' },
+      { x: 310 + Math.sin(t * Math.PI * 4) * 70, y: 190, r: 170, c: 'rgba(56, 189, 248, 0.55)' },
+    ];
+    ctx.globalCompositeOperation = 'screen';
+    for (const o of orbs) {
+      const g = ctx.createRadialGradient(o.x, o.y, 10, o.x, o.y, o.r);
+      g.addColorStop(0, o.c);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, H);
+    }
+    // Anamorphic horizontal streak
+    const streakY = 165 + Math.sin(t * Math.PI * 2) * 28;
+    const st = ctx.createLinearGradient(0, streakY - 12, 0, streakY + 12);
+    st.addColorStop(0, 'rgba(255,255,255,0)');
+    st.addColorStop(0.5, 'rgba(254, 215, 170, 0.55)');
+    st.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = st;
+    ctx.fillRect(0, streakY - 12, W, 24);
+    ctx.globalCompositeOperation = 'source-over';
+    return;
+  }
+
+  if (sampleId === 'film-grain-overlay') {
+    ctx.fillStyle = '#18181b';
+    ctx.fillRect(0, 0, W, H);
+    let seed = Math.floor(t * 9000) + 1337;
+    const rnd = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 0xffffffff;
+    };
+    for (let i = 0; i < 650; i += 1) {
+      const gx = rnd() * W;
+      const gy = rnd() * H;
+      const lum = Math.floor(90 + rnd() * 145);
+      ctx.fillStyle = `rgba(${lum},${lum},${lum},${(0.18 + rnd() * 0.3).toFixed(2)})`;
+      ctx.fillRect(gx, gy, 2.2, 2.2);
+    }
+    // Subtle vertical film scratch
+    if (rnd() > 0.45) {
+      const sx = rnd() * W;
+      ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(sx, 0);
+      ctx.lineTo(sx + (rnd() - 0.5) * 6, H);
+      ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(248,250,252,0.75)';
+    ctx.font = '600 13px ui-monospace, monospace';
+    ctx.fillText('35MM FILM GRAIN OVERLAY · BLEND: SCREEN / OVERLAY', 24, 34);
+    return;
+  }
+
+  if (sampleId === 'color-bars-tone') {
+    const bars = ['#e5e7eb', '#eab308', '#06b6d4', '#22c55e', '#d946ef', '#ef4444', '#2563eb'];
+    const bw = W / bars.length;
+    bars.forEach((col, i) => {
+      ctx.fillStyle = col;
+      ctx.fillRect(i * bw, 0, bw + 1, H * 0.68);
+    });
+    const sub = ['#2563eb', '#111827', '#d946ef', '#111827', '#06b6d4', '#111827', '#e5e7eb'];
+    sub.forEach((col, i) => {
+      ctx.fillStyle = col;
+      ctx.fillRect(i * bw, H * 0.68, bw + 1, H * 0.1);
+    });
+    // PLUGE bottom strip
+    const pluge = ['#0f172a', '#ffffff', '#1e1b4b', '#09090b', '#020617', '#18181b', '#27272a'];
+    pluge.forEach((col, i) => {
+      ctx.fillStyle = col;
+      ctx.fillRect(i * bw, H * 0.78, bw + 1, H * 0.22);
+    });
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.78)';
+    ctx.fillRect(W / 2 - 140, H * 0.38, 280, 44);
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.font = '700 18px ui-monospace, monospace';
+    ctx.fillText(`SMPTE HD BARS · 1kHz · ${elapsedSec.toFixed(1)}s`, W / 2, H * 0.38 + 28);
+    ctx.textAlign = 'left';
+    return;
+  }
+
+  if (sampleId === 'countdown-leader') {
+    ctx.fillStyle = '#1f2937';
+    ctx.fillRect(0, 0, W, H);
+    const cx = W / 2;
+    const cy = H / 2;
+    const countNum = Math.max(1, 5 - Math.floor(t * 5));
+    const subSweep = (t * 5) % 1;
+
+    // Radar sweep sector
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.22)';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, 140, -Math.PI / 2, -Math.PI / 2 + subSweep * Math.PI * 2);
+    ctx.closePath();
+    ctx.fill();
+
+    // Target rings & crosshairs
+    ctx.strokeStyle = '#f8fafc';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 130, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy, 96, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(248, 250, 252, 0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(0, cy);
+    ctx.lineTo(W, cy);
+    ctx.moveTo(cx, 0);
+    ctx.lineTo(cx, H);
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 116px ui-monospace, monospace';
+    ctx.fillText(String(countNum), cx, cy + 4);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    return;
+  }
+
+  if (sampleId === 'talking-head-card') {
+    const bg = ctx.createLinearGradient(0, 0, W, H);
+    bg.addColorStop(0, '#0f172a');
+    bg.addColorStop(1, '#134e4a');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // Rule of thirds + eye-line guide
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(W / 3, 0); ctx.lineTo(W / 3, H);
+    ctx.moveTo((W * 2) / 3, 0); ctx.lineTo((W * 2) / 3, H);
+    ctx.moveTo(0, H / 3); ctx.lineTo(W, H / 3);
+    ctx.moveTo(0, (H * 2) / 3); ctx.lineTo(W, (H * 2) / 3);
+    ctx.stroke();
+
+    // Subject silhouette + warm skin-tone reference disc
+    const bob = Math.sin(t * Math.PI * 2) * 3;
+    ctx.fillStyle = '#e5b899';
+    ctx.beginPath();
+    ctx.arc(W / 2, H * 0.34 + bob, 46, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#334155';
+    ctx.beginPath();
+    ctx.ellipse(W / 2, H * 0.78 + bob, 118, 92, 0, Math.PI, 0, false);
+    ctx.fill();
+
+    // Eye-line label
+    ctx.strokeStyle = '#fbbf24';
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath();
+    ctx.moveTo(40, H * 0.33);
+    ctx.lineTo(W - 40, H * 0.33);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.fillStyle = '#fef3c7';
+    ctx.font = '700 13px ui-monospace, monospace';
+    ctx.fillText('EYE LINE (UPPER THIRD) · SKIN TONE REF', 24, 30);
+    return;
+  }
+
+  if (sampleId === 'split-screen-bg') {
+    const leftG = ctx.createLinearGradient(0, 0, W / 2, H);
+    leftG.addColorStop(0, '#0f172a');
+    leftG.addColorStop(1, '#1d4ed8');
+    ctx.fillStyle = leftG;
+    ctx.fillRect(0, 0, W / 2, H);
+
+    const rightG = ctx.createLinearGradient(W / 2, 0, W, H);
+    rightG.addColorStop(0, '#7c2d12');
+    rightG.addColorStop(1, '#ea580c');
+    ctx.fillStyle = rightG;
+    ctx.fillRect(W / 2, 0, W / 2, H);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(W / 2 - 2, 0, 4, H);
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    ctx.font = '700 22px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillText('SCENE A', W * 0.25, H / 2);
+    ctx.fillText('SCENE B', W * 0.75, H / 2);
+    ctx.textAlign = 'left';
+    return;
+  }
+
+  if (sampleId === 'matte-solid') {
+    const bg = ctx.createRadialGradient(W / 2, H / 2, 20, W / 2, H / 2, W * 0.65);
+    bg.addColorStop(0, '#18181b');
+    bg.addColorStop(1, '#020617');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+    ctx.strokeRect(20, 20, W - 40, H - 40);
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.5)';
+    ctx.font = '600 12px ui-monospace, monospace';
+    ctx.fillText('MATTE SOLID GENERATOR · #09090B', 32, H - 30);
+    return;
+  }
+
   // minimal-title-card
   const bg = ctx.createLinearGradient(0, 0, W, H);
   bg.addColorStop(0, '#020617');
@@ -758,7 +1104,6 @@ function drawSampleFrame(
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
 
-  // Subtle architectural grid
   ctx.strokeStyle = 'rgba(148, 163, 184, 0.1)';
   ctx.lineWidth = 1;
   for (let gx = 40; gx < W; gx += 40) {
@@ -774,7 +1119,6 @@ function drawSampleFrame(
     ctx.stroke();
   }
 
-  // Diagonal sweeping light sheen
   const sheenX = -160 + t * (W + 320);
   const sheen = ctx.createLinearGradient(sheenX - 90, 0, sheenX + 90, H);
   sheen.addColorStop(0, 'rgba(56, 189, 248, 0)');
@@ -783,12 +1127,10 @@ function drawSampleFrame(
   ctx.fillStyle = sheen;
   ctx.fillRect(0, 0, W, H);
 
-  // Clean broadcast frame accents
   ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
   ctx.lineWidth = 2;
   ctx.strokeRect(36, 32, W - 72, H - 64);
 
-  // Animated progress rule
   ctx.fillStyle = '#38bdf8';
   ctx.fillRect(140, 206, Math.round((W - 280) * Math.min(1, t * 1.15)), 3);
 
@@ -805,8 +1147,38 @@ function drawSampleFrame(
   ctx.textAlign = 'left';
 }
 
+const samplePreviewCache = new Map<string, string>();
+
+/** Renders an instant crisp 160×90 preview data URL for any procedural sample tile. */
+export function renderSamplePreviewDataUrl(sampleId: SampleClipId): string {
+  if (sampleId === 'stereo-synth-loop') return '';
+  const cached = samplePreviewCache.get(sampleId);
+  if (cached) return cached;
+  if (typeof document === 'undefined') return '';
+  const full = document.createElement('canvas');
+  full.width = 640;
+  full.height = 360;
+  const fctx = full.getContext('2d');
+  if (!fctx) return '';
+  drawSampleFrame(fctx, sampleId, 0.35, 1.05);
+
+  const thumb = document.createElement('canvas');
+  thumb.width = 160;
+  thumb.height = 90;
+  const tctx = thumb.getContext('2d');
+  if (!tctx) return '';
+  tctx.drawImage(full, 0, 0, 160, 90);
+  try {
+    const url = thumb.toDataURL('image/jpeg', 0.78);
+    samplePreviewCache.set(sampleId, url);
+    return url;
+  } catch {
+    return '';
+  }
+}
+
 export async function generateSampleVideoBlob(
-  sampleId: Exclude<SampleClipId, 'stereo-synth-loop'> = 'windy-horizon',
+  sampleId: Exclude<SampleClipId, 'stereo-synth-loop'> = 'warm-sunset',
 ): Promise<Blob> {
   const canvas = document.createElement('canvas');
   canvas.width = 640;
@@ -839,7 +1211,7 @@ export async function generateSampleVideoBlob(
   });
 
   recorder.start(100);
-  const totalMs = 4000;
+  const totalMs = 2600;
   const startMs = performance.now();
 
   await new Promise<void>((resolve) => {
@@ -879,7 +1251,7 @@ export async function generateSampleClipBundle(
   }
 
   const videoBlob = await generateSampleVideoBlob(sampleId);
-  const audioBlob = generateSampleAudioBlob(sampleId, 4);
+  const audioBlob = generateSampleAudioBlob(sampleId, 3);
   const pairedAudio = await createMediaAssetFromBlob(
     audioBlob,
     `${meta.label} (Audio).wav`,

@@ -4,11 +4,14 @@
  */
 
 export type BuiltinSfxId =
-  | 'ui-click'
   | 'whoosh-sweep'
-  | 'cinematic-riser'
   | 'bass-impact'
-  | 'ambient-pad';
+  | 'ui-click'
+  | 'camera-shutter'
+  | 'ambient-pad'
+  | 'vinyl-crackle'
+  | 'cinematic-riser'
+  | 'beep-pop';
 
 export interface BuiltinSfxPreset {
   id: BuiltinSfxId;
@@ -20,39 +23,60 @@ export interface BuiltinSfxPreset {
 
 export const BUILTIN_SFX_PRESETS: BuiltinSfxPreset[] = [
   {
-    id: 'ui-click',
-    name: 'Crisp UI Click',
-    category: 'UI',
-    duration: 0.35,
-    desc: 'Tight tactile pop for callouts & captions',
-  },
-  {
     id: 'whoosh-sweep',
-    name: 'Cinema Whoosh',
+    name: 'Soft Whoosh',
     category: 'Transition',
-    duration: 1.2,
+    duration: 1.1,
     desc: 'Filtered air sweep for whip pans & cuts',
   },
   {
-    id: 'cinematic-riser',
-    name: 'Tension Riser',
-    category: 'Transition',
-    duration: 2.4,
-    desc: 'Upward harmonic swell leading into a drop',
-  },
-  {
     id: 'bass-impact',
-    name: 'Sub Bass Hit',
+    name: 'Cinematic Boom',
     category: 'Impact',
     duration: 1.5,
-    desc: 'Deep cinematic boom for title cards',
+    desc: 'Deep sub-bass hit for title reveals',
+  },
+  {
+    id: 'ui-click',
+    name: 'UI Click',
+    category: 'UI',
+    duration: 0.3,
+    desc: 'Crisp tactile pop for callouts & captions',
+  },
+  {
+    id: 'camera-shutter',
+    name: 'Camera Shutter',
+    category: 'UI',
+    duration: 0.45,
+    desc: 'Mechanical DSLR shutter snap + mirror slap',
   },
   {
     id: 'ambient-pad',
-    name: 'Studio Ambient Pad',
+    name: 'Lo-Fi Ambient Pad',
     category: 'Ambience',
     duration: 4.5,
-    desc: 'Warm stereo chord bed for voiceovers',
+    desc: 'Warm stereo Cmaj9 chord bed for voiceovers',
+  },
+  {
+    id: 'vinyl-crackle',
+    name: 'Vinyl Crackle',
+    category: 'Ambience',
+    duration: 4.0,
+    desc: 'Analog dust pops & warm tape floor',
+  },
+  {
+    id: 'cinematic-riser',
+    name: 'Riser Swell',
+    category: 'Transition',
+    duration: 2.2,
+    desc: 'Upward harmonic swell leading into a cut',
+  },
+  {
+    id: 'beep-pop',
+    name: 'Beep / Pop',
+    category: 'UI',
+    duration: 0.35,
+    desc: 'Bright notification pop for badges & timers',
   },
 ];
 
@@ -118,6 +142,32 @@ export function synthesizeBuiltinSfxFile(sfxId: BuiltinSfxId): File {
       const sample = Math.sin(2 * Math.PI * freq * t) * env * 0.72;
       left[i] = sample;
       right[i] = sample * 0.96;
+    } else if (sfxId === 'camera-shutter') {
+      // Two crisp mechanical transients ~65ms apart
+      const click1 = Math.exp(-t * 85) * (nextNoise() * 0.65 + Math.sin(2 * Math.PI * 1900 * t) * 0.35);
+      const t2 = Math.max(0, t - 0.065);
+      const click2 =
+        t >= 0.065
+          ? Math.exp(-t2 * 70) * (nextNoise() * 0.55 + Math.sin(2 * Math.PI * 1350 * t2) * 0.3)
+          : 0;
+      left[i] = (click1 + click2) * 0.88;
+      right[i] = (click1 * 0.92 + click2 * 1.0) * 0.88;
+    } else if (sfxId === 'beep-pop') {
+      const env = Math.sin(Math.min(1, t / 0.012) * (Math.PI / 2)) * Math.exp(-t * 14);
+      const freq = 520 + 480 * Math.exp(-t * 22);
+      const s = (Math.sin(2 * Math.PI * freq * t) * 0.75 + Math.sin(2 * Math.PI * freq * 2 * t) * 0.2) * env;
+      left[i] = s * 0.8;
+      right[i] = s * 0.8;
+    } else if (sfxId === 'vinyl-crackle') {
+      const fadeIn = Math.min(1, t / 0.2);
+      const fadeOut = Math.min(1, (preset.duration - t) / 0.25);
+      const n = nextNoise();
+      lpL += 0.06 * (n - lpL);
+      const pop = Math.abs(n) > 0.985 ? n * 0.65 : 0;
+      const hum = Math.sin(2 * Math.PI * 60 * t) * 0.015;
+      const env = fadeIn * fadeOut;
+      left[i] = (lpL * 0.14 + pop + hum) * env;
+      right[i] = (lpL * 0.12 + (Math.abs(nextNoise()) > 0.988 ? n * 0.55 : 0) + hum) * env;
     } else if (sfxId === 'whoosh-sweep') {
       const env = Math.sin(Math.PI * norm) ** 1.6;
       const cutoff = 0.03 + 0.34 * Math.sin(Math.PI * norm);
@@ -125,7 +175,7 @@ export function synthesizeBuiltinSfxFile(sfxId: BuiltinSfxId): File {
       const nR = nextNoise();
       lpL += cutoff * (nL - lpL);
       lpR += cutoff * (nR - lpR);
-      const pan = norm; // sweeps L -> R
+      const pan = norm;
       left[i] = lpL * env * (1 - pan * 0.45) * 0.9;
       right[i] = lpR * env * (0.55 + pan * 0.45) * 0.9;
     } else if (sfxId === 'cinematic-riser') {
@@ -146,7 +196,7 @@ export function synthesizeBuiltinSfxFile(sfxId: BuiltinSfxId): File {
       left[i] = (sub * 0.85 + punch) * 0.9;
       right[i] = (sub * 0.85 + punch * 0.9) * 0.9;
     } else {
-      // ambient-pad (C major 9 shimmer)
+      // ambient-pad (Lo-Fi C major 9 shimmer)
       const fadeIn = Math.min(1, t / 0.8);
       const fadeOut = Math.min(1, (preset.duration - t) / 0.9);
       const env = fadeIn * fadeOut * 0.42;

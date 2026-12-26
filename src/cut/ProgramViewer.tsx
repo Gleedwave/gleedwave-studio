@@ -29,9 +29,11 @@ import {
   DEFAULT_CAPTION_STYLE,
   DEFAULT_COLOR_GRADE,
   DEFAULT_TRANSFORM,
+  type AppliedVideoEffect,
   type AspectRatioPreset,
   type CaptionCue,
   type CaptionStyle,
+  type ClipColorGrade,
   type ClipTransform,
   type MediaAsset,
   type OverlayClip,
@@ -39,6 +41,7 @@ import {
   type ReframeMode,
   type TextClip,
   type VideoClip,
+  type VideoEffectId,
   type ViewerZoomMode,
   computeFadeMultiplier,
   fmtMonitorTime,
@@ -89,6 +92,13 @@ interface ProgramViewerProps {
   hideTransport?: boolean;
   viewerZoom?: ViewerZoomMode;
   onChangeViewerZoom?: (zoom: ViewerZoomMode) => void;
+  viewerMode?: 'timeline' | 'source';
+  onChangeViewerMode?: (mode: 'timeline' | 'source') => void;
+  sourcePreviewAsset?: MediaAsset | null;
+  onInsertSourceAsset?: (asset: MediaAsset) => void;
+  hoverPreviewGrade?: ClipColorGrade | null;
+  hoverPreviewEffect?: VideoEffectId | null;
+  hoverPreviewLabel?: string | null;
   transformMode?: boolean;
   onToggleTransformMode?: () => void;
   onUpdateV1Transform?: (clipId: string, patch: Partial<ClipTransform>) => void;
@@ -184,6 +194,13 @@ export function ProgramViewer({
   hideTransport = false,
   viewerZoom = 'fit',
   onChangeViewerZoom,
+  viewerMode = 'timeline',
+  onChangeViewerMode,
+  sourcePreviewAsset = null,
+  onInsertSourceAsset,
+  hoverPreviewGrade = null,
+  hoverPreviewEffect = null,
+  hoverPreviewLabel = null,
   transformMode = false,
   onToggleTransformMode,
   onUpdateV1Transform,
@@ -225,7 +242,7 @@ export function ProgramViewer({
     }
   };
 
-  // Compute live visual style: Keyframes + Transform + Flip + Mask + Blend + Crop + Color Grade + Fades + Transitions
+  // Compute live visual style: Keyframes + Transform + 16 Video Effects + HSL Qualifier + Color Grade + Hover Preview + 11 Transitions
   let mediaStyle: React.CSSProperties | undefined;
   let ungradedMediaStyle: React.CSSProperties | undefined;
   let outgoingStyle: React.CSSProperties | undefined;
@@ -236,6 +253,16 @@ export function ProgramViewer({
   let dipVeilColor = 'rgba(0, 0, 0, 0)';
   let activeTransitionLabel: string | null = null;
   let liveTransform: ClipTransform = activeV1Clip?.transform ?? DEFAULT_TRANSFORM;
+
+  // Effect overlay flags
+  let fxVhsOpacity = 0;
+  let fxChromaticOpacity = 0;
+  let fxRadialBlurOpacity = 0;
+  let fxGlowOpacity = 0;
+  let fxLetterboxActive = false;
+  let fxPixelateActive = false;
+  let fxCameraShakeActive = false;
+  let hslMaskActive = false;
 
   if (activeV1Clip) {
     const localTime = Math.max(0, playhead - activeV1Clip.start);
@@ -248,17 +275,121 @@ export function ProgramViewer({
     const evaluated = evaluateClipMotionAtTime(activeV1Clip, localTime);
     liveTransform = evaluated.transform;
 
-    const gradeCss = buildLiveGradeCss(activeV1Clip.color ?? DEFAULT_COLOR_GRADE);
+    // Respect serial Color Nodes if present (Node 01 = Primaries, Node 02 = LUT/Look, Node 03 = Qualifier/FX)
+    const nodes = activeV1Clip.colorNodes ?? [];
+    const primariesEnabled = nodes.find((n) => n.kind === 'primaries')?.enabled ?? true;
+    const fxNodeEnabled = nodes.find((n) => n.kind === 'fx')?.enabled ?? true;
+
+    const baseGrade = hoverPreviewGrade
+      ? hoverPreviewGrade
+      : primariesEnabled
+        ? activeV1Clip.color ?? DEFAULT_COLOR_GRADE
+        : DEFAULT_COLOR_GRADE;
+
+    const gradeCss = buildLiveGradeCss(baseGrade);
     tintOverlay = gradeCss.tintOverlay;
     vignetteOpacity = gradeCss.vignetteOpacity;
     grainOpacity = gradeCss.grainOpacity;
 
-    // Live Transition In envelope (8 Resolve/VN transitions)
+    // Combine clip's applied effects with any active hover preview effect
+    const combinedEffects: AppliedVideoEffect[] = (activeV1Clip.effects ?? []).filter(
+      (e) => e.enabled && fxNodeEnabled,
+    );
+    if (hoverPreviewEffect && !combinedEffects.some((e) => e.id === hoverPreviewEffect)) {
+      combinedEffects.push({ id: hoverPreviewEffect, enabled: true, intensity: 60 });
+    }
+
+    const fxFilters: string[] = [];
+    let fxMirrorX = 1;
+    let fxKenBurnsScale = 1;
+    let fxDropShadowScale = 1;
+
+    for (const fx of combinedEffects) {
+      const amt = Math.max(0, Math.min(1, fx.intensity / 100));
+      switch (fx.id) {
+        case 'gaussian-blur':
+          fxFilters.push(`blur(${(amt * 12).toFixed(1)}px)`);
+          break;
+        case 'directional-blur':
+          fxFilters.push(`blur(${(amt * 7).toFixed(1)}px)`);
+          break;
+        case 'radial-zoom-blur':
+          fxRadialBlurOpacity = Math.max(fxRadialBlurOpacity, amt);
+          break;
+        case 'glow-halation':
+          fxGlowOpacity = Math.max(fxGlowOpacity, amt);
+          fxFilters.push(`brightness(${(1 + amt * 0.14).toFixed(2)})`);
+          break;
+        case 'film-grain':
+          grainOpacity = Math.max(grainOpacity, amt * 0.65);
+          break;
+        case 'chromatic-aberration':
+          fxChromaticOpacity = Math.max(fxChromaticOpacity, amt);
+          break;
+        case 'vhs-scanlines':
+          fxVhsOpacity = Math.max(fxVhsOpacity, amt);
+          fxFilters.push(`contrast(${(1 + amt * 0.16).toFixed(2)}) saturate(${(1 - amt * 0.12).toFixed(2)})`);
+          break;
+        case 'pixelate-mosaic':
+          fxPixelateActive = true;
+          fxFilters.push(`contrast(${(1 + amt * 0.25).toFixed(2)})`);
+          break;
+        case 'sharpen':
+          fxFilters.push(`contrast(${(1 + amt * 0.28).toFixed(2)}) saturate(${(1 + amt * 0.08).toFixed(2)})`);
+          break;
+        case 'drop-shadow':
+          fxDropShadowScale = Math.min(fxDropShadowScale, 1 - amt * 0.08);
+          fxFilters.push(`drop-shadow(0 ${(amt * 16).toFixed(0)}px ${(amt * 28).toFixed(0)}px rgba(0, 0, 0, 0.85))`);
+          break;
+        case 'camera-shake':
+          fxCameraShakeActive = true;
+          break;
+        case 'ken-burns': {
+          const prog = Math.min(1, localTime / Math.max(0.2, activeV1Clip.duration));
+          fxKenBurnsScale *= 1 + prog * amt * 0.22;
+          break;
+        }
+        case 'mirror-flip':
+          fxMirrorX = -1;
+          break;
+        case 'vignette':
+          vignetteOpacity = Math.max(vignetteOpacity, amt * 0.85);
+          break;
+        case 'letterbox-239':
+          fxLetterboxActive = true;
+          break;
+        case 'adjustment-clip':
+          fxFilters.push(`contrast(${(1 + amt * 0.14).toFixed(2)}) saturate(${(1 + amt * 0.15).toFixed(2)})`);
+          break;
+      }
+    }
+
+    // HSL Qualifier live adjustments
+    const qual = activeV1Clip.hslQualifier;
+    if (qual?.enabled && fxNodeEnabled) {
+      if (qual.highlightMask) {
+        hslMaskActive = true;
+        fxFilters.push('grayscale(0.65) contrast(1.45)');
+      } else {
+        if (Math.abs(qual.hueShift) > 0.5) {
+          fxFilters.push(`hue-rotate(${qual.hueShift.toFixed(1)}deg)`);
+        }
+        if (Math.abs(qual.satBoost) > 1) {
+          fxFilters.push(`saturate(${Math.max(0, 1 + qual.satBoost / 100).toFixed(2)})`);
+        }
+        if (Math.abs(qual.lumShift) > 1) {
+          fxFilters.push(`brightness(${Math.max(0.3, 1 + qual.lumShift / 140).toFixed(2)})`);
+        }
+      }
+    }
+
+    // Live Transition In envelope (11 working transitions)
     let transOpacity = 1;
     let transSlideX = 0;
     let transScaleExtra = 1;
     let transRotExtra = 0;
     let transBlurPx = 0;
+    let transWipeClip: string | null = null;
     const inTransition =
       activeV1Clip.transitionIn !== 'none' &&
       activeV1Clip.transitionDuration > 0.05 &&
@@ -304,7 +435,7 @@ export function ProgramViewer({
           dipVeilColor = `rgba(${rgb}, ${(1 - inP).toFixed(3)})`;
         }
       } else if (activeV1Clip.transitionIn === 'slide-left') {
-        activeTransitionLabel = `Slide Push · ${pct}%`;
+        activeTransitionLabel = `Slide Left · ${pct}%`;
         transSlideX = (1 - p) * 100;
         if (outgoingSrc && outgoingV1Clip) {
           const outGrade = buildLiveGradeCss(outgoingV1Clip.color ?? DEFAULT_COLOR_GRADE);
@@ -314,6 +445,32 @@ export function ProgramViewer({
             transform: `translateX(${(-p * 35).toFixed(2)}%)`,
           };
         }
+      } else if (activeV1Clip.transitionIn === 'slide-right') {
+        activeTransitionLabel = `Slide Right · ${pct}%`;
+        transSlideX = -(1 - p) * 100;
+        if (outgoingSrc && outgoingV1Clip) {
+          const outGrade = buildLiveGradeCss(outgoingV1Clip.color ?? DEFAULT_COLOR_GRADE);
+          outgoingStyle = {
+            opacity: Math.max(0.15, 1 - p * 0.4),
+            filter: outGrade.filter,
+            transform: `translateX(${(p * 35).toFixed(2)}%)`,
+          };
+        }
+      } else if (activeV1Clip.transitionIn === 'wipe') {
+        activeTransitionLabel = `Linear Wipe · ${pct}%`;
+        transWipeClip = `inset(0% ${(100 - p * 100).toFixed(1)}% 0% 0%)`;
+        if (outgoingSrc && outgoingV1Clip) {
+          const outGrade = buildLiveGradeCss(outgoingV1Clip.color ?? DEFAULT_COLOR_GRADE);
+          outgoingStyle = { opacity: 1, filter: outGrade.filter };
+        }
+      } else if (activeV1Clip.transitionIn === 'zoom-in') {
+        activeTransitionLabel = `Zoom In · ${pct}%`;
+        transScaleExtra = 0.72 + p * 0.28;
+        transOpacity = Math.min(1, p * 1.4);
+      } else if (activeV1Clip.transitionIn === 'zoom-out') {
+        activeTransitionLabel = `Zoom Out · ${pct}%`;
+        transScaleExtra = 1.38 - p * 0.38;
+        transOpacity = Math.min(1, p * 1.4);
       } else if (activeV1Clip.transitionIn === 'whip-pan') {
         activeTransitionLabel = `Whip Pan · ${pct}%`;
         transSlideX = (1 - p) * 120;
@@ -323,13 +480,24 @@ export function ProgramViewer({
         transScaleExtra = 1 + (1 - p) * 0.48;
         transBlurPx = Math.round((1 - p) * 9);
         transOpacity = Math.min(1, p * 1.4);
+      } else if (activeV1Clip.transitionIn === 'blur-dissolve') {
+        activeTransitionLabel = `Blur Dissolve · ${pct}%`;
+        transBlurPx = Math.round((1 - p) * 14);
+        transOpacity = p;
+        if (outgoingSrc && outgoingV1Clip) {
+          const outGrade = buildLiveGradeCss(outgoingV1Clip.color ?? DEFAULT_COLOR_GRADE);
+          outgoingStyle = {
+            opacity: Math.max(0, 1 - p),
+            filter: `${outGrade.filter} blur(${Math.round(p * 10)}px)`,
+          };
+        }
       } else if (activeV1Clip.transitionIn === 'spin') {
         activeTransitionLabel = `Spin · ${pct}%`;
         transRotExtra = (1 - p) * -90;
         transScaleExtra = 0.72 + p * 0.28;
         transOpacity = p;
       } else if (activeV1Clip.transitionIn === 'glitch') {
-        activeTransitionLabel = `Glitch · ${pct}%`;
+        activeTransitionLabel = `Glitch Flash · ${pct}%`;
         transSlideX = Math.sin(p * 34) * (1 - p) * 8;
         transOpacity = p > 0.15 ? 1 : 0.65;
       }
@@ -339,40 +507,58 @@ export function ProgramViewer({
     const kfScale = activeV1Clip.keyframeZoom
       ? 1 + 0.14 * Math.min(1, localTime / Math.max(0.1, activeV1Clip.duration))
       : 1;
-    const sx = (activeV1Clip.flipH ? -1 : 1) * tr.scale * kfScale * transScaleExtra;
-    const sy = (activeV1Clip.flipV ? -1 : 1) * tr.scale * kfScale * transScaleExtra;
+    const sx =
+      (activeV1Clip.flipH ? -1 : 1) *
+      fxMirrorX *
+      tr.scale *
+      kfScale *
+      fxKenBurnsScale *
+      fxDropShadowScale *
+      transScaleExtra;
+    const sy =
+      (activeV1Clip.flipV ? -1 : 1) *
+      tr.scale *
+      kfScale *
+      fxKenBurnsScale *
+      fxDropShadowScale *
+      transScaleExtra;
 
-    let clipPath = `inset(${tr.cropTop}% ${tr.cropRight}% ${tr.cropBottom}% ${tr.cropLeft}%)`;
+    let clipPath =
+      transWipeClip ??
+      `inset(${tr.cropTop}% ${tr.cropRight}% ${tr.cropBottom}% ${tr.cropLeft}%)`;
     let maskImage: string | undefined;
     const feather = Math.max(0, Math.min(100, activeV1Clip.maskFeather ?? 12));
     const inv = Boolean(activeV1Clip.maskInvert);
 
-    if (activeV1Clip.maskShape === 'circle') {
-      clipPath = 'circle(42% at 50% 50%)';
-    } else if (activeV1Clip.maskShape === 'oval') {
-      clipPath = 'ellipse(44% 36% at 50% 50%)';
-    } else if (activeV1Clip.maskShape === 'rectangle') {
-      clipPath = 'inset(10% 10% 10% 10%)';
-    } else if (activeV1Clip.maskShape === 'rounded') {
-      clipPath = `inset(${Math.max(4, tr.cropTop)}% ${Math.max(4, tr.cropRight)}% ${Math.max(4, tr.cropBottom)}% ${Math.max(4, tr.cropLeft)}% round 20px)`;
-    } else if (activeV1Clip.maskShape === 'split-left') {
-      clipPath = inv ? 'inset(0% 0% 0% 50%)' : 'inset(0% 50% 0% 0%)';
-    } else if (activeV1Clip.maskShape === 'linear') {
-      const stopA = Math.max(5, 50 - feather * 0.45);
-      const stopB = Math.min(95, 50 + feather * 0.45);
-      maskImage = inv
-        ? `linear-gradient(to bottom, transparent ${stopA}%, black ${stopB}%)`
-        : `linear-gradient(to bottom, black ${stopA}%, transparent ${stopB}%)`;
-    } else if (activeV1Clip.maskShape === 'radial') {
-      const inner = Math.max(10, 56 - feather * 0.45);
-      const outer = Math.min(98, 56 + feather * 0.4);
-      maskImage = inv
-        ? `radial-gradient(circle, transparent ${inner}%, black ${outer}%)`
-        : `radial-gradient(circle, black ${inner}%, transparent ${outer}%)`;
+    if (!transWipeClip) {
+      if (activeV1Clip.maskShape === 'circle') {
+        clipPath = 'circle(42% at 50% 50%)';
+      } else if (activeV1Clip.maskShape === 'oval') {
+        clipPath = 'ellipse(44% 36% at 50% 50%)';
+      } else if (activeV1Clip.maskShape === 'rectangle') {
+        clipPath = 'inset(10% 10% 10% 10%)';
+      } else if (activeV1Clip.maskShape === 'rounded') {
+        clipPath = `inset(${Math.max(4, tr.cropTop)}% ${Math.max(4, tr.cropRight)}% ${Math.max(4, tr.cropBottom)}% ${Math.max(4, tr.cropLeft)}% round 20px)`;
+      } else if (activeV1Clip.maskShape === 'split-left') {
+        clipPath = inv ? 'inset(0% 0% 0% 50%)' : 'inset(0% 50% 0% 0%)';
+      } else if (activeV1Clip.maskShape === 'linear') {
+        const stopA = Math.max(5, 50 - feather * 0.45);
+        const stopB = Math.min(95, 50 + feather * 0.45);
+        maskImage = inv
+          ? `linear-gradient(to bottom, transparent ${stopA}%, black ${stopB}%)`
+          : `linear-gradient(to bottom, black ${stopA}%, transparent ${stopB}%)`;
+      } else if (activeV1Clip.maskShape === 'radial') {
+        const inner = Math.max(10, 56 - feather * 0.45);
+        const outer = Math.min(98, 56 + feather * 0.4);
+        maskImage = inv
+          ? `radial-gradient(circle, transparent ${inner}%, black ${outer}%)`
+          : `radial-gradient(circle, black ${inner}%, transparent ${outer}%)`;
+      }
     }
 
     const filterStr = [
       gradeCss.filter,
+      ...fxFilters,
       transBlurPx > 0 ? `blur(${transBlurPx}px)` : '',
       proxyQuality === 'quarter' ? 'blur(0.4px)' : '',
     ]
@@ -390,6 +576,7 @@ export function ProgramViewer({
       maskImage,
       objectFit: reframeMode === 'fill' ? 'cover' : 'contain',
       objectPosition: `${reframeFocusX}% ${reframeFocusY}%`,
+      imageRendering: fxPixelateActive ? 'pixelated' : undefined,
       mixBlendMode:
         activeV1Clip.blendMode && activeV1Clip.blendMode !== 'normal'
           ? activeV1Clip.blendMode
@@ -518,7 +705,7 @@ export function ProgramViewer({
         <div className={`cut-preview-frame zoom-${viewerZoom}`}>
           <div
             ref={stageBoxRef}
-            className={`cut-preview-box-16x9 ${aspectClassName(aspectRatio)} zoom-${viewerZoom}`}
+            className={`cut-preview-box-16x9 ${aspectClassName(aspectRatio)} zoom-${viewerZoom} ${fxCameraShakeActive ? 'cut-fx-camera-shake' : ''}`}
             onPointerMove={handleStagePointerMove}
             onPointerUp={handleStagePointerUp}
           >
@@ -726,6 +913,122 @@ export function ProgramViewer({
                   pointerEvents: 'none',
                 }}
               />
+            )}
+
+            {/* Live Glow / Halation Bloom */}
+            {fxGlowOpacity > 0.01 && (
+              <div
+                aria-hidden="true"
+                className="cut-fx-glow-layer"
+                style={{ opacity: fxGlowOpacity * 0.75 }}
+              />
+            )}
+
+            {/* Live Radial Zoom Blur Edge Vignette */}
+            {fxRadialBlurOpacity > 0.01 && (
+              <div
+                aria-hidden="true"
+                className="cut-fx-radial-blur-layer"
+                style={{ opacity: fxRadialBlurOpacity * 0.85 }}
+              />
+            )}
+
+            {/* Live Chromatic Aberration Edge Fringe */}
+            {fxChromaticOpacity > 0.01 && (
+              <div
+                aria-hidden="true"
+                className="cut-fx-chromatic-layer"
+                style={{ opacity: fxChromaticOpacity * 0.85 }}
+              />
+            )}
+
+            {/* Live VHS / Retro Scanlines */}
+            {fxVhsOpacity > 0.01 && (
+              <div
+                aria-hidden="true"
+                className="cut-fx-vhs-layer"
+                style={{ opacity: fxVhsOpacity * 0.8 }}
+              />
+            )}
+
+            {/* Live 2.39:1 Anamorphic Cinema Letterbox Bars */}
+            {fxLetterboxActive && (
+              <div
+                id="cut-fx-letterbox-overlay"
+                aria-hidden="true"
+                className="vn-cinema-bars-overlay"
+                style={{ pointerEvents: 'none', zIndex: 5 }}
+              >
+                <div className="vn-cinema-bar top" />
+                <div className="vn-cinema-bar bottom" />
+              </div>
+            )}
+
+            {/* Source Monitor Overlay (when viewerMode === 'source') */}
+            {viewerMode === 'source' && (
+              <div id="cut-source-viewer-overlay" className="cut-source-monitor-overlay">
+                {sourcePreviewAsset ? (
+                  <>
+                    {sourcePreviewAsset.kind === 'video' ? (
+                      <video
+                        src={sourcePreviewAsset.url}
+                        controls
+                        className="cut-preview-video"
+                        style={{ zIndex: 1 }}
+                      />
+                    ) : sourcePreviewAsset.kind === 'image' ? (
+                      <img
+                        src={sourcePreviewAsset.url}
+                        alt={sourcePreviewAsset.name}
+                        className="cut-preview-image"
+                        style={{ zIndex: 1 }}
+                      />
+                    ) : (
+                      <div className="cut-source-audio-box">
+                        <Film size={24} color="#2dd4bf" />
+                        <strong>{sourcePreviewAsset.name}</strong>
+                        <audio src={sourcePreviewAsset.url} controls />
+                      </div>
+                    )}
+                    <div className="cut-source-monitor-bar">
+                      <span className="mono">SOURCE · {sourcePreviewAsset.name}</span>
+                      {onInsertSourceAsset && (
+                        <button
+                          type="button"
+                          className="cut-micro-btn active"
+                          onClick={() => onInsertSourceAsset(sourcePreviewAsset)}
+                        >
+                          Insert to Timeline
+                        </button>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <div className="cut-source-audio-box">
+                    <Film size={24} color="#38bdf8" />
+                    <div style={{ fontWeight: 650, fontSize: '0.84rem', color: '#f8fafc' }}>
+                      Source Monitor
+                    </div>
+                    <div style={{ fontSize: '0.72rem', opacity: 0.72 }}>
+                      Click any clip in the Media Pool to inspect it here before inserting.
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Live Hover Preview Pill (when hovering a Filter / LUT / Effect) */}
+            {(hoverPreviewGrade || hoverPreviewEffect) && (
+              <div id="cut-hover-preview-badge" className="cut-hover-preview-badge mono">
+                LIVE PREVIEW · {hoverPreviewLabel || hoverPreviewEffect || 'Look'}
+              </div>
+            )}
+
+            {/* Live HSL Qualifier Highlight Mask Pill */}
+            {hslMaskActive && (
+              <div className="cut-chroma-active-pill mono" style={{ top: 36 }}>
+                HSL Qualifier · Highlight Matte
+              </div>
             )}
 
             {/* Active Chroma Key indicator pill */}
@@ -1123,15 +1426,40 @@ export function ProgramViewer({
 
       {/* VN-Style Slim Info Strip Directly Beneath Preview Frame */}
       <div className="vn-monitor-info-strip" aria-label="Monitor Info Strip">
-        <div className="vn-monitor-time mono" id="vn-monitor-timecode">
-          <span className="current">{fmtTimecode(playhead)}</span>
-          <span className="sep">/</span>
-          <span className="total">{fmtTimecode(totalDuration)}</span>
-          {shuttleRate !== 0 && (
-            <span className="cut-shuttle-badge mono" style={{ marginLeft: 6 }}>
-              {shuttleRate > 0 ? `+${shuttleRate}x` : `${shuttleRate}x`}
-            </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          {onChangeViewerMode && (
+            <div className="cut-zoom-segmented" role="group" aria-label="Viewer source mode">
+              <button
+                id="cut-viewer-mode-source"
+                type="button"
+                className={`cut-zoom-seg-btn ${viewerMode === 'source' ? 'active' : ''}`}
+                onClick={() => onChangeViewerMode('source')}
+                title="Inspect selected Media Pool clip"
+              >
+                Source
+              </button>
+              <button
+                id="cut-viewer-mode-timeline"
+                type="button"
+                className={`cut-zoom-seg-btn ${viewerMode === 'timeline' ? 'active' : ''}`}
+                onClick={() => onChangeViewerMode('timeline')}
+                title="Program Timeline output"
+              >
+                Timeline
+              </button>
+            </div>
           )}
+
+          <div className="vn-monitor-time mono" id="vn-monitor-timecode">
+            <span className="current">{fmtTimecode(playhead)}</span>
+            <span className="sep">/</span>
+            <span className="total">{fmtTimecode(totalDuration)}</span>
+            {shuttleRate !== 0 && (
+              <span className="cut-shuttle-badge mono" style={{ marginLeft: 6 }}>
+                {shuttleRate > 0 ? `+${shuttleRate}x` : `${shuttleRate}x`}
+              </span>
+            )}
+          </div>
         </div>
 
         <div className="vn-monitor-controls">

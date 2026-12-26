@@ -55,10 +55,12 @@ import {
   type TitleAnimationId,
   type VideoBlendMode,
   type VideoClip,
+  type VideoEffectId,
   type VideoMaskShape,
   type VoiceEffectId,
 } from './types';
 import { VOICE_EFFECT_PRESETS, getVoiceEffectPreset } from './voiceEffects';
+import { RESOLVE_EFFECT_CATALOG } from './libraryCatalog';
 import type { TitlePresetItem } from './VnMediaLibrary';
 import type { SharedColorPreset } from '../lib/colorPresets';
 import type { BrandKit } from '../utils/brainStore';
@@ -105,6 +107,8 @@ interface VnInspectorPanelProps {
   onApplyVoiceEffect: (effectId: VoiceEffectId) => void;
   onApplySharedColorPreset: (preset: SharedColorPreset, intensityPct?: number) => void;
   onChangePresetIntensity: (intensityPct: number) => void;
+  onToggleEffect?: (effectId: VideoEffectId) => void;
+  onUpdateEffectIntensity?: (effectId: VideoEffectId, intensity: number) => void;
   onImportCubeFile: (file: File) => void;
   onSaveCurrentColorPreset: (name: string) => void;
   onDeleteCustomColorPreset: (id: string) => void;
@@ -112,6 +116,7 @@ interface VnInspectorPanelProps {
   onAddBrandIntroCard: () => void;
   onFreezeFrame: () => void;
   onOpenColorPage: () => void;
+  onOpenAudioMixer?: () => void;
   onStatus: (msg: string) => void;
 }
 
@@ -208,6 +213,8 @@ export function VnInspectorPanel({
   onApplyVoiceEffect,
   onApplySharedColorPreset,
   onChangePresetIntensity,
+  onToggleEffect,
+  onUpdateEffectIntensity,
   onImportCubeFile,
   onSaveCurrentColorPreset,
   onDeleteCustomColorPreset,
@@ -215,6 +222,7 @@ export function VnInspectorPanel({
   onAddBrandIntroCard,
   onFreezeFrame,
   onOpenColorPage,
+  onOpenAudioMixer,
   onStatus,
 }: VnInspectorPanelProps) {
   const cubeInputRef = useRef<HTMLInputElement | null>(null);
@@ -578,6 +586,51 @@ export function VnInspectorPanel({
                         </label>
                       );
                     })}
+
+                    {/* Applied Video Effects Stack (adjustable intensity 0-100%) */}
+                    {(activeV1.effects ?? []).length > 0 && (
+                      <div className="resolve-insp-fx-stack" id="insp-applied-effects-stack">
+                        <div className="vn-subcaption" style={{ marginTop: 4 }}>
+                          Active Effects ({(activeV1.effects ?? []).length})
+                        </div>
+                        {(activeV1.effects ?? []).map((fx) => {
+                          const meta = RESOLVE_EFFECT_CATALOG.find((m) => m.id === fx.id);
+                          return (
+                            <div key={fx.id} className="resolve-insp-fx-row">
+                              <div className="resolve-insp-fx-top">
+                                <span>{meta?.label ?? fx.id}</span>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                                  <span className="mono">{fx.intensity}%</span>
+                                  {onToggleEffect && (
+                                    <button
+                                      type="button"
+                                      className="cut-micro-btn"
+                                      title="Remove effect"
+                                      onClick={() => onToggleEffect(fx.id)}
+                                    >
+                                      <Trash2 size={9} />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                              {onUpdateEffectIntensity && (
+                                <input
+                                  type="range"
+                                  min={0}
+                                  max={100}
+                                  step={1}
+                                  value={fx.intensity}
+                                  onChange={(e) =>
+                                    onUpdateEffectIntensity(fx.id, Number(e.target.value))
+                                  }
+                                  className="range-input"
+                                />
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
 
                     <button
                       type="button"
@@ -953,6 +1006,17 @@ export function VnInspectorPanel({
                   <div className="cut-bin-empty">
                     Select an audio or video clip to adjust gain and fade envelopes.
                   </div>
+                )}
+                {onOpenAudioMixer && (
+                  <button
+                    id="insp-open-audio-mixer-btn"
+                    type="button"
+                    className="cut-nle-btn"
+                    style={{ width: '100%', justifyContent: 'center', marginTop: 6 }}
+                    onClick={onOpenAudioMixer}
+                  >
+                    <AudioWaveform size={12} /> Open Fairlight Mixer, EQ &amp; Beats
+                  </button>
                 )}
               </section>
             )}

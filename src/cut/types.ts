@@ -7,7 +7,7 @@ import {
 export type MediaKind = 'video' | 'audio' | 'image';
 export type TrackId = 'V2' | 'V1' | 'A1' | 'A2' | 'T1' | 'O1';
 export type OverlayPosition = 'top' | 'center' | 'bottom';
-export type CutPageTab = 'media' | 'edit' | 'color' | 'audio' | 'titles' | 'deliver';
+export type CutPageTab = 'media' | 'edit' | 'color';
 export type TimelineTool = 'select' | 'blade' | 'slip';
 export type ProxyQuality = 'full' | 'half' | 'quarter';
 export type TransitionKind =
@@ -15,10 +15,15 @@ export type TransitionKind =
   | 'cross-dissolve'
   | 'dip-to-black'
   | 'dip-to-white'
-  | 'whip-pan'
-  | 'zoom-blur'
-  | 'glitch'
   | 'slide-left'
+  | 'slide-right'
+  | 'wipe'
+  | 'zoom-in'
+  | 'zoom-out'
+  | 'zoom-blur'
+  | 'whip-pan'
+  | 'glitch'
+  | 'blur-dissolve'
   | 'spin';
 export type ScopeMode = 'waveform' | 'parade' | 'vectorscope' | 'histogram';
 export type AspectRatioPreset = '16:9' | '9:16' | '1:1' | '4:5' | '21:9';
@@ -180,11 +185,88 @@ export interface ClipTransform {
 }
 
 export type SampleClipId =
+  | 'warm-sunset'
+  | 'dark-studio-grid'
+  | 'abstract-motion-waves'
+  | 'neon-light-leaks'
+  | 'film-grain-overlay'
+  | 'color-bars-tone'
+  | 'countdown-leader'
+  | 'talking-head-card'
+  | 'split-screen-bg'
+  | 'matte-solid'
   | 'windy-horizon'
   | 'neon-city-grid'
-  | 'warm-sunset'
   | 'minimal-title-card'
   | 'stereo-synth-loop';
+
+export type VideoEffectId =
+  | 'gaussian-blur'
+  | 'directional-blur'
+  | 'radial-zoom-blur'
+  | 'glow-halation'
+  | 'vignette'
+  | 'film-grain'
+  | 'chromatic-aberration'
+  | 'vhs-scanlines'
+  | 'pixelate-mosaic'
+  | 'sharpen'
+  | 'camera-shake'
+  | 'ken-burns'
+  | 'letterbox-239'
+  | 'drop-shadow'
+  | 'mirror-flip'
+  | 'adjustment-clip';
+
+export interface AppliedVideoEffect {
+  id: VideoEffectId;
+  enabled: boolean;
+  intensity: number; // 0 .. 100
+}
+
+export interface HslQualifierState {
+  enabled: boolean;
+  hueCenter: number; // 0 .. 360
+  hueWidth: number; // 10 .. 180
+  satMin: number; // 0 .. 100
+  satMax: number; // 0 .. 100
+  lumMin: number; // 0 .. 100
+  lumMax: number; // 0 .. 100
+  softness: number; // 0 .. 100
+  highlightMask: boolean;
+  hueShift: number; // -180 .. 180
+  satBoost: number; // -100 .. 100
+  lumShift: number; // -100 .. 100
+}
+
+export const DEFAULT_HSL_QUALIFIER: HslQualifierState = {
+  enabled: false,
+  hueCenter: 30,
+  hueWidth: 50,
+  satMin: 15,
+  satMax: 100,
+  lumMin: 10,
+  lumMax: 95,
+  softness: 25,
+  highlightMask: false,
+  hueShift: 0,
+  satBoost: 0,
+  lumShift: 0,
+};
+
+export interface ColorPipelineNode {
+  id: string;
+  index: number;
+  label: string;
+  kind: 'primaries' | 'lut' | 'qualifier' | 'fx';
+  enabled: boolean;
+}
+
+export const DEFAULT_COLOR_NODES: ColorPipelineNode[] = [
+  { id: 'node-01', index: 1, label: '01 · Primaries', kind: 'primaries', enabled: true },
+  { id: 'node-02', index: 2, label: '02 · LUT / Look', kind: 'lut', enabled: true },
+  { id: 'node-03', index: 3, label: '03 · Qualifier & FX', kind: 'fx', enabled: true },
+];
 
 export interface MediaAsset {
   id: string;
@@ -228,6 +310,9 @@ export interface VideoClip {
   transitionDuration: number;
   transform: ClipTransform;
   color: ClipColorGrade;
+  effects?: AppliedVideoEffect[];
+  colorNodes?: ColorPipelineNode[];
+  hslQualifier?: HslQualifierState;
   keyframes?: Partial<Record<AnimatableProp, KeyframePoint[]>>;
   linkedGroupId?: string;
   audioDetached?: boolean;
