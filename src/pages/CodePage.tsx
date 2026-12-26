@@ -581,7 +581,7 @@ export default function CodePage() {
     });
     navigate(
       target === 'canvas'
-        ? `/canvas/edit?handoff=${encodeURIComponent(id)}`
+        ? `/design/edit?handoff=${encodeURIComponent(id)}`
         : `/photo?handoff=${encodeURIComponent(id)}`,
     );
   };
@@ -691,7 +691,7 @@ export default function CodePage() {
                   >
                     <LayoutTemplate size={14} />
                     <span>
-                      <strong>Send Code Card to Canvas</strong>
+                      <strong>Send Code Card to Design</strong>
                       <small>Place branded snippet visual onto artboard</small>
                     </span>
                   </button>

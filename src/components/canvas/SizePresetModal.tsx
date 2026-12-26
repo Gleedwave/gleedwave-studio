@@ -52,7 +52,7 @@ export function SizePresetModal({
               <Maximize2 size={17} />
             </div>
             <div>
-              <h2 id="canvas-size-modal-title">Canvas Size & Presets</h2>
+              <h2 id="canvas-size-modal-title">Design Size &amp; Presets</h2>
               <p>Choose a social, video, print, or deck dimension — or set custom px.</p>
             </div>
           </div>

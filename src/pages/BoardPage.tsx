@@ -267,7 +267,7 @@ function buildBoardTemplateSkeletons(
         backgroundColor: softNeutral,
         fillStyle: 'solid',
         roundness: { type: 3 },
-        label: { text: 'Canvas Posters\n& Thumbnails' },
+        label: { text: 'Design Posters\n& Thumbnails' },
       },
       {
         type: 'rectangle',
@@ -761,7 +761,7 @@ export default function BoardPage() {
             name: `${slug}.png`,
             blob,
           });
-          navigate(`/canvas/edit?handoff=${encodeURIComponent(id)}`);
+          navigate(`/design/edit?handoff=${encodeURIComponent(id)}`);
           return;
         }
         if (target === 'photo') {
@@ -957,7 +957,7 @@ export default function BoardPage() {
                   >
                     <LayoutTemplate size={14} />
                     <span>
-                      <strong>Send PNG to Canvas</strong>
+                      <strong>Send PNG to Design</strong>
                       <small>Drop diagram into a slide or poster</small>
                     </span>
                   </button>

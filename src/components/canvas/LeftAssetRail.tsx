@@ -20,6 +20,7 @@ import {
   ArrowUp,
   ArrowDown,
   Image as ImageIcon,
+  Film,
   Folder,
   Loader2,
   Sparkles,
@@ -37,7 +38,8 @@ import {
   type ElementCatalogItem,
   type FontPairingPreset,
 } from './templates';
-import { PageThumbnail } from './LayerContent';
+import { PageThumbnail, formatMediaTime } from './LayerContent';
+import { UPLOAD_ASSET_DRAG_MIME } from './ArtboardStage';
 import { TemplateMediaThumb } from './TemplateMediaThumb';
 import { QrBarcodePanel } from './QrBarcodePanel';
 import { MockupGeneratorPanel } from './MockupGeneratorPanel';
@@ -321,12 +323,13 @@ export function LeftAssetRail({
   const renderLayerIcon = (layer: CanvasLayer) => {
     if (layer.kind === 'text') return <Type size={13} />;
     if (layer.kind === 'image') return <ImageIcon size={13} />;
+    if (layer.kind === 'video') return <Film size={13} />;
     return <Shapes size={13} />;
   };
 
   return (
     <div className="cnv-left-shell">
-      <nav className="cnv-icon-rail" aria-label="Canvas tools">
+      <nav className="cnv-icon-rail" aria-label="Design tools">
         {RAIL_TABS.map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
@@ -661,8 +664,9 @@ export function LeftAssetRail({
               <div className="cnv-drawer-stack">
                 <input
                   ref={uploadInputRef}
+                  id="canvas-upload-file-input"
                   type="file"
-                  accept="image/*,.svg"
+                  accept="image/*,video/*,.svg"
                   multiple
                   style={{ display: 'none' }}
                   onChange={(e) => {
@@ -684,45 +688,79 @@ export function LeftAssetRail({
                   onDrop={handleDrop}
                 >
                   <ImagePlus size={20} />
-                  <strong>Upload images or SVGs</strong>
-                  <span>Drag & drop or click · stored in IndexedDB</span>
+                  <strong>Upload images, videos, or SVGs</strong>
+                  <span>Drag &amp; drop or click · stored locally</span>
                 </div>
 
                 {uploads.length === 0 ? (
                   <div className="cnv-empty-hint">
-                    Uploaded PNGs, JPGs, WebPs, and SVGs stay cached locally across refreshes.
+                    Uploaded PNGs, JPGs, WebPs, SVGs, and MP4/WebM clips stay cached locally across refreshes.
                   </div>
                 ) : (
                   <div className="cnv-upload-grid">
-                    {uploads.map((asset) => (
-                      <div key={asset.id} className="cnv-upload-card">
-                        <button
-                          type="button"
-                          className="cnv-upload-thumb-btn"
-                          onClick={() => onInsertAsset(asset)}
-                          title={`Insert ${asset.name}`}
+                    {uploads.map((asset) => {
+                      const isVideo =
+                        asset.mediaType === 'video' || asset.mimeType.startsWith('video/');
+                      return (
+                        <div
+                          key={asset.id}
+                          className="cnv-upload-card"
+                          draggable
+                          onDragStart={(e) => {
+                            e.dataTransfer.setData(UPLOAD_ASSET_DRAG_MIME, asset.id);
+                            e.dataTransfer.effectAllowed = 'copy';
+                          }}
                         >
-                          <img src={asset.dataUrl} alt={asset.name} />
-                        </button>
-                        <div className="cnv-upload-footer">
-                          <span className="cnv-upload-name" title={asset.name}>
-                            {asset.name}
-                          </span>
-                          <span className="cnv-upload-size mono">
-                            {formatBytes(asset.sizeBytes)}
-                          </span>
                           <button
                             type="button"
-                            className="cnv-icon-btn danger"
-                            onClick={() => onDeleteAsset(asset.id)}
-                            title="Remove upload"
-                            aria-label={`Delete ${asset.name}`}
+                            className="cnv-upload-thumb-btn"
+                            onClick={() => onInsertAsset(asset)}
+                            title={`Insert ${asset.name}`}
                           >
-                            <Trash2 size={12} />
+                            {isVideo ? (
+                              asset.posterDataUrl ? (
+                                <img src={asset.posterDataUrl} alt={asset.name} />
+                              ) : (
+                                <video
+                                  src={asset.dataUrl}
+                                  muted
+                                  playsInline
+                                  preload="metadata"
+                                  crossOrigin="anonymous"
+                                />
+                              )
+                            ) : (
+                              <img src={asset.dataUrl} alt={asset.name} />
+                            )}
+                            {isVideo && (
+                              <span className="cnv-upload-video-badge mono">
+                                <Film size={10} />
+                                {asset.durationSec && asset.durationSec > 0
+                                  ? formatMediaTime(asset.durationSec)
+                                  : 'Video'}
+                              </span>
+                            )}
                           </button>
+                          <div className="cnv-upload-footer">
+                            <span className="cnv-upload-name" title={asset.name}>
+                              {asset.name}
+                            </span>
+                            <span className="cnv-upload-size mono">
+                              {formatBytes(asset.sizeBytes)}
+                            </span>
+                            <button
+                              type="button"
+                              className="cnv-icon-btn danger"
+                              onClick={() => onDeleteAsset(asset.id)}
+                              title="Remove upload"
+                              aria-label={`Delete ${asset.name}`}
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>

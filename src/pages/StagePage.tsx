@@ -1160,7 +1160,7 @@ export default function StagePage() {
             name: `${slugName}.png`,
             blob,
           });
-          navigate(`/canvas/edit?handoff=${encodeURIComponent(id)}`);
+          navigate(`/design/edit?handoff=${encodeURIComponent(id)}`);
           return;
         }
 
@@ -1489,7 +1489,7 @@ export default function StagePage() {
                 className="btn btn-sm"
                 disabled={handoffBusy}
                 onClick={() => void handleHandoff('design')}
-                title="Send transparent 3D render straight to Canvas / Design mockup studio"
+                title="Send transparent 3D render straight to Design mockup studio"
               >
                 <LayoutTemplate size={12} /> Send to Design
               </button>

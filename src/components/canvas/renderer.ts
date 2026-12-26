@@ -247,6 +247,91 @@ async function renderImageToCanvas(
   ctx.restore();
 }
 
+async function loadVideoFrameElement(layer: CanvasLayer): Promise<HTMLVideoElement | null> {
+  if (typeof document !== 'undefined') {
+    const live = document.querySelector<HTMLVideoElement>(
+      `video[data-layer-video-id="${layer.id}"]`,
+    );
+    if (live && live.readyState >= 2 && live.videoWidth > 0) {
+      return live;
+    }
+  }
+  if (!layer.src) return null;
+  return new Promise((resolve) => {
+    const vid = document.createElement('video');
+    vid.crossOrigin = 'anonymous';
+    vid.muted = true;
+    vid.playsInline = true;
+    vid.preload = 'auto';
+    const done = (res: HTMLVideoElement | null) => {
+      window.clearTimeout(timer);
+      vid.onloadeddata = null;
+      vid.onerror = null;
+      resolve(res);
+    };
+    const timer = window.setTimeout(() => done(null), 2500);
+    vid.onloadeddata = () => done(vid);
+    vid.onerror = () => done(null);
+    vid.src = layer.src!;
+  });
+}
+
+async function renderVideoToCanvas(
+  ctx: CanvasRenderingContext2D,
+  layer: CanvasLayer,
+) {
+  const vid = await loadVideoFrameElement(layer);
+  if (!vid) {
+    if (layer.poster) {
+      await renderImageToCanvas(ctx, { ...layer, kind: 'image', src: layer.poster });
+    }
+    return;
+  }
+
+  const rad = Math.min(layer.radius ?? 0, layer.w / 2, layer.h / 2);
+  ctx.save();
+  if (rad > 0) {
+    ctx.beginPath();
+    ctx.roundRect(0, 0, layer.w, layer.h, rad);
+    ctx.clip();
+  }
+
+  const f = layer.filters ?? { brightness: 100, contrast: 100, saturation: 100, blur: 0 };
+  const filterParts = [
+    f.brightness !== 100 ? `brightness(${f.brightness}%)` : '',
+    f.contrast !== 100 ? `contrast(${f.contrast}%)` : '',
+    f.saturation !== 100 ? `saturate(${f.saturation}%)` : '',
+    f.blur > 0 ? `blur(${f.blur}px)` : '',
+  ].filter(Boolean);
+  if (filterParts.length > 0) {
+    ctx.filter = filterParts.join(' ');
+  }
+
+  if (layer.flipH || layer.flipV) {
+    ctx.translate(layer.flipH ? layer.w : 0, layer.flipV ? layer.h : 0);
+    ctx.scale(layer.flipH ? -1 : 1, layer.flipV ? -1 : 1);
+  }
+
+  const vw = vid.videoWidth || layer.w;
+  const vh = vid.videoHeight || layer.h;
+  const fit = layer.fit ?? 'cover';
+
+  if (fit === 'fill') {
+    ctx.drawImage(vid, 0, 0, layer.w, layer.h);
+  } else {
+    const scaleRatio =
+      fit === 'contain'
+        ? Math.min(layer.w / vw, layer.h / vh)
+        : Math.max(layer.w / vw, layer.h / vh);
+    const dw = vw * scaleRatio;
+    const dh = vh * scaleRatio;
+    const dx = (layer.w - dw) / 2;
+    const dy = (layer.h - dh) / 2;
+    ctx.drawImage(vid, dx, dy, dw, dh);
+  }
+  ctx.restore();
+}
+
 function renderTextToCanvas(ctx: CanvasRenderingContext2D, layer: CanvasLayer) {
   const fontSize = layer.fontSize ?? 48;
   const weight = layer.fontWeight ?? 700;
@@ -392,6 +477,8 @@ export async function renderPageToCanvas(
       await renderShapeToCanvas(ctx, layer);
     } else if (layer.kind === 'image') {
       await renderImageToCanvas(ctx, layer);
+    } else if (layer.kind === 'video') {
+      await renderVideoToCanvas(ctx, layer);
     } else if (layer.kind === 'text') {
       renderTextToCanvas(ctx, layer);
     }
@@ -505,6 +592,21 @@ export function buildPageSvg(page: CanvasPageData, transparentBg: boolean): stri
       layersMarkup.push(
         `  <g opacity="${layer.opacity}" transform="${transform}"${filterAttr}><g clip-path="url(#${clipId})"><image href="${escapeXml(layer.src)}" width="${layer.w}" height="${layer.h}" preserveAspectRatio="${preserve}"${flipStr} /></g></g>`,
       );
+    } else if (layer.kind === 'video') {
+      const rad = Math.min(layer.radius ?? 0, layer.w / 2, layer.h / 2);
+      if (layer.poster) {
+        const clipId = `vid-clip-${idx}`;
+        defs.push(
+          `<clipPath id="${clipId}"><rect x="0" y="0" width="${layer.w}" height="${layer.h}" rx="${rad}" ry="${rad}" /></clipPath>`,
+        );
+        layersMarkup.push(
+          `  <g opacity="${layer.opacity}" transform="${transform}"${filterAttr}><g clip-path="url(#${clipId})"><image href="${escapeXml(layer.poster)}" width="${layer.w}" height="${layer.h}" preserveAspectRatio="xMidYMid slice" /></g></g>`,
+        );
+      } else {
+        layersMarkup.push(
+          `  <g opacity="${layer.opacity}" transform="${transform}"${filterAttr}><rect width="${layer.w}" height="${layer.h}" rx="${rad}" ry="${rad}" fill="#0f172a" /></g>`,
+        );
+      }
     } else if (layer.kind === 'text') {
       const fontSize = layer.fontSize ?? 48;
       const lineHeight = fontSize * (layer.lineHeight ?? 1.18);

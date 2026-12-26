@@ -22,10 +22,13 @@ import {
   Grid3x3,
   Maximize2,
 } from 'lucide-react';
-import { LayerVisual, PageThumbnail } from './LayerContent';
+import { LayerVisual, PageThumbnail, type VideoPlaybackHandle } from './LayerContent';
 import { buildBackgroundCss, buildTextureOverlayCss } from './shapeSvg';
+import { resolveTemplateAssetUrl } from './templateCatalog';
 import type { CanvasLayer, CanvasPageData, SnapGuide } from './types';
 import { STOCK_PHOTO_DRAG_MIME, type StockPhoto } from '../../lib/stockPhotos';
+
+export const UPLOAD_ASSET_DRAG_MIME = 'application/x-gleedwave-upload-asset';
 
 type ResizeHandle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 
@@ -40,12 +43,15 @@ interface ArtboardStageProps {
   onSelectIds: (ids: string[]) => void;
   onLiveUpdateLayers: (updater: (layers: CanvasLayer[]) => CanvasLayer[]) => void;
   onCommitLayersChange: () => void;
+  onUpdateLayer?: (layerId: string, patch: Partial<CanvasLayer>) => void;
   onSelectPage: (pageId: string) => void;
   onAddPage: () => void;
   onDuplicatePage: (pageId: string) => void;
   onMovePage: (pageId: string, dir: -1 | 1) => void;
   onDeletePage: (pageId: string) => void;
   onDropStockPhoto?: (photo: StockPhoto, dropPoint?: { x: number; y: number }) => void;
+  onDropFiles?: (files: FileList | File[], dropPoint?: { x: number; y: number }) => void;
+  onDropUploadAsset?: (assetId: string, dropPoint?: { x: number; y: number }) => void;
 }
 
 interface InteractionState {
@@ -78,15 +84,19 @@ export function ArtboardStage({
   onSelectIds,
   onLiveUpdateLayers,
   onCommitLayersChange,
+  onUpdateLayer,
   onSelectPage,
   onAddPage,
   onDuplicatePage,
   onMovePage,
   onDeletePage,
   onDropStockPhoto,
+  onDropFiles,
+  onDropUploadAsset,
 }: ArtboardStageProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const artboardRef = useRef<HTMLDivElement>(null);
+  const videoHandlesRef = useRef<Map<string, VideoPlaybackHandle>>(new Map());
   const [viewportSize, setViewportSize] = useState({ w: 960, h: 640 });
   const [zoomMode, setZoomMode] = useState<'fit' | 'manual'>('fit');
   const [manualZoom, setManualZoom] = useState(1);
@@ -105,6 +115,23 @@ export function ArtboardStage({
 
   const interactionRef = useRef<InteractionState | null>(null);
 
+  const registerVideoHandle = useCallback(
+    (layerId: string, handle: VideoPlaybackHandle | null) => {
+      if (handle) {
+        videoHandlesRef.current.set(layerId, handle);
+      } else {
+        videoHandlesRef.current.delete(layerId);
+      }
+    },
+    [],
+  );
+
+  const selectedVideoLayerId = useMemo(() => {
+    if (selectedIds.length !== 1) return null;
+    const found = activePage.layers.find((l) => l.id === selectedIds[0]);
+    return found?.kind === 'video' ? found.id : null;
+  }, [activePage.layers, selectedIds]);
+
   useEffect(() => {
     const el = viewportRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
@@ -120,15 +147,30 @@ export function ArtboardStage({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code === 'Space') {
-        const tag = (e.target as HTMLElement | null)?.tagName;
-        if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
-          setSpacePressed(true);
+      if (e.code === 'Space' || e.key === ' ') {
+        const target = e.target as HTMLElement | null;
+        const isTextInput = Boolean(
+          target &&
+            (target.tagName === 'INPUT' ||
+              target.tagName === 'TEXTAREA' ||
+              target.tagName === 'SELECT' ||
+              target.isContentEditable),
+        );
+        if (isTextInput || editingLayerId) return;
+
+        if (selectedVideoLayerId) {
+          e.preventDefault();
+          if (!e.repeat) {
+            videoHandlesRef.current.get(selectedVideoLayerId)?.togglePlayPause();
+          }
+          return;
         }
+
+        setSpacePressed(true);
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.code === 'Space') setSpacePressed(false);
+      if (e.code === 'Space' || e.key === ' ') setSpacePressed(false);
     };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
@@ -136,7 +178,7 @@ export function ArtboardStage({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, []);
+  }, [selectedVideoLayerId, editingLayerId]);
 
   const fitScale = useMemo(() => {
     const padX = 96;
@@ -643,34 +685,57 @@ export function ArtboardStage({
   const isTransparent = activePage.background.mode === 'transparent' || showCheckerboard;
   const activePageIdx = pages.findIndex((p) => p.id === activePage.id);
 
+  const resolveDropPoint = (e: ReactDragEvent<HTMLDivElement>) => {
+    const rect = artboardRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return undefined;
+    const dropX = ((e.clientX - rect.left) / rect.width) * activePage.width;
+    const dropY = ((e.clientY - rect.top) / rect.height) * activePage.height;
+    return {
+      x: Math.max(0, Math.min(activePage.width, dropX)),
+      y: Math.max(0, Math.min(activePage.height, dropY)),
+    };
+  };
+
   const handleStageDragOver = (e: ReactDragEvent<HTMLDivElement>) => {
-    if (e.dataTransfer.types.includes(STOCK_PHOTO_DRAG_MIME)) {
+    if (
+      e.dataTransfer.types.includes(STOCK_PHOTO_DRAG_MIME) ||
+      e.dataTransfer.types.includes(UPLOAD_ASSET_DRAG_MIME) ||
+      e.dataTransfer.types.includes('Files')
+    ) {
       e.preventDefault();
       e.dataTransfer.dropEffect = 'copy';
     }
   };
 
   const handleStageDrop = (e: ReactDragEvent<HTMLDivElement>) => {
-    const raw = e.dataTransfer.getData(STOCK_PHOTO_DRAG_MIME);
-    if (!raw || !onDropStockPhoto) return;
-    e.preventDefault();
-    try {
-      const photo = JSON.parse(raw) as StockPhoto;
-      const rect = artboardRef.current?.getBoundingClientRect();
-      if (rect && rect.width > 0 && rect.height > 0) {
-        const dropX = ((e.clientX - rect.left) / rect.width) * activePage.width;
-        const dropY = ((e.clientY - rect.top) / rect.height) * activePage.height;
-        onDropStockPhoto(photo, {
-          x: Math.max(0, Math.min(activePage.width, dropX)),
-          y: Math.max(0, Math.min(activePage.height, dropY)),
-        });
-      } else {
-        onDropStockPhoto(photo);
+    const dropPoint = resolveDropPoint(e);
+
+    const rawStock = e.dataTransfer.getData(STOCK_PHOTO_DRAG_MIME);
+    if (rawStock && onDropStockPhoto) {
+      e.preventDefault();
+      try {
+        const photo = JSON.parse(rawStock) as StockPhoto;
+        onDropStockPhoto(photo, dropPoint);
+      } catch {
+        // Ignore invalid drag payload
       }
-    } catch {
-      // Ignore invalid drag payload
+      return;
+    }
+
+    const assetId = e.dataTransfer.getData(UPLOAD_ASSET_DRAG_MIME);
+    if (assetId && onDropUploadAsset) {
+      e.preventDefault();
+      onDropUploadAsset(assetId, dropPoint);
+      return;
+    }
+
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0 && onDropFiles) {
+      e.preventDefault();
+      onDropFiles(e.dataTransfer.files, dropPoint);
     }
   };
+
+  const bgVideoUrl = resolveTemplateAssetUrl(activePage.backgroundVideo?.url);
 
   return (
     <div className="cnv-center-col">
@@ -721,6 +786,21 @@ export function ArtboardStage({
               />
             )}
 
+            {bgVideoUrl && (
+              <video
+                className="cnv-artboard-bg-video"
+                src={bgVideoUrl}
+                crossOrigin="anonymous"
+                loop={activePage.backgroundVideo?.loop !== false}
+                muted={activePage.backgroundVideo?.muted !== false}
+                playsInline
+                autoPlay
+                style={{
+                  opacity: activePage.backgroundVideo?.opacity ?? 0.4,
+                }}
+              />
+            )}
+
             {textureCss.opacity > 0 && (
               <div
                 className="cnv-artboard-texture"
@@ -767,6 +847,16 @@ export function ArtboardStage({
                     layer={layer}
                     scale={effectiveScale}
                     editing={isEditing}
+                    interactive
+                    selected={isSelected}
+                    onToggleMute={
+                      layer.kind === 'video'
+                        ? (muted) => onUpdateLayer?.(layer.id, { muted })
+                        : undefined
+                    }
+                    registerVideoHandle={
+                      layer.kind === 'video' ? registerVideoHandle : undefined
+                    }
                     onChangeText={(next) => {
                       onLiveUpdateLayers((prev) =>
                         prev.map((l) => (l.id === layer.id ? { ...l, text: next } : l)),
@@ -947,7 +1037,7 @@ export function ArtboardStage({
           <button
             type="button"
             className={`cnv-zoom-icon ${panTool ? 'active' : ''}`}
-            title="Pan canvas (or hold Space + drag)"
+            title="Pan artboard (or hold Space + drag)"
             onClick={() => setPanTool((v) => !v)}
           >
             <Hand size={13} />

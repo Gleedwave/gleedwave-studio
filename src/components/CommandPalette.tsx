@@ -81,7 +81,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
         group: 'Workspace' as const,
         label: tool.name,
         subtitle: `${tool.category} · ${tool.tagline}`,
-        keywords: `${tool.name} ${tool.shortName} ${tool.category} ${tool.engine} ${tool.path}`,
+        keywords: `${tool.name} ${tool.shortName} ${tool.category} ${tool.engine} ${tool.path}${tool.id === 'canvas' ? ' canvas design' : ''}`,
         toolId: tool.id,
         internalPath: tool.path,
       })),

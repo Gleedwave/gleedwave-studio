@@ -1,4 +1,5 @@
-import { useId } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { Play, Pause, Square, Volume2, VolumeX, Film } from 'lucide-react';
 import {
   buildBackgroundCss,
   buildShapeFillDef,
@@ -7,20 +8,302 @@ import {
 } from './shapeSvg';
 import type { CanvasLayer, CanvasPageData } from './types';
 
+export interface VideoPlaybackHandle {
+  play: () => void;
+  pause: () => void;
+  togglePlayPause: () => void;
+  stop: () => void;
+}
+
+export function formatMediaTime(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return '0:00';
+  const total = Math.floor(sec);
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
+interface VideoLayerVisualProps {
+  layer: CanvasLayer;
+  scale: number;
+  shadowCss?: string;
+  interactive?: boolean;
+  selected?: boolean;
+  onToggleMute?: (muted: boolean) => void;
+  registerVideoHandle?: (layerId: string, handle: VideoPlaybackHandle | null) => void;
+}
+
+function VideoLayerVisual({
+  layer,
+  scale,
+  shadowCss,
+  interactive = false,
+  selected = false,
+  onToggleMute,
+  registerVideoHandle,
+}: VideoLayerVisualProps) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState<number>(layer.durationSec ?? 0);
+  const [localMuted, setLocalMuted] = useState<boolean>(Boolean(layer.muted));
+
+  const isMuted = onToggleMute ? Boolean(layer.muted) : localMuted;
+
+  useEffect(() => {
+    setLocalMuted(Boolean(layer.muted));
+  }, [layer.muted]);
+
+  useEffect(() => {
+    if (videoRef.current) {
+      videoRef.current.muted = isMuted;
+    }
+  }, [isMuted]);
+
+  useEffect(() => {
+    if (typeof layer.durationSec === 'number' && layer.durationSec > 0 && duration <= 0) {
+      setDuration(layer.durationSec);
+    }
+  }, [layer.durationSec, duration]);
+
+  const setMutedState = useCallback(
+    (nextMuted: boolean) => {
+      if (videoRef.current) {
+        videoRef.current.muted = nextMuted;
+      }
+      setLocalMuted(nextMuted);
+      onToggleMute?.(nextMuted);
+    },
+    [onToggleMute],
+  );
+
+  const play = useCallback(() => {
+    const vid = videoRef.current;
+    if (!vid) return;
+    if (vid.ended) {
+      vid.currentTime = 0;
+      setCurrentTime(0);
+    }
+    const promise = vid.play();
+    if (promise && typeof promise.catch === 'function') {
+      void promise.catch(() => {
+        // Fallback: if browser blocks unmuted playback, mute and retry cleanly
+        vid.muted = true;
+        setLocalMuted(true);
+        onToggleMute?.(true);
+        void vid.play().catch(() => {});
+      });
+    }
+  }, [onToggleMute]);
+
+  const pause = useCallback(() => {
+    const vid = videoRef.current;
+    if (!vid) return;
+    vid.pause();
+    setIsPlaying(false);
+    setCurrentTime(vid.currentTime || 0);
+  }, []);
+
+  const stop = useCallback(() => {
+    const vid = videoRef.current;
+    if (!vid) return;
+    vid.pause();
+    vid.currentTime = 0;
+    setIsPlaying(false);
+    setCurrentTime(0);
+  }, []);
+
+  const togglePlayPause = useCallback(() => {
+    const vid = videoRef.current;
+    if (!vid) return;
+    if (vid.paused || vid.ended) {
+      play();
+    } else {
+      pause();
+    }
+  }, [play, pause]);
+
+  useEffect(() => {
+    if (!interactive || !registerVideoHandle) return;
+    registerVideoHandle(layer.id, { play, pause, togglePlayPause, stop });
+    return () => {
+      registerVideoHandle(layer.id, null);
+    };
+  }, [interactive, registerVideoHandle, layer.id, play, pause, togglePlayPause, stop]);
+
+  useEffect(() => {
+    if (!isPlaying) return;
+    let rafId = 0;
+    const tick = () => {
+      const vid = videoRef.current;
+      if (vid) {
+        setCurrentTime(vid.currentTime || 0);
+        if (Number.isFinite(vid.duration) && vid.duration > 0) {
+          setDuration(vid.duration);
+        }
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [isPlaying]);
+
+  const f = layer.filters ?? { brightness: 100, contrast: 100, saturation: 100, blur: 0 };
+  const filterParts = [
+    f.brightness !== 100 ? `brightness(${f.brightness}%)` : '',
+    f.contrast !== 100 ? `contrast(${f.contrast}%)` : '',
+    f.saturation !== 100 ? `saturate(${f.saturation}%)` : '',
+    f.blur > 0 ? `blur(${f.blur * scale}px)` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const flipTransform =
+    layer.flipH || layer.flipV
+      ? `scale(${layer.flipH ? -1 : 1}, ${layer.flipV ? -1 : 1})`
+      : undefined;
+
+  const displayDuration =
+    Number.isFinite(duration) && duration > 0 ? duration : (layer.durationSec ?? 0);
+
+  return (
+    <div
+      className="cnv-video-layer-wrap"
+      style={{
+        width: '100%',
+        height: '100%',
+        borderRadius: (layer.radius ?? 0) * scale,
+        overflow: 'hidden',
+        boxShadow: shadowCss,
+        background: '#0f172a',
+        position: 'relative',
+      }}
+    >
+      {layer.src ? (
+        <video
+          ref={videoRef}
+          data-layer-video-id={interactive ? layer.id : undefined}
+          src={layer.src}
+          poster={layer.poster}
+          crossOrigin="anonymous"
+          playsInline
+          loop={layer.loop !== false}
+          muted={isMuted}
+          preload="metadata"
+          onLoadedMetadata={(e) => {
+            const vid = e.currentTarget;
+            if (Number.isFinite(vid.duration) && vid.duration > 0) {
+              setDuration(vid.duration);
+            }
+          }}
+          onDurationChange={(e) => {
+            const vid = e.currentTarget;
+            if (Number.isFinite(vid.duration) && vid.duration > 0) {
+              setDuration(vid.duration);
+            }
+          }}
+          onTimeUpdate={(e) => {
+            setCurrentTime(e.currentTarget.currentTime || 0);
+          }}
+          onSeeked={(e) => {
+            setCurrentTime(e.currentTarget.currentTime || 0);
+          }}
+          onPlay={() => setIsPlaying(true)}
+          onPause={() => setIsPlaying(false)}
+          onEnded={(e) => {
+            if (!e.currentTarget.loop) {
+              setIsPlaying(false);
+            }
+          }}
+          style={{
+            width: '100%',
+            height: '100%',
+            objectFit: layer.fit ?? 'cover',
+            display: 'block',
+            transform: flipTransform,
+            filter: filterParts || undefined,
+            pointerEvents: 'none',
+          }}
+        />
+      ) : (
+        <div className="cnv-video-empty-placeholder">
+          <Film size={24} />
+        </div>
+      )}
+
+      {interactive && (
+        <div
+          className={`cnv-video-transport ${selected ? 'visible' : ''}`}
+          role="group"
+          aria-label="Video playback controls"
+          data-video-transport={layer.id}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            className={`cnv-video-ctrl-btn ${isPlaying ? 'active' : ''}`}
+            data-video-control="play-pause"
+            aria-label={isPlaying ? 'Pause video' : 'Play video'}
+            title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
+            onClick={togglePlayPause}
+          >
+            {isPlaying ? <Pause size={13} /> : <Play size={13} />}
+          </button>
+
+          <button
+            type="button"
+            className="cnv-video-ctrl-btn"
+            data-video-control="stop"
+            aria-label="Stop video"
+            title="Stop (reset to 0:00)"
+            onClick={stop}
+          >
+            <Square size={11} />
+          </button>
+
+          <span className="cnv-video-time mono" data-video-control="time">
+            {formatMediaTime(currentTime)} / {formatMediaTime(displayDuration)}
+          </span>
+
+          <button
+            type="button"
+            className={`cnv-video-ctrl-btn ${isMuted ? 'muted' : ''}`}
+            data-video-control="mute"
+            aria-label={isMuted ? 'Unmute video' : 'Mute video'}
+            title={isMuted ? 'Unmute' : 'Mute'}
+            onClick={() => setMutedState(!isMuted)}
+          >
+            {isMuted ? <VolumeX size={13} /> : <Volume2 size={13} />}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 interface LayerVisualProps {
   layer: CanvasLayer;
   scale?: number;
   editing?: boolean;
+  interactive?: boolean;
+  selected?: boolean;
   onChangeText?: (next: string) => void;
   onFinishEdit?: () => void;
+  onToggleMute?: (muted: boolean) => void;
+  registerVideoHandle?: (layerId: string, handle: VideoPlaybackHandle | null) => void;
 }
 
 export function LayerVisual({
   layer,
   scale = 1,
   editing = false,
+  interactive = false,
+  selected = false,
   onChangeText,
   onFinishEdit,
+  onToggleMute,
+  registerVideoHandle,
 }: LayerVisualProps) {
   const uid = useId().replace(/:/g, '');
 
@@ -116,6 +399,20 @@ export function LayerVisual({
           />
         ) : null}
       </div>
+    );
+  }
+
+  if (layer.kind === 'video') {
+    return (
+      <VideoLayerVisual
+        layer={layer}
+        scale={scale}
+        shadowCss={shadowCss}
+        interactive={interactive}
+        selected={selected}
+        onToggleMute={onToggleMute}
+        registerVideoHandle={registerVideoHandle}
+      />
     );
   }
 

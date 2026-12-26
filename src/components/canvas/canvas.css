@@ -2283,3 +2283,124 @@
   margin-top: 4px;
 }
 
+/* ---- Inline Video Layer Transport Controls ---- */
+
+.cnv-artboard-bg-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.cnv-video-empty-placeholder {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.cnv-video-transport {
+  position: absolute;
+  left: 50%;
+  bottom: 10px;
+  transform: translateX(-50%) translateY(4px);
+  max-width: calc(100% - 16px);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 10px 26px -8px rgba(15, 23, 42, 0.55);
+  backdrop-filter: blur(12px) saturate(160%);
+  -webkit-backdrop-filter: blur(12px) saturate(160%);
+  color: #f8fafc;
+  z-index: 15;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease, transform 150ms ease;
+}
+
+.cnv-video-transport.visible,
+.cnv-layer-box:hover .cnv-video-transport,
+.cnv-layer-box:focus-within .cnv-video-transport {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(-50%) translateY(0);
+}
+
+.cnv-video-ctrl-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.1);
+  color: #f8fafc;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, border-color 120ms ease, transform 100ms ease;
+}
+
+.cnv-video-ctrl-btn:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.cnv-video-ctrl-btn:active {
+  transform: scale(0.94);
+}
+
+.cnv-video-ctrl-btn.active {
+  background: #2563eb;
+  border-color: rgba(147, 197, 253, 0.55);
+  color: #ffffff;
+}
+
+.cnv-video-ctrl-btn.muted {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.18);
+}
+
+.cnv-video-time {
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: rgba(248, 250, 252, 0.94);
+  padding: 0 4px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.cnv-upload-thumb-btn {
+  position: relative;
+}
+
+.cnv-upload-thumb-btn video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.cnv-upload-video-badge {
+  position: absolute;
+  bottom: 4px;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.82);
+  color: #f8fafc;
+  font-size: 0.6rem;
+  font-weight: 700;
+  line-height: 1.3;
+}

@@ -330,7 +330,7 @@ export function TopHeaderBar({
                 <ImageIcon size={14} />
                 <div>
                   <strong>Design Cover Art → /design</strong>
-                  <span>Opens 1080×1080 cover in Gleedwave Canvas</span>
+                  <span>Opens 1080×1080 cover in Gleedwave Design</span>
                 </div>
               </button>
               <button

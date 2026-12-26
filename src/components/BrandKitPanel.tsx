@@ -196,7 +196,7 @@ export function BrandKitPanel() {
             <span className="bk-r2-pill mono">{getBrandKitR2Path(activeKit)}</span>
           </div>
           <p className="bk-page-sub">
-            Shared across Canvas, Photo Export watermarks, and Cut titles &amp; brand overlays.
+            Shared across Design, Photo Export watermarks, and Cut titles &amp; brand overlays.
           </p>
         </div>
 
@@ -508,7 +508,7 @@ export function BrandKitPanel() {
               className="bk-type-body"
               style={{ fontFamily: activeKit.fonts.body, color: lightNeutral, opacity: 0.84 }}
             >
-              Your heading, body, and mono fonts sync cleanly across Canvas designs, Cut lower
+              Your heading, body, and mono fonts sync cleanly across Design projects, Cut lower
               thirds, and burned-in captions.
             </p>
             <div

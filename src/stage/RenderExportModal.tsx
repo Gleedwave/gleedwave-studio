@@ -526,7 +526,7 @@ export function RenderExportModal({
               disabled={busy}
               onClick={() => void onHandoff('design')}
             >
-              <LayoutTemplate size={12} /> Design (Canvas)
+              <LayoutTemplate size={12} /> Design
             </button>
             <button
               type="button"

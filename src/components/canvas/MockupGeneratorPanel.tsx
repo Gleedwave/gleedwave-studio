@@ -261,7 +261,7 @@ export function MockupGeneratorPanel({
           className="cnv-load-more-btn"
           onClick={() => void handleInsertIntoCanvas()}
         >
-          <Layers size={13} /> Insert into Canvas
+          <Layers size={13} /> Insert into Design
         </button>
         <button
           id="canvas-mockup-export-png-btn"

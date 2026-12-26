@@ -33,7 +33,7 @@ export interface StudioHandoffState {
 
 export function getProjectRoute(project: StudioProjectSummary): string {
   if (project.toolId === 'canvas') {
-    return `/canvas/edit/${encodeURIComponent(project.id)}`;
+    return `/design/edit/${encodeURIComponent(project.id)}`;
   }
   const tool = STUDIO_TOOLS.find((t) => t.id === project.toolId);
   return `${tool?.path ?? '/'}?project=${encodeURIComponent(project.id)}`;
@@ -128,16 +128,16 @@ export function inferToolFromPrompt(rawPrompt: string): InferredToolRoute {
 
   return {
     toolId: 'canvas',
-    label: 'Canvas',
-    category: 'Design',
-    path: '/canvas',
+    label: 'Design',
+    category: 'Layout',
+    path: '/design',
     reason: 'Visual layout & social design',
   };
 }
 
 function summarizeCanvasDoc(doc: CanvasDocument): string {
   const first = doc.pages[0];
-  if (!first) return 'Canvas Design';
+  if (!first) return 'Design';
   return `${first.width}×${first.height} · ${doc.pages.length} ${doc.pages.length === 1 ? 'page' : 'pages'}`;
 }
 
@@ -169,7 +169,7 @@ export async function launchPromptInStudio(
       studioPrompt: prompt,
       brainContext,
     };
-    navigate(`/canvas/edit/${encodeURIComponent(projectId)}`, { state });
+    navigate(`/design/edit/${encodeURIComponent(projectId)}`, { state });
     return route;
   }
 
@@ -241,7 +241,7 @@ export async function launchUploadedFileInStudio(
       summary: summarizeCanvasDoc(doc),
       data: doc,
     });
-    navigate(`/canvas/edit/${encodeURIComponent(projectId)}`, {
+    navigate(`/design/edit/${encodeURIComponent(projectId)}`, {
       state: {
         studioStarter: 'upload',
         studioPrompt: promptHint.trim() || undefined,
@@ -279,7 +279,7 @@ export async function launchNewProjectInTool(
       summary: summarizeCanvasDoc(doc),
       data: doc,
     });
-    navigate(`/canvas/edit/${encodeURIComponent(projectId)}`);
+    navigate(`/design/edit/${encodeURIComponent(projectId)}`);
     return;
   }
 

@@ -28,6 +28,10 @@ import {
   Minus,
   Plus,
   ImagePlus,
+  Film,
+  Volume2,
+  VolumeX,
+  Repeat,
   Palette,
 } from 'lucide-react';
 import {
@@ -53,6 +57,7 @@ interface TopPropertyBarProps {
   onOpenBackgroundTab: () => void;
   onUpdateSelected: (patch: Partial<CanvasLayer>) => void;
   onReplaceSelectedImage: (file: File) => void;
+  onReplaceSelectedVideo?: (file: File) => void;
   onAlign: (edge: AlignEdge) => void;
   onReorder: (dir: 'up' | 'down') => void;
   onToggleLock: () => void;
@@ -74,6 +79,7 @@ export function TopPropertyBar({
   onOpenBackgroundTab,
   onUpdateSelected,
   onReplaceSelectedImage,
+  onReplaceSelectedVideo,
   onAlign,
   onReorder,
   onToggleLock,
@@ -84,6 +90,7 @@ export function TopPropertyBar({
 }: TopPropertyBarProps) {
   const [popover, setPopover] = useState<OpenPopover>(null);
   const replaceImgRef = useRef<HTMLInputElement>(null);
+  const replaceVideoRef = useRef<HTMLInputElement>(null);
 
   const togglePopover = (next: OpenPopover) => {
     setPopover((prev) => (prev === next ? null : next));
@@ -97,10 +104,10 @@ export function TopPropertyBar({
   return (
     <div className="cnv-propbar" role="toolbar" aria-label="Contextual properties">
       <div className="cnv-propbar-left">
-        {/* NOTHING SELECTED: Canvas background color / gradient picker */}
+        {/* NOTHING SELECTED: Design background color / gradient picker */}
         {selectedLayers.length === 0 && (
           <>
-            <label className="cnv-prop-color" title="Canvas background color">
+            <label className="cnv-prop-color" title="Design background color">
               <span
                 className="cnv-color-dot"
                 style={{
@@ -123,7 +130,7 @@ export function TopPropertyBar({
                     colorA: e.target.value,
                   })
                 }
-                aria-label="Canvas background color"
+                aria-label="Design background color"
               />
             </label>
 
@@ -195,7 +202,7 @@ export function TopPropertyBar({
               id="canvas-font-family-select"
               value={single.fontFamily ?? FONT_OPTIONS[0].family}
               brandFonts={brandFonts}
-              ariaLabel="Canvas font family"
+              ariaLabel="Design font family"
               onChange={(cssFamily) => onUpdateSelected({ fontFamily: cssFamily })}
             />
 
@@ -750,6 +757,163 @@ export function TopPropertyBar({
               <option value="contain">Fit Inside</option>
               <option value="fill">Stretch</option>
             </select>
+
+            <button
+              type="button"
+              className={`cnv-prop-icon ${single.flipH ? 'active' : ''}`}
+              title="Flip horizontal"
+              onClick={() => onUpdateSelected({ flipH: !single.flipH })}
+            >
+              <FlipHorizontal2 size={14} />
+            </button>
+            <button
+              type="button"
+              className={`cnv-prop-icon ${single.flipV ? 'active' : ''}`}
+              title="Flip vertical"
+              onClick={() => onUpdateSelected({ flipV: !single.flipV })}
+            >
+              <FlipVertical2 size={14} />
+            </button>
+
+            <label className="cnv-prop-inline-slider" title="Corner radius">
+              <span>Radius</span>
+              <input
+                type="range"
+                min={0}
+                max={200}
+                value={single.radius ?? 0}
+                onChange={(e) => onUpdateSelected({ radius: Number(e.target.value) })}
+              />
+            </label>
+
+            <label className="cnv-prop-inline-slider" title="Opacity">
+              <span>Opacity</span>
+              <input
+                type="range"
+                min={0.05}
+                max={1}
+                step={0.05}
+                value={single.opacity}
+                onChange={(e) => onUpdateSelected({ opacity: Number(e.target.value) })}
+              />
+            </label>
+
+            <div className="cnv-popover-anchor">
+              <button
+                type="button"
+                className={`cnv-prop-btn ${popover === 'img-filters' ? 'active' : ''}`}
+                onClick={() => togglePopover('img-filters')}
+              >
+                <SlidersHorizontal size={13} />
+                <span>Adjust</span>
+              </button>
+              {popover === 'img-filters' && (
+                <div className="cnv-popover-card wide" onPointerDown={(e) => e.stopPropagation()}>
+                  {(
+                    [
+                      ['brightness', 'Brightness', 20, 200, '%'],
+                      ['contrast', 'Contrast', 20, 200, '%'],
+                      ['saturation', 'Saturation', 0, 200, '%'],
+                      ['blur', 'Blur', 0, 20, 'px'],
+                    ] as const
+                  ).map(([key, label, min, max, unit]) => {
+                    const f = single.filters ?? DEFAULT_FILTERS;
+                    return (
+                      <label key={key} className="cnv-slider-row">
+                        <div className="cnv-slider-head">
+                          <span>{label}</span>
+                          <span className="mono">
+                            {f[key]}
+                            {unit}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={min}
+                          max={max}
+                          value={f[key]}
+                          onChange={(e) =>
+                            onUpdateSelected({
+                              filters: { ...f, [key]: Number(e.target.value) },
+                            })
+                          }
+                        />
+                      </label>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    className="cnv-mini-btn"
+                    onClick={() => onUpdateSelected({ filters: { ...DEFAULT_FILTERS } })}
+                  >
+                    Reset Adjustments
+                  </button>
+                </div>
+              )}
+            </div>
+          </>
+        )}
+
+        {/* VIDEO SELECTED */}
+        {single && single.kind === 'video' && (
+          <>
+            {onReplaceSelectedVideo && (
+              <>
+                <input
+                  ref={replaceVideoRef}
+                  type="file"
+                  accept="video/*"
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) {
+                      onReplaceSelectedVideo(f);
+                      e.target.value = '';
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="cnv-prop-btn"
+                  onClick={() => replaceVideoRef.current?.click()}
+                  title="Replace video with a local clip"
+                >
+                  <Film size={13} />
+                  <span>Replace</span>
+                </button>
+              </>
+            )}
+
+            <select
+              className="cnv-prop-select compact"
+              aria-label="Video crop mode"
+              value={single.fit ?? 'cover'}
+              onChange={(e) => onUpdateSelected({ fit: e.target.value as ImageFit })}
+            >
+              <option value="cover">Crop / Fill</option>
+              <option value="contain">Fit Inside</option>
+              <option value="fill">Stretch</option>
+            </select>
+
+            <button
+              type="button"
+              className={`cnv-prop-btn ${single.muted ? 'active' : ''}`}
+              title={single.muted ? 'Unmute video' : 'Mute video'}
+              onClick={() => onUpdateSelected({ muted: !single.muted })}
+            >
+              {single.muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
+              <span>{single.muted ? 'Muted' : 'Sound'}</span>
+            </button>
+
+            <button
+              type="button"
+              className={`cnv-prop-btn ${single.loop !== false ? 'active' : ''}`}
+              title="Toggle loop playback"
+              onClick={() => onUpdateSelected({ loop: single.loop === false })}
+            >
+              <Repeat size={13} />
+              <span>Loop</span>
+            </button>
 
             <button
               type="button"

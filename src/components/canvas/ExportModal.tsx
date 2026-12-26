@@ -123,10 +123,10 @@ export function ExportModal({
   if (!open) return null;
 
   const slug =
-    (projectName.trim() || 'gleedwave-canvas')
+    (projectName.trim() || 'gleedwave-design')
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '') || 'gleedwave-canvas';
+      .replace(/^-|-$/g, '') || 'gleedwave-design';
 
   const targetPages = settings.scope === 'all' ? pages : [activePage];
 
@@ -139,7 +139,7 @@ export function ExportModal({
         const blob = new Blob([JSON.stringify(doc, null, 2)], {
           type: 'application/json;charset=utf-8',
         });
-        triggerBlobDownload(blob, `${slug}.canvas.json`);
+        triggerBlobDownload(blob, `${slug}.design.json`);
         setExportSuccess(`Exported full project JSON (${pages.length} ${pages.length === 1 ? 'page' : 'pages'}).`);
         return;
       }
@@ -241,10 +241,10 @@ export function ExportModal({
     navigate('/showcase', {
       state: {
         showcaseDraft: {
-          title: projectName || 'Canvas Motion Video',
+          title: projectName || 'Design Motion Video',
           file: mp4File,
           projectJson: JSON.stringify(doc),
-          tags: 'canvas,motion,studio',
+          tags: 'design,motion,studio',
         },
       },
     });
@@ -265,8 +265,8 @@ export function ExportModal({
       const { blob, ext } = await renderPageToBlob(activePage, settings);
       const form = new FormData();
       form.append('file', blob, `${slug}.${ext}`);
-      form.append('projectName', projectName || 'Gleedwave Canvas');
-      form.append('source', 'studio.gleedwave.ai/canvas');
+      form.append('projectName', projectName || 'Gleedwave Design');
+      form.append('source', 'studio.gleedwave.ai/design');
 
       const res = await fetch(`${DRIVE_API_URL.replace(/\/$/, '')}/upload`, {
         method: 'POST',

@@ -1,4 +1,4 @@
-export type LayerKind = 'text' | 'shape' | 'image';
+export type LayerKind = 'text' | 'shape' | 'image' | 'video';
 
 export type ShapeType =
   | 'rect'
@@ -127,13 +127,19 @@ export interface CanvasLayer {
   customSvg?: string; // Full inline <svg> markup (e.g. OpenTempl vector art)
   layerBlur?: number; // Soft shape blur in px (e.g. gradient aura orbs)
 
-  // Image properties
+  // Image & Video shared properties
   src?: string;
   assetId?: string;
   fit?: ImageFit;
   flipH?: boolean;
   flipV?: boolean;
   filters?: ImageFilters;
+
+  // Video properties
+  muted?: boolean;
+  loop?: boolean;
+  poster?: string;
+  durationSec?: number;
 
   // Motion & Animation properties (Short Video Templates)
   animation?: LayerAnimation;
@@ -179,6 +185,10 @@ export interface UploadedAsset {
   sizeBytes: number;
   createdAt: number;
   kind: 'upload' | 'logo';
+  mediaType?: 'image' | 'video';
+  durationSec?: number;
+  posterDataUrl?: string;
+  blob?: Blob;
 }
 
 export interface BrandPalette {
@@ -569,7 +579,9 @@ export function normalizeCanvasDocument(
 
 function normalizeLayer(l: Record<string, unknown>): CanvasLayer {
   const kind: LayerKind =
-    l.kind === 'text' || l.kind === 'shape' || l.kind === 'image' ? l.kind : 'shape';
+    l.kind === 'text' || l.kind === 'shape' || l.kind === 'image' || l.kind === 'video'
+      ? l.kind
+      : 'shape';
   const base: CanvasLayer = {
     id: typeof l.id === 'string' && l.id ? l.id : createId(kind),
     kind,
@@ -659,7 +671,7 @@ function normalizeLayer(l: Record<string, unknown>): CanvasLayer {
     base.layerBlur = typeof l.layerBlur === 'number' ? l.layerBlur : undefined;
     base.flipH = Boolean(l.flipH);
     base.flipV = Boolean(l.flipV);
-  } else if (kind === 'image') {
+  } else if (kind === 'image' || kind === 'video') {
     base.src = typeof l.src === 'string' ? l.src : '';
     base.assetId = typeof l.assetId === 'string' ? l.assetId : undefined;
     base.fit =
@@ -674,6 +686,15 @@ function normalizeLayer(l: Record<string, unknown>): CanvasLayer {
       saturation: typeof f.saturation === 'number' ? f.saturation : 100,
       blur: typeof f.blur === 'number' ? f.blur : 0,
     };
+    if (kind === 'video') {
+      base.muted = typeof l.muted === 'boolean' ? l.muted : false;
+      base.loop = typeof l.loop === 'boolean' ? l.loop : true;
+      base.poster = typeof l.poster === 'string' ? l.poster : undefined;
+      base.durationSec =
+        typeof l.durationSec === 'number' && Number.isFinite(l.durationSec) && l.durationSec >= 0
+          ? l.durationSec
+          : undefined;
+    }
   }
 
   return base;

@@ -41,10 +41,20 @@ export async function loadCanvasAssets(): Promise<UploadedAsset[]> {
       const tx = db.transaction(ASSETS_STORE, 'readonly');
       const req = tx.objectStore(ASSETS_STORE).getAll();
       req.onsuccess = () => {
-        const list = Array.isArray(req.result)
+        const rawList = Array.isArray(req.result)
           ? (req.result as UploadedAsset[])
           : [];
-        resolve(list.sort((a, b) => b.createdAt - a.createdAt));
+        const hydrated = rawList.map((item) => {
+          if (item.blob instanceof Blob && (item.mediaType === 'video' || item.mimeType?.startsWith('video/'))) {
+            return {
+              ...item,
+              mediaType: 'video' as const,
+              dataUrl: URL.createObjectURL(item.blob),
+            };
+          }
+          return item;
+        });
+        resolve(hydrated.sort((a, b) => b.createdAt - a.createdAt));
       };
       req.onerror = () => resolve([]);
     } catch {
@@ -147,6 +157,66 @@ function measureImage(dataUrl: string): Promise<{ width: number; height: number 
   });
 }
 
+export function isVideoFile(file: File): boolean {
+  return (
+    file.type.startsWith('video/') ||
+    /\.(mp4|webm|mov|m4v|ogv)$/i.test(file.name)
+  );
+}
+
+function measureVideo(
+  url: string,
+): Promise<{ width: number; height: number; durationSec: number; posterDataUrl?: string }> {
+  return new Promise((resolve) => {
+    const vid = document.createElement('video');
+    vid.crossOrigin = 'anonymous';
+    vid.muted = true;
+    vid.playsInline = true;
+    vid.preload = 'metadata';
+
+    let settled = false;
+    const finish = (posterDataUrl?: string) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      const w = vid.videoWidth || 1280;
+      const h = vid.videoHeight || 720;
+      const dur = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : 0;
+      vid.onloadeddata = null;
+      vid.onloadedmetadata = null;
+      vid.onerror = null;
+      vid.removeAttribute('src');
+      vid.load();
+      resolve({ width: w, height: h, durationSec: dur, posterDataUrl });
+    };
+
+    const timer = window.setTimeout(() => finish(), 3500);
+
+    vid.onloadeddata = () => {
+      let posterDataUrl: string | undefined;
+      try {
+        const w = vid.videoWidth || 640;
+        const h = vid.videoHeight || 360;
+        const scale = Math.min(1, 320 / Math.max(w, h));
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(w * scale));
+        c.height = Math.max(1, Math.round(h * scale));
+        const ctx = c.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(vid, 0, 0, c.width, c.height);
+          posterDataUrl = c.toDataURL('image/jpeg', 0.78);
+        }
+      } catch {
+        // Ignore poster capture failures
+      }
+      finish(posterDataUrl);
+    };
+
+    vid.onerror = () => finish();
+    vid.src = url;
+  });
+}
+
 export async function ingestImageFile(
   file: File,
   kind: 'upload' | 'logo' = 'upload',
@@ -163,8 +233,37 @@ export async function ingestImageFile(
     sizeBytes: file.size,
     createdAt: Date.now(),
     kind,
+    mediaType: 'image',
   };
   await saveCanvasAsset(asset);
+  return asset;
+}
+
+export async function ingestVideoFile(
+  file: File,
+  kind: 'upload' | 'logo' = 'upload',
+): Promise<UploadedAsset> {
+  const objectUrl = URL.createObjectURL(file);
+  const { width, height, durationSec, posterDataUrl } = await measureVideo(objectUrl);
+  const asset: UploadedAsset = {
+    id: createId('vid'),
+    name: file.name || 'Uploaded Video',
+    mimeType: file.type || 'video/mp4',
+    dataUrl: objectUrl,
+    width,
+    height,
+    sizeBytes: file.size,
+    createdAt: Date.now(),
+    kind,
+    mediaType: 'video',
+    durationSec,
+    posterDataUrl,
+    blob: file,
+  };
+  // Persist video blobs up to 35 MB in IndexedDB so refreshes restore cleanly
+  if (file.size <= 35 * 1024 * 1024) {
+    await saveCanvasAsset(asset);
+  }
   return asset;
 }
 

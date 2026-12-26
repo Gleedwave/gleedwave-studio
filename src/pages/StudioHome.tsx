@@ -47,8 +47,8 @@ const STARTER_CARDS: StarterCardDef[] = [
     snippet:
       'Start with a clean 1080×1080 frame, layered typography, brand palette accents, and crisp PNG/SVG export.',
     toolId: 'canvas',
-    toolLabel: 'Canvas',
-    path: '/canvas',
+    toolLabel: 'Design',
+    path: '/design',
     prompt: 'Design a social post',
   },
   {
@@ -340,7 +340,7 @@ export default function StudioHome() {
               className="gsh-prompt-icon-btn"
               onClick={() => fileInputRef.current?.click()}
               aria-label="Upload image, video, or audio file"
-              title="Open local image, video, or audio in Photo, Canvas, or Cut"
+              title="Open local image, video, or audio in Photo, Design, or Cut"
               disabled={submitting}
             >
               <ImagePlus size={18} />

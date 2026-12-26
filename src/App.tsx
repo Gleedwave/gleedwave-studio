@@ -1,5 +1,12 @@
 import { lazy, Suspense } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import {
+  BrowserRouter,
+  Routes,
+  Route,
+  Navigate,
+  useLocation,
+  useParams,
+} from 'react-router-dom';
 import { StudioLayout } from './components/StudioLayout';
 import { RouteLoading } from './components/RouteLoading';
 import StudioHome from './pages/StudioHome';
@@ -16,6 +23,19 @@ const BrainPage = lazy(() => import('./pages/BrainPage'));
 const ShowcasePage = lazy(() => import('./pages/ShowcasePage'));
 const BrandKitPage = lazy(() => import('./pages/BrandKitPage'));
 const UtilitiesPage = lazy(() => import('./pages/UtilitiesPage'));
+
+function LegacyCanvasRedirect({ to }: { to: string }) {
+  const { projectId } = useParams<{ projectId?: string }>();
+  const location = useLocation();
+  const target = projectId ? `${to}/${encodeURIComponent(projectId)}` : to;
+  return (
+    <Navigate
+      to={`${target}${location.search}${location.hash}`}
+      state={location.state}
+      replace
+    />
+  );
+}
 
 export function App() {
   return (
@@ -72,7 +92,7 @@ export function App() {
             }
           />
           <Route
-            path="canvas"
+            path="design"
             element={
               <Suspense fallback={<RouteLoading />}>
                 <CanvasHomePage />
@@ -80,7 +100,7 @@ export function App() {
             }
           />
           <Route
-            path="canvas/edit"
+            path="design/edit"
             element={
               <Suspense fallback={<RouteLoading />}>
                 <CanvasPage />
@@ -88,15 +108,19 @@ export function App() {
             }
           />
           <Route
-            path="canvas/edit/:projectId"
+            path="design/edit/:projectId"
             element={
               <Suspense fallback={<RouteLoading />}>
                 <CanvasPage />
               </Suspense>
             }
           />
-          <Route path="design" element={<Navigate to="/canvas/edit" replace />} />
-          <Route path="design/edit" element={<Navigate to="/canvas/edit" replace />} />
+          <Route path="canvas" element={<LegacyCanvasRedirect to="/design" />} />
+          <Route path="canvas/edit" element={<LegacyCanvasRedirect to="/design/edit" />} />
+          <Route
+            path="canvas/edit/:projectId"
+            element={<LegacyCanvasRedirect to="/design/edit" />}
+          />
           <Route
             path="board"
             element={

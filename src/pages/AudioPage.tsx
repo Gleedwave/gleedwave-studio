@@ -975,7 +975,7 @@ export default function AudioPage() {
         width: 1080,
         height: 1080,
       });
-      navigate(`/canvas/edit?handoff=${encodeURIComponent(id)}`);
+      navigate(`/design/edit?handoff=${encodeURIComponent(id)}`);
     } finally {
       setHandoffBusy(false);
     }

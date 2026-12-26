@@ -1598,7 +1598,7 @@ export default function CutPage() {
         const sourceLabels: Record<string, string> = {
           audio: 'Audio',
           photo: 'Photo',
-          canvas: 'Canvas',
+          canvas: 'Design',
           stage: 'Stage 3D',
           board: 'Board',
           code: 'Code',
@@ -3428,7 +3428,7 @@ export default function CutPage() {
         width: frame.width,
         height: frame.height,
       });
-      navigate(`/canvas/edit?handoff=${encodeURIComponent(id)}`);
+      navigate(`/design/edit?handoff=${encodeURIComponent(id)}`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to capture playhead frame.';
       setStatusMessage(msg);
@@ -4025,7 +4025,7 @@ export default function CutPage() {
               id="cut-handoff-menu-btn"
               type="button"
               className={`vn-top-btn labeled ${handoffMenuOpen ? 'active' : ''}`}
-              title="Send current frame to Photo, Canvas, or Drive"
+              title="Send current frame to Photo, Design, or Drive"
               aria-expanded={handoffMenuOpen}
               onClick={() => setHandoffMenuOpen((v) => !v)}
             >
@@ -4063,7 +4063,7 @@ export default function CutPage() {
                 >
                   <LayoutTemplate size={14} />
                   <span>
-                    <strong>Extract Frame → Canvas</strong>
+                    <strong>Extract Frame → Design</strong>
                     <small>Set playhead frame as thumbnail / cover</small>
                   </span>
                 </button>

@@ -41,9 +41,9 @@ interface StudioUtilityModalsProps {
 const PRIMARY_NEW_TOOLS: { id: StudioToolId; title: string; subtitle: string; badge: string }[] = [
   {
     id: 'canvas',
-    title: 'Canvas',
+    title: 'Design',
     subtitle: 'Social posts, posters, thumbnails & pitch slides',
-    badge: 'Design',
+    badge: 'Layout',
   },
   {
     id: 'cut',
@@ -241,7 +241,7 @@ export function StudioUtilityModals({
                 </div>
                 <p className="utility-paragraph">
                   Type any creative goal in the Studio Home prompt bar or drop a local image, video,
-                  or audio file. Studio automatically infers whether to open Canvas, Cut, Photo,
+                  or audio file. Studio automatically infers whether to open Design, Cut, Photo,
                   Stage, Board, Audio, or Code and applies your active Brain brand context.
                 </p>
               </div>

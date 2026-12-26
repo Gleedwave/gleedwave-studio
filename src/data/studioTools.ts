@@ -51,13 +51,13 @@ export const STUDIO_TOOLS: StudioTool[] = [
   },
   {
     id: 'canvas',
-    path: '/canvas',
-    name: 'Gleedwave Canvas',
-    shortName: 'Canvas',
-    category: 'Design',
+    path: '/design',
+    name: 'Gleedwave Design',
+    shortName: 'Design',
+    category: 'Layout',
     tagline: 'Drag-and-drop layers & starter templates',
     description:
-      'Interactive poster and thumbnail studio with drag-and-drop layers, resize handles, color/gradient backdrops, 4 starter templates, and PNG/SVG export.',
+      'Interactive poster and thumbnail studio with drag-and-drop layers, resize handles, color/gradient backdrops, starter templates, and PNG/SVG/MP4 export.',
     engine: 'Interactive Layers · PNG/SVG',
     status: 'live',
     accent: '#0f766e',

@@ -319,7 +319,7 @@ export async function fetchTemplateDocument(
       normalized.templateId = entry.id;
       for (const page of normalized.pages) {
         for (const layer of page.layers) {
-          if (layer.kind === 'image' && layer.src) {
+          if ((layer.kind === 'image' || layer.kind === 'video') && layer.src) {
             layer.src = resolveTemplateAssetUrl(layer.src);
           }
         }

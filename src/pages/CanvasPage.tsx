@@ -61,6 +61,8 @@ import {
 import {
   deleteCanvasAsset,
   ingestImageFile,
+  ingestVideoFile,
+  isVideoFile,
   loadCanvasAssets,
 } from '../components/canvas/canvasStorage';
 import {
@@ -118,7 +120,7 @@ export default function CanvasPage() {
       const p = d.pages[0];
       return p
         ? `${p.width}×${p.height} · ${d.pages.length} ${d.pages.length === 1 ? 'page' : 'pages'}`
-        : 'Canvas Design';
+        : 'Design';
     },
   });
 
@@ -256,7 +258,7 @@ export default function CanvasPage() {
         setProjectName(`${baseTitle} Thumbnail`);
         setSelectedIds([layerId]);
         showToast(
-          `Placed ${payload.sourceTool.toUpperCase()} frame as Canvas background (${targetW}×${targetH}).`,
+          `Placed ${payload.sourceTool.toUpperCase()} frame as Design background (${targetW}×${targetH}).`,
         );
       } else {
         const ratio = asset.width > 0 && asset.height > 0 ? asset.width / asset.height : 1;
@@ -290,7 +292,7 @@ export default function CanvasPage() {
           ),
         }));
         setSelectedIds([layerId]);
-        showToast(`Loaded "${baseTitle}" from ${payload.sourceTool.toUpperCase()} onto Canvas.`);
+        showToast(`Loaded "${baseTitle}" from ${payload.sourceTool.toUpperCase()} into Design.`);
       }
 
       const nextParams = new URLSearchParams(window.location.search);
@@ -509,50 +511,141 @@ export default function CanvasPage() {
     setSelectedIds(created.map((l) => l.id));
   };
 
-  // ---- Uploads & Image Replace ----
+  // ---- Uploads & Image / Video Replace ----
+
+  const buildLayerFromAsset = useCallback(
+    (asset: UploadedAsset, dropPoint?: { x: number; y: number }): CanvasLayer => {
+      const page =
+        docRef.current.pages.find((p) => p.id === docRef.current.activePageId) ??
+        docRef.current.pages[0];
+      const pageW = page?.width ?? 1080;
+      const pageH = page?.height ?? 1080;
+      const isVideo =
+        asset.mediaType === 'video' || asset.mimeType.startsWith('video/');
+      const maxDim = Math.round(Math.min(pageW, pageH) * (isVideo ? 0.64 : 0.48));
+      const ratio = asset.width > 0 && asset.height > 0 ? asset.width / asset.height : 16 / 9;
+      const w = Math.max(120, ratio >= 1 ? maxDim : Math.round(maxDim * ratio));
+      const h = Math.max(90, ratio >= 1 ? Math.round(maxDim / ratio) : maxDim);
+      const x = dropPoint
+        ? Math.round(Math.max(0, Math.min(pageW - w, dropPoint.x - w / 2)))
+        : Math.round((pageW - w) / 2);
+      const y = dropPoint
+        ? Math.round(Math.max(0, Math.min(pageH - h, dropPoint.y - h / 2)))
+        : Math.round((pageH - h) / 2);
+
+      if (isVideo) {
+        return {
+          id: createId('vid'),
+          kind: 'video',
+          name: asset.name.replace(/\.[^.]+$/, '') || 'Video Clip',
+          x,
+          y,
+          w,
+          h,
+          rotation: 0,
+          opacity: 1,
+          visible: true,
+          locked: false,
+          src: asset.dataUrl,
+          assetId: asset.id,
+          fit: 'cover',
+          radius: 12,
+          flipH: false,
+          flipV: false,
+          filters: { ...DEFAULT_FILTERS },
+          muted: false,
+          loop: true,
+          poster: asset.posterDataUrl,
+          durationSec: asset.durationSec,
+        };
+      }
+
+      return {
+        id: createId('img'),
+        kind: 'image',
+        name: asset.name.replace(/\.[^.]+$/, ''),
+        x,
+        y,
+        w: Math.max(60, w),
+        h: Math.max(60, h),
+        rotation: 0,
+        opacity: 1,
+        visible: true,
+        locked: false,
+        src: asset.dataUrl,
+        assetId: asset.id,
+        fit: 'cover',
+        radius: 12,
+        flipH: false,
+        flipV: false,
+        filters: { ...DEFAULT_FILTERS },
+      };
+    },
+    [],
+  );
 
   const handleUploadFiles = async (files: FileList | File[], kind: 'upload' | 'logo') => {
     const list = Array.from(files).filter(
-      (f) => f.type.startsWith('image/') || f.name.endsWith('.svg'),
+      (f) => f.type.startsWith('image/') || f.name.endsWith('.svg') || isVideoFile(f),
     );
     if (list.length === 0) return;
     const ingested: UploadedAsset[] = [];
     for (const file of list) {
-      const asset = await ingestImageFile(file, kind);
+      const asset = isVideoFile(file)
+        ? await ingestVideoFile(file, kind)
+        : await ingestImageFile(file, kind);
       ingested.push(asset);
     }
     setUploads((prev) => [...ingested, ...prev]);
   };
 
-  const handleInsertAsset = (asset: UploadedAsset) => {
-    const id = createId('img');
-    const maxDim = Math.round(Math.min(activePage.width, activePage.height) * 0.48);
-    const ratio = asset.width > 0 && asset.height > 0 ? asset.width / asset.height : 1;
-    const w = ratio >= 1 ? maxDim : Math.round(maxDim * ratio);
-    const h = ratio >= 1 ? Math.round(maxDim / ratio) : maxDim;
-    const newLayer: CanvasLayer = {
-      id,
-      kind: 'image',
-      name: asset.name.replace(/\.[^.]+$/, ''),
-      x: Math.round((activePage.width - w) / 2),
-      y: Math.round((activePage.height - h) / 2),
-      w: Math.max(60, w),
-      h: Math.max(60, h),
-      rotation: 0,
-      opacity: 1,
-      visible: true,
-      locked: false,
-      src: asset.dataUrl,
-      assetId: asset.id,
-      fit: 'cover',
-      radius: 12,
-      flipH: false,
-      flipV: false,
-      filters: { ...DEFAULT_FILTERS },
-    };
-    updateActivePage((p) => ({ ...p, layers: [...p.layers, newLayer] }));
-    setSelectedIds([id]);
-  };
+  const handleInsertAsset = useCallback(
+    (asset: UploadedAsset, dropPoint?: { x: number; y: number }) => {
+      const newLayer = buildLayerFromAsset(asset, dropPoint);
+      updateActivePage((p) => ({ ...p, layers: [...p.layers, newLayer] }));
+      setSelectedIds([newLayer.id]);
+    },
+    [buildLayerFromAsset, updateActivePage],
+  );
+
+  const handleDropStageFiles = useCallback(
+    async (files: FileList | File[], dropPoint?: { x: number; y: number }) => {
+      const list = Array.from(files).filter(
+        (f) => f.type.startsWith('image/') || f.name.endsWith('.svg') || isVideoFile(f),
+      );
+      if (list.length === 0) return;
+      const ingested: UploadedAsset[] = [];
+      const createdLayers: CanvasLayer[] = [];
+      for (const file of list) {
+        const asset = isVideoFile(file)
+          ? await ingestVideoFile(file, 'upload')
+          : await ingestImageFile(file, 'upload');
+        ingested.push(asset);
+        createdLayers.push(buildLayerFromAsset(asset, dropPoint));
+      }
+      setUploads((prev) => [...ingested, ...prev]);
+      updateActivePage((p) => ({ ...p, layers: [...p.layers, ...createdLayers] }));
+      const last = createdLayers[createdLayers.length - 1];
+      if (last) {
+        setSelectedIds([last.id]);
+        showToast(
+          last.kind === 'video'
+            ? `Added video "${last.name}" to Design.`
+            : `Added "${last.name}" to Design.`,
+        );
+      }
+    },
+    [buildLayerFromAsset, updateActivePage, showToast],
+  );
+
+  const handleDropUploadAsset = useCallback(
+    (assetId: string, dropPoint?: { x: number; y: number }) => {
+      const asset = uploads.find((u) => u.id === assetId);
+      if (!asset) return;
+      handleInsertAsset(asset, dropPoint);
+    },
+    [uploads, handleInsertAsset],
+  );
 
   const handleInsertStockPhoto = useCallback(
     async (
@@ -622,12 +715,43 @@ export default function CanvasPage() {
     }));
   };
 
+  const handleReplaceSelectedVideo = async (file: File) => {
+    if (selectedIds.length !== 1) return;
+    const asset = await ingestVideoFile(file, 'upload');
+    setUploads((prev) => [asset, ...prev]);
+    updateActivePage((p) => ({
+      ...p,
+      layers: p.layers.map((l) =>
+        l.id === selectedIds[0] && l.kind === 'video'
+          ? {
+              ...l,
+              src: asset.dataUrl,
+              assetId: asset.id,
+              poster: asset.posterDataUrl,
+              durationSec: asset.durationSec,
+              name: asset.name.replace(/\.[^.]+$/, '') || 'Video Clip',
+            }
+          : l,
+      ),
+    }));
+  };
+
   const handleDeleteAsset = async (id: string) => {
     await deleteCanvasAsset(id);
     setUploads((prev) => prev.filter((a) => a.id !== id));
   };
 
   // ---- Selection & Layer Operations ----
+
+  const handleUpdateLayer = useCallback(
+    (layerId: string, patch: Partial<CanvasLayer>) => {
+      updateActivePage((p) => ({
+        ...p,
+        layers: p.layers.map((l) => (l.id === layerId ? { ...l, ...patch } : l)),
+      }));
+    },
+    [updateActivePage],
+  );
 
   const handleUpdateSelected = (patch: Partial<CanvasLayer>) => {
     if (selectedIds.length === 0) return;
@@ -840,7 +964,7 @@ export default function CanvasPage() {
       };
     });
     setResizeMenuOpen(false);
-    showToast(`Resized canvas to ${nextW}×${nextH}px`);
+    showToast(`Resized design to ${nextW}×${nextH}px`);
   };
 
   const handleUpdateBackground = (patch: Partial<PageBackground>) => {
@@ -855,17 +979,17 @@ export default function CanvasPage() {
   const handleQuickExport = async (fmt: ExportFormat) => {
     setShareMenuOpen(false);
     const slug =
-      (projectName.trim() || 'gleedwave-canvas')
+      (projectName.trim() || 'gleedwave-design')
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-|-$/g, '') || 'gleedwave-canvas';
+        .replace(/^-|-$/g, '') || 'gleedwave-design';
 
     if (fmt === 'json') {
       const blob = new Blob([JSON.stringify(doc, null, 2)], {
         type: 'application/json;charset=utf-8',
       });
-      triggerBlobDownload(blob, `${slug}.canvas.json`);
-      showToast(`Exported ${slug}.canvas.json`);
+      triggerBlobDownload(blob, `${slug}.design.json`);
+      showToast(`Exported ${slug}.design.json`);
       return;
     }
 
@@ -1024,7 +1148,7 @@ export default function CanvasPage() {
         quality: 0.95,
         transparentBg: false,
       });
-      const baseName = (projectName.trim() || 'Canvas Design').slice(0, 48);
+      const baseName = (projectName.trim() || 'Untitled Design').slice(0, 48);
       const id = await createStudioHandoff({
         sourceTool: 'canvas',
         targetTool: target,
@@ -1053,9 +1177,9 @@ export default function CanvasPage() {
         transparentBg: false,
       });
       const slug =
-        (projectName.trim() || 'gleedwave-canvas')
+        (projectName.trim() || 'gleedwave-design')
           .toLowerCase()
-          .replace(/[^a-z0-9]+/g, '-') || 'gleedwave-canvas';
+          .replace(/[^a-z0-9]+/g, '-') || 'gleedwave-design';
       const res = await saveBlobToGleedwaveDrive(blob, `${slug}.png`);
       showToast(res.message);
     } finally {
@@ -1191,18 +1315,18 @@ export default function CanvasPage() {
 
   return (
     <div className={`cnv-root ${darkSurround ? 'dark-surround' : ''}`}>
-      {/* 1. Compact Canva-Style Single-Row Top Toolbar */}
+      {/* 1. Compact Single-Row Top Toolbar */}
       <header className="cnv-topbar">
-        {/* Left: Back to Canvas, Project Name, Undo/Redo, Saved status */}
+        {/* Left: Back to Design, Project Name, Undo/Redo, Saved status */}
         <div className="cnv-topbar-left">
           <Link
             id="canvas-back-home-btn"
-            to="/canvas"
+            to="/design"
             className="cnv-back-btn"
-            title="Back to Canvas Home"
+            title="Back to Design Home"
           >
             <ArrowLeft size={14} />
-            <span>Back to Canvas</span>
+            <span>Back to Design</span>
           </Link>
 
           <span className="cnv-prop-sep" />
@@ -1254,7 +1378,7 @@ export default function CanvasPage() {
           )}
         </div>
 
-        {/* Center: Resize / Canvas Dimensions Preset Dropdown */}
+        {/* Center: Resize / Design Dimensions Preset Dropdown */}
         <div
           className="cnv-topbar-center cnv-dropdown-anchor"
           onPointerDown={(e) => e.stopPropagation()}
@@ -1269,7 +1393,7 @@ export default function CanvasPage() {
               setCustomH(activePage.height);
               setResizeMenuOpen((v) => !v);
             }}
-            title="Resize canvas dimensions"
+            title="Resize design dimensions"
           >
             <Maximize2 size={12} />
             <span className="cnv-resize-label">{currentPresetLabel}</span>
@@ -1281,7 +1405,7 @@ export default function CanvasPage() {
 
           {resizeMenuOpen && (
             <div className="cnv-dropdown-panel resize-dropdown">
-              <div className="cnv-dropdown-head">Resize Canvas</div>
+              <div className="cnv-dropdown-head">Resize Design</div>
 
               <div className="cnv-size-custom-row">
                 <label>
@@ -1368,10 +1492,10 @@ export default function CanvasPage() {
             onClick={() => setDarkSurround((v) => !v)}
             title={
               darkSurround
-                ? 'Switch to light canvas surround'
-                : 'Switch to dark canvas surround'
+                ? 'Switch to light workspace surround'
+                : 'Switch to dark workspace surround'
             }
-            aria-label="Toggle dark canvas surround"
+            aria-label="Toggle dark workspace surround"
           >
             {darkSurround ? <Sun size={14} /> : <Moon size={14} />}
           </button>
@@ -1506,7 +1630,7 @@ export default function CanvasPage() {
                     onClick={() => void handleQuickExport('json')}
                   >
                     <span className="cnv-dropdown-item-l">
-                      <FileCode2 size={14} /> Canvas JSON
+                      <FileCode2 size={14} /> Design JSON
                     </span>
                     <span className="cnv-dropdown-meta">Project schema</span>
                   </button>
@@ -1653,6 +1777,9 @@ export default function CanvasPage() {
             onReplaceSelectedImage={(file) => {
               void handleReplaceSelectedImage(file);
             }}
+            onReplaceSelectedVideo={(file) => {
+              void handleReplaceSelectedVideo(file);
+            }}
             onAlign={handleAlign}
             onReorder={handleReorderSelected}
             onToggleLock={handleToggleLockSelected}
@@ -1673,6 +1800,7 @@ export default function CanvasPage() {
             onSelectIds={setSelectedIds}
             onLiveUpdateLayers={updateActivePageLayersLive}
             onCommitLayersChange={finalizeLiveLayersChange}
+            onUpdateLayer={handleUpdateLayer}
             onSelectPage={handleSelectPage}
             onAddPage={handleAddPage}
             onDuplicatePage={handleDuplicatePage}
@@ -1681,6 +1809,10 @@ export default function CanvasPage() {
             onDropStockPhoto={(photo, pt) => {
               void handleInsertStockPhoto(photo, pt, true);
             }}
+            onDropFiles={(files, pt) => {
+              void handleDropStageFiles(files, pt);
+            }}
+            onDropUploadAsset={handleDropUploadAsset}
           />
         </div>
       </div>

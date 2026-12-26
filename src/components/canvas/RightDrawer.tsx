@@ -14,6 +14,7 @@ import {
   Type,
   Shapes,
   Image as ImageIcon,
+  Film,
   X,
   Folder,
 } from 'lucide-react';
@@ -67,6 +68,7 @@ export function RightDrawer({
   const renderLayerIcon = (layer: CanvasLayer) => {
     if (layer.kind === 'text') return <Type size={13} />;
     if (layer.kind === 'image') return <ImageIcon size={13} />;
+    if (layer.kind === 'video') return <Film size={13} />;
     return <Shapes size={13} />;
   };
 

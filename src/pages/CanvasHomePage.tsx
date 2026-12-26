@@ -57,7 +57,7 @@ import {
   type TemplateCatalogCategory,
   type TemplateCatalogEntry,
 } from '../components/canvas/templateCatalog';
-import { ingestImageFile } from '../components/canvas/canvasStorage';
+import { ingestImageFile, ingestVideoFile, isVideoFile } from '../components/canvas/canvasStorage';
 import {
   createBlankCanvasDocument,
   createDocumentFromPrompt,
@@ -163,7 +163,7 @@ const AI_SUGGESTIONS = [
 
 function summarizeDoc(doc: CanvasDocument): string {
   const p = doc.pages[0];
-  if (!p) return 'Canvas Design';
+  if (!p) return 'Design';
   return `${p.width}×${p.height} · ${doc.pages.length} ${doc.pages.length === 1 ? 'page' : 'pages'}`;
 }
 
@@ -350,17 +350,17 @@ export default function CanvasHomePage() {
     );
   }, [recents, recentDocs, ownerFilter, typeFilter, sortBy]);
 
-  // Redirect legacy `/canvas?project=<id>` links directly into `/canvas/edit/:projectId`
+  // Redirect legacy `/canvas?project=<id>` or `/design?project=<id>` links directly into `/design/edit/:projectId`
   if (legacyProjectId) {
     return (
       <Navigate
-        to={`/canvas/edit/${encodeURIComponent(legacyProjectId)}`}
+        to={`/design/edit/${encodeURIComponent(legacyProjectId)}`}
         replace
       />
     );
   }
 
-  // ---- Project creation & handoff to Canvas Edit Page ----
+  // ---- Project creation & handoff to Design Edit Page ----
 
   const launchNewProject = async (name: string, document: CanvasDocument) => {
     const projectId = createProjectId('canvas');
@@ -373,7 +373,7 @@ export default function CanvasHomePage() {
       summary: summarizeDoc(document),
       data: document,
     });
-    navigate(`/canvas/edit/${encodeURIComponent(projectId)}`);
+    navigate(`/design/edit/${encodeURIComponent(projectId)}`);
   };
 
   const handleLaunchPreset = async (label: string, width: number, height: number) => {
@@ -411,7 +411,9 @@ export default function CanvasHomePage() {
   };
 
   const handleUploadLaunch = async (file: File) => {
-    const asset = await ingestImageFile(file, 'upload');
+    const asset = isVideoFile(file)
+      ? await ingestVideoFile(file, 'upload')
+      : await ingestImageFile(file, 'upload');
     const doc = createDocumentFromUploadedAsset(asset);
     const baseName = file.name.replace(/\.[^.]+$/, '') || 'Uploaded Design';
     await launchNewProject(baseName, doc);
@@ -502,11 +504,11 @@ export default function CanvasHomePage() {
     <div className="cnvh-scroll-wrap">
       <div className="cnvh-page">
         {/* 1. Soft Pastel Gradient Hero Banner */}
-        <section className="cnvh-hero" aria-label="Canvas home hero">
+        <section className="cnvh-hero" aria-label="Design home hero">
           <div className="cnvh-hero-top">
             <span className="cnvh-hero-kicker">
               <Sparkles size={14} color="#2563eb" />
-              Gleedwave Canvas
+              Gleedwave Design
             </span>
             <Link
               id="canvas-home-upgrade-btn"
@@ -520,7 +522,7 @@ export default function CanvasHomePage() {
 
           <h1 className="cnvh-hero-title">What will you design today?</h1>
 
-          <div className="cnvh-mode-pills" role="tablist" aria-label="Canvas mode">
+          <div className="cnvh-mode-pills" role="tablist" aria-label="Design mode">
             <button
               id="canvas-home-mode-designs"
               type="button"
@@ -619,7 +621,7 @@ export default function CanvasHomePage() {
             ref={uploadInputRef}
             id="canvas-home-upload-input"
             type="file"
-            accept="image/*,.svg"
+            accept="image/*,video/*,.svg"
             style={{ display: 'none' }}
             onChange={(e) => {
               const file = e.target.files?.[0];
@@ -1112,9 +1114,9 @@ export default function CanvasHomePage() {
 
           {visibleRecents.length === 0 ? (
             <div className="cnvh-empty-recents">
-              <strong>No recent Canvas designs yet</strong>
+              <strong>No recent designs yet</strong>
               <span>
-                Pick any template above, type an idea into Gleedwave AI, or start with a blank canvas.
+                Pick any template above, type an idea into Gleedwave AI, or start with a blank design.
               </span>
               <button
                 id="canvas-home-new-blank-btn"
@@ -1138,7 +1140,7 @@ export default function CanvasHomePage() {
                     className={`cnvh-recent-card ${openMenuId === proj.id ? 'menu-open' : ''}`}
                     onClick={() => {
                       if (!isRenaming) {
-                        navigate(`/canvas/edit/${encodeURIComponent(proj.id)}`);
+                        navigate(`/design/edit/${encodeURIComponent(proj.id)}`);
                       }
                     }}
                   >
@@ -1232,7 +1234,7 @@ export default function CanvasHomePage() {
                     key={proj.id}
                     className={`cnvh-recent-list-row ${openMenuId === proj.id ? 'menu-open' : ''}`}
                     onClick={() =>
-                      navigate(`/canvas/edit/${encodeURIComponent(proj.id)}`)
+                      navigate(`/design/edit/${encodeURIComponent(proj.id)}`)
                     }
                   >
                     <div className="cnvh-recent-list-thumb">
@@ -1245,7 +1247,7 @@ export default function CanvasHomePage() {
                     <div className="cnvh-recent-info">
                       <span className="cnvh-recent-title">{proj.name}</span>
                       <span className="cnvh-recent-meta">
-                        {proj.summary || 'Canvas Design'} · Edited{' '}
+                        {proj.summary || 'Design'} · Edited{' '}
                         {formatRelativeTime(proj.updatedAt)}
                       </span>
                     </div>
@@ -1373,7 +1375,7 @@ export default function CanvasHomePage() {
         >
           <div className="cnvh-modal-card wide" onClick={(e) => e.stopPropagation()}>
             <div className="cnvh-modal-head">
-              <h2 id="canvas-home-more-title">All Canvas Dimension Presets</h2>
+              <h2 id="canvas-home-more-title">All Design Dimension Presets</h2>
               <button
                 type="button"
                 className="cnv-icon-btn"

@@ -217,7 +217,7 @@ export function BrainWorkspaceContent({ mode, onClose }: BrainWorkspaceContentPr
               checked={brain.enabled}
               onChange={(e) => setEnabled(e.target.checked)}
             />
-            <span>Apply active Brain kit &amp; context across Canvas, Photo &amp; Cut</span>
+            <span>Apply active Brain kit &amp; context across Design, Photo &amp; Cut</span>
           </label>
         </div>
 
@@ -266,7 +266,7 @@ export function BrainWorkspaceContent({ mode, onClose }: BrainWorkspaceContentPr
               <div>
                 <h3 className="brain-section-title">Saved Brand Kits</h3>
                 <p className="brain-section-desc">
-                  Active kit logos, swatches, fonts, and watermark sync instantly into Canvas, Photo, and Cut.
+                  Active kit logos, swatches, fonts, and watermark sync instantly into Design, Photo, and Cut.
                 </p>
               </div>
               <button

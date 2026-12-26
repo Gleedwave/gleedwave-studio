@@ -190,7 +190,7 @@ function ShowcaseVideoCard({
               type="button"
               className="brain-mini-btn"
               onClick={() => onRemix(post)}
-              title="Open attached project.json in Canvas editor"
+              title="Open attached project.json in Design editor"
             >
               <Sparkles size={11} /> Remix
             </button>
@@ -364,7 +364,7 @@ export default function ShowcasePage() {
         summary: 'Remixed from Showcase',
         data: doc,
       });
-      navigate(`/canvas/edit/${encodeURIComponent(projectId)}`);
+      navigate(`/design/edit/${encodeURIComponent(projectId)}`);
     } catch {
       setNotice('Could not open remix project.');
     }
@@ -380,7 +380,7 @@ export default function ShowcasePage() {
               <span className="bk-r2-pill mono">R2 · Max 60s · 50 MB</span>
             </div>
             <p className="bk-page-sub">
-              Finished videos published from Cut &amp; Canvas with WebP covers and 1-click Remix.
+              Finished videos published from Cut &amp; Design with WebP covers and 1-click Remix.
             </p>
           </div>
 
@@ -588,7 +588,7 @@ export default function ShowcasePage() {
               {projectJsonText && (
                 <div className="bk-notice">
                   <Sparkles size={13} />
-                  <span>Remixable project.json attached from Canvas!</span>
+                  <span>Remixable project.json attached from Design!</span>
                 </div>
               )}
 

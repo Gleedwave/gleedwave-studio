@@ -80,26 +80,54 @@ export function createDocumentFromUploadedAsset(asset: UploadedAsset): CanvasDoc
   const w = Math.max(120, Math.round(asset.width * imgScale));
   const h = Math.max(120, Math.round(asset.height * imgScale));
 
-  const imgLayer: CanvasLayer = {
-    id: createId('img'),
-    kind: 'image',
-    name: asset.name.replace(/\.[^.]+$/, '') || 'Uploaded Image',
-    x: Math.round((pageW - w) / 2),
-    y: Math.round((pageH - h) / 2),
-    w,
-    h,
-    rotation: 0,
-    opacity: 1,
-    visible: true,
-    locked: false,
-    src: asset.dataUrl,
-    assetId: asset.id,
-    fit: 'contain',
-    radius: 12,
-    flipH: false,
-    flipV: false,
-    filters: { ...DEFAULT_FILTERS },
-  };
+  const isVideo =
+    asset.mediaType === 'video' || asset.mimeType.startsWith('video/');
+
+  const mediaLayer: CanvasLayer = isVideo
+    ? {
+        id: createId('vid'),
+        kind: 'video',
+        name: asset.name.replace(/\.[^.]+$/, '') || 'Uploaded Video',
+        x: Math.round((pageW - w) / 2),
+        y: Math.round((pageH - h) / 2),
+        w,
+        h,
+        rotation: 0,
+        opacity: 1,
+        visible: true,
+        locked: false,
+        src: asset.dataUrl,
+        assetId: asset.id,
+        fit: 'cover',
+        radius: 12,
+        flipH: false,
+        flipV: false,
+        filters: { ...DEFAULT_FILTERS },
+        muted: false,
+        loop: true,
+        poster: asset.posterDataUrl,
+        durationSec: asset.durationSec,
+      }
+    : {
+        id: createId('img'),
+        kind: 'image',
+        name: asset.name.replace(/\.[^.]+$/, '') || 'Uploaded Image',
+        x: Math.round((pageW - w) / 2),
+        y: Math.round((pageH - h) / 2),
+        w,
+        h,
+        rotation: 0,
+        opacity: 1,
+        visible: true,
+        locked: false,
+        src: asset.dataUrl,
+        assetId: asset.id,
+        fit: 'contain',
+        radius: 12,
+        flipH: false,
+        flipV: false,
+        filters: { ...DEFAULT_FILTERS },
+      };
 
   return {
     schemaVersion: 2,
@@ -118,7 +146,7 @@ export function createDocumentFromUploadedAsset(asset: UploadedAsset): CanvasDoc
           texture: 'none',
           textureOpacity: 0.14,
         },
-        layers: [imgLayer],
+        layers: [mediaLayer],
       },
     ],
   };
@@ -425,7 +453,7 @@ export function createDocumentFromPrompt(
       opacity: 0.74,
       visible: true,
       locked: false,
-      text: 'STUDIO.GLEEDWAVE.AI  ·  EDITABLE CANVAS',
+      text: 'STUDIO.GLEEDWAVE.AI  ·  GLEEDWAVE DESIGN',
       fontFamily: MONO,
       fontSize: Math.max(15, Math.round(pillSize * 0.92)),
       fontWeight: 600,

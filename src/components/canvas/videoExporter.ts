@@ -173,6 +173,22 @@ export async function exportCanvasPageToMp4({
   await preloadFontsForCanvasLayers(page.layers);
   const bgVideo = await loadOptionalBackgroundVideo(page.backgroundVideo?.url);
 
+  // Sync any mounted video layers to each frame timestamp during MP4 rendering
+  const mountedVideoLayers: { layer: CanvasLayer; el: HTMLVideoElement; origTime: number }[] = [];
+  if (typeof document !== 'undefined') {
+    for (const layer of page.layers) {
+      if (layer.kind === 'video' && layer.visible) {
+        const el = document.querySelector<HTMLVideoElement>(
+          `video[data-layer-video-id="${layer.id}"]`,
+        );
+        if (el) {
+          el.pause();
+          mountedVideoLayers.push({ layer, el, origTime: el.currentTime });
+        }
+      }
+    }
+  }
+
   const ffmpeg = await loadSelfHostedFfmpeg(
     (msg) => onStatus?.(msg),
     (pct) => onProgress?.(Math.round(5 + pct * 0.2)),
@@ -188,36 +204,45 @@ export async function exportCanvasPageToMp4({
 
   const frameNames: string[] = [];
 
-  for (let i = 0; i < totalFrames; i += 1) {
-    const tSec = i / fps;
-    const framePage = evaluateAnimatedPageAtTime(page, tSec);
-    const rendered = await renderPageToCanvas(framePage, scale, false);
+  try {
+    for (let i = 0; i < totalFrames; i += 1) {
+      const tSec = i / fps;
+      for (const item of mountedVideoLayers) {
+        await seekVideo(item.el, tSec);
+      }
+      const framePage = evaluateAnimatedPageAtTime(page, tSec);
+      const rendered = await renderPageToCanvas(framePage, scale, false);
 
-    compCtx.clearRect(0, 0, outW, outH);
-    compCtx.drawImage(rendered, 0, 0, outW, outH);
+      compCtx.clearRect(0, 0, outW, outH);
+      compCtx.drawImage(rendered, 0, 0, outW, outH);
 
-    if (bgVideo) {
-      await seekVideo(bgVideo, tSec * (page.backgroundVideo?.playbackRate ?? 1));
-      compCtx.save();
-      compCtx.globalAlpha = page.backgroundVideo?.opacity ?? 0.35;
-      compCtx.globalCompositeOperation = 'screen';
-      compCtx.drawImage(bgVideo, 0, 0, outW, outH);
-      compCtx.restore();
+      if (bgVideo) {
+        await seekVideo(bgVideo, tSec * (page.backgroundVideo?.playbackRate ?? 1));
+        compCtx.save();
+        compCtx.globalAlpha = page.backgroundVideo?.opacity ?? 0.35;
+        compCtx.globalCompositeOperation = 'screen';
+        compCtx.drawImage(bgVideo, 0, 0, outW, outH);
+        compCtx.restore();
+      }
+
+      const blob = await new Promise<Blob | null>((resolve) =>
+        compositeCanvas.toBlob((b) => resolve(b), 'image/jpeg', 0.9),
+      );
+      if (!blob) throw new Error('Frame capture failed');
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      const name = `f_${String(i).padStart(4, '0')}.jpg`;
+      await ffmpeg.writeFile(name, bytes);
+      frameNames.push(name);
+
+      if (i % 6 === 0 || i === totalFrames - 1) {
+        const pct = Math.round(25 + ((i + 1) / totalFrames) * 50);
+        onProgress?.(pct);
+        onStatus?.(`Rendering animation frames (${i + 1}/${totalFrames})…`);
+      }
     }
-
-    const blob = await new Promise<Blob | null>((resolve) =>
-      compositeCanvas.toBlob((b) => resolve(b), 'image/jpeg', 0.9),
-    );
-    if (!blob) throw new Error('Frame capture failed');
-    const bytes = new Uint8Array(await blob.arrayBuffer());
-    const name = `f_${String(i).padStart(4, '0')}.jpg`;
-    await ffmpeg.writeFile(name, bytes);
-    frameNames.push(name);
-
-    if (i % 6 === 0 || i === totalFrames - 1) {
-      const pct = Math.round(25 + ((i + 1) / totalFrames) * 50);
-      onProgress?.(pct);
-      onStatus?.(`Rendering animation frames (${i + 1}/${totalFrames})…`);
+  } finally {
+    for (const item of mountedVideoLayers) {
+      item.el.currentTime = item.origTime;
     }
   }
 
