@@ -1,1190 +1,1656 @@
 import {
+  Suspense,
+  lazy,
+  useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
-  useCallback,
-  type ChangeEvent,
 } from 'react';
-import { useNavigate } from 'react-router-dom';
-import WaveSurfer from 'wavesurfer.js';
-import RegionsPlugin, {
-  type Region,
-} from 'wavesurfer.js/dist/plugins/regions.esm.js';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
-  Play,
-  Pause,
-  Upload,
-  Scissors,
-  Volume2,
-  Repeat,
-  Sparkles,
-  RotateCcw,
-  Mic,
-  Square,
-  RefreshCw,
-  Send,
-  SlidersHorizontal,
-  ShieldCheck,
-  Loader2,
-} from 'lucide-react';
-import { EditorToolbar } from '../components/EditorToolbar';
-import { useStudioProject } from '../utils/projectStore';
+  createStudioHandoff,
+  saveBlobToGleedwaveDrive,
+} from '../lib/studioHandoff';
+import { useBrainStore } from '../utils/brainStore';
 import {
-  AUDIO_CLEANUP_PRESETS,
-  type AudioCleanupPresetId,
-  type LiveCleanupChain,
-  applyCleanupParams,
-  buildCleanupDspChain,
-  encodeAudioBufferToWav,
-  getAudioCleanupMeta,
-  renderCleanedWavBlob,
-} from '../lib/audioCleanup';
-import { createStudioHandoff } from '../lib/studioHandoff';
+  listRecentProjects,
+  subscribeRecentProjects,
+  useStudioProject,
+  type StudioProjectSummary,
+} from '../utils/projectStore';
+import type { StudioHandoffState } from '../utils/studioRouter';
+import {
+  requestAiAutoLyricSync,
+  requestAiSectionAction,
+  requestAiSongGeneration,
+  requestAiTrackTransform,
+  type AiActionResult,
+} from '../audio/aiAudioAdapter';
+import {
+  decodeBlobToAudioBuffer,
+  extractWaveformPeaks,
+  loadAudioAsset,
+  saveAudioAsset,
+} from '../audio/audioAssetStore';
+import { useAudioEntitlements } from '../audio/audioEntitlements';
+import { lyricsToPlainText, serializeLyricsToSrt } from '../audio/lyricsUtils';
+import { encodeAudioBufferToWav } from '../lib/audioCleanup';
+import {
+  FREE_SOUND_CATALOG,
+  ensureProceduralSoundAsset,
+  renderDrumPatternToBuffer,
+  triggerSynthNote,
+  type ProceduralSoundMeta,
+} from '../audio/synthAndSounds';
+import {
+  FX_PRESET_MAP,
+  SECTION_COLORS,
+  createDefaultAudioProjectState,
+  createId,
+  normalizeAudioProjectState,
+  type AudioClip,
+  type AudioStudioProjectState,
+  type BottomDockTab,
+  type DawTrack,
+  type DrumLaneId,
+  type DrumPattern,
+  type FxPresetId,
+  type LeftRailTab,
+  type LibraryTrackItem,
+  type LyricLine,
+  type SectionBlock,
+  type SectionType,
+  type StyleConsistencyPreset,
+  type SynthPresetId,
+  type TrackFxConfig,
+  type TrackKind,
+} from '../audio/types';
+import { AudioDawEngine, getProjectEndSeconds } from '../audio/webAudioEngine';
+import { BottomInstrumentDock } from '../audio/components/BottomInstrumentDock';
+import { CreateOverviewView } from '../audio/components/CreateOverviewView';
+import { LeftComposerRail } from '../audio/components/LeftComposerRail';
+import { LyricsSyncView } from '../audio/components/LyricsSyncView';
+import { RightInspectorRail } from '../audio/components/RightInspectorRail';
+import { TimelineWorkspace } from '../audio/components/TimelineWorkspace';
+import { TopHeaderBar } from '../audio/components/TopHeaderBar';
+import { TransportBar } from '../audio/components/TransportBar';
+import '../audio/audioStudio.css';
 
-interface AudioProjectState {
-  trackName: string;
-  trimStart: number;
-  trimEnd: number;
-  volume: number;
-  playbackRate: number;
-  loopRegion: boolean;
-  cleanupPreset: AudioCleanupPresetId;
-  noiseGateEnabled: boolean;
-  noiseGateThresholdDb: number;
-}
+const AudioExportModal = lazy(() =>
+  import('../audio/components/AudioExportModal').then((m) => ({
+    default: m.AudioExportModal,
+  })),
+);
 
-const DEFAULT_AUDIO_STATE: AudioProjectState = {
-  trackName: 'studio-demo-synth.wav',
-  trimStart: 0.4,
-  trimEnd: 5.4,
-  volume: 0.85,
-  playbackRate: 1,
-  loopRegion: false,
-  cleanupPreset: 'raw',
-  noiseGateEnabled: false,
-  noiseGateThresholdDb: -42,
+const MAX_HISTORY = 35;
+
+const TRACK_COLORS: Record<TrackKind, string> = {
+  audio: '#0ea5e9',
+  instrument: '#6366f1',
+  drums: '#ef4444',
+  vocal: '#14b8a6',
 };
-
-function normalizeAudioState(raw: unknown): AudioProjectState {
-  if (!raw || typeof raw !== 'object') return { ...DEFAULT_AUDIO_STATE };
-  const r = raw as Record<string, unknown>;
-  const preset: AudioCleanupPresetId =
-    r.cleanupPreset === 'voice-podcast' ||
-    r.cleanupPreset === 'warm-broadcast' ||
-    r.cleanupPreset === 'raw'
-      ? r.cleanupPreset
-      : 'raw';
-  return {
-    trackName:
-      typeof r.trackName === 'string' && r.trackName
-        ? r.trackName
-        : DEFAULT_AUDIO_STATE.trackName,
-    trimStart:
-      typeof r.trimStart === 'number' && Number.isFinite(r.trimStart)
-        ? Math.max(0, r.trimStart)
-        : DEFAULT_AUDIO_STATE.trimStart,
-    trimEnd:
-      typeof r.trimEnd === 'number' && Number.isFinite(r.trimEnd)
-        ? Math.max(0.2, r.trimEnd)
-        : DEFAULT_AUDIO_STATE.trimEnd,
-    volume:
-      typeof r.volume === 'number' && Number.isFinite(r.volume)
-        ? Math.max(0, Math.min(1, r.volume))
-        : DEFAULT_AUDIO_STATE.volume,
-    playbackRate:
-      typeof r.playbackRate === 'number' && Number.isFinite(r.playbackRate)
-        ? Math.max(0.5, Math.min(2, r.playbackRate))
-        : DEFAULT_AUDIO_STATE.playbackRate,
-    loopRegion: typeof r.loopRegion === 'boolean' ? r.loopRegion : false,
-    cleanupPreset: preset,
-    noiseGateEnabled:
-      typeof r.noiseGateEnabled === 'boolean' ? r.noiseGateEnabled : false,
-    noiseGateThresholdDb:
-      typeof r.noiseGateThresholdDb === 'number' &&
-      Number.isFinite(r.noiseGateThresholdDb)
-        ? Math.max(-60, Math.min(-10, r.noiseGateThresholdDb))
-        : DEFAULT_AUDIO_STATE.noiseGateThresholdDb,
-  };
-}
-
-function formatTime(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds < 0) return '00:00.0';
-  const mins = Math.floor(seconds / 60);
-  const secs = Math.floor(seconds % 60);
-  const tenths = Math.floor((seconds % 1) * 10);
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${tenths}`;
-}
-
-function formatRecTimer(seconds: number): string {
-  const m = Math.floor(seconds / 60);
-  const s = Math.floor(seconds % 60);
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
-
-function createDemoAudioBlob(): Blob {
-  const sampleRate = 44100;
-  const duration = 6;
-  const length = sampleRate * duration;
-  const offline = new OfflineAudioContext(2, length, sampleRate);
-  const buffer = offline.createBuffer(2, length, sampleRate);
-  const notes = [261.63, 329.63, 392.0, 523.25, 392.0, 329.63];
-
-  for (let ch = 0; ch < 2; ch += 1) {
-    const data = buffer.getChannelData(ch);
-    for (let i = 0; i < length; i += 1) {
-      const t = i / sampleRate;
-      const step = Math.min(notes.length - 1, Math.floor(t));
-      const localT = t - step;
-      const freq = notes[step];
-      const env =
-        Math.sin(Math.min(1, localT / 0.06) * (Math.PI / 2)) *
-        Math.exp(-localT * 2.4);
-      const detune = ch === 0 ? 1 : 1.003;
-      const tone =
-        0.55 * Math.sin(2 * Math.PI * freq * detune * t) +
-        0.22 * Math.sin(2 * Math.PI * freq * 2 * t) +
-        0.1 * Math.sin(2 * Math.PI * (freq / 2) * t);
-      const pad = 0.08 * Math.sin(2 * Math.PI * 130.81 * t);
-      data[i] = (tone * env + pad) * 0.55;
-    }
-  }
-
-  return encodeAudioBufferToWav(buffer);
-}
 
 export default function AudioPage() {
   const navigate = useNavigate();
-
-  const waveformRef = useRef<HTMLDivElement | null>(null);
-  const wsRef = useRef<WaveSurfer | null>(null);
-  const regionsRef = useRef<ReturnType<typeof RegionsPlugin.create> | null>(null);
-  const activeRegionRef = useRef<Region | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const objectUrlRef = useRef<string | null>(null);
-  const loopRef = useRef(false);
-
-  // Live Web Audio API cleanup DSP refs for playback
-  const liveCtxRef = useRef<AudioContext | null>(null);
-  const liveChainRef = useRef<LiveCleanupChain | null>(null);
-  const liveConnectedElRef = useRef<HTMLMediaElement | null>(null);
-  const gateRafRef = useRef<number | null>(null);
-  const cleanupRef = useRef({
-    preset: 'raw' as AudioCleanupPresetId,
-    noiseGateEnabled: false,
-    noiseGateThresholdDb: -42,
-  });
-
-  // Voice Recorder refs
-  const recMeterCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const recStreamRef = useRef<MediaStream | null>(null);
-  const recRecorderRef = useRef<MediaRecorder | null>(null);
-  const recChunksRef = useRef<Blob[]>([]);
-  const recCtxRef = useRef<AudioContext | null>(null);
-  const recAnalyserRef = useRef<AnalyserNode | null>(null);
-  const recMeterRafRef = useRef<number | null>(null);
-  const recTimerRef = useRef<number | null>(null);
-  const recHistoryRef = useRef<number[]>(new Array(48).fill(0.06));
-  const recDiscardRef = useRef(false);
+  const location = useLocation();
+  const { activeKit } = useBrainStore();
+  const { entitlements, setTierPreview } = useAudioEntitlements();
 
   const {
     projectName,
     setProjectName,
-    data: rawAudioState,
-    setData: setAudioState,
+    data: rawState,
+    setData: setProjectData,
     saveStatus,
-  } = useStudioProject<AudioProjectState>({
+  } = useStudioProject<AudioStudioProjectState>({
     toolId: 'audio',
-    defaultName: 'Podcast Voice Mix',
-    initialData: DEFAULT_AUDIO_STATE,
-    normalize: normalizeAudioState,
+    defaultName: 'Sunset Studio Mix',
+    initialData: createDefaultAudioProjectState(),
+    schemaVersion: 2,
+    normalize: normalizeAudioProjectState,
     getSummary: (raw) => {
-      const s = normalizeAudioState(raw);
-      return `${s.trackName} · ${getAudioCleanupMeta(s.cleanupPreset).label}`;
+      const s = normalizeAudioProjectState(raw);
+      return `${s.bpm} BPM · ${s.musicalKey} · ${s.tracks.length} tracks`;
     },
   });
 
-  const audioState = normalizeAudioState(rawAudioState);
+  const state = useMemo(() => normalizeAudioProjectState(rawState), [rawState]);
+  const stateRef = useRef(state);
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
 
-  const [isReady, setIsReady] = useState(false);
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [duration, setDuration] = useState(0);
-  const [currentTime, setCurrentTime] = useState(0);
-  const [statusNote, setStatusNote] = useState(
-    'Ready · Record voice or drag trim region & pick a cleanup preset',
-  );
-  const [processingExport, setProcessingExport] = useState(false);
-  const [sendingToCut, setSendingToCut] = useState(false);
+  // Undo / Redo History Stacks
+  const [undoStack, setUndoStack] = useState<AudioStudioProjectState[]>([]);
+  const [redoStack, setRedoStack] = useState<AudioStudioProjectState[]>([]);
 
-  // Voice recorder UI state
-  const [recState, setRecState] = useState<'idle' | 'recording' | 'paused'>('idle');
-  const [recSeconds, setRecSeconds] = useState(0);
-  const [recError, setRecError] = useState<string | null>(null);
-  const [hasRecordedTake, setHasRecordedTake] = useState(false);
-  const [gateOpenVisual, setGateOpenVisual] = useState(true);
-
-  const {
-    trackName,
-    trimStart,
-    trimEnd,
-    volume,
-    playbackRate,
-    loopRegion,
-    cleanupPreset,
-    noiseGateEnabled,
-    noiseGateThresholdDb,
-  } = audioState;
-
-  const patchAudio = useCallback(
-    (partial: Partial<AudioProjectState>) => {
-      setAudioState((prev) => ({
-        ...normalizeAudioState(prev),
-        ...partial,
-      }));
+  const commitState = useCallback(
+    (
+      updater: (prev: AudioStudioProjectState) => AudioStudioProjectState,
+      recordUndo = true,
+    ) => {
+      setProjectData((prevRaw) => {
+        const prev = normalizeAudioProjectState(prevRaw);
+        const next = updater(prev);
+        if (recordUndo) {
+          setUndoStack((hist) => [...hist.slice(-(MAX_HISTORY - 1)), prev]);
+          setRedoStack([]);
+        }
+        return next;
+      });
     },
-    [setAudioState],
+    [setProjectData],
+  );
+
+  const handleUndo = useCallback(() => {
+    setUndoStack((hist) => {
+      if (hist.length === 0) return hist;
+      const previous = hist[hist.length - 1];
+      setRedoStack((r) => [...r, stateRef.current]);
+      setProjectData(previous);
+      return hist.slice(0, -1);
+    });
+  }, [setProjectData]);
+
+  const handleRedo = useCallback(() => {
+    setRedoStack((hist) => {
+      if (hist.length === 0) return hist;
+      const next = hist[hist.length - 1];
+      setUndoStack((u) => [...u, stateRef.current]);
+      setProjectData(next);
+      return hist.slice(0, -1);
+    });
+  }, [setProjectData]);
+
+  // UI Selection & Dock State
+  const [leftTab, setLeftTab] = useState<LeftRailTab>('library');
+  const [selectedTrackId, setSelectedTrackId] = useState<string | null>('trk-chords');
+  const [selectedClipId, setSelectedClipId] = useState<string | null>('clip-starter-chords');
+  const [selectedSectionId, setSelectedSectionId] = useState<string | null>('sec-intro');
+  const [dockOpen, setDockOpen] = useState(true);
+  const [dockTab, setDockTab] = useState<BottomDockTab>('synth');
+  const [synthPreset, setSynthPreset] = useState<SynthPresetId>('electric-piano');
+  const [exportOpen, setExportOpen] = useState(false);
+
+  // Playback & Engine State
+  const engineRef = useRef<AudioDawEngine | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [currentTimeSec, setCurrentTimeSec] = useState(0);
+  const [activeDrumStep, setActiveDrumStep] = useState(-1);
+  const [handoffBusy, setHandoffBusy] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [lastAiResult, setLastAiResult] = useState<AiActionResult | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const [savedAudioProjects, setSavedAudioProjects] = useState<StudioProjectSummary[]>(() =>
+    listRecentProjects().filter((p) => p.toolId === 'audio'),
   );
 
   useEffect(() => {
-    loopRef.current = loopRegion;
-  }, [loopRegion]);
-
-  useEffect(() => {
-    cleanupRef.current = {
-      preset: cleanupPreset,
-      noiseGateEnabled,
-      noiseGateThresholdDb,
-    };
-    const chain = liveChainRef.current;
-    const ctx = liveCtxRef.current;
-    if (chain && ctx) {
-      applyCleanupParams(chain, cleanupRef.current, ctx.currentTime);
-      if (!noiseGateEnabled) {
-        chain.gateGain.gain.setTargetAtTime(1, ctx.currentTime, 0.02);
-      }
-    }
-  }, [cleanupPreset, noiseGateEnabled, noiseGateThresholdDb]);
-
-  // Ensure live Web Audio cleanup chain is attached to WaveSurfer's media element
-  const ensureLiveDspWired = useCallback(() => {
-    const ws = wsRef.current;
-    if (!ws) return;
-    const mediaEl = ws.getMediaElement();
-    if (!mediaEl) return;
-
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext })
-        .webkitAudioContext;
-    if (!AudioCtx) return;
-
-    if (!liveCtxRef.current) {
-      liveCtxRef.current = new AudioCtx();
-    }
-    const ctx = liveCtxRef.current;
-    if (ctx.state === 'suspended') {
-      void ctx.resume().catch(() => {});
-    }
-
-    if (liveConnectedElRef.current !== mediaEl) {
-      try {
-        const src = ctx.createMediaElementSource(mediaEl);
-        const chain = buildCleanupDspChain(ctx, cleanupRef.current);
-        src.connect(chain.input);
-        chain.output.connect(ctx.destination);
-        liveChainRef.current = chain;
-        liveConnectedElRef.current = mediaEl;
-      } catch {
-        // Fallback safely if media element was already connected
-      }
-    } else if (liveChainRef.current) {
-      applyCleanupParams(liveChainRef.current, cleanupRef.current, ctx.currentTime);
-    }
+    return subscribeRecentProjects(() => {
+      setSavedAudioProjects(listRecentProjects().filter((p) => p.toolId === 'audio'));
+    });
   }, []);
 
-  // Real-time noise gate envelope follower during playback
-  useEffect(() => {
-    if (!isPlaying) {
-      if (gateRafRef.current !== null) {
-        cancelAnimationFrame(gateRafRef.current);
-        gateRafRef.current = null;
-      }
-      return;
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
     }
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 3400);
+  }, []);
 
-    const buf = new Float32Array(256);
-    const tick = () => {
-      const chain = liveChainRef.current;
-      const ctx = liveCtxRef.current;
-      if (chain && ctx) {
-        if (cleanupRef.current.noiseGateEnabled) {
-          chain.analyser.getFloatTimeDomainData(buf);
-          let sum = 0;
-          for (let i = 0; i < buf.length; i += 1) {
-            sum += buf[i] * buf[i];
-          }
-          const rms = Math.sqrt(sum / buf.length);
-          const rmsDb = rms > 1e-6 ? 20 * Math.log10(rms) : -100;
-          const open = rmsDb >= cleanupRef.current.noiseGateThresholdDb;
-          setGateOpenVisual(open);
-          chain.gateGain.gain.setTargetAtTime(
-            open ? 1 : 0.05,
-            ctx.currentTime,
-            open ? 0.008 : 0.06,
-          );
-        } else {
-          chain.gateGain.gain.setTargetAtTime(1, ctx.currentTime, 0.02);
-        }
-      }
-      gateRafRef.current = requestAnimationFrame(tick);
-    };
+  const getEngine = useCallback(() => {
+    if (!engineRef.current) {
+      engineRef.current = new AudioDawEngine();
+    }
+    return engineRef.current;
+  }, []);
 
-    gateRafRef.current = requestAnimationFrame(tick);
+  useEffect(() => {
     return () => {
-      if (gateRafRef.current !== null) {
-        cancelAnimationFrame(gateRafRef.current);
-        gateRafRef.current = null;
+      engineRef.current?.dispose();
+      engineRef.current = null;
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
       }
     };
+  }, []);
+
+  const totalDurationSec = useMemo(() => getProjectEndSeconds(state), [state]);
+
+  // Keep master volume synced in real time
+  useEffect(() => {
+    engineRef.current?.setMasterVolumeDb(state.masterVolumeDb);
+  }, [state.masterVolumeDb]);
+
+  // Playhead animation loop
+  useEffect(() => {
+    if (!isPlaying) return;
+    let rafId = 0;
+    const tick = () => {
+      const eng = engineRef.current;
+      if (!eng) return;
+      const t = eng.getCurrentTimeSec();
+      const s = stateRef.current;
+      const limit = s.loopEnabled ? s.loopEndSec : getProjectEndSeconds(s);
+      if (t >= limit) {
+        if (s.loopEnabled) {
+          setCurrentTimeSec(s.loopStartSec);
+          void eng.startPlayback(s, s.loopStartSec, setActiveDrumStep);
+        } else {
+          eng.stop();
+          setIsPlaying(false);
+          setActiveDrumStep(-1);
+          setCurrentTimeSec(0);
+          return;
+        }
+      } else {
+        setCurrentTimeSec(t);
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
   }, [isPlaying]);
 
-  const loadAudioBlob = useCallback(
-    (blob: Blob, label: string, markProject = false) => {
-      const ws = wsRef.current;
-      if (!ws) return;
-      if (objectUrlRef.current) {
-        URL.revokeObjectURL(objectUrlRef.current);
-      }
-      const url = URL.createObjectURL(blob);
-      objectUrlRef.current = url;
-      if (markProject) {
-        patchAudio({ trackName: label });
-      }
-      setIsReady(false);
+  const handleTogglePlay = useCallback(async () => {
+    const eng = getEngine();
+    if (isPlaying) {
+      eng.stop();
       setIsPlaying(false);
-      setStatusNote(`Decoding ${label}…`);
-      void ws.load(url);
-    },
-    [patchAudio],
-  );
-
-  // Stop voice recorder resources cleanly
-  const cleanupRecorderResources = useCallback(() => {
-    if (recTimerRef.current !== null) {
-      window.clearInterval(recTimerRef.current);
-      recTimerRef.current = null;
-    }
-    if (recMeterRafRef.current !== null) {
-      cancelAnimationFrame(recMeterRafRef.current);
-      recMeterRafRef.current = null;
-    }
-    if (recStreamRef.current) {
-      recStreamRef.current.getTracks().forEach((t) => t.stop());
-      recStreamRef.current = null;
-    }
-    if (recCtxRef.current) {
-      void recCtxRef.current.close().catch(() => {});
-      recCtxRef.current = null;
-    }
-    recAnalyserRef.current = null;
-  }, []);
-
-  const drawRecorderMeter = useCallback((bars: number[], active: boolean) => {
-    const canvas = recMeterCanvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    const { width, height } = canvas;
-    ctx.clearRect(0, 0, width, height);
-
-    const count = bars.length;
-    const gap = 3;
-    const barW = Math.max(2, (width - gap * (count - 1)) / count);
-    for (let i = 0; i < count; i += 1) {
-      const amp = Math.max(0.06, Math.min(1, bars[i]));
-      const h = Math.max(3, amp * (height - 6));
-      const x = i * (barW + gap);
-      const y = (height - h) / 2;
-      ctx.fillStyle = active
-        ? amp > 0.78
-          ? '#ef4444'
-          : '#38bdf8'
-        : 'rgba(148, 163, 184, 0.35)';
-      ctx.beginPath();
-      ctx.roundRect(x, y, barW, h, 2);
-      ctx.fill();
-    }
-  }, []);
-
-  useEffect(() => {
-    drawRecorderMeter(recHistoryRef.current, false);
-  }, [drawRecorderMeter]);
-
-  useEffect(() => {
-    const container = waveformRef.current;
-    if (!container) return;
-
-    const regions = RegionsPlugin.create();
-    regionsRef.current = regions;
-
-    const ws = WaveSurfer.create({
-      container,
-      waveColor: '#94a3b8',
-      progressColor: '#2563eb',
-      cursorColor: '#38bdf8',
-      cursorWidth: 2,
-      barWidth: 3,
-      barGap: 2,
-      barRadius: 3,
-      height: 124,
-      normalize: true,
-      plugins: [regions],
-    });
-    wsRef.current = ws;
-
-    ws.on('ready', (dur) => {
-      setDuration(dur);
-      setIsReady(true);
-      setCurrentTime(0);
-      regions.clearRegions();
-      const start = 0;
-      const end = Number(dur.toFixed(2));
-      const reg = regions.addRegion({
-        start,
-        end,
-        color: 'rgba(37, 99, 235, 0.16)',
-        drag: true,
-        resize: true,
-      });
-      activeRegionRef.current = reg;
-      patchAudio({ trimStart: start, trimEnd: end });
-      setStatusNote(
-        `Loaded (${formatTime(dur)}) · Drag region to trim or pick a cleanup preset`,
-      );
-    });
-
-    ws.on('timeupdate', (t) => {
-      setCurrentTime(t);
-      const reg = activeRegionRef.current;
-      if (loopRef.current && reg && ws.isPlaying() && t >= reg.end) {
-        ws.setTime(reg.start);
-      }
-    });
-
-    ws.on('play', () => {
-      ensureLiveDspWired();
-      setIsPlaying(true);
-    });
-    ws.on('pause', () => setIsPlaying(false));
-    ws.on('finish', () => setIsPlaying(false));
-
-    regions.on('region-updated', (reg) => {
-      activeRegionRef.current = reg;
-      patchAudio({
-        trimStart: Number(reg.start.toFixed(2)),
-        trimEnd: Number(reg.end.toFixed(2)),
-      });
-    });
-
-    const demoBlob = createDemoAudioBlob();
-    loadAudioBlob(demoBlob, 'studio-demo-synth.wav', false);
-
-    return () => {
-      ws.destroy();
-      cleanupRecorderResources();
-      if (objectUrlRef.current) {
-        URL.revokeObjectURL(objectUrlRef.current);
-      }
-      if (liveCtxRef.current) {
-        void liveCtxRef.current.close().catch(() => {});
-        liveCtxRef.current = null;
-      }
-      liveChainRef.current = null;
-      liveConnectedElRef.current = null;
-    };
-  }, [loadAudioBlob, patchAudio, ensureLiveDspWired, cleanupRecorderResources]);
-
-  useEffect(() => {
-    if (wsRef.current) {
-      wsRef.current.setVolume(volume);
-    }
-  }, [volume]);
-
-  useEffect(() => {
-    if (wsRef.current) {
-      wsRef.current.setPlaybackRate(playbackRate);
-    }
-  }, [playbackRate]);
-
-  // Voice Recording controls
-  const startVoiceRecording = useCallback(async () => {
-    setRecError(null);
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      setRecError(
-        'Microphone recording is unavailable in this browser context. You can still load any local audio file or use Synth Demo.',
-      );
+      setActiveDrumStep(-1);
       return;
     }
+    const startAt =
+      stateRef.current.loopEnabled &&
+      (currentTimeSec < stateRef.current.loopStartSec ||
+        currentTimeSec >= stateRef.current.loopEndSec)
+        ? stateRef.current.loopStartSec
+        : currentTimeSec;
+    await eng.startPlayback(stateRef.current, startAt, setActiveDrumStep);
+    setIsPlaying(true);
+  }, [getEngine, isPlaying, currentTimeSec]);
 
-    try {
-      wsRef.current?.pause();
-      cleanupRecorderResources();
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: false,
-        },
-        video: false,
+  const handleSeek = useCallback(
+    (sec: number) => {
+      const clamped = Math.max(0, sec);
+      setCurrentTimeSec(clamped);
+      if (isPlaying) {
+        void getEngine().startPlayback(stateRef.current, clamped, setActiveDrumStep);
+      }
+    },
+    [isPlaying, getEngine],
+  );
+
+  const handleSkipStart = useCallback(() => {
+    handleSeek(0);
+  }, [handleSeek]);
+
+  // Import local audio files (.mp3, .wav, .flac, .ogg, .m4a)
+  const ingestAudioFiles = useCallback(
+    async (files: FileList | File[], targetTrackId?: string, startSec?: number) => {
+      const list = Array.from(files);
+      if (list.length === 0) return;
+
+      const ctx = getEngine().ensureContext() ?? new OfflineAudioContext(2, 44100, 44100);
+      for (const file of list) {
+        try {
+          const decoded = await decodeBlobToAudioBuffer(file, ctx);
+          const assetId = createId('asset');
+          const peaks = extractWaveformPeaks(decoded, 64);
+          const durationSec = Number(Math.max(0.25, decoded.duration).toFixed(2));
+          await saveAudioAsset(
+            {
+              id: assetId,
+              name: file.name,
+              mime: file.type || 'audio/wav',
+              blob: file,
+              durationSec,
+              peaks,
+              updatedAt: Date.now(),
+            },
+            decoded,
+          );
+
+          const clipName = file.name.replace(/\.[^.]+$/, '') || file.name;
+          const destTrackId =
+            targetTrackId ??
+            selectedTrackId ??
+            stateRef.current.tracks[0]?.id ??
+            'trk-audio';
+          const destTrack = stateRef.current.tracks.find((t) => t.id === destTrackId);
+          const insertStart = startSec ?? Number(currentTimeSec.toFixed(2));
+          const newClipId = createId('clip');
+
+          commitState((prev) => ({
+            ...prev,
+            clips: [
+              ...prev.clips,
+              {
+                id: newClipId,
+                trackId: destTrackId,
+                name: clipName,
+                assetId,
+                startSec: insertStart,
+                durationSec,
+                trimOffsetSec: 0,
+                sourceDurationSec: durationSec,
+                fadeInSec: 0.03,
+                fadeOutSec: 0.08,
+                gainDb: 0,
+                pitchSemitones: 0,
+                playbackRate: 1,
+                reversed: false,
+                color: destTrack?.color ?? '#0ea5e9',
+                peaks,
+              },
+            ],
+            libraryItems: [
+              {
+                id: createId('lib'),
+                assetId,
+                name: clipName,
+                category: 'Upload',
+                source: 'upload',
+                durationSec,
+                bpm: prev.bpm,
+                musicalKey: prev.musicalKey,
+                starred: false,
+                peaks,
+                createdAt: Date.now(),
+                mime: file.type || 'audio/wav',
+              },
+              ...prev.libraryItems,
+            ],
+          }));
+
+          setSelectedClipId(newClipId);
+          setSelectedTrackId(destTrackId);
+          showToast(`Imported "${file.name}" (${durationSec.toFixed(1)}s) onto timeline.`);
+        } catch {
+          showToast(`Could not decode "${file.name}". Try WAV, MP3, OGG, FLAC, or M4A.`);
+        }
+      }
+    },
+    [getEngine, selectedTrackId, currentTimeSec, commitState, showToast],
+  );
+
+  // Consume uploaded file from StudioHome navigation state
+  const consumedNavRef = useRef(false);
+  useEffect(() => {
+    if (consumedNavRef.current) return;
+    const handoff = location.state as StudioHandoffState | null;
+    if (handoff?.studioFile) {
+      consumedNavRef.current = true;
+      void ingestAudioFiles([handoff.studioFile]);
+    }
+  }, [location.state, ingestAudioFiles]);
+
+  // Add built-in procedural sound from Free Library
+  const handleAddProceduralSound = useCallback(
+    async (sound: ProceduralSoundMeta, trackIdOverride?: string, startSecOverride?: number) => {
+      const rendered = await ensureProceduralSoundAsset(sound.id, stateRef.current.bpm);
+      const targetTrack =
+        (trackIdOverride
+          ? stateRef.current.tracks.find((t) => t.id === trackIdOverride)
+          : undefined) ??
+        stateRef.current.tracks.find((t) =>
+          sound.category === 'Drums' ? t.kind === 'drums' : t.id === selectedTrackId,
+        ) ??
+        stateRef.current.tracks[0];
+      if (!targetTrack) return;
+
+      const clipId = createId('clip');
+      const startAt = startSecOverride ?? Number(currentTimeSec.toFixed(2));
+
+      commitState((prev) => ({
+        ...prev,
+        activeView: 'timeline',
+        clips: [
+          ...prev.clips,
+          {
+            id: clipId,
+            trackId: targetTrack.id,
+            name: sound.name,
+            assetId: sound.id,
+            startSec: startAt,
+            durationSec: rendered.durationSec,
+            trimOffsetSec: 0,
+            sourceDurationSec: rendered.durationSec,
+            fadeInSec: 0.02,
+            fadeOutSec: 0.08,
+            gainDb: 0,
+            pitchSemitones: 0,
+            playbackRate: 1,
+            reversed: false,
+            color: sound.color,
+            peaks: rendered.peaks,
+          },
+        ],
+      }));
+      setSelectedTrackId(targetTrack.id);
+      setSelectedClipId(clipId);
+      showToast(`Added "${sound.name}" to ${targetTrack.name}.`);
+    },
+    [selectedTrackId, currentTimeSec, commitState, showToast],
+  );
+
+  const handleDropSoundOnTrack = useCallback(
+    async (trackId: string, soundId: string, startSec: number) => {
+      const found = FREE_SOUND_CATALOG.find((s) => s.id === soundId);
+      if (found) {
+        await handleAddProceduralSound(found, trackId, startSec);
+      }
+    },
+    [handleAddProceduralSound],
+  );
+
+  // Bounce Synth Phrase to Timeline
+  const handleBounceSynthPhrase = useCallback(
+    async (preset: SynthPresetId, notes: number[]) => {
+      const phrase = notes.length > 0 ? notes : [60, 64, 67, 71, 72, 67, 64, 60];
+      const stepSec = 60 / Math.max(40, stateRef.current.bpm) / 2;
+      const totalSec = Math.max(2, phrase.length * stepSec + 0.5);
+      const sampleRate = 44100;
+      const offline = new OfflineAudioContext(2, Math.ceil(totalSec * sampleRate), sampleRate);
+      phrase.forEach((midi, idx) => {
+        triggerSynthNote(offline, offline.destination, preset, midi, idx * stepSec, stepSec * 0.9, 0.78);
       });
-      recStreamRef.current = stream;
+      const buf = await offline.startRendering();
+      const blob = encodeAudioBufferToWav(buf);
+      const peaks = extractWaveformPeaks(buf, 64);
+      const assetId = createId('synth');
+      const dur = Number(buf.duration.toFixed(2));
+      const clipName = `Synth ${preset.replace('-', ' ')}`;
 
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext })
-          .webkitAudioContext;
-      if (AudioCtx) {
-        const ctx = new AudioCtx();
-        recCtxRef.current = ctx;
-        const src = ctx.createMediaStreamSource(stream);
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 256;
-        src.connect(analyser);
-        recAnalyserRef.current = analyser;
-      }
-
-      recChunksRef.current = [];
-      recDiscardRef.current = false;
-      const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-        ? 'audio/webm;codecs=opus'
-        : MediaRecorder.isTypeSupported('audio/webm')
-          ? 'audio/webm'
-          : '';
-      const rec = mime
-        ? new MediaRecorder(stream, { mimeType: mime })
-        : new MediaRecorder(stream);
-      recRecorderRef.current = rec;
-
-      rec.ondataavailable = (ev) => {
-        if (ev.data.size > 0) recChunksRef.current.push(ev.data);
-      };
-
-      rec.onstop = () => {
-        const discard = recDiscardRef.current;
-        const chunks = [...recChunksRef.current];
-        const finalType = rec.mimeType || mime || 'audio/webm';
-        cleanupRecorderResources();
-        setRecState('idle');
-        drawRecorderMeter(new Array(48).fill(0.06), false);
-
-        if (discard) {
-          setStatusNote('Take discarded — ready to record again.');
-          return;
-        }
-        const blob = new Blob(chunks, { type: finalType });
-        if (blob.size === 0) {
-          setRecError('Recorded take was empty — try recording for at least 1 second.');
-          return;
-        }
-        const ext = finalType.includes('mp4') ? 'm4a' : 'webm';
-        const stamp = new Date().toTimeString().slice(0, 8).replace(/:/g, '');
-        const takeName = `voice-take-${stamp}.${ext}`;
-        setHasRecordedTake(true);
-        loadAudioBlob(blob, takeName, true);
-        setStatusNote(`Recorded "${takeName}" · Pick Voice / Podcast cleanup or Send to Cut.`);
-      };
-
-      rec.start(200);
-      setRecSeconds(0);
-      setRecState('recording');
-      setStatusNote('Recording voice… click Stop to load take into waveform.');
-
-      recTimerRef.current = window.setInterval(() => {
-        setRecSeconds((s) => s + 1);
-      }, 1000);
-
-      const dataArr = new Uint8Array(256);
-      recHistoryRef.current = new Array(48).fill(0.06);
-      const tickMeter = () => {
-        const analyser = recAnalyserRef.current;
-        if (analyser && recRecorderRef.current?.state === 'recording') {
-          analyser.getByteTimeDomainData(dataArr);
-          let sum = 0;
-          for (let i = 0; i < dataArr.length; i += 1) {
-            const v = (dataArr[i] - 128) / 128;
-            sum += v * v;
-          }
-          const rms = Math.min(1, Math.sqrt(sum / dataArr.length) * 3.8);
-          recHistoryRef.current = [...recHistoryRef.current.slice(1), rms];
-          drawRecorderMeter(recHistoryRef.current, true);
-        }
-        recMeterRafRef.current = requestAnimationFrame(tickMeter);
-      };
-      recMeterRafRef.current = requestAnimationFrame(tickMeter);
-    } catch (err) {
-      cleanupRecorderResources();
-      setRecState('idle');
-      setRecError(
-        err instanceof Error
-          ? err.message
-          : 'Microphone permission denied.',
+      await saveAudioAsset(
+        {
+          id: assetId,
+          name: `${clipName}.wav`,
+          mime: 'audio/wav',
+          blob,
+          durationSec: dur,
+          peaks,
+          updatedAt: Date.now(),
+        },
+        buf,
       );
-    }
-  }, [cleanupRecorderResources, drawRecorderMeter, loadAudioBlob]);
 
-  const handlePauseResumeRecording = () => {
-    const rec = recRecorderRef.current;
-    if (!rec) return;
-    if (rec.state === 'recording') {
-      rec.pause();
-      if (recTimerRef.current !== null) {
-        window.clearInterval(recTimerRef.current);
-        recTimerRef.current = null;
+      const targetTrack =
+        stateRef.current.tracks.find((t) => t.kind === 'instrument') ??
+        stateRef.current.tracks[0];
+      if (!targetTrack) return;
+      const clipId = createId('clip');
+
+      commitState((prev) => ({
+        ...prev,
+        activeView: 'timeline',
+        clips: [
+          ...prev.clips,
+          {
+            id: clipId,
+            trackId: targetTrack.id,
+            name: clipName,
+            assetId,
+            startSec: Number(currentTimeSec.toFixed(2)),
+            durationSec: dur,
+            trimOffsetSec: 0,
+            sourceDurationSec: dur,
+            fadeInSec: 0.02,
+            fadeOutSec: 0.12,
+            gainDb: 0,
+            pitchSemitones: 0,
+            playbackRate: 1,
+            reversed: false,
+            color: '#6366f1',
+            peaks,
+          },
+        ],
+        libraryItems: [
+          {
+            id: createId('lib'),
+            assetId,
+            name: clipName,
+            category: 'Synth',
+            source: 'procedural',
+            durationSec: dur,
+            bpm: prev.bpm,
+            musicalKey: prev.musicalKey,
+            starred: false,
+            peaks,
+            createdAt: Date.now(),
+            mime: 'audio/wav',
+          },
+          ...prev.libraryItems,
+        ],
+      }));
+      setSelectedTrackId(targetTrack.id);
+      setSelectedClipId(clipId);
+      showToast(`Bounced "${clipName}" (${dur}s) onto ${targetTrack.name}.`);
+    },
+    [currentTimeSec, commitState, showToast],
+  );
+
+  // Bounce 16-Step Drum Pattern to Timeline
+  const handleBounceDrumPattern = useCallback(async () => {
+    const buf = await renderDrumPatternToBuffer(
+      stateRef.current.drumPattern,
+      stateRef.current.bpm,
+      2,
+    );
+    const blob = encodeAudioBufferToWav(buf);
+    const peaks = extractWaveformPeaks(buf, 64);
+    const assetId = createId('drums');
+    const dur = Number(buf.duration.toFixed(2));
+    const clipName = `Drum Pattern ${stateRef.current.bpm} BPM`;
+
+    await saveAudioAsset(
+      {
+        id: assetId,
+        name: `${clipName}.wav`,
+        mime: 'audio/wav',
+        blob,
+        durationSec: dur,
+        peaks,
+        updatedAt: Date.now(),
+      },
+      buf,
+    );
+
+    const targetTrack =
+      stateRef.current.tracks.find((t) => t.kind === 'drums') ??
+      stateRef.current.tracks[0];
+    if (!targetTrack) return;
+    const clipId = createId('clip');
+
+    commitState((prev) => ({
+      ...prev,
+      activeView: 'timeline',
+      clips: [
+        ...prev.clips,
+        {
+          id: clipId,
+          trackId: targetTrack.id,
+          name: clipName,
+          assetId,
+          startSec: Number(currentTimeSec.toFixed(2)),
+          durationSec: dur,
+          trimOffsetSec: 0,
+          sourceDurationSec: dur,
+          fadeInSec: 0.01,
+          fadeOutSec: 0.06,
+          gainDb: 0,
+          pitchSemitones: 0,
+          playbackRate: 1,
+          reversed: false,
+          color: '#ef4444',
+          peaks,
+        },
+      ],
+      libraryItems: [
+        {
+          id: createId('lib'),
+          assetId,
+          name: clipName,
+          category: 'Drums',
+          source: 'procedural',
+          durationSec: dur,
+          bpm: prev.bpm,
+          musicalKey: prev.musicalKey,
+          starred: false,
+          peaks,
+          createdAt: Date.now(),
+          mime: 'audio/wav',
+        },
+        ...prev.libraryItems,
+      ],
+    }));
+    setSelectedTrackId(targetTrack.id);
+    setSelectedClipId(clipId);
+    showToast(`Bounced 16-step drum pattern (${dur}s) onto ${targetTrack.name}.`);
+  }, [currentTimeSec, commitState, showToast]);
+
+  // Mic Recording Completed -> Drop directly onto record-armed track
+  const handleMicRecordingComplete = useCallback(
+    async (blob: Blob, name: string) => {
+      const ctx = getEngine().ensureContext() ?? new OfflineAudioContext(2, 44100, 44100);
+      try {
+        const decoded = await decodeBlobToAudioBuffer(blob, ctx);
+        const assetId = createId('mic');
+        const peaks = extractWaveformPeaks(decoded, 64);
+        const dur = Number(Math.max(0.25, decoded.duration).toFixed(2));
+        await saveAudioAsset(
+          {
+            id: assetId,
+            name,
+            mime: blob.type || 'audio/webm',
+            blob,
+            durationSec: dur,
+            peaks,
+            updatedAt: Date.now(),
+          },
+          decoded,
+        );
+
+        const armed =
+          stateRef.current.tracks.find((t) => t.recordArmed) ??
+          stateRef.current.tracks.find((t) => t.id === selectedTrackId) ??
+          stateRef.current.tracks[0];
+        if (!armed) return;
+        const clipId = createId('clip');
+
+        commitState((prev) => ({
+          ...prev,
+          clips: [
+            ...prev.clips,
+            {
+              id: clipId,
+              trackId: armed.id,
+              name: name.replace(/\.[^.]+$/, ''),
+              assetId,
+              startSec: Number(currentTimeSec.toFixed(2)),
+              durationSec: dur,
+              trimOffsetSec: 0,
+              sourceDurationSec: dur,
+              fadeInSec: 0.03,
+              fadeOutSec: 0.08,
+              gainDb: 0,
+              pitchSemitones: 0,
+              playbackRate: 1,
+              reversed: false,
+              color: armed.color,
+              peaks,
+            },
+          ],
+          libraryItems: [
+            {
+              id: createId('lib'),
+              assetId,
+              name: name.replace(/\.[^.]+$/, ''),
+              category: 'Mic Take',
+              source: 'recorded',
+              durationSec: dur,
+              bpm: prev.bpm,
+              musicalKey: prev.musicalKey,
+              starred: false,
+              peaks,
+              createdAt: Date.now(),
+              mime: blob.type || 'audio/webm',
+            },
+            ...prev.libraryItems,
+          ],
+        }));
+        setSelectedTrackId(armed.id);
+        setSelectedClipId(clipId);
+        showToast(`Dropped mic take "${name}" (${dur}s) onto ${armed.name}.`);
+      } catch {
+        showToast('Could not decode recorded microphone audio.');
       }
-      setRecState('paused');
-      setStatusNote('Voice recording paused.');
-    } else if (rec.state === 'paused') {
-      rec.resume();
-      recTimerRef.current = window.setInterval(() => {
-        setRecSeconds((s) => s + 1);
-      }, 1000);
-      setRecState('recording');
-      setStatusNote('Resumed voice recording…');
-    }
-  };
+    },
+    [getEngine, selectedTrackId, currentTimeSec, commitState, showToast],
+  );
 
-  const handleStopRecording = () => {
-    const rec = recRecorderRef.current;
-    if (rec && rec.state !== 'inactive') {
-      recDiscardRef.current = false;
-      rec.stop();
-    }
-  };
+  // Split selected clip at playhead (or midpoint if playhead is outside clip)
+  const handleSplitSelectedClip = useCallback(() => {
+    if (!selectedClipId) return;
+    const clip = stateRef.current.clips.find((c) => c.id === selectedClipId);
+    if (!clip || clip.durationSec < 0.5) return;
 
-  const handleRetakeRecording = () => {
-    const rec = recRecorderRef.current;
-    if (rec && rec.state !== 'inactive') {
-      recDiscardRef.current = true;
-      rec.stop();
-    }
-    setRecSeconds(0);
-    setRecError(null);
-    window.setTimeout(() => {
-      void startVoiceRecording();
-    }, 120);
-  };
+    const splitAt =
+      currentTimeSec > clip.startSec + 0.15 &&
+      currentTimeSec < clip.startSec + clip.durationSec - 0.15
+        ? Number(currentTimeSec.toFixed(2))
+        : Number((clip.startSec + clip.durationSec / 2).toFixed(2));
 
-  const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    setHasRecordedTake(false);
-    loadAudioBlob(file, file.name, true);
-    event.target.value = '';
-  };
+    const leftDur = Number((splitAt - clip.startSec).toFixed(2));
+    const rightDur = Number((clip.durationSec - leftDur).toFixed(2));
+    const ratio = leftDur / clip.durationSec;
+    const splitPeakIdx = Math.max(
+      2,
+      Math.min(clip.peaks.length - 2, Math.round(clip.peaks.length * ratio)),
+    );
 
-  const handlePlayPause = () => {
-    ensureLiveDspWired();
-    wsRef.current?.playPause();
-  };
+    const rightClipId = createId('clip');
+    const leftClip: AudioClip = {
+      ...clip,
+      durationSec: leftDur,
+      fadeOutSec: Math.min(clip.fadeOutSec, leftDur * 0.4),
+      peaks: clip.peaks.slice(0, splitPeakIdx),
+    };
+    const rightClip: AudioClip = {
+      ...clip,
+      id: rightClipId,
+      name: `${clip.name} (2)`,
+      startSec: splitAt,
+      durationSec: rightDur,
+      trimOffsetSec: Number((clip.trimOffsetSec + leftDur * clip.playbackRate).toFixed(2)),
+      fadeInSec: Math.min(clip.fadeInSec, rightDur * 0.4),
+      peaks: clip.peaks.slice(splitPeakIdx),
+    };
 
-  const handlePlayTrimRegion = () => {
-    const ws = wsRef.current;
-    const reg = activeRegionRef.current;
-    if (!ws || !reg) return;
-    ensureLiveDspWired();
-    ws.setTime(reg.start);
-    void ws.play();
-  };
+    commitState((prev) => ({
+      ...prev,
+      clips: prev.clips.flatMap((c) => (c.id === clip.id ? [leftClip, rightClip] : [c])),
+    }));
+    setSelectedClipId(rightClipId);
+    showToast(`Split "${clip.name}" at ${splitAt.toFixed(2)}s.`);
+  }, [selectedClipId, currentTimeSec, commitState, showToast]);
 
-  const handleTrimInput = (which: 'start' | 'end', value: number) => {
-    const reg = activeRegionRef.current;
-    if (!reg || duration <= 0) return;
-    const clamped = Math.max(0, Math.min(duration, value));
-    if (which === 'start') {
-      const nextStart = Math.min(clamped, Math.max(0, trimEnd - 0.1));
-      patchAudio({ trimStart: nextStart });
-      reg.setOptions({ start: nextStart, end: trimEnd });
-    } else {
-      const nextEnd = Math.max(clamped, Math.min(duration, trimStart + 0.1));
-      patchAudio({ trimEnd: nextEnd });
-      reg.setOptions({ start: trimStart, end: nextEnd });
-    }
-  };
+  // Global DAW Keyboard Shortcuts (Space, Undo/Redo, B / Cmd+K split, Home)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isText =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT';
 
-  const renderProcessedSelectionWav = async (): Promise<Blob | null> => {
-    const ws = wsRef.current;
-    if (!ws) return null;
-    const decoded = ws.getDecodedData();
-    if (!decoded) {
-      setStatusNote('Audio buffer is not ready yet.');
-      return null;
-    }
-    return renderCleanedWavBlob(decoded, trimStart, trimEnd, {
-      preset: cleanupPreset,
-      noiseGateEnabled,
-      noiseGateThresholdDb,
-    });
-  };
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        if (!isText) {
+          e.preventDefault();
+          if (e.shiftKey) handleRedo();
+          else handleUndo();
+        }
+        return;
+      }
 
-  const handleExportCleanedWav = async () => {
-    setProcessingExport(true);
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k' && selectedClipId && stateRef.current.activeView === 'timeline') {
+        e.preventDefault();
+        e.stopPropagation();
+        handleSplitSelectedClip();
+        return;
+      }
+
+      if (isText) return;
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        void handleTogglePlay();
+      } else if (e.key.toLowerCase() === 'b' && !e.metaKey && !e.ctrlKey && selectedClipId) {
+        e.preventDefault();
+        handleSplitSelectedClip();
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        handleSkipStart();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [handleUndo, handleRedo, handleTogglePlay, handleSplitSelectedClip, handleSkipStart, selectedClipId]);
+
+  // AI Adapter Handlers (Honest Free/Paid gating — never fakes generation)
+  const handleAiSongGenerate = useCallback(
+    async (req: {
+      mode: 'vibe' | 'lyrics';
+      prompt: string;
+      lyrics: string;
+      instrumentalOnly: boolean;
+      durationSec: number;
+      stylePreset: StyleConsistencyPreset;
+    }): Promise<AiActionResult> => {
+      setAiBusy(true);
+      try {
+        const res = await requestAiSongGeneration(entitlements, {
+          mode: req.mode,
+          prompt: req.prompt,
+          lyrics: req.lyrics,
+          instrumentalOnly: req.instrumentalOnly,
+          durationSec: req.durationSec,
+          stylePresetLabel: req.stylePreset.label,
+          styleTags: req.stylePreset.tags,
+          vocalStyle: req.stylePreset.vocalStyle,
+          variations: 2,
+          bpm: stateRef.current.bpm,
+          musicalKey: stateRef.current.musicalKey,
+        });
+        setLastAiResult(res);
+        showToast(res.message);
+        return res;
+      } finally {
+        setAiBusy(false);
+      }
+    },
+    [entitlements, showToast],
+  );
+
+  const handleAiSectionAction = useCallback(
+    async (section: SectionBlock, action: 'replace' | 'extend') => {
+      setLeftTab('ai');
+      setAiBusy(true);
+      try {
+        const res = await requestAiSectionAction(entitlements, {
+          action,
+          sectionId: section.id,
+          sectionLabel: section.label,
+          startSec: section.startSec,
+          endSec: section.endSec,
+          prompt: `${action} ${section.label} matching ${stateRef.current.bpm} BPM ${stateRef.current.musicalKey}`,
+          bpm: stateRef.current.bpm,
+          musicalKey: stateRef.current.musicalKey,
+        });
+        setLastAiResult(res);
+        showToast(res.message);
+      } finally {
+        setAiBusy(false);
+      }
+    },
+    [entitlements, showToast],
+  );
+
+  const handleAiTrackTransform = useCallback(
+    async (
+      action: 'split-stems' | 'add-vocals' | 'add-instrumental' | 'audio-to-cover',
+    ) => {
+      const trk =
+        stateRef.current.tracks.find((t) => t.id === selectedTrackId) ??
+        stateRef.current.tracks[0];
+      if (!trk) return;
+      setLeftTab('ai');
+      setAiBusy(true);
+      try {
+        const res = await requestAiTrackTransform(entitlements, {
+          action,
+          trackId: trk.id,
+          trackName: trk.name,
+          clipId: selectedClipId ?? undefined,
+          stems: action === 'split-stems' ? ['vocals', 'drums', 'bass', 'other'] : undefined,
+        });
+        setLastAiResult(res);
+        showToast(res.message);
+      } finally {
+        setAiBusy(false);
+      }
+    },
+    [entitlements, selectedTrackId, selectedClipId, showToast],
+  );
+
+  const handleAiAutoLyricSync = useCallback(async () => {
+    setLeftTab('ai');
+    setAiBusy(true);
     try {
-      const wavBlob = await renderProcessedSelectionWav();
-      if (!wavBlob) return;
-      const url = URL.createObjectURL(wavBlob);
-      const a = document.createElement('a');
-      const slug =
-        (projectName.trim() || trackName.replace(/\.[^.]+$/, ''))
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, '-') || 'gleedwave-audio';
-      const suffix = cleanupPreset === 'raw' ? 'trimmed' : cleanupPreset;
-      a.href = url;
-      a.download = `${slug}-${suffix}.wav`;
-      a.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      setStatusNote(
-        `Exported ${formatTime(Math.max(0, trimEnd - trimStart))} ${getAudioCleanupMeta(cleanupPreset).label} WAV locally.`,
-      );
+      const res = await requestAiAutoLyricSync(entitlements, {
+        trackName: projectName,
+        lyricsText: lyricsToPlainText(stateRef.current.lyrics),
+        durationSec: getProjectEndSeconds(stateRef.current),
+      });
+      setLastAiResult(res);
+      showToast(res.message);
     } finally {
-      setProcessingExport(false);
+      setAiBusy(false);
     }
-  };
+  }, [entitlements, projectName, showToast]);
 
-  const handleSendToCut = async () => {
-    setSendingToCut(true);
+  // Studio Handoffs (Lazy-loaded exporters)
+  const handleSendToCut = useCallback(async () => {
+    setHandoffBusy(true);
     try {
-      setStatusNote('Rendering cleaned WAV via OfflineAudioContext for Cut…');
-      const wavBlob = await renderProcessedSelectionWav();
-      if (!wavBlob) return;
-      const baseSlug =
-        (projectName.trim() || trackName.replace(/\.[^.]+$/, ''))
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, '-') || 'cleaned-audio';
-      const presetTag = cleanupPreset === 'raw' ? '' : `-${cleanupPreset}`;
-      const filename = `${baseSlug}${presetTag}.wav`;
+      showToast('Rendering master WAV + synced lyrics for /cut…');
+      const { exportMixdownWav, slugifyFilename } = await import('../audio/audioExporter');
+      const wavBlob = await exportMixdownWav(stateRef.current);
+      const slug = slugifyFilename(projectName, 'gleedwave-mix');
+      const srtText = serializeLyricsToSrt(
+        stateRef.current.lyrics,
+        getProjectEndSeconds(stateRef.current),
+      );
+
+      // Stage synced SRT lyrics cleanly for CutPage captions pickup without altering studioHandoff.ts
+      try {
+        if (srtText.trim().length > 0) {
+          window.sessionStorage.setItem('gleedwave_audio_handoff_srt', srtText);
+        }
+      } catch {
+        // Ignore sessionStorage restrictions
+      }
+
       const id = await createStudioHandoff({
         sourceTool: 'audio',
         targetTool: 'cut',
         mode: 'media',
-        name: filename,
+        name: `${slug}.wav`,
         blob: wavBlob,
       });
       navigate(`/cut?handoff=${encodeURIComponent(id)}`);
     } finally {
-      setSendingToCut(false);
+      setHandoffBusy(false);
     }
-  };
+  }, [projectName, navigate, showToast]);
 
-  const handleRegenerateDemo = () => {
-    setHasRecordedTake(false);
-    const demoBlob = createDemoAudioBlob();
-    loadAudioBlob(demoBlob, 'studio-demo-synth.wav', true);
-  };
+  const handleSendLibraryItemToCut = useCallback(
+    async (item: LibraryTrackItem) => {
+      setHandoffBusy(true);
+      try {
+        const stored = await loadAudioAsset(item.assetId);
+        let blob = stored?.blob;
+        if (!blob && item.assetId.startsWith('proc-')) {
+          const rendered = await ensureProceduralSoundAsset(item.assetId, item.bpm);
+          blob = rendered.blob;
+        }
+        if (!blob) {
+          showToast('Audio asset buffer not found locally.');
+          return;
+        }
+        const id = await createStudioHandoff({
+          sourceTool: 'audio',
+          targetTool: 'cut',
+          mode: 'media',
+          name: `${item.name}.wav`,
+          blob,
+        });
+        navigate(`/cut?handoff=${encodeURIComponent(id)}`);
+      } finally {
+        setHandoffBusy(false);
+      }
+    },
+    [navigate, showToast],
+  );
 
-  const activePresetMeta = getAudioCleanupMeta(cleanupPreset);
+  const handleDesignCoverArt = useCallback(async () => {
+    setHandoffBusy(true);
+    try {
+      const { renderCoverArtStarterBlob, slugifyFilename } = await import(
+        '../audio/audioExporter'
+      );
+      const primaryColor = activeKit?.primaryColor ?? '#2563eb';
+      const secondaryColor = activeKit?.secondaryColor ?? '#0ea5e9';
+      const peaks = stateRef.current.clips[0]?.peaks ?? [];
+      const pngBlob = await renderCoverArtStarterBlob(
+        projectName || 'Gleedwave Track',
+        `${stateRef.current.bpm} BPM · ${stateRef.current.musicalKey}`,
+        peaks,
+        primaryColor,
+        secondaryColor,
+      );
+      const slug = slugifyFilename(projectName, 'cover-art');
+      const id = await createStudioHandoff({
+        sourceTool: 'audio',
+        targetTool: 'canvas',
+        mode: 'background',
+        name: `${slug}-cover.png`,
+        blob: pngBlob,
+        width: 1080,
+        height: 1080,
+      });
+      navigate(`/canvas/edit?handoff=${encodeURIComponent(id)}`);
+    } finally {
+      setHandoffBusy(false);
+    }
+  }, [activeKit, projectName, navigate]);
+
+  const handleSaveToDrive = useCallback(async () => {
+    setHandoffBusy(true);
+    try {
+      const { exportMixdownWav, slugifyFilename } = await import('../audio/audioExporter');
+      const wavBlob = await exportMixdownWav(stateRef.current);
+      const slug = slugifyFilename(projectName, 'gleedwave-audio');
+      const result = await saveBlobToGleedwaveDrive(wavBlob, `${slug}.wav`);
+      showToast(result.message);
+    } finally {
+      setHandoffBusy(false);
+    }
+  }, [projectName, showToast]);
+
+  // Starter Templates from Create View
+  const handleStartTemplate = useCallback(
+    (templateId: 'lofi-beat' | 'vocal-session' | 'synthwave-jam') => {
+      if (templateId === 'lofi-beat') {
+        const fresh = createDefaultAudioProjectState();
+        commitState(() => ({ ...fresh, activeView: 'timeline' }));
+        setSelectedTrackId('trk-chords');
+        setSelectedClipId('clip-starter-chords');
+        setDockOpen(true);
+        setDockTab('synth');
+        showToast('Loaded Lo-Fi Beat & Rhodes starter session.');
+      } else if (templateId === 'vocal-session') {
+        commitState((prev) => ({
+          ...prev,
+          activeView: 'timeline',
+          bpm: 96,
+          tracks: prev.tracks.map((t) => ({
+            ...t,
+            recordArmed: t.kind === 'vocal',
+          })),
+        }));
+        setDockOpen(true);
+        setDockTab('mic');
+        showToast('Vocal & Podcast rig ready — mic recorder armed.');
+      } else {
+        commitState((prev) => ({
+          ...prev,
+          activeView: 'timeline',
+          bpm: 124,
+          musicalKey: 'A Minor',
+          clips: [
+            {
+              id: createId('clip'),
+              trackId: prev.tracks[0]?.id ?? 'trk-drums',
+              name: 'Deep House 4-on-Floor',
+              assetId: 'proc-drum-house',
+              startSec: 0,
+              durationSec: 8,
+              trimOffsetSec: 0,
+              sourceDurationSec: 8,
+              fadeInSec: 0.02,
+              fadeOutSec: 0.08,
+              gainDb: 0,
+              pitchSemitones: 0,
+              playbackRate: 1,
+              reversed: false,
+              color: '#f97316',
+              peaks: [0.95, 0.4, 0.65, 0.3, 0.95, 0.45, 0.7, 0.35, 0.95, 0.4, 0.65, 0.3, 0.95, 0.45, 0.7, 0.35],
+            },
+            {
+              id: createId('clip'),
+              trackId: prev.tracks[1]?.id ?? 'trk-chords',
+              name: 'Analog Synthwave Pad',
+              assetId: 'proc-chord-pad',
+              startSec: 0,
+              durationSec: 16,
+              trimOffsetSec: 0,
+              sourceDurationSec: 16,
+              fadeInSec: 0.4,
+              fadeOutSec: 0.6,
+              gainDb: -1,
+              pitchSemitones: 0,
+              playbackRate: 1,
+              reversed: false,
+              color: '#6366f1',
+              peaks: [0.5, 0.72, 0.8, 0.78, 0.68, 0.74, 0.82, 0.75, 0.6, 0.76, 0.84, 0.7, 0.62, 0.74, 0.68, 0.45],
+            },
+          ],
+        }));
+        setDockOpen(true);
+        setDockTab('synth');
+        setSynthPreset('saw-lead');
+        showToast('Loaded Synthwave Neon Jam at 124 BPM.');
+      }
+    },
+    [commitState, showToast],
+  );
+
+  // Track, Clip, Section Mutators
+  const selectedTrack =
+    state.tracks.find((t) => t.id === selectedTrackId) ?? state.tracks[0] ?? null;
+  const selectedClip = state.clips.find((c) => c.id === selectedClipId) ?? null;
+  const armedTrack =
+    state.tracks.find((t) => t.recordArmed) ?? selectedTrack ?? state.tracks[0];
+
+  const handleUpdateTrack = useCallback(
+    (trackId: string, patch: Partial<DawTrack>) => {
+      commitState(
+        (prev) => ({
+          ...prev,
+          tracks: prev.tracks.map((t) => (t.id === trackId ? { ...t, ...patch } : t)),
+        }),
+        false,
+      );
+    },
+    [commitState],
+  );
+
+  const handleUpdateTrackFx = useCallback(
+    (trackId: string, patch: Partial<TrackFxConfig>) => {
+      commitState(
+        (prev) => ({
+          ...prev,
+          tracks: prev.tracks.map((t) =>
+            t.id === trackId ? { ...t, fx: { ...t.fx, ...patch } } : t,
+          ),
+        }),
+        false,
+      );
+    },
+    [commitState],
+  );
+
+  const handleApplyFxPreset = useCallback(
+    (trackId: string, preset: FxPresetId) => {
+      commitState((prev) => ({
+        ...prev,
+        tracks: prev.tracks.map((t) =>
+          t.id === trackId ? { ...t, fx: { ...FX_PRESET_MAP[preset].config } } : t,
+        ),
+      }));
+      showToast(`Applied "${FX_PRESET_MAP[preset].label}" FX preset.`);
+    },
+    [commitState, showToast],
+  );
+
+  const handleUpdateClip = useCallback(
+    (clipId: string, patch: Partial<AudioClip>) => {
+      commitState(
+        (prev) => ({
+          ...prev,
+          clips: prev.clips.map((c) => (c.id === clipId ? { ...c, ...patch } : c)),
+        }),
+        false,
+      );
+    },
+    [commitState],
+  );
+
+  const handleAddTrack = useCallback(
+    (kind: TrackKind) => {
+      const id = createId('trk');
+      const count = stateRef.current.tracks.length + 1;
+      const label =
+        kind === 'instrument'
+          ? `Synth ${count}`
+          : kind === 'drums'
+            ? `Drums ${count}`
+            : kind === 'vocal'
+              ? `Vocal ${count}`
+              : `Audio ${count}`;
+      commitState((prev) => ({
+        ...prev,
+        tracks: [
+          ...prev.tracks,
+          {
+            id,
+            name: label,
+            kind,
+            color: TRACK_COLORS[kind],
+            volumeDb: 0,
+            pan: 0,
+            muted: false,
+            solo: false,
+            recordArmed: false,
+            locked: false,
+            synthPreset: kind === 'instrument' ? 'electric-piano' : undefined,
+            fx: { ...FX_PRESET_MAP.flat.config },
+          },
+        ],
+      }));
+      setSelectedTrackId(id);
+      showToast(`Added track "${label}".`);
+    },
+    [commitState, showToast],
+  );
+
+  const handleDeleteTrack = useCallback(
+    (trackId: string) => {
+      commitState((prev) => ({
+        ...prev,
+        tracks: prev.tracks.filter((t) => t.id !== trackId),
+        clips: prev.clips.filter((c) => c.trackId !== trackId),
+      }));
+      if (selectedTrackId === trackId) setSelectedTrackId(null);
+    },
+    [commitState, selectedTrackId],
+  );
+
+  const handleAddSection = useCallback(
+    (type: SectionType) => {
+      const lastEnd = stateRef.current.sections.reduce(
+        (max, s) => Math.max(max, s.endSec),
+        0,
+      );
+      const id = createId('sec');
+      const label = type.charAt(0).toUpperCase() + type.slice(1).replace('-', ' ');
+      commitState((prev) => ({
+        ...prev,
+        sections: [
+          ...prev.sections,
+          {
+            id,
+            type,
+            label,
+            startSec: lastEnd,
+            endSec: lastEnd + 6,
+            color: SECTION_COLORS[type],
+          },
+        ],
+      }));
+      setSelectedSectionId(id);
+    },
+    [commitState],
+  );
+
+  const handleDuplicateSection = useCallback(
+    (sectionId: string) => {
+      const sec = stateRef.current.sections.find((s) => s.id === sectionId);
+      if (!sec) return;
+      const dur = Math.max(2, sec.endSec - sec.startSec);
+      const lastEnd = stateRef.current.sections.reduce((m, s) => Math.max(m, s.endSec), 0);
+      const nextId = createId('sec');
+      commitState((prev) => ({
+        ...prev,
+        sections: [
+          ...prev.sections,
+          {
+            ...sec,
+            id: nextId,
+            label: `${sec.label} (Copy)`,
+            startSec: lastEnd,
+            endSec: lastEnd + dur,
+          },
+        ],
+      }));
+      setSelectedSectionId(nextId);
+    },
+    [commitState],
+  );
+
+  const handleMoveSection = useCallback(
+    (sectionId: string, dir: -1 | 1) => {
+      commitState((prev) => {
+        const idx = prev.sections.findIndex((s) => s.id === sectionId);
+        const swapIdx = idx + dir;
+        if (idx < 0 || swapIdx < 0 || swapIdx >= prev.sections.length) return prev;
+        const copy = [...prev.sections];
+        const tmp = copy[idx];
+        copy[idx] = copy[swapIdx];
+        copy[swapIdx] = tmp;
+        // Re-pack start/end contiguously
+        let cursor = 0;
+        const packed = copy.map((s) => {
+          const dur = Math.max(2, s.endSec - s.startSec);
+          const next = { ...s, startSec: cursor, endSec: cursor + dur };
+          cursor += dur;
+          return next;
+        });
+        return { ...prev, sections: packed };
+      });
+    },
+    [commitState],
+  );
+
+  const handleResizeSection = useCallback(
+    (sectionId: string, deltaSec: number) => {
+      commitState((prev) => ({
+        ...prev,
+        sections: prev.sections.map((s) =>
+          s.id === sectionId
+            ? { ...s, endSec: Math.max(s.startSec + 2, s.endSec + deltaSec) }
+            : s,
+        ),
+      }));
+    },
+    [commitState],
+  );
+
+  const handleDeleteSection = useCallback(
+    (sectionId: string) => {
+      commitState((prev) => ({
+        ...prev,
+        sections: prev.sections.filter((s) => s.id !== sectionId),
+      }));
+    },
+    [commitState],
+  );
+
+  const handleLoopSection = useCallback(
+    (section: SectionBlock) => {
+      commitState((prev) => ({
+        ...prev,
+        loopEnabled: true,
+        loopStartSec: section.startSec,
+        loopEndSec: section.endSec,
+      }));
+      handleSeek(section.startSec);
+      showToast(`Looping "${section.label}" (${section.startSec}s–${section.endSec}s).`);
+    },
+    [commitState, handleSeek, showToast],
+  );
+
+  const handleUpdateDrumPattern = useCallback(
+    (next: DrumPattern) => {
+      commitState((prev) => ({ ...prev, drumPattern: next }), false);
+    },
+    [commitState],
+  );
+
+  const handleUpdateLyrics = useCallback(
+    (next: LyricLine[]) => {
+      commitState((prev) => ({ ...prev, lyrics: next }), false);
+    },
+    [commitState],
+  );
+
+  const handleDownloadLyrics = useCallback(
+    async (format: 'lrc' | 'srt' | 'vtt') => {
+      const { downloadLyricsFormat } = await import('../audio/audioExporter');
+      downloadLyricsFormat(stateRef.current, projectName, format);
+      showToast(`Exported synced lyrics (.${format.toUpperCase()}).`);
+    },
+    [projectName, showToast],
+  );
 
   return (
-    <div className="workspace-page">
-      <EditorToolbar
-        toolId="audio"
-        toolLabel="Audio"
+    <div className="as-shell" data-audio-tier={entitlements.tier}>
+      {/* 1. Top Studio Header Bar */}
+      <TopHeaderBar
         projectName={projectName}
         onProjectNameChange={setProjectName}
         saveStatus={saveStatus}
-        actions={
-          <>
-            <input
-              ref={fileInputRef}
-              id="audio-file-input"
-              type="file"
-              accept="audio/*"
-              onChange={handleFileChange}
-              style={{ display: 'none' }}
-            />
-            <button
-              id="audio-upload-btn"
-              type="button"
-              className="btn btn-sm"
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <Upload size={14} /> Load Audio
-            </button>
-            <button
-              id="audio-demo-btn"
-              type="button"
-              className="btn btn-sm"
-              onClick={handleRegenerateDemo}
-            >
-              <Sparkles size={14} /> Synth Demo
-            </button>
-            <button
-              id="audio-send-to-cut-btn"
-              type="button"
-              className="btn btn-sm btn-active"
-              disabled={!isReady || sendingToCut}
-              onClick={() => void handleSendToCut()}
-              title="Render cleaned WAV offline and send directly to Gleedwave Cut"
-            >
-              {sendingToCut ? (
-                <Loader2 size={13} className="spin" />
-              ) : (
-                <Send size={13} />
-              )}
-              Send to Cut
-            </button>
-          </>
+        bpm={state.bpm}
+        onBpmChange={(bpm) => commitState((p) => ({ ...p, bpm }), false)}
+        musicalKey={state.musicalKey}
+        onKeyChange={(musicalKey) => commitState((p) => ({ ...p, musicalKey }), false)}
+        timeSignature={state.timeSignature}
+        onTimeSignatureChange={(timeSignature) =>
+          commitState((p) => ({ ...p, timeSignature }), false)
         }
-        exportId="audio-export-wav-btn"
-        exportLabel={processingExport ? 'Rendering…' : 'Export WAV'}
-        onExport={() => void handleExportCleanedWav()}
-        exportDisabled={!isReady || processingExport}
+        metronomeEnabled={state.metronomeEnabled}
+        onToggleMetronome={() =>
+          commitState((p) => ({ ...p, metronomeEnabled: !p.metronomeEnabled }), false)
+        }
+        activeView={state.activeView}
+        onChangeView={(activeView) => commitState((p) => ({ ...p, activeView }), false)}
+        canUndo={undoStack.length > 0}
+        canRedo={redoStack.length > 0}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
+        entitlements={entitlements}
+        onSetTierPreview={(tier) => {
+          setTierPreview(tier);
+          setLastAiResult(null);
+          showToast(
+            tier === 'free'
+              ? 'Switched to Free Studio ($0 Client-Side DAW).'
+              : 'Switched to Paid Preview (Pro AI Unlocked).',
+          );
+        }}
+        onOpenExport={() => setExportOpen(true)}
+        onSendToCut={() => void handleSendToCut()}
+        onDesignCoverArt={() => void handleDesignCoverArt()}
+        onSaveToDrive={() => void handleSaveToDrive()}
+        handoffBusy={handoffBusy}
       />
 
-      <div className="workspace-body-padded audio-batch2-layout">
-        {/* 1. Voice Recorder Bar with Live Web Audio Waveform Meter */}
-        <section
-          className="glass-panel audio-recorder-bar"
-          aria-label="Voice Recorder"
-        >
-          <div className="audio-rec-left">
-            <div className="audio-rec-badge">
-              <Mic size={15} color={recState === 'recording' ? '#ef4444' : '#3b82f6'} />
-              <div>
-                <div className="audio-rec-title">Record Voice</div>
-                <div className="audio-rec-sub">
-                  {recState === 'recording'
-                    ? 'Live microphone capture…'
-                    : recState === 'paused'
-                      ? 'Recording paused'
-                      : hasRecordedTake
-                        ? 'Take loaded below · Click Retake for another pass'
-                        : '100% browser MediaRecorder + Web Audio meter'}
-                </div>
-              </div>
-            </div>
+      {/* 2. Main 3-Column Studio Workspace */}
+      <div className="as-main-grid">
+        {/* Left Panel — Composer & Library Rail */}
+        <LeftComposerRail
+          activeTab={leftTab}
+          onTabChange={setLeftTab}
+          entitlements={entitlements}
+          onUnlockPreviewPaid={() => {
+            setTierPreview('pro');
+            showToast('Pro AI preview enabled — all AI Composer controls unlocked.');
+          }}
+          onStartFreeStudio={() => {
+            commitState((p) => ({ ...p, activeView: 'timeline' }), false);
+            setLeftTab('library');
+            setDockOpen(true);
+            setDockTab('synth');
+            showToast('Welcome to Free Studio — play keys A–K or drag loops onto tracks!');
+          }}
+          bpm={state.bpm}
+          musicalKey={state.musicalKey}
+          libraryItems={state.libraryItems}
+          savedAudioProjects={savedAudioProjects}
+          customStylePresets={state.customStylePresets}
+          onSaveStylePreset={(preset) => {
+            commitState((p) => ({
+              ...p,
+              customStylePresets: [...p.customStylePresets, preset],
+            }));
+            showToast(`Saved style chip "${preset.label}".`);
+          }}
+          onUploadFiles={(files) => void ingestAudioFiles(files)}
+          onAuditionSound={(assetId) => void getEngine().auditionAsset(assetId, state.bpm)}
+          onAddProceduralToTimeline={(sound) => void handleAddProceduralSound(sound)}
+          onAddLibraryItemToTimeline={(item) => {
+            const target = selectedTrack ?? state.tracks[0];
+            if (!target) return;
+            const clipId = createId('clip');
+            commitState((prev) => ({
+              ...prev,
+              activeView: 'timeline',
+              clips: [
+                ...prev.clips,
+                {
+                  id: clipId,
+                  trackId: target.id,
+                  name: item.name,
+                  assetId: item.assetId,
+                  startSec: Number(currentTimeSec.toFixed(2)),
+                  durationSec: item.durationSec,
+                  trimOffsetSec: 0,
+                  sourceDurationSec: item.durationSec,
+                  fadeInSec: 0.02,
+                  fadeOutSec: 0.08,
+                  gainDb: 0,
+                  pitchSemitones: 0,
+                  playbackRate: 1,
+                  reversed: false,
+                  color: target.color,
+                  peaks: item.peaks,
+                },
+              ],
+            }));
+            setSelectedClipId(clipId);
+            showToast(`Added "${item.name}" to ${target.name}.`);
+          }}
+          onToggleStarItem={(itemId) =>
+            commitState(
+              (prev) => ({
+                ...prev,
+                libraryItems: prev.libraryItems.map((i) =>
+                  i.id === itemId ? { ...i, starred: !i.starred } : i,
+                ),
+              }),
+              false,
+            )
+          }
+          onSendLibraryItemToCut={(item) => void handleSendLibraryItemToCut(item)}
+          onOpenProject={(projId) => navigate(`/audio?project=${encodeURIComponent(projId)}`)}
+          onGenerateAiSong={handleAiSongGenerate}
+          lastAiResult={lastAiResult}
+          aiBusy={aiBusy}
+        />
 
-            <div className="audio-rec-controls">
-              {recState === 'idle' ? (
-                <button
-                  id="audio-rec-start-btn"
-                  type="button"
-                  className="btn audio-rec-primary-btn"
-                  onClick={() => void startVoiceRecording()}
-                >
-                  <Mic size={14} /> Record Voice
-                </button>
-              ) : (
-                <>
-                  <button
-                    id="audio-rec-pause-btn"
-                    type="button"
-                    className="btn"
-                    onClick={handlePauseResumeRecording}
-                  >
-                    {recState === 'paused' ? <Play size={14} /> : <Pause size={14} />}
-                    {recState === 'paused' ? 'Resume' : 'Pause'}
-                  </button>
-                  <button
-                    id="audio-rec-stop-btn"
-                    type="button"
-                    className="btn audio-rec-primary-btn"
-                    onClick={handleStopRecording}
-                  >
-                    <Square size={12} fill="currentColor" /> Stop
-                  </button>
-                </>
-              )}
-
-              {(recState !== 'idle' || hasRecordedTake) && (
-                <button
-                  id="audio-rec-retake-btn"
-                  type="button"
-                  className="btn"
-                  onClick={handleRetakeRecording}
-                  title="Discard current take and start fresh"
-                >
-                  <RefreshCw size={13} /> Retake
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="audio-rec-right">
-            <canvas
-              ref={recMeterCanvasRef}
-              id="audio-rec-meter-canvas"
-              width={240}
-              height={36}
-              className="audio-rec-meter-canvas"
-              aria-label="Live microphone waveform level meter"
+        {/* Center Workspace — View Switcher Target + Collapsible Instrument Dock */}
+        <div className="as-center-column">
+          {state.activeView === 'create' && (
+            <CreateOverviewView
+              entitlements={entitlements}
+              onStartTemplate={handleStartTemplate}
+              onOpenTimeline={() => commitState((p) => ({ ...p, activeView: 'timeline' }), false)}
+              onOpenSynthDock={() => {
+                commitState((p) => ({ ...p, activeView: 'timeline' }), false);
+                setDockOpen(true);
+                setDockTab('synth');
+              }}
+              onOpenAiComposer={() => setLeftTab('ai')}
+              onPreviewPaidTier={() => {
+                setTierPreview('pro');
+                setLeftTab('ai');
+                showToast('Pro AI preview active — inspect AI Composer on the left rail.');
+              }}
             />
-            <span
-              className={`chip mono ${recState === 'recording' ? 'audio-rec-clock-live' : ''}`}
-            >
-              {recState === 'recording' ? '● ' : ''}
-              {formatRecTimer(recSeconds)}
-            </span>
-          </div>
-
-          {recError && (
-            <div className="audio-rec-error" role="alert">
-              {recError}
-            </div>
           )}
-        </section>
 
-        {/* 2. Main Waveform Stage & Transport */}
-        <div className="glass-panel audio-stage">
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 12,
-              flexWrap: 'wrap',
-            }}
-          >
-            <div>
-              <div style={{ fontWeight: 700, fontSize: '0.96rem' }}>{trackName}</div>
-              <div className="audio-muted-note">{statusNote}</div>
-            </div>
-            <div className="chip mono">
-              {formatTime(currentTime)} / {formatTime(duration)}
-            </div>
-          </div>
+          {state.activeView === 'timeline' && (
+            <TimelineWorkspace
+              tracks={state.tracks}
+              clips={state.clips}
+              sections={state.sections}
+              bpm={state.bpm}
+              currentTimeSec={currentTimeSec}
+              totalDurationSec={totalDurationSec}
+              loopEnabled={state.loopEnabled}
+              loopStartSec={state.loopStartSec}
+              loopEndSec={state.loopEndSec}
+              snapEnabled={state.snapEnabled}
+              selectedTrackId={selectedTrack?.id ?? null}
+              selectedClipId={selectedClipId}
+              selectedSectionId={selectedSectionId}
+              entitlements={entitlements}
+              onSeek={handleSeek}
+              onSelectTrack={(id) => setSelectedTrackId(id)}
+              onSelectClip={(clipId, trackId) => {
+                setSelectedClipId(clipId);
+                if (trackId) setSelectedTrackId(trackId);
+              }}
+              onSelectSection={setSelectedSectionId}
+              onToggleSnap={() =>
+                commitState((p) => ({ ...p, snapEnabled: !p.snapEnabled }), false)
+              }
+              onToggleLoop={() =>
+                commitState((p) => ({ ...p, loopEnabled: !p.loopEnabled }), false)
+              }
+              onAddTrack={handleAddTrack}
+              onDeleteTrack={handleDeleteTrack}
+              onUpdateTrack={handleUpdateTrack}
+              onUpdateClip={handleUpdateClip}
+              onSplitClipAtPlayhead={handleSplitSelectedClip}
+              onDropSoundOnTrack={(tid, sid, sec) => void handleDropSoundOnTrack(tid, sid, sec)}
+              onDropFilesOnTrack={(tid, files, sec) => void ingestAudioFiles(files, tid, sec)}
+              onLoopSection={handleLoopSection}
+              onDuplicateSection={handleDuplicateSection}
+              onMoveSection={handleMoveSection}
+              onResizeSection={handleResizeSection}
+              onDeleteSection={handleDeleteSection}
+              onAddSection={handleAddSection}
+              onAiSectionAction={(sec, act) => void handleAiSectionAction(sec, act)}
+            />
+          )}
 
-          <div className="waveform-box">
-            <div ref={waveformRef} aria-label="Audio waveform visualizer" />
-          </div>
+          {state.activeView === 'lyrics' && (
+            <LyricsSyncView
+              lyrics={state.lyrics}
+              currentTimeSec={currentTimeSec}
+              isPlaying={isPlaying}
+              entitlements={entitlements}
+              aiBusy={aiBusy}
+              onUpdateLyrics={handleUpdateLyrics}
+              onTogglePlay={() => void handleTogglePlay()}
+              onSeek={handleSeek}
+              onDownloadFormat={(fmt) => void handleDownloadLyrics(fmt)}
+              onSendToCut={() => void handleSendToCut()}
+              onAiAutoSync={() => void handleAiAutoLyricSync()}
+            />
+          )}
 
-          <div className="audio-transport">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <button
-                id="audio-play-pause-btn"
-                type="button"
-                className="btn btn-primary"
-                onClick={handlePlayPause}
-                disabled={!isReady}
-              >
-                {isPlaying ? <Pause size={15} /> : <Play size={15} />}
-                {isPlaying ? 'Pause' : 'Play'}
-              </button>
-
-              <button
-                id="audio-play-region-btn"
-                type="button"
-                className="btn"
-                onClick={handlePlayTrimRegion}
-                disabled={!isReady}
-              >
-                <Scissors size={15} /> Play Selection
-              </button>
-
-              <button
-                id="audio-loop-btn"
-                type="button"
-                className={`btn ${loopRegion ? 'btn-active' : ''}`}
-                onClick={() => patchAudio({ loopRegion: !loopRegion })}
-                disabled={!isReady}
-              >
-                <Repeat size={15} /> Loop Trim
-              </button>
-
-              <button
-                type="button"
-                className="btn"
-                onClick={() => wsRef.current?.setTime(0)}
-                disabled={!isReady}
-              >
-                <RotateCcw size={15} /> Rewind
-              </button>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
-              <label className="audio-inline-ctrl">
-                <Volume2 size={15} />
-                <input
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.05}
-                  value={volume}
-                  onChange={(e) => patchAudio({ volume: Number(e.target.value) })}
-                  className="range-input"
-                  style={{ width: 92 }}
-                />
-              </label>
-
-              <label className="audio-inline-ctrl">
-                <span>Speed</span>
-                <select
-                  className="select-input mono"
-                  style={{ width: 78, padding: '5px 8px' }}
-                  value={playbackRate}
-                  onChange={(e) =>
-                    patchAudio({ playbackRate: Number(e.target.value) })
-                  }
-                >
-                  <option value={0.5}>0.5x</option>
-                  <option value={0.75}>0.75x</option>
-                  <option value={1}>1.0x</option>
-                  <option value={1.25}>1.25x</option>
-                  <option value={1.5}>1.5x</option>
-                  <option value={2}>2.0x</option>
-                </select>
-              </label>
-            </div>
-          </div>
+          {/* Collapsible Bottom Piano Roll / 16-Step Drum Machine / Mic Recorder */}
+          <BottomInstrumentDock
+            open={dockOpen}
+            activeTab={dockTab}
+            onTabChange={setDockTab}
+            onClose={() => setDockOpen(false)}
+            bpm={state.bpm}
+            synthPreset={synthPreset}
+            onSynthPresetChange={setSynthPreset}
+            onPlaySynthNote={(midi, preset) => getEngine().playLiveSynthNote(preset, midi)}
+            onBounceSynthPhrase={(preset, notes) => void handleBounceSynthPhrase(preset, notes)}
+            drumPattern={state.drumPattern}
+            activeDrumStep={activeDrumStep}
+            onUpdateDrumPattern={handleUpdateDrumPattern}
+            onAuditionDrum={(lane: DrumLaneId) => getEngine().playLiveDrumHit(lane)}
+            onBounceDrumPattern={() => void handleBounceDrumPattern()}
+            armedTrackName={armedTrack?.name ?? 'Lead / Vocal'}
+            onRecordingComplete={(blob, name) => void handleMicRecordingComplete(blob, name)}
+            onRecordingStateChange={setIsRecording}
+          />
         </div>
 
-        {/* 3. Podcast Cleanup & Noise Gate Panel (Real-Time Web Audio + Offline WAV) */}
-        <section
-          className="glass-panel audio-cleanup-panel"
-          aria-label="Web Audio Podcast Cleanup Presets"
-        >
-          <div className="audio-cleanup-head">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <SlidersHorizontal size={15} color="#3b82f6" />
-              <div>
-                <div className="audio-rec-title">Podcast &amp; Voice Cleanup (Web Audio DSP)</div>
-                <div className="audio-rec-sub">
-                  {activePresetMeta.details}
-                </div>
-              </div>
-            </div>
-            <span className="chip mono">
-              Active: {activePresetMeta.label}
-              {noiseGateEnabled ? ` · Gate ${noiseGateThresholdDb} dB` : ''}
-            </span>
-          </div>
-
-          <div className="audio-cleanup-grid">
-            <div className="audio-preset-cards" role="radiogroup" aria-label="Audio cleanup presets">
-              {AUDIO_CLEANUP_PRESETS.map((preset) => {
-                const isActive = cleanupPreset === preset.id;
-                return (
-                  <button
-                    key={preset.id}
-                    id={`audio-preset-${preset.id}`}
-                    type="button"
-                    role="radio"
-                    aria-checked={isActive}
-                    className={`audio-preset-card ${isActive ? 'active' : ''}`}
-                    onClick={() => {
-                      patchAudio({ cleanupPreset: preset.id });
-                      setStatusNote(
-                        `Applied "${preset.label}" cleanup (${preset.tagline}) — live in playback & WAV export.`,
-                      );
-                    }}
-                  >
-                    <div className="audio-preset-card-top">
-                      <strong>{preset.label}</strong>
-                      {isActive && <ShieldCheck size={13} color="#3b82f6" />}
-                    </div>
-                    <span>{preset.tagline}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="audio-gate-box">
-              <div className="audio-gate-head">
-                <label className="audio-gate-toggle">
-                  <input
-                    id="audio-noise-gate-toggle"
-                    type="checkbox"
-                    checked={noiseGateEnabled}
-                    onChange={(e) =>
-                      patchAudio({ noiseGateEnabled: e.target.checked })
-                    }
-                  />
-                  <span>Noise Gate</span>
-                </label>
-                <span
-                  className={`audio-gate-led mono ${
-                    !noiseGateEnabled
-                      ? 'bypass'
-                      : gateOpenVisual
-                        ? 'open'
-                        : 'closed'
-                  }`}
-                >
-                  {!noiseGateEnabled
-                    ? 'OFF'
-                    : gateOpenVisual
-                      ? 'OPEN'
-                      : 'GATED'}
-                </span>
-              </div>
-
-              <label className="audio-gate-slider-wrap">
-                <span className="control-label-row">
-                  <span>Gate Threshold</span>
-                  <strong className="mono">{noiseGateThresholdDb} dB</strong>
-                </span>
-                <input
-                  id="audio-noise-gate-threshold"
-                  type="range"
-                  min={-60}
-                  max={-10}
-                  step={1}
-                  value={noiseGateThresholdDb}
-                  disabled={!noiseGateEnabled}
-                  onChange={(e) =>
-                    patchAudio({ noiseGateThresholdDb: Number(e.target.value) })
-                  }
-                  className="range-input"
-                />
-              </label>
-              <div className="audio-rec-sub">
-                Attenuates room hiss below threshold in real time &amp; offline WAV export.
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* 4. Trim Range & Offline WAV Info */}
-        <div className="audio-trim-grid">
-          <div className="glass-panel audio-card">
-            <span className="metric-label">Trim In (Start)</span>
-            <div className="metric-value mono">{formatTime(trimStart)}</div>
-            <input
-              type="range"
-              min={0}
-              max={Math.max(0.1, duration)}
-              step={0.05}
-              value={trimStart}
-              onChange={(e) => handleTrimInput('start', Number(e.target.value))}
-              className="range-input"
-              disabled={!isReady}
-            />
-          </div>
-
-          <div className="glass-panel audio-card">
-            <span className="metric-label">Trim Out (End)</span>
-            <div className="metric-value mono">{formatTime(trimEnd)}</div>
-            <input
-              type="range"
-              min={0}
-              max={Math.max(0.1, duration)}
-              step={0.05}
-              value={trimEnd}
-              onChange={(e) => handleTrimInput('end', Number(e.target.value))}
-              className="range-input"
-              disabled={!isReady}
-            />
-          </div>
-
-          <div className="glass-panel audio-card">
-            <span className="metric-label">Selection Duration</span>
-            <div className="metric-value mono">
-              {formatTime(Math.max(0, trimEnd - trimStart))}
-            </div>
-            <span className="metric-sub">
-              OfflineAudioContext bakes cleanup &amp; gate into 16-bit WAV locally.
-            </span>
-          </div>
-        </div>
+        {/* Right Panel — Inspector & FX Rack */}
+        <RightInspectorRail
+          selectedTrack={selectedTrack}
+          selectedClip={selectedClip}
+          entitlements={entitlements}
+          aiBusy={aiBusy}
+          onUpdateTrack={handleUpdateTrack}
+          onUpdateTrackFx={handleUpdateTrackFx}
+          onApplyFxPreset={handleApplyFxPreset}
+          onUpdateClip={handleUpdateClip}
+          onSplitSelectedClip={handleSplitSelectedClip}
+          onDuplicateSelectedClip={() => {
+            if (!selectedClip) return;
+            const dupId = createId('clip');
+            commitState((prev) => ({
+              ...prev,
+              clips: [
+                ...prev.clips,
+                {
+                  ...selectedClip,
+                  id: dupId,
+                  name: `${selectedClip.name} (Copy)`,
+                  startSec: Number((selectedClip.startSec + selectedClip.durationSec).toFixed(2)),
+                },
+              ],
+            }));
+            setSelectedClipId(dupId);
+          }}
+          onDeleteSelectedClip={() => {
+            if (!selectedClip) return;
+            commitState((prev) => ({
+              ...prev,
+              clips: prev.clips.filter((c) => c.id !== selectedClip.id),
+            }));
+            setSelectedClipId(null);
+          }}
+          onAiTransform={(act) => void handleAiTrackTransform(act)}
+          onAiReplaceActiveSection={() => {
+            const sec =
+              state.sections.find((s) => s.id === selectedSectionId) ?? state.sections[0];
+            if (sec) void handleAiSectionAction(sec, 'replace');
+          }}
+          onAiExtendTrack={() => {
+            const sec =
+              state.sections.find((s) => s.id === selectedSectionId) ??
+              state.sections[state.sections.length - 1];
+            if (sec) void handleAiSectionAction(sec, 'extend');
+          }}
+        />
       </div>
+
+      {/* 3. Bottom Transport & Live Play Dock */}
+      <TransportBar
+        isPlaying={isPlaying}
+        isRecording={isRecording}
+        currentTimeSec={currentTimeSec}
+        totalDurationSec={totalDurationSec}
+        bpm={state.bpm}
+        loopEnabled={state.loopEnabled}
+        metronomeEnabled={state.metronomeEnabled}
+        masterVolumeDb={state.masterVolumeDb}
+        dockOpen={dockOpen}
+        getMasterLevel={() => engineRef.current?.getMasterLevel() ?? 0}
+        onSkipStart={handleSkipStart}
+        onTogglePlay={() => void handleTogglePlay()}
+        onToggleRecord={() => {
+          setDockOpen(true);
+          setDockTab('mic');
+        }}
+        onToggleLoop={() =>
+          commitState((p) => ({ ...p, loopEnabled: !p.loopEnabled }), false)
+        }
+        onToggleMetronome={() =>
+          commitState((p) => ({ ...p, metronomeEnabled: !p.metronomeEnabled }), false)
+        }
+        onMasterVolumeChange={(masterVolumeDb) =>
+          commitState((p) => ({ ...p, masterVolumeDb }), false)
+        }
+        onToggleDock={() => setDockOpen((o) => !o)}
+      />
+
+      {/* Lazy-Loaded Export & Handoff Modal */}
+      {exportOpen && (
+        <Suspense fallback={null}>
+          <AudioExportModal
+            open={exportOpen}
+            onClose={() => setExportOpen(false)}
+            projectName={projectName}
+            state={state}
+            onSendToCut={handleSendToCut}
+            onDesignCoverArt={handleDesignCoverArt}
+            onSaveToDrive={handleSaveToDrive}
+          />
+        </Suspense>
+      )}
+
+      {toast && (
+        <div className="as-toast" role="status" aria-live="polite">
+          {toast}
+        </div>
+      )}
     </div>
   );
 }

@@ -98,7 +98,7 @@ import {
   makeId,
   normalizeCutPersistedState,
 } from '../cut/types';
-import { downloadSrtFile } from '../cut/srtUtils';
+import { downloadSrtFile, parseSrtOrVtt } from '../cut/srtUtils';
 import {
   SAMPLE_CLIP_CATALOG,
   createMediaAssetFromBlob,
@@ -1538,6 +1538,22 @@ export default function CutPage() {
         setLeftCollapsed(false);
         await registerFilesToBin([file], true);
         if (!isMountedRef.current) return;
+        let loadedLyricsCount = 0;
+        if (payload.sourceTool === 'audio') {
+          try {
+            const stagedSrt = window.sessionStorage.getItem('gleedwave_audio_handoff_srt');
+            if (stagedSrt) {
+              window.sessionStorage.removeItem('gleedwave_audio_handoff_srt');
+              const parsedCues = parseSrtOrVtt(stagedSrt);
+              if (parsedCues.length > 0) {
+                loadedLyricsCount = parsedCues.length;
+                patchPersisted({ captionCues: parsedCues, captionsVisible: true });
+              }
+            }
+          } catch {
+            // Ignore sessionStorage errors
+          }
+        }
         const sourceLabels: Record<string, string> = {
           audio: 'Audio',
           photo: 'Photo',
@@ -1549,7 +1565,9 @@ export default function CutPage() {
         };
         const sourceLabel = sourceLabels[payload.sourceTool] ?? 'Studio';
         const trackLabel = payload.sourceTool === 'audio' ? 'A1' : 'V1';
-        const msg = `Loaded "${payload.name}" from ${sourceLabel} into Media Library & ${trackLabel}.`;
+        const lyricsNote =
+          loadedLyricsCount > 0 ? ` + ${loadedLyricsCount} synced lyric cues` : '';
+        const msg = `Loaded "${payload.name}" from ${sourceLabel} into Media Library & ${trackLabel}${lyricsNote}.`;
         setStatusMessage(msg);
         showCutToast(msg);
       }
@@ -1557,7 +1575,7 @@ export default function CutPage() {
       next.delete('handoff');
       setSearchParams(next, { replace: true });
     })();
-  }, [handoffIdParam, setSearchParams, registerFilesToBin, showCutToast]);
+  }, [handoffIdParam, setSearchParams, registerFilesToBin, showCutToast, patchPersisted]);
 
   const handleGenerateSample = useCallback(
     async (sampleId: SampleClipId, autoAdd = true) => {
