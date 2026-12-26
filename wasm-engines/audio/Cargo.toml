@@ -1,0 +1,21 @@
+[package]
+name = "gleedwave-audio-dsp"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Headless Gleedwave Audio WASM DSP & Mix processor built on soundcraft-dsp and soundcraft-mix"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+soundcraft-dsp = { git = "https://github.com/storytold/soundcraft", rev = "8aac5f174ff4ce345ca95064067ab7fef3e8e655" }
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+debug = false
+strip = true
+panic = "abort"

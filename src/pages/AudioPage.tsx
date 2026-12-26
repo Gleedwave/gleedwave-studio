@@ -67,6 +67,12 @@ import {
   type TrackKind,
 } from '../audio/types';
 import { AudioDawEngine, getProjectEndSeconds } from '../audio/webAudioEngine';
+import {
+  getAudioWasmDspStatus,
+  loadAudioWasmBundle,
+  subscribeAudioWasmDspStatus,
+  type WasmDspStatus,
+} from '../audio/wasmDspBridge';
 import { BottomInstrumentDock } from '../audio/components/BottomInstrumentDock';
 import { CreateOverviewView } from '../audio/components/CreateOverviewView';
 import { LeftComposerRail } from '../audio/components/LeftComposerRail';
@@ -236,6 +242,18 @@ export default function AudioPage() {
     }
     return engineRef.current;
   }, []);
+
+  const [dspStatus, setDspStatus] = useState<WasmDspStatus>(() => getAudioWasmDspStatus());
+
+  useEffect(() => {
+    const unsubscribe = subscribeAudioWasmDspStatus(setDspStatus);
+    void loadAudioWasmBundle();
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
+    engineRef.current?.syncLiveTrackParams(state.tracks);
+  }, [state.tracks]);
 
   useEffect(() => {
     return () => {
@@ -1368,7 +1386,12 @@ export default function AudioPage() {
   );
 
   return (
-    <div className="as-shell" data-audio-tier={entitlements.tier}>
+    <div
+      className="as-shell"
+      data-audio-tier={entitlements.tier}
+      data-dsp-engine={dspStatus.mode}
+      data-dsp-source={dspStatus.source ?? 'none'}
+    >
       {/* 1. Top Studio Header Bar */}
       <TopHeaderBar
         projectName={projectName}

@@ -16,6 +16,17 @@ import {
   type SynthPresetId,
   type TrackFxConfig,
 } from './types';
+import {
+  createWasmMasterDspNode,
+  createWasmTrackDspNode,
+  ensureAudioWorkletRegistered,
+  getCachedAudioWasmBundle,
+  loadAudioWasmBundle,
+  type LoadedAudioWasmBundle,
+  type MasterDspWorkletHandle,
+  type TrackDspNodeHandle,
+  type WasmMasterTelemetry,
+} from './wasmDspBridge';
 
 function makeSaturationCurve(amount: number): Float32Array<ArrayBuffer> {
   const samples = 1024;
@@ -257,14 +268,53 @@ function scheduleClipOnContext(
 }
 
 /**
- * Live Multi-Track Web Audio DAW Engine with Master Meter, Live Synth, Drum Sequencer & Metronome.
+ * Builds a track FX chain backed by the headless `soundcraft-dsp` WASM AudioWorklet
+ * when registered on `ctx`, falling back seamlessly to native Web Audio nodes.
+ */
+function buildAdaptiveTrackFxChain(
+  ctx: BaseAudioContext,
+  fx: TrackFxConfig,
+  pan: number,
+  volumeDb: number,
+  wasmBundle: LoadedAudioWasmBundle | null,
+  workletReady: boolean,
+): TrackDspNodeHandle {
+  if (wasmBundle && workletReady) {
+    const wasmHandle = createWasmTrackDspNode(ctx, wasmBundle, fx, pan, volumeDb);
+    if (wasmHandle) return wasmHandle;
+  }
+
+  const fallback = buildTrackFxChain(ctx, fx, pan, volumeDb);
+  return {
+    input: fallback.input,
+    output: fallback.output,
+    isWasm: false,
+    updateParams: () => {
+      // Static Web Audio fallback nodes are rebuilt on next transport start
+    },
+    dispose: () => {
+      try {
+        fallback.output.disconnect();
+      } catch {
+        // Ignore already-disconnected nodes
+      }
+    },
+  };
+}
+
+/**
+ * Live Multi-Track Web Audio DAW Engine powered by the headless `soundcraft-dsp`
+ * AudioWorklet WASM worker (with transparent Web Audio fallback), Master LUFS/Peak
+ * Metering, Live Synth, Drum Sequencer & Metronome.
  */
 export class AudioDawEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private masterLimiter: DynamicsCompressorNode | null = null;
+  private masterWasm: MasterDspWorkletHandle | null = null;
   private analyser: AnalyserNode | null = null;
   private activeSources: AudioBufferSourceNode[] = [];
+  private activeTrackChains = new Map<string, TrackDspNodeHandle>();
   private stepIntervalId: number | null = null;
   private isPlayingState = false;
   private playOriginCtxTime = 0;
@@ -272,6 +322,15 @@ export class AudioDawEngine {
   private lastScheduledStep = -1;
   private lastScheduledBeat = -1;
   private meterBuf = new Float32Array(256);
+  private wasmWorkletReady = false;
+  private wasmInitPromise: Promise<boolean> | null = null;
+  private masterTelemetry: WasmMasterTelemetry = {
+    peakLinear: 0,
+    momentaryLufs: -70,
+    shortTermLufs: -70,
+    truePeakDb: -96,
+    gainReductionDb: 0,
+  };
 
   ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -294,6 +353,9 @@ export class AudioDawEngine {
       this.masterGain.connect(this.masterLimiter);
       this.masterLimiter.connect(this.analyser);
       this.analyser.connect(this.ctx.destination);
+
+      // Warm up the R2-hosted headless soundcraft-dsp AudioWorklet asynchronously
+      void this.ensureWasmDspReady();
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume().catch(() => {});
@@ -301,9 +363,78 @@ export class AudioDawEngine {
     return this.ctx;
   }
 
+  /**
+   * Ensures the headless `soundcraft-dsp` WASM bundle is loaded and registered on
+   * the live AudioContext, upgrading the Master Bus from DynamicsCompressorNode
+   * to the Rust Maximizer + ITU-R BS.1770 LoudnessMeter AudioWorkletNode.
+   */
+  async ensureWasmDspReady(): Promise<boolean> {
+    if (this.wasmWorkletReady && this.masterWasm) return true;
+    const ctx = this.ctx;
+    if (!ctx || !this.masterGain || !this.analyser) return false;
+    if (this.wasmInitPromise) return this.wasmInitPromise;
+
+    this.wasmInitPromise = (async () => {
+      const bundle = await loadAudioWasmBundle();
+      if (!bundle || this.ctx !== ctx) return false;
+
+      const registered = await ensureAudioWorkletRegistered(ctx, bundle);
+      if (!registered || this.ctx !== ctx) return false;
+
+      this.wasmWorkletReady = true;
+
+      // Upgrade Master Bus in-place: masterGain -> soundcraft Maximizer/LUFS -> analyser -> destination
+      if (!this.masterWasm && this.masterGain && this.analyser) {
+        const masterNode = createWasmMasterDspNode(ctx, bundle, 0, (telemetry) => {
+          this.masterTelemetry = telemetry;
+        });
+        if (masterNode) {
+          try {
+            this.masterGain.disconnect();
+            this.masterLimiter?.disconnect();
+          } catch {
+            // Ignore disconnect errors on initial swap
+          }
+          this.masterGain.connect(masterNode.node);
+          masterNode.node.connect(this.analyser);
+          this.masterWasm = masterNode;
+        }
+      }
+      return true;
+    })();
+
+    try {
+      return await this.wasmInitPromise;
+    } finally {
+      this.wasmInitPromise = null;
+    }
+  }
+
+  isUsingWasmDsp(): boolean {
+    return this.wasmWorkletReady && this.masterWasm !== null;
+  }
+
+  getMasterTelemetry(): WasmMasterTelemetry {
+    return this.masterTelemetry;
+  }
+
   setMasterVolumeDb(db: number): void {
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(dbToLinear(db), this.ctx.currentTime, 0.015);
+    }
+  }
+
+  /**
+   * Pushes live FX, pan, and volume edits directly to active Rust AudioWorklet track
+   * chains without interrupting playback.
+   */
+  syncLiveTrackParams(tracks: DawTrack[]): void {
+    if (!this.isPlayingState || this.activeTrackChains.size === 0) return;
+    for (const track of tracks) {
+      const handle = this.activeTrackChains.get(track.id);
+      if (handle?.isWasm) {
+        handle.updateParams(track.fx, track.pan, track.volumeDb);
+      }
     }
   }
 
@@ -356,6 +487,10 @@ export class AudioDawEngine {
       }
     }
     this.activeSources = [];
+    for (const chain of this.activeTrackChains.values()) {
+      chain.dispose();
+    }
+    this.activeTrackChains.clear();
   }
 
   getCurrentTimeSec(): number {
@@ -364,14 +499,20 @@ export class AudioDawEngine {
   }
 
   getMasterLevel(): number {
-    if (!this.analyser) return 0;
-    this.analyser.getFloatTimeDomainData(this.meterBuf);
-    let sum = 0;
-    for (let i = 0; i < this.meterBuf.length; i += 1) {
-      sum += this.meterBuf[i] * this.meterBuf[i];
+    let analyserLvl = 0;
+    if (this.analyser) {
+      this.analyser.getFloatTimeDomainData(this.meterBuf);
+      let sum = 0;
+      for (let i = 0; i < this.meterBuf.length; i += 1) {
+        sum += this.meterBuf[i] * this.meterBuf[i];
+      }
+      const rms = Math.sqrt(sum / this.meterBuf.length);
+      analyserLvl = Math.min(1, rms * 3.4);
     }
-    const rms = Math.sqrt(sum / this.meterBuf.length);
-    return Math.min(1, rms * 3.4);
+    if (this.isUsingWasmDsp()) {
+      return Math.min(1, Math.max(analyserLvl, this.masterTelemetry.peakLinear));
+    }
+    return analyserLvl;
   }
 
   async startPlayback(
@@ -385,10 +526,11 @@ export class AudioDawEngine {
 
     this.setMasterVolumeDb(state.masterVolumeDb);
 
-    // Pre-decode/generate all needed clip buffers
+    // Pre-decode/generate all needed clip buffers & ensure WASM AudioWorklet is ready in parallel
     const neededAssetIds = new Set(state.clips.map((c) => c.assetId));
-    await Promise.all(
-      [...neededAssetIds].map(async (assetId) => {
+    await Promise.all([
+      this.ensureWasmDspReady(),
+      ...[...neededAssetIds].map(async (assetId) => {
         if (getCachedAudioBuffer(assetId)) return;
         if (assetId.startsWith('proc-')) {
           await ensureProceduralSoundAsset(assetId, state.bpm);
@@ -396,8 +538,9 @@ export class AudioDawEngine {
           await decodeAudioAsset(assetId, ctx);
         }
       }),
-    );
+    ]);
 
+    const wasmBundle = getCachedAudioWasmBundle();
     const startCtxTime = ctx.currentTime + 0.03;
     this.playOriginCtxTime = startCtxTime;
     this.playOriginSongSec = fromSec;
@@ -410,8 +553,16 @@ export class AudioDawEngine {
       const trackClips = state.clips.filter((c) => c.trackId === track.id);
       if (trackClips.length === 0) continue;
 
-      const chain = buildTrackFxChain(ctx, track.fx, track.pan, track.volumeDb);
+      const chain = buildAdaptiveTrackFxChain(
+        ctx,
+        track.fx,
+        track.pan,
+        track.volumeDb,
+        wasmBundle,
+        this.wasmWorkletReady,
+      );
       chain.output.connect(this.masterGain);
+      this.activeTrackChains.set(track.id, chain);
 
       for (const clip of trackClips) {
         const buf = getCachedAudioBuffer(clip.assetId);
@@ -495,6 +646,12 @@ export class AudioDawEngine {
 
   dispose(): void {
     this.stop();
+    if (this.masterWasm) {
+      this.masterWasm.dispose();
+      this.masterWasm = null;
+    }
+    this.wasmWorkletReady = false;
+    this.wasmInitPromise = null;
     if (this.ctx) {
       void this.ctx.close().catch(() => {});
       this.ctx = null;
@@ -506,7 +663,9 @@ export class AudioDawEngine {
 }
 
 /**
- * Offline multi-track mixdown via OfflineAudioContext (applies all Track FX, fades, gain, pan, speed, pitch, reverse, solo/mute, and live drum pattern).
+ * Offline multi-track mixdown via OfflineAudioContext (applies headless `soundcraft-dsp`
+ * AudioWorklet FX + Maximizer when available, with native Web Audio fallback; handles
+ * fades, gain, pan, speed, pitch, reverse, solo/mute, and live drum pattern).
  */
 export async function renderMixdownAudioBuffer(
   state: AudioStudioProjectState,
@@ -516,13 +675,29 @@ export async function renderMixdownAudioBuffer(
   const totalSec = getProjectEndSeconds(state);
   const offline = new OfflineAudioContext(2, Math.ceil(totalSec * sampleRate), sampleRate);
 
+  const wasmBundle = await loadAudioWasmBundle();
+  const offlineWorkletReady = wasmBundle
+    ? await ensureAudioWorkletRegistered(offline, wasmBundle)
+    : false;
+
   const masterGain = offline.createGain();
   masterGain.gain.value = dbToLinear(state.masterVolumeDb);
-  const limiter = offline.createDynamicsCompressor();
-  limiter.threshold.value = -1.2;
-  limiter.ratio.value = 10;
-  masterGain.connect(limiter);
-  limiter.connect(offline.destination);
+
+  const offlineMasterWasm =
+    wasmBundle && offlineWorkletReady
+      ? createWasmMasterDspNode(offline, wasmBundle, 0)
+      : null;
+
+  if (offlineMasterWasm) {
+    masterGain.connect(offlineMasterWasm.node);
+    offlineMasterWasm.node.connect(offline.destination);
+  } else {
+    const limiter = offline.createDynamicsCompressor();
+    limiter.threshold.value = -1.2;
+    limiter.ratio.value = 10;
+    masterGain.connect(limiter);
+    limiter.connect(offline.destination);
+  }
 
   const tracksToRender = onlyTrackId
     ? state.tracks.filter((t) => t.id === onlyTrackId)
@@ -549,7 +724,14 @@ export async function renderMixdownAudioBuffer(
   for (const track of tracksToRender) {
     const trackClips = state.clips.filter((c) => c.trackId === track.id);
     if (trackClips.length === 0) continue;
-    const chain = buildTrackFxChain(offline, track.fx, track.pan, track.volumeDb);
+    const chain = buildAdaptiveTrackFxChain(
+      offline,
+      track.fx,
+      track.pan,
+      track.volumeDb,
+      wasmBundle,
+      offlineWorkletReady,
+    );
     chain.output.connect(masterGain);
 
     for (const clip of trackClips) {

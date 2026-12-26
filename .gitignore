@@ -12,6 +12,8 @@ dist
 dist-ssr
 _tmp_sources
 r2-staging
+wasm-engines/*/target
+wasm-engines/*/dist
 *.local
 
 # Environment & secrets
