@@ -12,6 +12,7 @@ import { TransformControls } from 'three/examples/jsm/controls/TransformControls
 import {
   ASPECT_RATIO_VALUES,
   LIGHTING_PRESETS,
+  type PbrMapSlot,
   type ShadingMode,
   type StageMaterialConfig,
   type StageNode,
@@ -51,6 +52,7 @@ export interface StageViewportHandle {
     callbacks: { onStatus: (msg: string) => void; onProgress: (pct: number) => void },
   ) => Promise<Blob>;
   exportGltf: (binary: boolean) => Promise<Blob>;
+  exportNodeGltf: (nodeId: string) => Promise<Blob | null>;
   setQuickView: (view: QuickCameraView) => void;
   focusSelected: () => void;
   computeDropToFloorPositions: () => Map<string, Vec3>;
@@ -73,6 +75,11 @@ interface StageViewportProps {
   onToggleCameraView: () => void;
 }
 
+interface CachedPbrTexture {
+  url: string;
+  texture: THREE.Texture;
+}
+
 interface RuntimeNodeEntry {
   nodeId: string;
   kind: StageNode['kind'];
@@ -86,6 +93,7 @@ interface RuntimeNodeEntry {
   material?: THREE.MeshPhysicalMaterial;
   customTextureUrl?: string | null;
   customTexture?: THREE.Texture | null;
+  pbrMaps?: Partial<Record<PbrMapSlot, CachedPbrTexture>>;
 }
 
 interface DofPipeline {
@@ -198,6 +206,63 @@ function buildCameraGizmoObject(node: StageNode): THREE.Group {
   return group;
 }
 
+function disposeEntryPbrMaps(entry: RuntimeNodeEntry): void {
+  if (entry.customTexture) {
+    entry.customTexture.dispose();
+    entry.customTexture = null;
+  }
+  entry.customTextureUrl = null;
+  if (entry.pbrMaps) {
+    for (const cached of Object.values(entry.pbrMaps)) {
+      cached?.texture.dispose();
+    }
+    entry.pbrMaps = undefined;
+  }
+}
+
+function syncPbrSlotTexture(
+  entry: RuntimeNodeEntry,
+  slot: PbrMapSlot,
+  desiredUrl: string | null | undefined,
+  srgb: boolean,
+  repeat: number,
+): THREE.Texture | null {
+  const url = desiredUrl || null;
+  const cache = entry.pbrMaps ?? (entry.pbrMaps = {});
+  const existing = cache[slot];
+
+  if (!url) {
+    if (existing) {
+      existing.texture.dispose();
+      delete cache[slot];
+    }
+    return null;
+  }
+
+  if (existing && existing.url === url) {
+    existing.texture.repeat.set(repeat, repeat);
+    return existing.texture;
+  }
+
+  if (existing) {
+    existing.texture.dispose();
+  }
+
+  const loader = new THREE.TextureLoader();
+  loader.setCrossOrigin('anonymous');
+  const tex = loader.load(url);
+  tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeat, repeat);
+  if (slot === 'ao') {
+    // Allow AO maps to sample UV0 on primitives and single-UV GLBs automatically
+    tex.channel = 0;
+  }
+  cache[slot] = { url, texture: tex };
+  return tex;
+}
+
 function applyMaterialProps(
   mat: THREE.MeshPhysicalMaterial,
   cfg: StageMaterialConfig,
@@ -218,13 +283,34 @@ function applyMaterialProps(
     mat.wireframe = false;
     mat.map = null;
     mat.bumpMap = null;
+    mat.normalMap = null;
+    mat.roughnessMap = null;
+    mat.metalnessMap = null;
+    mat.aoMap = null;
+    mat.emissiveMap = null;
     mat.needsUpdate = true;
     return;
   }
 
+  const rep = Math.max(0.25, cfg.textureRepeat ?? 1);
+  const baseColorTex = syncPbrSlotTexture(
+    entry,
+    'baseColor',
+    imageDataUrl || cfg.textureDataUrl || null,
+    true,
+    rep,
+  );
+  const normalTex = syncPbrSlotTexture(entry, 'normal', cfg.normalMapDataUrl, false, rep);
+  const roughnessTex = syncPbrSlotTexture(entry, 'roughness', cfg.roughnessMapDataUrl, false, rep);
+  const metalnessTex = syncPbrSlotTexture(entry, 'metalness', cfg.metalnessMapDataUrl, false, rep);
+  const aoTex = syncPbrSlotTexture(entry, 'ao', cfg.aoMapDataUrl, false, rep);
+  const emissiveTex = syncPbrSlotTexture(entry, 'emissive', cfg.emissiveMapDataUrl, true, rep);
+
   mat.color.set(cfg.color || '#2563eb');
-  mat.roughness = cfg.roughness;
-  mat.metalness = cfg.metalness;
+  // When a roughness/metalness map is assigned, Three.js multiplies the scalar by the map;
+  // keep user sliders authoritative while letting painted maps drive micro-variation.
+  mat.roughness = roughnessTex ? Math.max(cfg.roughness, 0.02) : cfg.roughness;
+  mat.metalness = metalnessTex ? Math.max(cfg.metalness, 0.01) : cfg.metalness;
   mat.clearcoat = cfg.clearcoat;
   mat.clearcoatRoughness = cfg.clearcoatRoughness;
   mat.opacity = cfg.opacity;
@@ -232,42 +318,31 @@ function applyMaterialProps(
   mat.ior = cfg.ior || 1.5;
   mat.thickness = cfg.transmission > 0.05 ? 0.65 : 0;
   mat.transparent = cfg.opacity < 0.99 || cfg.transmission > 0.05;
-  mat.emissive.set(cfg.emissive || '#000000');
-  mat.emissiveIntensity = cfg.emissiveIntensity;
+  mat.emissive.set(emissiveTex && (!cfg.emissive || cfg.emissive === '#000000') ? '#ffffff' : cfg.emissive || '#000000');
+  mat.emissiveIntensity = emissiveTex && cfg.emissiveIntensity === 0 ? 1 : cfg.emissiveIntensity;
   mat.wireframe = shading === 'wireframe';
 
-  const desiredTexUrl = imageDataUrl || cfg.textureDataUrl || null;
-  if (desiredTexUrl !== entry.customTextureUrl) {
-    if (entry.customTexture) {
-      entry.customTexture.dispose();
-      entry.customTexture = null;
-    }
-    entry.customTextureUrl = desiredTexUrl;
-    if (desiredTexUrl) {
-      const loader = new THREE.TextureLoader();
-      loader.setCrossOrigin('anonymous');
-      const tex = loader.load(desiredTexUrl);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.wrapS = THREE.RepeatWrapping;
-      tex.wrapT = THREE.RepeatWrapping;
-      entry.customTexture = tex;
-    }
-  }
-
-  if (entry.customTexture) {
-    const rep = Math.max(0.25, cfg.textureRepeat ?? 1);
-    entry.customTexture.repeat.set(rep, rep);
-    mat.map = entry.customTexture;
+  if (baseColorTex) {
+    mat.map = baseColorTex;
     mat.bumpMap = null;
   } else if (cfg.proceduralTexture === 'brushed' || cfg.proceduralTexture === 'wood') {
     const proc = getProceduralMaterialTextures(cfg.proceduralTexture);
     mat.map = proc.map;
-    mat.bumpMap = proc.bump;
+    mat.bumpMap = normalTex ? null : proc.bump;
     mat.bumpScale = cfg.proceduralTexture === 'wood' ? 0.03 : 0.015;
   } else {
     mat.map = null;
     mat.bumpMap = null;
   }
+
+  mat.normalMap = normalTex;
+  const nScale = cfg.normalScale ?? 1;
+  mat.normalScale.set(nScale, nScale);
+  mat.roughnessMap = roughnessTex;
+  mat.metalnessMap = metalnessTex;
+  mat.aoMap = aoTex;
+  mat.aoMapIntensity = cfg.aoMapIntensity ?? 1;
+  mat.emissiveMap = emissiveTex;
 
   mat.needsUpdate = true;
 }
@@ -852,7 +927,7 @@ export const StageViewport = forwardRef<StageViewportHandle, StageViewportProps>
           bgImageTexRef.current = null;
         }
         for (const entry of runtimeNodesRef.current.values()) {
-          if (entry.customTexture) entry.customTexture.dispose();
+          disposeEntryPbrMaps(entry);
           disposeObject3D(entry.object);
         }
         runtimeNodesRef.current.clear();
@@ -880,7 +955,7 @@ export const StageViewport = forwardRef<StageViewportHandle, StageViewportProps>
       for (const [id, entry] of map.entries()) {
         if (!aliveIds.has(id)) {
           entry.object.parent?.remove(entry.object);
-          if (entry.customTexture) entry.customTexture.dispose();
+          disposeEntryPbrMaps(entry);
           if (entry.kind !== 'imported') {
             disposeObject3D(entry.object);
           }
@@ -911,7 +986,7 @@ export const StageViewport = forwardRef<StageViewportHandle, StageViewportProps>
         if (needsRebuild) {
           if (entry) {
             entry.object.parent?.remove(entry.object);
-            if (entry.customTexture) entry.customTexture.dispose();
+            disposeEntryPbrMaps(entry);
             if (entry.kind !== 'imported') {
               disposeObject3D(entry.object);
             }
@@ -1009,6 +1084,27 @@ export const StageViewport = forwardRef<StageViewportHandle, StageViewportProps>
             node.imageDataUrl,
           );
         } else if (entry.kind === 'imported') {
+          const cfg = node.material;
+          const rep = Math.max(0.25, cfg?.textureRepeat ?? 1);
+          const paintedBase = cfg
+            ? syncPbrSlotTexture(entry, 'baseColor', cfg.textureDataUrl, true, rep)
+            : null;
+          const paintedNormal = cfg
+            ? syncPbrSlotTexture(entry, 'normal', cfg.normalMapDataUrl, false, rep)
+            : null;
+          const paintedRoughness = cfg
+            ? syncPbrSlotTexture(entry, 'roughness', cfg.roughnessMapDataUrl, false, rep)
+            : null;
+          const paintedMetalness = cfg
+            ? syncPbrSlotTexture(entry, 'metalness', cfg.metalnessMapDataUrl, false, rep)
+            : null;
+          const paintedAo = cfg
+            ? syncPbrSlotTexture(entry, 'ao', cfg.aoMapDataUrl, false, rep)
+            : null;
+          const paintedEmissive = cfg
+            ? syncPbrSlotTexture(entry, 'emissive', cfg.emissiveMapDataUrl, true, rep)
+            : null;
+
           entry.object.traverse((child) => {
             const m = child as THREE.Mesh;
             if (!m.isMesh || !m.material) return;
@@ -1018,11 +1114,30 @@ export const StageViewport = forwardRef<StageViewportHandle, StageViewportProps>
                 (matItem as THREE.MeshStandardMaterial).wireframe =
                   sceneState.shading === 'wireframe';
               }
-              if (node.material && 'color' in matItem && matItem instanceof THREE.MeshStandardMaterial) {
-                matItem.roughness = node.material.roughness;
-                matItem.metalness = node.material.metalness;
-                matItem.emissive.set(node.material.emissive || '#000000');
-                matItem.emissiveIntensity = node.material.emissiveIntensity;
+              if (cfg && 'color' in matItem && matItem instanceof THREE.MeshStandardMaterial) {
+                matItem.roughness = cfg.roughness;
+                matItem.metalness = cfg.metalness;
+                matItem.emissive.set(
+                  paintedEmissive && (!cfg.emissive || cfg.emissive === '#000000')
+                    ? '#ffffff'
+                    : cfg.emissive || '#000000',
+                );
+                matItem.emissiveIntensity =
+                  paintedEmissive && cfg.emissiveIntensity === 0 ? 1 : cfg.emissiveIntensity;
+                if (paintedBase) matItem.map = paintedBase;
+                if (paintedNormal) {
+                  matItem.normalMap = paintedNormal;
+                  const ns = cfg.normalScale ?? 1;
+                  matItem.normalScale.set(ns, ns);
+                }
+                if (paintedRoughness) matItem.roughnessMap = paintedRoughness;
+                if (paintedMetalness) matItem.metalnessMap = paintedMetalness;
+                if (paintedAo) {
+                  matItem.aoMap = paintedAo;
+                  matItem.aoMapIntensity = cfg.aoMapIntensity ?? 1;
+                }
+                if (paintedEmissive) matItem.emissiveMap = paintedEmissive;
+                matItem.needsUpdate = true;
               }
             }
           });
@@ -1675,6 +1790,17 @@ export const StageViewport = forwardRef<StageViewportHandle, StageViewportProps>
           } finally {
             setEditorHelpersVisible(true);
           }
+        },
+
+        exportNodeGltf: async (nodeId: string): Promise<Blob | null> => {
+          const entry = runtimeNodesRef.current.get(nodeId);
+          if (!entry) return null;
+          const clone = entry.object.clone(true);
+          clone.position.set(0, 0, 0);
+          clone.rotation.set(0, 0, 0);
+          clone.scale.set(1, 1, 1);
+          clone.updateMatrixWorld(true);
+          return exportSceneToGltfBlob(clone, true);
         },
 
         setQuickView,

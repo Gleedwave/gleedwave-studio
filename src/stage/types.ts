@@ -34,6 +34,14 @@ export type MaterialPresetId =
   | 'ceramic'
   | 'wood';
 
+export type PbrMapSlot =
+  | 'baseColor'
+  | 'normal'
+  | 'roughness'
+  | 'metalness'
+  | 'ao'
+  | 'emissive';
+
 export interface StageMaterialConfig {
   color: string;
   roughness: number;
@@ -45,7 +53,20 @@ export interface StageMaterialConfig {
   ior: number;
   emissive: string;
   emissiveIntensity: number;
+  /** BaseColor / Albedo texture map (sRGB) */
   textureDataUrl?: string | null;
+  /** Tangent-space Normal map (linear) */
+  normalMapDataUrl?: string | null;
+  normalScale?: number;
+  /** Linear Roughness map */
+  roughnessMapDataUrl?: string | null;
+  /** Linear Metalness map */
+  metalnessMapDataUrl?: string | null;
+  /** Ambient Occlusion map (linear, UV0) */
+  aoMapDataUrl?: string | null;
+  aoMapIntensity?: number;
+  /** Emissive color map (sRGB) */
+  emissiveMapDataUrl?: string | null;
   textureRepeat?: number;
   proceduralTexture?: 'none' | 'brushed' | 'wood';
 }

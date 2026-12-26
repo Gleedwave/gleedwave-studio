@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Boxes,
   Camera,
@@ -47,6 +47,7 @@ import {
   type LightKind,
   type LightingPresetId,
   type MaterialPresetId,
+  type PbrMapSlot,
   type PrimitiveKind,
   type ShadingMode,
   type StageNode,
@@ -89,7 +90,14 @@ import {
   type StarterScene,
 } from '../stage/stageLibrary';
 import { LibraryDrawer } from '../stage/LibraryDrawer';
+import type { PaintedPbrMaps } from '../stage/TexturePaintOverlay';
 import '../stage/stage.css';
+
+const TexturePaintOverlay = lazy(() =>
+  import('../stage/TexturePaintOverlay').then((m) => ({
+    default: m.TexturePaintOverlay,
+  })),
+);
 
 const MAX_UNDO_HISTORY = 40;
 
@@ -159,6 +167,8 @@ export default function StagePage() {
   const [currentTime, setCurrentTime] = useState(0);
   const [defaultEasing, setDefaultEasing] = useState<EasingType>('ease-in-out');
   const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [texturePaintOpen, setTexturePaintOpen] = useState(false);
+  const [texturePaintMeshBlob, setTexturePaintMeshBlob] = useState<Blob | null>(null);
   const [lastVideoBlob, setLastVideoBlob] = useState<Blob | null>(null);
   const [handoffBusy, setHandoffBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -899,25 +909,108 @@ export default function StagePage() {
   );
 
   const handleUploadTextureMap = useCallback(
-    async (file: File) => {
+    async (file: File, slot: PbrMapSlot = 'baseColor') => {
       if (!primarySelectedId) return;
       try {
         const { dataUrl } = await readImageFileAsDataUrl(file);
+        const slotFieldMap: Record<
+          PbrMapSlot,
+          | 'textureDataUrl'
+          | 'normalMapDataUrl'
+          | 'roughnessMapDataUrl'
+          | 'metalnessMapDataUrl'
+          | 'aoMapDataUrl'
+          | 'emissiveMapDataUrl'
+        > = {
+          baseColor: 'textureDataUrl',
+          normal: 'normalMapDataUrl',
+          roughness: 'roughnessMapDataUrl',
+          metalness: 'metalnessMapDataUrl',
+          ao: 'aoMapDataUrl',
+          emissive: 'emissiveMapDataUrl',
+        };
+        const slotLabelMap: Record<PbrMapSlot, string> = {
+          baseColor: 'Base Color',
+          normal: 'Normal',
+          roughness: 'Roughness',
+          metalness: 'Metalness',
+          ao: 'AO',
+          emissive: 'Emissive',
+        };
+        const field = slotFieldMap[slot];
         handleUpdateNode(primarySelectedId, (n) => ({
           ...n,
           material: {
             ...(n.material ?? createDefaultMaterial('#ffffff')),
-            color: '#ffffff',
-            textureDataUrl: dataUrl,
-            proceduralTexture: 'none',
+            ...(slot === 'baseColor'
+              ? { color: '#ffffff', proceduralTexture: 'none' as const }
+              : {}),
+            [field]: dataUrl,
           },
         }));
-        showToast(`Applied texture "${file.name}"`);
+        showToast(`Applied ${slotLabelMap[slot]} map "${file.name}"`);
       } catch {
         showToast('Could not read texture image.');
       }
     },
     [handleUpdateNode, primarySelectedId, showToast],
+  );
+
+  const handleOpenTexturePaint = useCallback(async () => {
+    const targetId =
+      primarySelectedId ??
+      sceneState.nodes.find((n) => n.kind === 'primitive' || n.kind === 'imported')?.id ??
+      null;
+    let glbBlob: Blob | null = null;
+    if (targetId && viewportRef.current) {
+      try {
+        glbBlob = await viewportRef.current.exportNodeGltf(targetId);
+      } catch {
+        glbBlob = null;
+      }
+    }
+    setTexturePaintMeshBlob(glbBlob);
+    setTexturePaintOpen(true);
+  }, [primarySelectedId, sceneState.nodes]);
+
+  const handleApplyPaintedMaps = useCallback(
+    (maps: PaintedPbrMaps) => {
+      const targetId =
+        primarySelectedId ??
+        sceneState.nodes.find((n) => n.kind === 'primitive' || n.kind === 'imported')?.id ??
+        null;
+      if (!targetId) return;
+
+      const patch: Partial<NonNullable<StageNode['material']>> = {};
+      if (maps.baseColor) {
+        patch.textureDataUrl = maps.baseColor;
+        patch.color = '#ffffff';
+        patch.proceduralTexture = 'none';
+      }
+      if (maps.normal) patch.normalMapDataUrl = maps.normal;
+      if (maps.roughness) patch.roughnessMapDataUrl = maps.roughness;
+      if (maps.metalness) patch.metalnessMapDataUrl = maps.metalness;
+      if (maps.ao) patch.aoMapDataUrl = maps.ao;
+      if (maps.emissive) {
+        patch.emissiveMapDataUrl = maps.emissive;
+        patch.emissiveIntensity = Math.max(0.85, selectedNode?.material?.emissiveIntensity ?? 0);
+      }
+
+      const appliedCount = Object.keys(maps).length;
+      if (appliedCount === 0) return;
+
+      handleUpdateNode(targetId, (n) => ({
+        ...n,
+        material: {
+          ...(n.material ?? createDefaultMaterial('#ffffff')),
+          ...patch,
+        },
+      }));
+      showToast(
+        `Applied ${appliedCount} painted PBR map${appliedCount === 1 ? '' : 's'} to ${selectedNode?.name ?? 'selected mesh'}.`,
+      );
+    },
+    [handleUpdateNode, primarySelectedId, sceneState.nodes, selectedNode, showToast],
   );
 
   const [stockPickerTarget, setStockPickerTarget] = useState<
@@ -1013,6 +1106,7 @@ export default function StagePage() {
   // Keyboard shortcuts (Blender-inspired)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (texturePaintOpen) return;
       const target = e.target as HTMLElement | null;
       const inField =
         target &&
@@ -1076,6 +1170,7 @@ export default function StagePage() {
     handleToggleCameraView,
     handleUndo,
     selectedIds.length,
+    texturePaintOpen,
   ]);
 
   // Render & Export handlers
@@ -1583,8 +1678,9 @@ export default function StagePage() {
           onUpdateCamera={handleUpdateCamera}
           onQuickView={(v: QuickCameraView) => viewportRef.current?.setQuickView(v)}
           onFocusSelected={() => viewportRef.current?.focusSelected()}
-          onUploadTextureMap={(f) => void handleUploadTextureMap(f)}
+          onUploadTextureMap={(f, slot) => void handleUploadTextureMap(f, slot)}
           onPickStockPhoto={(target) => setStockPickerTarget(target)}
+          onOpenTexturePaint={() => void handleOpenTexturePaint()}
         />
       </div>
 
@@ -1638,6 +1734,18 @@ export default function StagePage() {
               : 'Creates or updates a floating 3D Image Plane'
         }
       />
+
+      {texturePaintOpen && (
+        <Suspense fallback={null}>
+          <TexturePaintOverlay
+            open={texturePaintOpen}
+            nodeName={selectedNode?.name ?? 'Mesh'}
+            meshGlbBlob={texturePaintMeshBlob}
+            onApplyPbrMaps={handleApplyPaintedMaps}
+            onClose={() => setTexturePaintOpen(false)}
+          />
+        </Suspense>
+      )}
 
       {toast && (
         <div className="studio-handoff-toast" role="status">

@@ -6,6 +6,7 @@ import {
   Grid,
   Image as ImageIcon,
   Move3d,
+  Paintbrush,
   Palette,
   RotateCcw,
   Sun,
@@ -23,6 +24,7 @@ import {
   type EnvironmentConfig,
   type LightingPresetId,
   type MaterialPresetId,
+  type PbrMapSlot,
   type StageLightConfig,
   type StageMaterialConfig,
   type StageNode,
@@ -50,8 +52,9 @@ interface InspectorPanelProps {
   onUpdateCamera: (partial: Partial<CameraViewConfig>) => void;
   onQuickView: (view: QuickCameraView) => void;
   onFocusSelected: () => void;
-  onUploadTextureMap: (file: File) => void;
+  onUploadTextureMap: (file: File, slot?: PbrMapSlot) => void;
   onPickStockPhoto?: (target: 'texture' | 'backdrop' | 'imagePlane') => void;
+  onOpenTexturePaint?: () => void;
 }
 
 function Vec3Editor({
@@ -155,9 +158,16 @@ export function InspectorPanel({
   onFocusSelected,
   onUploadTextureMap,
   onPickStockPhoto,
+  onOpenTexturePaint,
 }: InspectorPanelProps) {
   const texInputRef = useRef<HTMLInputElement | null>(null);
+  const [pendingMapSlot, setPendingMapSlot] = useState<PbrMapSlot>('baseColor');
   const [uniformScale, setUniformScale] = useState(false);
+
+  const triggerMapUpload = (slot: PbrMapSlot) => {
+    setPendingMapSlot(slot);
+    texInputRef.current?.click();
+  };
 
   const brandSwatches = [
     { name: `${activeKit.name} Primary`, hex: activeKit.primaryColor },
@@ -211,7 +221,7 @@ export function InspectorPanel({
         style={{ display: 'none' }}
         onChange={(e) => {
           const f = e.target.files?.[0];
-          if (f) onUploadTextureMap(f);
+          if (f) onUploadTextureMap(f, pendingMapSlot);
           e.target.value = '';
         }}
       />
@@ -591,13 +601,26 @@ export function InspectorPanel({
                 </section>
 
                 <section className="stage-insp-section">
-                  <div className="stage-insp-label">Texture Map</div>
+                  <div className="stage-insp-label">3D Texture Paint &amp; PBR Maps</div>
+                  {onOpenTexturePaint && (
+                    <button
+                      id="stage-open-texture-paint-btn"
+                      type="button"
+                      className="btn btn-primary btn-sm stage-paint-launch-btn"
+                      onClick={onOpenTexturePaint}
+                      title="Open Gleedwave Stage 3D Texture Paint (R2 WASM) to paint BaseColor, Normal, Roughness, Metalness, AO & Emissive directly on this mesh"
+                    >
+                      <Paintbrush size={13} />
+                      <span>Paint Textures in 3D</span>
+                    </button>
+                  )}
+
                   <div className="stage-btn-pair">
                     <button
                       type="button"
                       className="btn btn-sm"
                       style={{ flex: 1 }}
-                      onClick={() => texInputRef.current?.click()}
+                      onClick={() => triggerMapUpload('baseColor')}
                     >
                       <Upload size={12} /> Upload Map
                     </button>
@@ -613,18 +636,62 @@ export function InspectorPanel({
                         <ImageIcon size={12} /> Pick Photo
                       </button>
                     )}
-                    {selectedNode.material?.textureDataUrl && (
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        onClick={() => patchMaterial({ textureDataUrl: null })}
-                        title="Remove texture"
-                      >
-                        <X size={12} />
-                      </button>
-                    )}
                   </div>
-                  {selectedNode.material?.textureDataUrl && (
+
+                  <div className="stage-pbr-slots" aria-label="PBR texture map slots">
+                    {(
+                      [
+                        ['baseColor', 'Base Color', 'textureDataUrl'],
+                        ['normal', 'Normal', 'normalMapDataUrl'],
+                        ['roughness', 'Roughness', 'roughnessMapDataUrl'],
+                        ['metalness', 'Metalness', 'metalnessMapDataUrl'],
+                        ['ao', 'AO', 'aoMapDataUrl'],
+                        ['emissive', 'Emissive', 'emissiveMapDataUrl'],
+                      ] as const
+                    ).map(([slot, label, field]) => {
+                      const url = selectedNode.material?.[field] ?? null;
+                      return (
+                        <div key={slot} className={`stage-pbr-slot-row ${url ? 'assigned' : ''}`}>
+                          <span className="stage-pbr-slot-thumb">
+                            {url ? (
+                              <img src={url} alt={`${label} map`} />
+                            ) : (
+                              <span className="stage-pbr-slot-empty" />
+                            )}
+                          </span>
+                          <span className="stage-pbr-slot-name">{label}</span>
+                          <button
+                            id={`stage-pbr-slot-upload-${slot}`}
+                            type="button"
+                            className="stage-pbr-slot-btn"
+                            onClick={() => triggerMapUpload(slot)}
+                            title={`Upload ${label} map`}
+                          >
+                            <Upload size={11} />
+                          </button>
+                          {url && (
+                            <button
+                              id={`stage-pbr-slot-clear-${slot}`}
+                              type="button"
+                              className="stage-pbr-slot-btn"
+                              onClick={() => patchMaterial({ [field]: null })}
+                              title={`Clear ${label} map`}
+                              aria-label={`Clear ${label} map`}
+                            >
+                              <X size={11} />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {(selectedNode.material?.textureDataUrl ||
+                    selectedNode.material?.normalMapDataUrl ||
+                    selectedNode.material?.roughnessMapDataUrl ||
+                    selectedNode.material?.metalnessMapDataUrl ||
+                    selectedNode.material?.aoMapDataUrl ||
+                    selectedNode.material?.emissiveMapDataUrl) && (
                     <SliderRow
                       label="Texture Repeat"
                       min={0.5}
@@ -632,6 +699,26 @@ export function InspectorPanel({
                       step={0.5}
                       value={selectedNode.material.textureRepeat ?? 1}
                       onChange={(textureRepeat) => patchMaterial({ textureRepeat })}
+                    />
+                  )}
+                  {selectedNode.material?.normalMapDataUrl && (
+                    <SliderRow
+                      label="Normal Strength"
+                      min={0}
+                      max={2}
+                      step={0.05}
+                      value={selectedNode.material.normalScale ?? 1}
+                      onChange={(normalScale) => patchMaterial({ normalScale })}
+                    />
+                  )}
+                  {selectedNode.material?.aoMapDataUrl && (
+                    <SliderRow
+                      label="AO Intensity"
+                      min={0}
+                      max={2}
+                      step={0.05}
+                      value={selectedNode.material.aoMapIntensity ?? 1}
+                      onChange={(aoMapIntensity) => patchMaterial({ aoMapIntensity })}
                     />
                   )}
                 </section>
