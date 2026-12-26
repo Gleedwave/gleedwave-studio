@@ -54,11 +54,14 @@ import type {
   UploadedAsset,
 } from './types';
 import { useSharedBrandKit } from '../../utils/brandKitStore';
+import { LazyStockPhotoPicker } from '../LazyStockPhotoPicker';
+import type { StockPhoto } from '../../lib/stockPhotos';
 
 export type LeftRailTab =
   | 'design'
   | 'brand'
   | 'elements'
+  | 'photos'
   | 'mockups'
   | 'text'
   | 'uploads'
@@ -75,6 +78,7 @@ interface LeftAssetRailProps {
   onSelectCatalogTemplate: (entry: TemplateCatalogEntry) => void;
   onApplyBuiltInTemplate: (tpl: StarterTemplate) => void;
   onAddElement: (item: ElementCatalogItem) => void;
+  onInsertStockPhoto?: (photo: StockPhoto) => void | Promise<void>;
   onInsertGraphicLayer?: (dataUrl: string, label: string, width: number, height: number) => void;
   onCaptureCurrentCanvas?: () => Promise<HTMLCanvasElement | null>;
   onAddTextPreset: (variant: 'heading' | 'subheading' | 'body') => void;
@@ -114,6 +118,7 @@ const RAIL_TABS: { id: LeftRailTab; label: string; icon: typeof LayoutTemplate }
   { id: 'design', label: 'Design', icon: LayoutTemplate },
   { id: 'brand', label: 'Brand', icon: Sparkles },
   { id: 'elements', label: 'Elements', icon: Shapes },
+  { id: 'photos', label: 'Photos', icon: ImageIcon },
   { id: 'mockups', label: 'Mockups', icon: MonitorSmartphone },
   { id: 'text', label: 'Text', icon: Type },
   { id: 'uploads', label: 'Uploads', icon: Upload },
@@ -211,6 +216,7 @@ export function LeftAssetRail({
   onSelectCatalogTemplate,
   onApplyBuiltInTemplate,
   onAddElement,
+  onInsertStockPhoto,
   onInsertGraphicLayer,
   onCaptureCurrentCanvas,
   onAddTextPreset,
@@ -549,6 +555,17 @@ export function LeftAssetRail({
                   onInsertMockupToCanvas={onInsertGraphicLayer}
                 />
               )}
+
+            {/* PHOTOS TAB (Shared Open-Source Photo Library) */}
+            {activeTab === 'photos' && onInsertStockPhoto && (
+              <div style={{ height: '100%', minHeight: 420, display: 'flex', flexDirection: 'column' }}>
+                <LazyStockPhotoPicker
+                  variant="embedded"
+                  draggable
+                  onSelectPhoto={onInsertStockPhoto}
+                />
+              </div>
+            )}
 
             {/* TEXT TAB */}
             {activeTab === 'text' && (

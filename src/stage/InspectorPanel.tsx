@@ -4,6 +4,7 @@ import {
   Camera,
   Focus,
   Grid,
+  Image as ImageIcon,
   Move3d,
   Palette,
   RotateCcw,
@@ -50,6 +51,7 @@ interface InspectorPanelProps {
   onQuickView: (view: QuickCameraView) => void;
   onFocusSelected: () => void;
   onUploadTextureMap: (file: File) => void;
+  onPickStockPhoto?: (target: 'texture' | 'backdrop' | 'imagePlane') => void;
 }
 
 function Vec3Editor({
@@ -152,6 +154,7 @@ export function InspectorPanel({
   onQuickView,
   onFocusSelected,
   onUploadTextureMap,
+  onPickStockPhoto,
 }: InspectorPanelProps) {
   const texInputRef = useRef<HTMLInputElement | null>(null);
   const [uniformScale, setUniformScale] = useState(false);
@@ -598,6 +601,18 @@ export function InspectorPanel({
                     >
                       <Upload size={12} /> Upload Map
                     </button>
+                    {onPickStockPhoto && (
+                      <button
+                        id="stage-pick-texture-photo-btn"
+                        type="button"
+                        className="btn btn-sm"
+                        style={{ flex: 1 }}
+                        onClick={() => onPickStockPhoto('texture')}
+                        title="Apply an open-source stock photo as PBR texture map"
+                      >
+                        <ImageIcon size={12} /> Pick Photo
+                      </button>
+                    )}
                     {selectedNode.material?.textureDataUrl && (
                       <button
                         type="button"
@@ -620,6 +635,22 @@ export function InspectorPanel({
                     />
                   )}
                 </section>
+
+                {onPickStockPhoto && (
+                  <section className="stage-insp-section">
+                    <div className="stage-insp-label">Floating Image Plane</div>
+                    <button
+                      id="stage-pick-image-plane-btn"
+                      type="button"
+                      className="btn btn-sm"
+                      style={{ width: '100%' }}
+                      onClick={() => onPickStockPhoto('imagePlane')}
+                      title="Pick a stock photo to add or update a floating 3D Image Plane"
+                    >
+                      <ImageIcon size={12} /> Pick Photo for Image Plane
+                    </button>
+                  </section>
+                )}
               </>
             ) : (
               <div className="stage-empty-hint">
@@ -759,6 +790,49 @@ export function InspectorPanel({
                     onChange={(e) => onUpdateEnvironment({ cycloramaColor: e.target.value })}
                   />
                 </div>
+              )}
+
+              {onPickStockPhoto && (
+                <div className="stage-btn-pair" style={{ marginTop: 6 }}>
+                  <button
+                    id="stage-pick-backdrop-photo-btn"
+                    type="button"
+                    className={`btn btn-sm ${environment.backgroundType === 'image' ? 'btn-active' : ''}`}
+                    style={{ flex: 1 }}
+                    onClick={() => onPickStockPhoto('backdrop')}
+                    title="Pick a stock photo as the 3D Stage backdrop image"
+                  >
+                    <ImageIcon size={12} /> Pick Photo (Backdrop)
+                  </button>
+                  {environment.backgroundType === 'image' && environment.bgImageUrl && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() =>
+                        onUpdateEnvironment({
+                          backgroundType: 'gradient',
+                          bgImageUrl: null,
+                        })
+                      }
+                      title="Clear backdrop image"
+                    >
+                      <X size={12} />
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {onPickStockPhoto && (
+                <button
+                  id="stage-lighting-pick-plane-btn"
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ width: '100%', marginTop: 4 }}
+                  onClick={() => onPickStockPhoto('imagePlane')}
+                  title="Drop a stock photo into the 3D scene as a floating Image Plane"
+                >
+                  <ImageIcon size={12} /> Pick Photo (Image Plane)
+                </button>
               )}
 
               <label className="stage-checkbox-row">

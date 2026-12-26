@@ -19,9 +19,12 @@ import {
   Image as ImageIcon,
   Film,
   HardDrive,
+  Upload,
 } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { EditorToolbar } from '../components/EditorToolbar';
+import { LazyStockPhotoPicker } from '../components/LazyStockPhotoPicker';
+import { fetchStockPhotoAsDataUrl, type StockPhoto } from '../lib/stockPhotos';
 import { useStudioProject } from '../utils/projectStore';
 import { useStudioPrefs } from '../utils/studioTheme';
 import { useBrainStore } from '../utils/brainStore';
@@ -384,7 +387,9 @@ export default function BoardPage() {
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [handoffMenuOpen, setHandoffMenuOpen] = useState(false);
   const [handoffBusy, setHandoffBusy] = useState(false);
+  const [stockPickerOpen, setStockPickerOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const imageUploadInputRef = useRef<HTMLInputElement | null>(null);
   const loadedProjectIdRef = useRef<string | null>(null);
   const lastSceneSigRef = useRef<string>('');
   const lastCountRef = useRef<number>(0);
@@ -592,6 +597,144 @@ export default function BoardPage() {
       showToast(`Inserted "${label}" template styled with ${activeKit.name}.`);
     },
     [excalidrawAPI, activeKit, setData, setProjectName, showToast],
+  );
+
+  const insertImageDataUrlToBoard = useCallback(
+    (
+      dataUrl: string,
+      mimeType: string,
+      naturalW: number,
+      naturalH: number,
+      label: string,
+    ) => {
+      if (!excalidrawAPI) return;
+      const now = Date.now();
+      const fileId = `img-${now}-${Math.random().toString(36).slice(2, 8)}`;
+      const elementId = `el-${now}-${Math.random().toString(36).slice(2, 8)}`;
+      const safeMime = (
+        mimeType === 'image/png' ||
+        mimeType === 'image/jpeg' ||
+        mimeType === 'image/webp' ||
+        mimeType === 'image/gif' ||
+        mimeType === 'image/svg+xml'
+          ? mimeType
+          : 'image/jpeg'
+      ) as 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif' | 'image/svg+xml';
+
+      excalidrawAPI.addFiles([
+        {
+          id: fileId as Parameters<ExcalidrawImperativeAPI['addFiles']>[0][number]['id'],
+          dataURL: dataUrl as Parameters<
+            ExcalidrawImperativeAPI['addFiles']
+          >[0][number]['dataURL'],
+          mimeType: safeMime,
+          created: now,
+          lastRetrieved: now,
+        },
+      ]);
+
+      const appState = excalidrawAPI.getAppState();
+      const zoom = appState.zoom?.value || 1;
+      const vpW = appState.width || 1000;
+      const vpH = appState.height || 700;
+      const centerX = -appState.scrollX + vpW / (2 * zoom);
+      const centerY = -appState.scrollY + vpH / (2 * zoom);
+
+      const maxW = Math.min(520, (vpW / zoom) * 0.56);
+      const maxH = Math.min(400, (vpH / zoom) * 0.56);
+      const ratio = Math.max(1, naturalW) / Math.max(1, naturalH);
+      let drawW = maxW;
+      let drawH = drawW / ratio;
+      if (drawH > maxH) {
+        drawH = maxH;
+        drawW = drawH * ratio;
+      }
+
+      const newElement = {
+        id: elementId,
+        type: 'image',
+        x: Math.round(centerX - drawW / 2),
+        y: Math.round(centerY - drawH / 2),
+        width: Math.round(Math.max(64, drawW)),
+        height: Math.round(Math.max(64, drawH)),
+        angle: 0,
+        strokeColor: 'transparent',
+        backgroundColor: 'transparent',
+        fillStyle: 'solid',
+        strokeWidth: 2,
+        strokeStyle: 'solid',
+        roughness: 1,
+        opacity: 100,
+        groupIds: [],
+        frameId: null,
+        index: null,
+        roundness: null,
+        seed: Math.floor(Math.random() * 2147483647),
+        version: 1,
+        versionNonce: Math.floor(Math.random() * 2147483647),
+        isDeleted: false,
+        boundElements: null,
+        updated: now,
+        link: null,
+        locked: false,
+        status: 'saved',
+        fileId,
+        scale: [1, 1],
+        crop: null,
+      };
+
+      const existing = excalidrawAPI.getSceneElements();
+      const nextElements = [...existing, newElement];
+      excalidrawAPI.updateScene({
+        elements: nextElements as unknown as Parameters<
+          ExcalidrawImperativeAPI['updateScene']
+        >[0]['elements'],
+        appState: {
+          selectedElementIds: { [elementId]: true },
+        },
+      });
+      setElementCount(nextElements.filter((e) => !e.isDeleted).length);
+      showToast(`Inserted "${label}" centered in viewport.`);
+    },
+    [excalidrawAPI, showToast],
+  );
+
+  const handleSelectStockPhoto = useCallback(
+    async (photo: StockPhoto) => {
+      const { dataUrl, mimeType, width, height } = await fetchStockPhotoAsDataUrl(photo);
+      insertImageDataUrlToBoard(dataUrl, mimeType, width, height, photo.title);
+    },
+    [insertImageDataUrlToBoard],
+  );
+
+  const handleUploadLocalImage = useCallback(
+    async (file: File) => {
+      try {
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result ?? ''));
+          reader.onerror = () => reject(new Error('Could not read file'));
+          reader.readAsDataURL(file);
+        });
+        const dims = await new Promise<{ w: number; h: number }>((resolve) => {
+          const img = new Image();
+          img.crossOrigin = 'anonymous';
+          img.onload = () => resolve({ w: img.naturalWidth || 800, h: img.naturalHeight || 600 });
+          img.onerror = () => resolve({ w: 800, h: 600 });
+          img.src = dataUrl;
+        });
+        insertImageDataUrlToBoard(
+          dataUrl,
+          file.type || 'image/png',
+          dims.w,
+          dims.h,
+          file.name,
+        );
+      } catch {
+        showToast('Could not read uploaded image.');
+      }
+    },
+    [insertImageDataUrlToBoard, showToast],
   );
 
   const handleHandoff = useCallback(
@@ -867,6 +1010,43 @@ export default function BoardPage() {
       />
 
       <div className="board-container">
+        <input
+          ref={imageUploadInputRef}
+          id="board-upload-image-input"
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+          style={{ display: 'none' }}
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = '';
+            if (f) void handleUploadLocalImage(f);
+          }}
+        />
+        <aside className="board-left-photo-rail" aria-label="Board image tools">
+          <button
+            id="board-insert-photo-btn"
+            type="button"
+            className="board-rail-tool-btn"
+            disabled={!excalidrawAPI}
+            onClick={() => setStockPickerOpen(true)}
+            title="Insert open-source Stock Photo centered in viewport"
+          >
+            <ImageIcon size={16} />
+            <span>Insert Photo</span>
+          </button>
+          <button
+            id="board-upload-image-btn"
+            type="button"
+            className="board-rail-tool-btn"
+            disabled={!excalidrawAPI}
+            onClick={() => imageUploadInputRef.current?.click()}
+            title="Upload local image centered in viewport"
+          >
+            <Upload size={16} />
+            <span>Upload Image</span>
+          </button>
+        </aside>
+
         <Excalidraw
           excalidrawAPI={setExcalidrawAPI}
           theme={prefs.theme === 'dark' ? 'dark' : 'light'}
@@ -874,6 +1054,15 @@ export default function BoardPage() {
           UIOptions={BOARD_UI_OPTIONS}
         />
       </div>
+
+      <LazyStockPhotoPicker
+        variant="modal"
+        open={stockPickerOpen}
+        onClose={() => setStockPickerOpen(false)}
+        onSelectPhoto={handleSelectStockPhoto}
+        title="Insert Stock Photo"
+        subtitle="Drops neatly centered inside your current Board viewport"
+      />
 
       {toast && (
         <div className="studio-handoff-toast" role="status">

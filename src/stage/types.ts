@@ -107,7 +107,8 @@ export type BackgroundType =
   | 'solid'
   | 'gradient'
   | 'transparent'
-  | 'cyclorama';
+  | 'cyclorama'
+  | 'image';
 
 export interface EnvironmentConfig {
   lightingPreset: LightingPresetId;
@@ -119,6 +120,7 @@ export interface EnvironmentConfig {
   bgGradientTop: string;
   bgGradientBottom: string;
   cycloramaColor: string;
+  bgImageUrl?: string | null;
   showGrid: boolean;
   contactShadows: boolean;
 }

@@ -29,6 +29,7 @@ import {
   StudioUtilityModals,
   type UtilityModalKind,
 } from './StudioUtilityModals';
+import { StockPhotoAttributionToast } from './StockPhotoAttributionToast';
 import {
   deleteProject,
   listRecentProjects,
@@ -508,6 +509,8 @@ export function StudioLayout() {
         recentProjects={recentProjects}
         onOpenBrain={() => setBrainOpen(true)}
       />
+
+      <StockPhotoAttributionToast />
     </div>
   );
 }

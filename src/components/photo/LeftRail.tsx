@@ -52,6 +52,7 @@ interface LeftRailProps {
   onResizeCanvas: (width: number, height: number) => void;
   // Elements & images
   onUploadImageClick: () => void;
+  onOpenStockPhotos?: () => void;
   onAddShape: (kind: ShapeKind) => void;
   onQuickColorApply: (hex: string) => void;
   brandColors?: string[];
@@ -128,6 +129,7 @@ export function LeftRail({
   onApplyTemplate,
   onResizeCanvas,
   onUploadImageClick,
+  onOpenStockPhotos,
   onAddShape,
   onQuickColorApply,
   brandColors,
@@ -197,6 +199,19 @@ export function LeftRail({
             </button>
           );
         })}
+
+        {onOpenStockPhotos && (
+          <button
+            id="photo-rail-stock-photos-btn"
+            type="button"
+            className="photo-rail-btn"
+            onClick={onOpenStockPhotos}
+            title="Stock Photos Library"
+          >
+            <ImageIcon size={17} />
+            <span>Photos</span>
+          </button>
+        )}
 
         <div className="photo-rail-spacer" />
 
@@ -305,6 +320,21 @@ export function LeftRail({
                       <span>PNG, JPG, WebP, SVG · 100% local</span>
                     </div>
                   </button>
+                  {onOpenStockPhotos && (
+                    <button
+                      id="photo-elements-stock-btn"
+                      type="button"
+                      className="photo-upload-card"
+                      style={{ marginTop: 8 }}
+                      onClick={onOpenStockPhotos}
+                    >
+                      <ImageIcon size={18} />
+                      <div>
+                        <strong>Stock Photos</strong>
+                        <span>CC0 Starter Pack &amp; Openverse search</span>
+                      </div>
+                    </button>
+                  )}
                 </div>
 
                 <div className="photo-drawer-section">

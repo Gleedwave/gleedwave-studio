@@ -10,6 +10,7 @@ import {
   Download,
   FileJson,
   FolderOpen,
+  Image as ImageIcon,
   Moon,
   Redo2,
   Sun,
@@ -18,6 +19,11 @@ import {
 } from 'lucide-react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { EditorToolbar } from '../components/EditorToolbar';
+import { LazyStockPhotoPicker } from '../components/LazyStockPhotoPicker';
+import {
+  fetchStockPhotoAsFile,
+  type StockPhoto,
+} from '../lib/stockPhotos';
 import { useStudioProject } from '../utils/projectStore';
 import { useBrainStore } from '../utils/brainStore';
 import {
@@ -152,6 +158,7 @@ export default function PhotoPage() {
   const [past, setPast] = useState<PhotoDocumentSnapshot[]>([]);
   const [future, setFuture] = useState<PhotoDocumentSnapshot[]>([]);
   const [toast, setToast] = useState<string | null>(null);
+  const [stockPickerOpen, setStockPickerOpen] = useState(false);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -551,6 +558,16 @@ export default function PhotoPage() {
       e.target.value = '';
     }
   };
+
+  const handleSelectStockPhoto = useCallback(
+    async (photo: StockPhoto) => {
+      const file = await fetchStockPhotoAsFile(photo);
+      const replaceEmpty = stateRef.current.layers.length === 0;
+      await importImageFiles([file], replaceEmpty);
+      showToast(`Opened "${photo.title}" on Photo stage.`);
+    },
+    [importImageFiles, showToast],
+  );
 
   const handleReplaceSelectedImage = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -994,6 +1011,16 @@ export default function PhotoPage() {
               <Upload size={14} /> Import
             </button>
 
+            <button
+              id="photo-stock-photos-btn"
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setStockPickerOpen(true)}
+              title="Browse open-source Stock Photos (CC0 Starter Pack & Openverse)"
+            >
+              <ImageIcon size={14} /> Stock Photos
+            </button>
+
             <div className="photo-toolbar-sep" />
 
             <button
@@ -1089,6 +1116,7 @@ export default function PhotoPage() {
           onApplyTemplate={handleApplyTemplate}
           onResizeCanvas={handleResizeCanvas}
           onUploadImageClick={() => imageInputRef.current?.click()}
+          onOpenStockPhotos={() => setStockPickerOpen(true)}
           onAddShape={handleAddShape}
           onQuickColorApply={(hex) => {
             if (!selectedLayer || selectedLayer.locked) return;
@@ -1175,6 +1203,8 @@ export default function PhotoPage() {
           onCommitInteraction={commitInteraction}
           onCommitLayerPatch={(id, patch) => handleUpdateLayer(id, patch, true)}
           onDropFiles={(files) => void importImageFiles(files, false)}
+          onUploadImageClick={() => imageInputRef.current?.click()}
+          onOpenStockPhotos={() => setStockPickerOpen(true)}
         />
 
         <PropertiesPanel
@@ -1216,6 +1246,15 @@ export default function PhotoPage() {
           onLoadJsonClick={() => jsonInputRef.current?.click()}
         />
       </div>
+
+      <LazyStockPhotoPicker
+        variant="drawer"
+        open={stockPickerOpen}
+        onClose={() => setStockPickerOpen(false)}
+        onSelectPhoto={handleSelectStockPhoto}
+        title="Stock Photo Library"
+        subtitle="Open on Photo stage for WebGL2 LUTs, adjustments & Remove BG"
+      />
 
       {toast && (
         <div className="photo-toast" role="status" aria-live="polite">

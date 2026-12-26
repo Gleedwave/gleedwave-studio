@@ -45,6 +45,7 @@ interface MediaPoolViewProps {
   generatingSampleId: SampleClipId | null;
   onTriggerImport: () => void;
   onOpenRecorder: () => void;
+  onOpenStockPhotos?: () => void;
   onDropFiles: (files: File[]) => void;
   onGenerateSample: (sampleId: SampleClipId, targetTrack?: 'V1' | 'V2') => void;
   onAddToTimeline: (asset: MediaAsset, explicitTrack?: 'V1' | 'V2' | 'A1' | 'A2') => void;
@@ -68,6 +69,7 @@ export function MediaPoolView({
   generatingSampleId,
   onTriggerImport,
   onOpenRecorder,
+  onOpenStockPhotos,
   onDropFiles,
   onGenerateSample,
   onAddToTimeline,
@@ -203,6 +205,18 @@ export function MediaPoolView({
                   <span className="mono opacity-70">{counts[id]}</span>
                 </button>
               ))}
+              {onOpenStockPhotos && (
+                <button
+                  id="media-bin-stock-photos"
+                  type="button"
+                  className="cut-media-bin-pill"
+                  onClick={onOpenStockPhotos}
+                  title="Browse open-source Stock Photos (CC0 Starter Pack & Openverse)"
+                >
+                  <ImageIcon size={11} />
+                  <span>Stock Photos</span>
+                </button>
+              )}
             </div>
 
             <div className="cut-media-pool-actions">
@@ -216,6 +230,18 @@ export function MediaPoolView({
                   onChange={(e) => setSearchQuery(e.target.value)}
                 />
               </div>
+              {onOpenStockPhotos && (
+                <button
+                  id="media-stock-photos-btn"
+                  type="button"
+                  className="cut-nle-btn"
+                  onClick={onOpenStockPhotos}
+                  title="Open Stock Photo Library"
+                >
+                  <ImageIcon size={12} />
+                  <span>Stock</span>
+                </button>
+              )}
               <button
                 id="media-import-files-btn"
                 type="button"

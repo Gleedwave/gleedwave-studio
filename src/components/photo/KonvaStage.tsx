@@ -24,6 +24,7 @@ import {
 } from 'react-konva';
 import {
   Grid3x3,
+  Image as ImageIcon,
   Magnet,
   Maximize2,
   Upload,
@@ -73,6 +74,8 @@ interface KonvaStageProps {
   onCommitInteraction: () => void;
   onCommitLayerPatch: (id: string, patch: Partial<PhotoLayer>) => void;
   onDropFiles: (files: FileList) => void;
+  onUploadImageClick?: () => void;
+  onOpenStockPhotos?: () => void;
 }
 
 function createCheckerPatternCanvas(theme: CanvasTheme): HTMLCanvasElement | null {
@@ -368,6 +371,8 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
     onCommitInteraction,
     onCommitLayerPatch,
     onDropFiles,
+    onUploadImageClick,
+    onOpenStockPhotos,
   },
   ref,
 ) {
@@ -982,6 +987,42 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
             transform: `rotate(${editingTextLayer.rotation}deg)`,
           }}
         />
+      )}
+
+      {/* Empty Stage CTA (shown when document has no layers) */}
+      {layers.length === 0 && (onUploadImageClick || onOpenStockPhotos) && (
+        <div className="photo-empty-stage-cta">
+          <div className="photo-empty-stage-card">
+            <ImageIcon size={24} style={{ color: 'var(--accent, #2563eb)' }} />
+            <h3>Start Editing a Photo</h3>
+            <p>
+              Import a local image or pick from our open-source Stock Photo Library
+              for WebGL2 LUTs, adjustments, and background removal.
+            </p>
+            <div className="photo-empty-stage-actions">
+              {onUploadImageClick && (
+                <button
+                  id="photo-empty-upload-btn"
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={onUploadImageClick}
+                >
+                  <Upload size={13} /> Upload Image
+                </button>
+              )}
+              {onOpenStockPhotos && (
+                <button
+                  id="photo-empty-stock-btn"
+                  type="button"
+                  className="btn btn-sm btn-accent"
+                  onClick={onOpenStockPhotos}
+                >
+                  <ImageIcon size={13} /> Stock Photos
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Drag-and-Drop Photo Overlay */}

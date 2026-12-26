@@ -242,6 +242,7 @@ function applyMaterialProps(
     entry.customTextureUrl = desiredTexUrl;
     if (desiredTexUrl) {
       const loader = new THREE.TextureLoader();
+      loader.setCrossOrigin('anonymous');
       const tex = loader.load(desiredTexUrl);
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.wrapS = THREE.RepeatWrapping;
@@ -303,6 +304,7 @@ export const StageViewport = forwardRef<StageViewportHandle, StageViewportProps>
     const multiPivotRef = useRef<THREE.Group | null>(null);
     const envTexRef = useRef<THREE.Texture | null>(null);
     const bgGradTexRef = useRef<THREE.CanvasTexture | null>(null);
+    const bgImageTexRef = useRef<THREE.Texture | null>(null);
     const dofRef = useRef<DofPipeline | null>(null);
     const dofLoadingRef = useRef(false);
 
@@ -838,6 +840,10 @@ export const StageViewport = forwardRef<StageViewportHandle, StageViewportProps>
           bgGradTexRef.current.dispose();
           bgGradTexRef.current = null;
         }
+        if (bgImageTexRef.current) {
+          bgImageTexRef.current.dispose();
+          bgImageTexRef.current = null;
+        }
         for (const entry of runtimeNodesRef.current.values()) {
           if (entry.customTexture) entry.customTexture.dispose();
           disposeObject3D(entry.object);
@@ -1112,10 +1118,23 @@ export const StageViewport = forwardRef<StageViewportHandle, StageViewportProps>
         bgGradTexRef.current.dispose();
         bgGradTexRef.current = null;
       }
+      if (bgImageTexRef.current) {
+        bgImageTexRef.current.dispose();
+        bgImageTexRef.current = null;
+      }
 
       if (env.backgroundType === 'transparent') {
         scene.background = null;
         renderer.setClearColor(0x000000, 0);
+        cyc.visible = false;
+      } else if (env.backgroundType === 'image' && env.bgImageUrl) {
+        const loader = new THREE.TextureLoader();
+        loader.setCrossOrigin('anonymous');
+        const tex = loader.load(env.bgImageUrl);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        bgImageTexRef.current = tex;
+        scene.background = tex;
+        renderer.setClearColor(new THREE.Color(env.bgColor || '#0f172a'), 1);
         cyc.visible = false;
       } else if (env.backgroundType === 'solid') {
         const col = new THREE.Color(env.bgColor || '#0f172a');

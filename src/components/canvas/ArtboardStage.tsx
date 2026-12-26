@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type DragEvent as ReactDragEvent,
   type PointerEvent as ReactPointerEvent,
   type WheelEvent as ReactWheelEvent,
 } from 'react';
@@ -24,6 +25,7 @@ import {
 import { LayerVisual, PageThumbnail } from './LayerContent';
 import { buildBackgroundCss, buildTextureOverlayCss } from './shapeSvg';
 import type { CanvasLayer, CanvasPageData, SnapGuide } from './types';
+import { STOCK_PHOTO_DRAG_MIME, type StockPhoto } from '../../lib/stockPhotos';
 
 type ResizeHandle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 
@@ -43,6 +45,7 @@ interface ArtboardStageProps {
   onDuplicatePage: (pageId: string) => void;
   onMovePage: (pageId: string, dir: -1 | 1) => void;
   onDeletePage: (pageId: string) => void;
+  onDropStockPhoto?: (photo: StockPhoto, dropPoint?: { x: number; y: number }) => void;
 }
 
 interface InteractionState {
@@ -80,6 +83,7 @@ export function ArtboardStage({
   onDuplicatePage,
   onMovePage,
   onDeletePage,
+  onDropStockPhoto,
 }: ArtboardStageProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const artboardRef = useRef<HTMLDivElement>(null);
@@ -639,6 +643,35 @@ export function ArtboardStage({
   const isTransparent = activePage.background.mode === 'transparent' || showCheckerboard;
   const activePageIdx = pages.findIndex((p) => p.id === activePage.id);
 
+  const handleStageDragOver = (e: ReactDragEvent<HTMLDivElement>) => {
+    if (e.dataTransfer.types.includes(STOCK_PHOTO_DRAG_MIME)) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+    }
+  };
+
+  const handleStageDrop = (e: ReactDragEvent<HTMLDivElement>) => {
+    const raw = e.dataTransfer.getData(STOCK_PHOTO_DRAG_MIME);
+    if (!raw || !onDropStockPhoto) return;
+    e.preventDefault();
+    try {
+      const photo = JSON.parse(raw) as StockPhoto;
+      const rect = artboardRef.current?.getBoundingClientRect();
+      if (rect && rect.width > 0 && rect.height > 0) {
+        const dropX = ((e.clientX - rect.left) / rect.width) * activePage.width;
+        const dropY = ((e.clientY - rect.top) / rect.height) * activePage.height;
+        onDropStockPhoto(photo, {
+          x: Math.max(0, Math.min(activePage.width, dropX)),
+          y: Math.max(0, Math.min(activePage.height, dropY)),
+        });
+      } else {
+        onDropStockPhoto(photo);
+      }
+    } catch {
+      // Ignore invalid drag payload
+    }
+  };
+
   return (
     <div className="cnv-center-col">
       <div
@@ -650,6 +683,8 @@ export function ArtboardStage({
         onPointerUp={handleViewportPointerUp}
         onPointerCancel={handleViewportPointerUp}
         onWheel={handleWheel}
+        onDragOver={handleStageDragOver}
+        onDrop={handleStageDrop}
       >
         <div
           className="cnv-stage-transform"

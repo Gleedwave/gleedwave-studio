@@ -103,6 +103,7 @@ export function LayerVisual({
             src={layer.src}
             alt={layer.name}
             draggable={false}
+            crossOrigin="anonymous"
             style={{
               width: '100%',
               height: '100%',

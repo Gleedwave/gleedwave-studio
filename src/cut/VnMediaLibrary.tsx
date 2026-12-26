@@ -115,6 +115,7 @@ interface VnMediaLibraryProps {
   onExportSrt: () => void;
   onStatus: (msg: string) => void;
   onOpenRecorder: () => void;
+  onOpenStockPhotos?: () => void;
   onTriggerImport: () => void;
   onGenerateSample: (sampleId: SampleClipId, targetTrack?: 'V1' | 'V2') => void;
   onGenerateSfx: (sfxId: BuiltinSfxId) => void;
@@ -188,6 +189,7 @@ export function VnMediaLibrary({
   onExportSrt,
   onStatus,
   onOpenRecorder,
+  onOpenStockPhotos,
   onTriggerImport,
   onGenerateSample,
   onGenerateSfx,
@@ -378,6 +380,18 @@ export function VnMediaLibrary({
               <Video size={11} />
               <span>Rec</span>
             </button>
+            {onOpenStockPhotos && (
+              <button
+                id="cut-stock-photos-btn"
+                type="button"
+                className="vn-record-btn compact"
+                onClick={onOpenStockPhotos}
+                title="Browse open-source Stock Photos (Starter Pack & Openverse)"
+              >
+                <ImageIcon size={11} />
+                <span>Stock</span>
+              </button>
+            )}
           </div>
         </div>
 

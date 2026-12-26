@@ -54,6 +54,8 @@ import {
   handoffPayloadToFile,
   saveBlobToGleedwaveDrive,
 } from '../lib/studioHandoff';
+import { LazyStockPhotoPicker } from '../components/LazyStockPhotoPicker';
+import { fetchStockPhotoAsFile, type StockPhoto } from '../lib/stockPhotos';
 import {
   ASPECT_RATIO_DIMENSIONS,
   CUT_SCHEMA_VERSION,
@@ -467,6 +469,8 @@ export default function CutPage() {
   const [isRecordingVoiceover, setIsRecordingVoiceover] = useState(false);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
   const [recorderOpen, setRecorderOpen] = useState(false);
+  const [stockPickerOpen, setStockPickerOpen] = useState(false);
+  const [stockPhotoTarget, setStockPhotoTarget] = useState<'pool' | 'V1' | 'V2'>('V1');
 
   const [mediaBin, setMediaBin] = useState<MediaAsset[]>([]);
   const [pairedAudioAssets, setPairedAudioAssets] = useState<MediaAsset[]>([]);
@@ -1506,6 +1510,27 @@ export default function CutPage() {
     void registerFilesToBin(files, activePage !== 'media');
     e.target.value = '';
   };
+
+  const handleSelectStockPhoto = useCallback(
+    async (photo: StockPhoto) => {
+      const file = await fetchStockPhotoAsFile(photo);
+      const asset = await createMediaAssetFromBlob(file, file.name);
+      mediaBinMapRef.current.set(asset.id, asset);
+      setMediaBin((prev) => [asset, ...prev]);
+      void persistCutAsset(asset);
+      if (stockPhotoTarget === 'V1' || stockPhotoTarget === 'V2') {
+        addAssetToTimeline(asset, stockPhotoTarget);
+        const msg = `Added "${photo.title}" to Media Pool & ${stockPhotoTarget}.`;
+        setStatusMessage(msg);
+        showCutToast(msg);
+      } else {
+        const msg = `Added "${photo.title}" to Media Pool.`;
+        setStatusMessage(msg);
+        showCutToast(msg);
+      }
+    },
+    [stockPhotoTarget, addAssetToTimeline, showCutToast],
+  );
 
   const cutLocation = useLocation();
   const cutHandoffRef = useRef(false);
@@ -4094,6 +4119,10 @@ export default function CutPage() {
             generatingSampleId={generatingSampleId}
             onTriggerImport={() => mediaInputRef.current?.click()}
             onOpenRecorder={() => setRecorderOpen(true)}
+            onOpenStockPhotos={() => {
+              setStockPhotoTarget('pool');
+              setStockPickerOpen(true);
+            }}
             onDropFiles={(files) => void registerFilesToBin(files, true)}
             onGenerateSample={(sampleId, targetTrack) =>
               void handleGenerateSample(sampleId, true, targetTrack)
@@ -4153,6 +4182,10 @@ export default function CutPage() {
                   onExportSrt={handleExportSrt}
                   onStatus={setStatusMessage}
                   onOpenRecorder={() => setRecorderOpen(true)}
+                  onOpenStockPhotos={() => {
+                    setStockPhotoTarget('V1');
+                    setStockPickerOpen(true);
+                  }}
                   onTriggerImport={() => mediaInputRef.current?.click()}
                   onGenerateSample={(id, track) =>
                     void handleGenerateSample(id, true, track)
@@ -4822,6 +4855,36 @@ export default function CutPage() {
           </div>
         </div>
       )}
+
+      <LazyStockPhotoPicker
+        variant="modal"
+        open={stockPickerOpen}
+        onClose={() => setStockPickerOpen(false)}
+        onSelectPhoto={handleSelectStockPhoto}
+        title="Stock Photos — Cut Media Pool"
+        subtitle="Insert into Media Pool or drop straight onto V1 / V2 as a still clip"
+        headerExtra={
+          <div className="spp-target-seg" role="group" aria-label="Insert target">
+            {(
+              [
+                ['pool', 'Pool Only'],
+                ['V1', '+ V1'],
+                ['V2', '+ V2'],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                id={`cut-stock-target-${id}`}
+                type="button"
+                className={`spp-target-btn ${stockPhotoTarget === id ? 'active' : ''}`}
+                onClick={() => setStockPhotoTarget(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        }
+      />
 
       {cutToast && (
         <div className="studio-handoff-toast" role="status">

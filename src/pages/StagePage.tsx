@@ -26,6 +26,8 @@ import {
   createStudioHandoff,
   saveBlobToGleedwaveDrive,
 } from '../lib/studioHandoff';
+import { LazyStockPhotoPicker } from '../components/LazyStockPhotoPicker';
+import { fetchStockPhotoAsDataUrl, type StockPhoto } from '../lib/stockPhotos';
 import type { StudioHandoffState } from '../utils/studioRouter';
 import {
   LIGHTING_PRESETS,
@@ -719,6 +721,96 @@ export default function StagePage() {
     [handleUpdateNode, primarySelectedId, showToast],
   );
 
+  const [stockPickerTarget, setStockPickerTarget] = useState<
+    'texture' | 'backdrop' | 'imagePlane' | null
+  >(null);
+
+  const handleSelectStockPhoto = useCallback(
+    async (photo: StockPhoto) => {
+      const target = stockPickerTarget ?? 'imagePlane';
+      const { dataUrl, width, height } = await fetchStockPhotoAsDataUrl(photo);
+      const aspect = Math.max(0.25, Math.min(4, width / Math.max(1, height)));
+
+      if (target === 'texture') {
+        const targetId =
+          primarySelectedId ??
+          sceneState.nodes.find((n) => n.kind === 'primitive' || n.kind === 'imported')?.id ??
+          null;
+        if (targetId) {
+          handleUpdateNode(targetId, (n) => ({
+            ...n,
+            material: {
+              ...(n.material ?? createDefaultMaterial('#ffffff')),
+              color: '#ffffff',
+              textureDataUrl: dataUrl,
+              proceduralTexture: 'none',
+            },
+          }));
+          showToast(`Applied "${photo.title}" as PBR texture map.`);
+          return;
+        }
+      }
+
+      if (target === 'backdrop') {
+        handleUpdateEnvironment({
+          backgroundType: 'image',
+          bgImageUrl: dataUrl,
+        });
+        showToast(`Applied "${photo.title}" as 3D Stage backdrop.`);
+        return;
+      }
+
+      // Floating Image Plane: update selected imagePlane or create a new one
+      if (selectedNode?.primitive === 'imagePlane') {
+        handleUpdateNode(selectedNode.id, (n) => ({
+          ...n,
+          name: photo.title.slice(0, 36) || n.name,
+          imageDataUrl: dataUrl,
+          imageAspect: aspect,
+        }));
+        showToast(`Updated Image Plane with "${photo.title}".`);
+        return;
+      }
+
+      const id = makeNodeId('img');
+      const newNode: StageNode = {
+        id,
+        name: photo.title.slice(0, 36) || 'Image Plane',
+        kind: 'primitive',
+        primitive: 'imagePlane',
+        parentId: null,
+        visible: true,
+        locked: false,
+        position: [0, 1.15, -1.2],
+        rotation: [0, 0, 0],
+        scale: [1, 1, 1],
+        imageDataUrl: dataUrl,
+        imageAspect: aspect,
+        material: {
+          ...createDefaultMaterial('#ffffff'),
+          roughness: 0.45,
+          metalness: 0,
+        },
+      };
+      commitSceneChange((prev) => ({
+        ...prev,
+        nodes: [...prev.nodes, newNode],
+      }));
+      setSelectedIds([id]);
+      showToast(`Added floating Image Plane "${photo.title}".`);
+    },
+    [
+      stockPickerTarget,
+      primarySelectedId,
+      sceneState.nodes,
+      selectedNode,
+      handleUpdateNode,
+      handleUpdateEnvironment,
+      commitSceneChange,
+      showToast,
+    ],
+  );
+
   // Keyboard shortcuts (Blender-inspired)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1236,6 +1328,7 @@ export default function StagePage() {
           onQuickView={(v: QuickCameraView) => viewportRef.current?.setQuickView(v)}
           onFocusSelected={() => viewportRef.current?.focusSelected()}
           onUploadTextureMap={(f) => void handleUploadTextureMap(f)}
+          onPickStockPhoto={(target) => setStockPickerTarget(target)}
         />
       </div>
 
@@ -1267,6 +1360,27 @@ export default function StagePage() {
           }
         }}
         onHandoff={handleHandoff}
+      />
+
+      <LazyStockPhotoPicker
+        variant="drawer"
+        open={stockPickerTarget !== null}
+        onClose={() => setStockPickerTarget(null)}
+        onSelectPhoto={handleSelectStockPhoto}
+        title={
+          stockPickerTarget === 'texture'
+            ? 'Pick PBR Texture Map'
+            : stockPickerTarget === 'backdrop'
+              ? 'Pick Stage Backdrop Photo'
+              : 'Pick Image Plane Photo'
+        }
+        subtitle={
+          stockPickerTarget === 'texture'
+            ? 'Applies directly to the selected 3D mesh material'
+            : stockPickerTarget === 'backdrop'
+              ? 'Applies directly as the 3D Stage background'
+              : 'Creates or updates a floating 3D Image Plane'
+        }
       />
 
       {toast && (

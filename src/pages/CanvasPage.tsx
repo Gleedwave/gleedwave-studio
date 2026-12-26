@@ -28,6 +28,11 @@ import {
   saveBlobToGleedwaveDrive,
 } from '../lib/studioHandoff';
 import {
+  fetchStockPhotoAsDataUrl,
+  notifyStockPhotoInserted,
+  type StockPhoto,
+} from '../lib/stockPhotos';
+import {
   CANVAS_SIZE_PRESETS,
   DEFAULT_FILTERS,
   FONT_OPTIONS,
@@ -548,6 +553,60 @@ export default function CanvasPage() {
     updateActivePage((p) => ({ ...p, layers: [...p.layers, newLayer] }));
     setSelectedIds([id]);
   };
+
+  const handleInsertStockPhoto = useCallback(
+    async (
+      photo: StockPhoto,
+      dropPoint?: { x: number; y: number },
+      fromDragDrop = false,
+    ) => {
+      const { dataUrl, width, height } = await fetchStockPhotoAsDataUrl(photo);
+      const id = createId('img');
+      const page =
+        docRef.current.pages.find((p) => p.id === docRef.current.activePageId) ??
+        docRef.current.pages[0];
+      const pageW = page?.width ?? 1080;
+      const pageH = page?.height ?? 1080;
+      const maxDim = Math.round(Math.min(pageW, pageH) * 0.54);
+      const ratio = width > 0 && height > 0 ? width / height : 1;
+      const w = Math.max(80, ratio >= 1 ? maxDim : Math.round(maxDim * ratio));
+      const h = Math.max(80, ratio >= 1 ? Math.round(maxDim / ratio) : maxDim);
+      const x = dropPoint
+        ? Math.round(Math.max(0, Math.min(pageW - w, dropPoint.x - w / 2)))
+        : Math.round((pageW - w) / 2);
+      const y = dropPoint
+        ? Math.round(Math.max(0, Math.min(pageH - h, dropPoint.y - h / 2)))
+        : Math.round((pageH - h) / 2);
+
+      const newLayer: CanvasLayer = {
+        id,
+        kind: 'image',
+        name: photo.title.slice(0, 40) || 'Stock Photo',
+        x,
+        y,
+        w,
+        h,
+        rotation: 0,
+        opacity: 1,
+        visible: true,
+        locked: false,
+        src: dataUrl,
+        fit: 'cover',
+        radius: 12,
+        flipH: false,
+        flipV: false,
+        filters: { ...DEFAULT_FILTERS },
+      };
+
+      updateActivePage((p) => ({ ...p, layers: [...p.layers, newLayer] }));
+      setSelectedIds([id]);
+      if (fromDragDrop) {
+        notifyStockPhotoInserted(photo);
+      }
+      showToast(`Added "${photo.title}" to active page.`);
+    },
+    [updateActivePage, showToast],
+  );
 
   const handleReplaceSelectedImage = async (file: File) => {
     if (selectedIds.length !== 1) return;
@@ -1487,6 +1546,7 @@ export default function CanvasPage() {
           }}
           onApplyBuiltInTemplate={handleApplyBuiltInTemplate}
           onAddElement={handleAddElement}
+          onInsertStockPhoto={(photo) => handleInsertStockPhoto(photo)}
           onInsertGraphicLayer={(dataUrl, label, srcW, srcH) => {
             const maxDim = Math.round(Math.min(activePage.width, activePage.height) * 0.45);
             const ratio = srcW > 0 && srcH > 0 ? srcW / srcH : 1;
@@ -1618,6 +1678,9 @@ export default function CanvasPage() {
             onDuplicatePage={handleDuplicatePage}
             onMovePage={handleMovePage}
             onDeletePage={handleDeletePage}
+            onDropStockPhoto={(photo, pt) => {
+              void handleInsertStockPhoto(photo, pt, true);
+            }}
           />
         </div>
       </div>
