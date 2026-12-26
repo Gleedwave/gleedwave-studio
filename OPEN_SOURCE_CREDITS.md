@@ -87,3 +87,38 @@ Rebuild / refresh with `npm run stage:r2 -- --dry-run`; see `scripts/upload-stag
 ## Marketifyall (Preserved R2 Batch)
 
 - **Notes:** 13 legacy templates preserved from prior R2 batches in `templates-index.json`; upstream license should be verified separately before redistribution outside Gleedwave Studio.
+
+---
+
+## WASM Engine & Codec Components (MIT OR Apache-2.0, hosted on R2 — not bundled in `dist/`)
+
+Gleedwave Studio integrates WebAssembly engines and crates derived from the following open-source projects by the ArtCraft team and contributors. Full upstream license texts (`LICENSE-APACHE`, `LICENSE-MIT`), `NOTICE`, and `ATTRIBUTION.md` files are preserved verbatim in [`THIRD_PARTY_LICENSES/artcraft-upstream/`](./THIRD_PARTY_LICENSES/artcraft-upstream/) and shipped alongside each R2-hosted WASM bundle (`https://templates.gleedwave.ai/wasm/<engine>/NOTICE.txt`).
+
+> **Trademark Notice:** Gleedwave Studio is an independent product by Gleedwave and is not affiliated with, endorsed by, or sponsored by the ArtCraft Team. All ArtCraft names, wordmarks, and proprietary brand marks (`docs/brand/`, raven icon) have been removed and replaced with Gleedwave Studio branding in compliance with upstream `docs/brand/LICENSE-brand.txt`.
+
+### SoundCraft (Audio DSP & Mixing — `/audio`)
+- **Upstream Repository:** https://github.com/storytold/soundcraft
+- **Copyright:** Copyright (c) 2026 ArtCraft Team and the SoundCraft contributors
+- **License:** MIT OR Apache-2.0
+- **Preserved Notices:** [`THIRD_PARTY_LICENSES/artcraft-upstream/soundcraft/`](./THIRD_PARTY_LICENSES/artcraft-upstream/soundcraft/)
+
+### TextureCraft (3D PBR Texture Painting & Baking — `/stage`)
+- **Upstream Repository:** https://github.com/storytold/texturecraft
+- **Copyright:** Copyright (c) 2026 ArtCraft Team and the TextureCraft contributors
+- **License:** MIT OR Apache-2.0 (includes Phosphor Icons under MIT, Poly Haven `studio_small_09_512.hdr` under CC0-1.0, and ICU4X Unicode data under Unicode-3.0)
+- **Preserved Notices:** [`THIRD_PARTY_LICENSES/artcraft-upstream/texturecraft/`](./THIRD_PARTY_LICENSES/artcraft-upstream/texturecraft/)
+
+### Craft Anything (Binary, Archive, WASM & JS AST Inspection — `/code`)
+- **Upstream Repository:** https://github.com/storytold/craft-anything
+- **Copyright:** Copyright (c) 2026 ArtCraft Team and the Craft Anything contributors
+- **License:** MIT OR Apache-2.0 (includes Lucide icons under ISC, `jpeg-encoder` under `(MIT OR Apache-2.0) AND IJG`, and ICU4X under Unicode-3.0; proprietary raven icon removed)
+- **Preserved Notices:** [`THIRD_PARTY_LICENSES/artcraft-upstream/craft-anything/`](./THIRD_PARTY_LICENSES/artcraft-upstream/craft-anything/)
+
+### FilmCraft (Media Container Demuxers, Codecs & Color Science — `/cut`)
+- **Upstream Repository:** https://github.com/storytold/filmcraft
+- **Copyright:** Copyright (c) 2026 ArtCraft Team and the FilmCraft contributors
+- **License:** MIT OR Apache-2.0 (note: `filmcraft-codecs` depends on unmodified `symphonia` 0.5.5 under **MPL-2.0**)
+- **Preserved Notices:** [`THIRD_PARTY_LICENSES/artcraft-upstream/filmcraft/`](./THIRD_PARTY_LICENSES/artcraft-upstream/filmcraft/)
+
+Rebuild / stage R2 WASM bundles with `npm run wasm:r2 -- --dry-run`; see `scripts/upload-wasm-r2.mjs --help`.
+

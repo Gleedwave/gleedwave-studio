@@ -1,15 +1,32 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
   <defs>
-    <linearGradient id="gw-bg" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0f172a" />
-      <stop offset="100%" stop-color="#2563eb" />
+    <linearGradient id="bg64" x1="4" y1="4" x2="60" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#071126" />
+      <stop offset="55%" stop-color="#0c1d3d" />
+      <stop offset="100%" stop-color="#060d1f" />
     </linearGradient>
-    <linearGradient id="gw-wave" x1="14" y1="32" x2="50" y2="32" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.96" />
-      <stop offset="100%" stop-color="#bfdbfe" stop-opacity="0.96" />
+    <linearGradient id="bd64" x1="4" y1="4" x2="60" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38bdf8" />
+      <stop offset="50%" stop-color="#2563eb" />
+      <stop offset="100%" stop-color="#60a5fa" />
     </linearGradient>
+    <radialGradient id="core64" cx="0" cy="0" r="6" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fef9c3" />
+      <stop offset="50%" stop-color="#fbbf24" />
+      <stop offset="100%" stop-color="#f59e0b" stop-opacity="0" />
+    </radialGradient>
   </defs>
-  <rect x="4" y="4" width="56" height="56" rx="16" fill="url(#gw-bg)" />
-  <path d="M15 37c4.2-8.8 9.2-8.8 13.4 0 4.2 8.8 9.2 8.8 13.4 0 2.3-4.8 4.8-7.2 7.2-7.2" stroke="url(#gw-wave)" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" />
-  <circle cx="48" cy="20" r="4" fill="#93c5fd" />
+  <rect x="3" y="3" width="58" height="58" rx="14" fill="url(#bg64)" stroke="url(#bd64)" stroke-width="2" />
+  <rect x="6.5" y="6.5" width="51" height="51" rx="11" stroke="#38bdf8" stroke-opacity="0.28" stroke-width="0.9" />
+  <circle cx="32" cy="32" r="22.5" stroke="#38bdf8" stroke-opacity="0.28" stroke-width="0.9" stroke-dasharray="5 3" />
+  <circle cx="32" cy="32" r="19.2" stroke="#60a5fa" stroke-opacity="0.52" stroke-width="1.1" />
+  <path d="M32 12.8 L49.4 43.2 Q50.2 44.6 48.6 44.6 L15.4 44.6 Q13.8 44.6 14.6 43.2 Z"
+        fill="#071329" fill-opacity="0.65" stroke="#60a5fa" stroke-width="1.6" stroke-linejoin="round" />
+  <g transform="translate(32, 33)">
+    <path d="M0,-1.5 C-4,-3.5 -5.5,-8.5 -1.5,-12 C1.5,-14.5 6,-13 5.5,-9 C5,-6 2,-6 1.5,-8 C1,-9.5 3,-10.5 3.5,-9.5 C4,-11 1.5,-12 -0.5,-10.5 C-3,-8.5 -1.5,-4.5 2,-2.5 Z" fill="#ef4444" />
+    <path d="M0,-1.5 C-4,-3.5 -5.5,-8.5 -1.5,-12 C1.5,-14.5 6,-13 5.5,-9 C5,-6 2,-6 1.5,-8 C1,-9.5 3,-10.5 3.5,-9.5 C4,-11 1.5,-12 -0.5,-10.5 C-3,-8.5 -1.5,-4.5 2,-2.5 Z" transform="rotate(120)" fill="#22c55e" />
+    <path d="M0,-1.5 C-4,-3.5 -5.5,-8.5 -1.5,-12 C1.5,-14.5 6,-13 5.5,-9 C5,-6 2,-6 1.5,-8 C1,-9.5 3,-10.5 3.5,-9.5 C4,-11 1.5,-12 -0.5,-10.5 C-3,-8.5 -1.5,-4.5 2,-2.5 Z" transform="rotate(240)" fill="#38bdf8" />
+    <circle cx="0" cy="0" r="5.5" fill="url(#core64)" />
+    <circle cx="0" cy="0" r="2.5" fill="#fef3c7" />
+  </g>
 </svg>

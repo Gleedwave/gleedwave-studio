@@ -3,7 +3,8 @@
  * `gleedwave-studio-app` static assets).
  *
  * Routes:
- *   GET  /api/r2/*                                 -> Public R2 catalog (templates, thumbs, fonts, video loops, showcase media)
+ *   GET  /api/r2/*                                 -> Public R2 catalog (templates, thumbs, fonts, video loops, showcase media, WASM engines)
+ *   GET  /wasm-embed/*                             -> COEP/COOP-isolated R2 read-through for iframe-embedded WASM canvases (e.g. /stage Texture Paint)
  *   GET  /api/brands/:userId/:brandId/kit.json     -> Read Shared Brand Kit from R2 `/brands/{user_id}/{brand_id}/kit.json`
  *   PUT  /api/brands/:userId/:brandId/kit.json     -> Write Shared Brand Kit to R2
  *   POST /api/brands/:userId/:brandId/assets       -> Upload logoLight / logoDark / watermark to R2
@@ -55,9 +56,42 @@ function corsHeaders(extra: Record<string, string> = {}): Headers {
     'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization',
     'Cross-Origin-Resource-Policy': 'cross-origin',
+    'X-Content-Type-Options': 'nosniff',
     ...extra,
   });
   return h;
+}
+
+function inferR2ContentType(key: string, stored?: string): string {
+  if (stored && stored !== 'application/octet-stream') return stored;
+  const lower = key.toLowerCase();
+  if (lower.endsWith('.wasm')) return 'application/wasm';
+  if (lower.endsWith('.js') || lower.endsWith('.mjs')) return 'text/javascript; charset=utf-8';
+  if (lower.endsWith('.html')) return 'text/html; charset=utf-8';
+  if (lower.endsWith('.css')) return 'text/css; charset=utf-8';
+  if (lower.endsWith('.json')) return 'application/json; charset=utf-8';
+  if (lower.endsWith('.ttf')) return 'font/ttf';
+  if (lower.endsWith('.otf')) return 'font/otf';
+  if (lower.endsWith('.woff2')) return 'font/woff2';
+  if (lower.endsWith('.hdr')) return 'image/vnd.radiance';
+  if (lower.endsWith('.svg')) return 'image/svg+xml';
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.txt') || lower.endsWith('.md')) return 'text/plain; charset=utf-8';
+  return stored || 'application/octet-stream';
+}
+
+function inferR2CacheControl(key: string, stored?: string): string {
+  if (stored) return stored;
+  const lower = key.toLowerCase();
+  if (lower.endsWith('.html')) return 'no-cache';
+  if (
+    lower.endsWith('index.json') ||
+    lower.endsWith('manifest.json') ||
+    lower.endsWith('kit.json')
+  ) {
+    return 'public, max-age=60';
+  }
+  return 'public, max-age=31536000, immutable';
 }
 
 function jsonResponse(data: unknown, status = 200): Response {
@@ -81,22 +115,46 @@ export default {
     const pathname = url.pathname;
     const assetOrigin = (env.PUBLIC_ASSET_ORIGIN || url.origin).replace(/\/+$/, '');
 
-    // 1. Public R2 read-through (COEP-safe CORP: cross-origin)
+    // 1. Public R2 read-through (COEP-safe CORP: cross-origin + strict WASM MIME)
     if (request.method === 'GET' && pathname.startsWith('/api/r2/')) {
       const key = decodeURIComponent(pathname.slice('/api/r2/'.length)).replace(/^\/+/, '');
+      if (!key || key.includes('..')) {
+        return jsonResponse({ error: 'Invalid asset path' }, 400);
+      }
       const obj = await env.STUDIO_R2.get(key);
       if (!obj || !obj.body) return jsonResponse({ error: 'Not found' }, 404);
       return new Response(obj.body, {
         status: 200,
         headers: corsHeaders({
-          'Content-Type': obj.httpMetadata?.contentType || 'application/octet-stream',
-          'Cache-Control':
-            obj.httpMetadata?.cacheControl ||
-            (key.endsWith('index.json') || key.endsWith('kit.json')
-              ? 'public, max-age=60'
-              : 'public, max-age=31536000, immutable'),
+          'Content-Type': inferR2ContentType(key, obj.httpMetadata?.contentType),
+          'Cache-Control': inferR2CacheControl(key, obj.httpMetadata?.cacheControl),
         }),
       });
+    }
+
+    // 1a. COEP/COOP-isolated same-origin WASM embed route (/wasm-embed/<engine>/<ver>/...)
+    if (request.method === 'GET' && pathname.startsWith('/wasm-embed/')) {
+      let rel = decodeURIComponent(pathname.slice('/wasm-embed/'.length)).replace(/^\/+/, '');
+      if (!rel || rel.includes('..')) {
+        return jsonResponse({ error: 'Invalid embed path' }, 400);
+      }
+      if (rel.endsWith('/')) {
+        rel = `${rel}index.html`;
+      } else if (!rel.split('/').pop()?.includes('.')) {
+        rel = `${rel}/index.html`;
+      }
+      const key = `wasm/${rel}`;
+      const obj = await env.STUDIO_R2.get(key);
+      if (!obj || !obj.body) return jsonResponse({ error: 'Not found' }, 404);
+      const headers = new Headers({
+        'Content-Type': inferR2ContentType(key, obj.httpMetadata?.contentType),
+        'Cache-Control': inferR2CacheControl(key, obj.httpMetadata?.cacheControl),
+        'Cross-Origin-Opener-Policy': 'same-origin',
+        'Cross-Origin-Embedder-Policy': 'require-corp',
+        'Cross-Origin-Resource-Policy': 'same-origin',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      return new Response(obj.body, { status: 200, headers });
     }
 
     // 1b. COEP-safe Google Fonts CSS2 & WOFF2 Proxy (/api/fonts/css2 & /api/fonts/file)

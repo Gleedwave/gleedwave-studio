@@ -11,7 +11,8 @@
     "preview": "vite preview",
     "templates:r2": "node scripts/migrate-templates-r2.mjs",
     "templates:scale": "node scripts/generate-template-variants.mjs",
-    "stage:r2": "node scripts/upload-stage-models-r2.mjs"
+    "stage:r2": "node scripts/upload-stage-models-r2.mjs",
+    "wasm:r2": "node scripts/upload-wasm-r2.mjs"
   },
   "dependencies": {
     "@excalidraw/excalidraw": "^0.18.1",

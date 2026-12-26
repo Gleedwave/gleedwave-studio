@@ -13,8 +13,10 @@ import {
   Brain,
   ArrowRight,
   FolderOpen,
+  Scale,
 } from 'lucide-react';
 import { STUDIO_TOOLS } from '../data/studioTools';
+import { GleedwaveEmblem } from './GleedwaveBrand';
 import { ToolIcon } from './ToolIcon';
 import {
   deleteProject,
@@ -215,6 +217,17 @@ export function StudioUtilityModals({
             </div>
 
             <div className="studio-modal-body">
+              <div className="studio-about-banner">
+                <GleedwaveEmblem size={42} alt="Gleedwave Studio emblem" />
+                <div className="studio-about-copy">
+                  <span className="studio-about-name">Gleedwave Studio</span>
+                  <span className="studio-about-sub">
+                    studio.gleedwave.ai · Local-first creative suite for Cut, Audio, Stage, Design,
+                    Photo, Board, and Code.
+                  </span>
+                </div>
+              </div>
+
               <div className="utility-info-block">
                 <div className="utility-block-title">
                   <Keyboard size={14} /> Keyboard Shortcuts
@@ -256,9 +269,34 @@ export function StudioUtilityModals({
                   <strong>
                     {isolated ? 'Active (SharedArrayBuffer ready)' : 'Standard mode'}
                   </strong>
-                  . Self-hosted FFmpeg.wasm and multi-threaded workers run safely under COOP/COEP
-                  headers.
+                  . Self-hosted FFmpeg.wasm and R2-hosted WASM engine workers run safely under
+                  COOP/COEP headers.
                 </p>
+              </div>
+
+              <div className="utility-info-block">
+                <div className="utility-block-title">
+                  <Scale size={14} /> Open Source &amp; Third-Party Notices
+                </div>
+                <p className="utility-paragraph">
+                  Gleedwave Studio incorporates open-source components and assets. Full license
+                  texts and NOTICE files ship in <code>OPEN_SOURCE_CREDITS.md</code> and{' '}
+                  <code>THIRD_PARTY_LICENSES/</code>.
+                </p>
+                <ul className="studio-oss-list">
+                  <li>
+                    <strong>WASM Engine Components (MIT OR Apache-2.0):</strong> Includes modules
+                    derived from open-source SoundCraft, TextureCraft, FilmCraft, and Craft Anything
+                    by the ArtCraft team and contributors (Copyright © 2026 ArtCraft Team and
+                    contributors). Gleedwave Studio is an independent product and is not affiliated
+                    with or endorsed by ArtCraft.
+                  </li>
+                  <li>
+                    <strong>Templates, Fonts &amp; 3D Assets:</strong> Canvix &amp; OpenTempl (MIT),
+                    Kenney, Quaternius &amp; Poly Haven (CC0-1.0), and Google Fonts / SIL OFL 1.1
+                    catalogs.
+                  </li>
+                </ul>
               </div>
             </div>
           </>

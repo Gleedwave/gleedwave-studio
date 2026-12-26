@@ -12,7 +12,6 @@ import {
   History,
   Settings,
   ArrowUpRight,
-  Waves,
   Search,
   Trash2,
   Clapperboard,
@@ -21,6 +20,7 @@ import {
 } from 'lucide-react';
 import { STUDIO_TOOLS, ECOSYSTEM_LINKS } from '../data/studioTools';
 import { CrossOriginBadge } from './CrossOriginBadge';
+import { GleedwaveEmblem } from './GleedwaveBrand';
 import { ToolIcon } from './ToolIcon';
 import { RouteErrorBoundary } from './RouteErrorBoundary';
 import { CommandPalette } from './CommandPalette';
@@ -152,8 +152,8 @@ export function StudioLayout() {
               className="sidebar-brand-link"
               onClick={() => setMobileSidebarOpen(false)}
             >
-              <span className="brand-mark" aria-hidden="true">
-                <Waves size={16} strokeWidth={2.2} />
+              <span className="brand-mark brand-mark-emblem" aria-hidden="true">
+                <GleedwaveEmblem size={26} />
               </span>
               <span className="brand-title">Gleedwave Studio</span>
             </Link>
@@ -459,8 +459,9 @@ export function StudioLayout() {
             >
               <Menu size={17} />
             </button>
-            <Link to="/" className="brand-title">
-              Gleedwave Studio
+            <Link to="/" className="gw-brand-lockup brand-title">
+              <GleedwaveEmblem size={22} />
+              <span>Gleedwave Studio</span>
             </Link>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
