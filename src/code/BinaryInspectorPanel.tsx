@@ -51,9 +51,8 @@ export function BinaryInspectorPanel({
   currentPythonCode,
 }: BinaryInspectorPanelProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [engineStatus, setEngineStatus] = useState<'loading' | 'ready' | 'error'>('loading');
-  const [engineSource, setEngineSource] = useState<'r2' | 'local' | 'none'>('none');
-  const [wasmKiB, setWasmKiB] = useState<number>(0);
+  const [engineStatus, setEngineStatus] = useState<'loading' | 'ready' | 'error'>('ready');
+  const [engineSource, setEngineSource] = useState<'native' | 'none'>('native');
   const [busy, setBusy] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -66,12 +65,11 @@ export function BinaryInspectorPanel({
     try {
       const loaded = await ensureCodeInspectorWasm();
       setEngineSource(loaded.source);
-      setWasmKiB(Math.round(loaded.wasmBytes / 1024));
       setEngineStatus('ready');
     } catch (err) {
       setEngineStatus('error');
       setErrorMsg(
-        err instanceof Error ? err.message : 'Could not load Gleedwave Code WASM Inspector.',
+        err instanceof Error ? err.message : 'Could not initialize Gleedwave Code Inspector.',
       );
     }
   }, []);
@@ -92,7 +90,6 @@ export function BinaryInspectorPanel({
     try {
       const res = await inspectBytesWithWasm(name, bytes);
       setEngineSource(res.source);
-      setWasmKiB(Math.round(res.wasmBytes / 1024));
       setEngineStatus('ready');
       setReport(res.report);
     } catch (err) {
@@ -142,7 +139,7 @@ export function BinaryInspectorPanel({
     <div
       id="code-inspector-panel"
       className="code-inspector-shell"
-      data-inspector-engine={engineStatus === 'ready' ? 'wasm' : engineStatus}
+      data-inspector-engine={engineStatus === 'ready' ? 'native' : engineStatus}
       data-inspector-source={engineSource}
     >
       <input
@@ -165,7 +162,7 @@ export function BinaryInspectorPanel({
             <div>
               <h2>Gleedwave Code · Binary &amp; Bundle Inspector</h2>
               <p>
-                Local Rust WASM triage for ELF, PE, Mach-O, WebAssembly, ZIP, bundles &amp; source
+                Local browser inspection for WebAssembly, ELF, PNG, ZIP, bundles &amp; source
                 files. Files never leave your browser.
               </p>
             </div>
@@ -174,12 +171,11 @@ export function BinaryInspectorPanel({
             <span className="code-inspector-pill mono">
               <ShieldCheck size={12} />
               {engineStatus === 'ready'
-                ? `WASM Ready (${engineSource.toUpperCase()} · ${wasmKiB} KiB)`
+                ? 'Native Browser Engine Ready'
                 : engineStatus === 'loading'
-                  ? 'Loading R2 WASM…'
-                  : 'WASM Offline'}
+                  ? 'Initializing…'
+                  : 'Inspector Offline'}
             </span>
-            <span className="code-inspector-pill mono">MIT OR Apache-2.0</span>
           </div>
         </div>
 

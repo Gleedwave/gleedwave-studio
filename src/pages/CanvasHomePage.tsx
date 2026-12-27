@@ -308,7 +308,7 @@ const ARC_CATEGORIES: ArcCategoryDef[] = [
     id: 'video',
     domId: 'canvas-quick-video',
     label: 'Video',
-    tooltip: 'Multi-track timeline & FilmCraft Pro engine',
+    tooltip: 'Multi-track timeline & video editor',
     color: '#8b5cf6',
     icon: Film,
     xPct: 57.0,
@@ -999,11 +999,11 @@ export default function CanvasHomePage() {
                 </Link>
                 <Link to="/cut" className="cnvh-rail-item-card">
                   <strong>Cut Video</strong>
-                  <span>Multi-track NLE &amp; FilmCraft Pro</span>
+                  <span>Multi-track NLE &amp; color grading</span>
                 </Link>
                 <Link to="/audio" className="cnvh-rail-item-card">
                   <strong>Audio Studio</strong>
-                  <span>Multi-track DAW &amp; SoundCraft Pro</span>
+                  <span>Multi-track DAW &amp; Web Audio DSP</span>
                 </Link>
                 <Link to="/board" className="cnvh-rail-item-card">
                   <strong>Whiteboard</strong>

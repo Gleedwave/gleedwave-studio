@@ -7,9 +7,11 @@ import {
   type ChangeEvent,
 } from 'react';
 import {
+  ArrowLeft,
   Download,
   FileJson,
   FolderOpen,
+  HelpCircle,
   Image as ImageIcon,
   Moon,
   Redo2,
@@ -17,8 +19,8 @@ import {
   Undo2,
   Upload,
 } from 'lucide-react';
-import { useLocation, useSearchParams } from 'react-router-dom';
-import { EditorToolbar } from '../components/EditorToolbar';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { GleedwaveEmblem } from '../components/GleedwaveBrand';
 import { LazyStockPhotoPicker } from '../components/LazyStockPhotoPicker';
 import {
   fetchStockPhotoAsFile,
@@ -149,7 +151,9 @@ export default function PhotoPage() {
   const consumedHandoffIdRef = useRef<string | null>(null);
   const locationHandoffRef = useRef(false);
 
-  const [leftTab, setLeftTab] = useState<PhotoLeftTab>('templates');
+  const navigate = useNavigate();
+  const [topNavMode, setTopNavMode] = useState<'new' | 'library' | 'edit' | 'save' | 'share'>('edit');
+  const [leftTab, setLeftTab] = useState<PhotoLeftTab>('adjustments');
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [rightCollapsed, setRightCollapsed] = useState(false);
   const [showBefore, setShowBefore] = useState(false);
@@ -1020,7 +1024,7 @@ export default function PhotoPage() {
   );
 
   return (
-    <div className={`photo-pro-shell photo-ws ${state.theme}`}>
+    <div className={`photo-pro-shell photo-ws photo-v2-slate ${state.theme}`}>
       {/* Hidden File Inputs */}
       <input
         ref={imageInputRef}
@@ -1047,114 +1051,166 @@ export default function PhotoPage() {
         style={{ display: 'none' }}
       />
 
-      {/* Top Toolbar */}
-      <EditorToolbar
-        toolId="photo"
-        toolLabel="Photo"
-        projectName={projectName}
-        onProjectNameChange={setProjectName}
-        saveStatus={saveStatus}
-        actions={
-          <>
+      {/* Sleek Dark Slate Top Navigation Bar */}
+      <header className="photo-v2-topbar" aria-label="Gleedwave Photo Navigation">
+        <div className="photo-v2-top-left">
+          <button
+            type="button"
+            className="photo-v2-icon-btn"
+            title="Back to Studio Home"
+            onClick={() => navigate('/')}
+          >
+            <ArrowLeft size={15} />
+          </button>
+          <span className="photo-v2-brand">
+            <GleedwaveEmblem size={22} />
+            <strong>Photo</strong>
+          </span>
+          <input
+            type="text"
+            className="photo-v2-title-input"
+            value={projectName}
+            onChange={(e) => setProjectName(e.target.value)}
+            aria-label="Document Title"
+            placeholder="Untitled Photo"
+          />
+          <span className="photo-v2-save-pill">{saveStatus === 'saving' ? 'Saving…' : 'Saved'}</span>
+        </div>
+
+        {/* Horizontal Mode Tabs [ New | Library | Edit | Save | Share ] */}
+        <nav className="photo-v2-mode-tabs" role="tablist" aria-label="Photo Modes">
+          {(
+            [
+              { id: 'new', label: 'New' },
+              { id: 'library', label: 'Library' },
+              { id: 'edit', label: 'Edit' },
+              { id: 'save', label: 'Save' },
+              { id: 'share', label: 'Share' },
+            ] as const
+          ).map((tab) => (
             <button
-              id="photo-import-btn"
+              key={tab.id}
+              id={`photo-nav-${tab.id}`}
               type="button"
-              className="btn btn-sm"
-              onClick={() => imageInputRef.current?.click()}
-              title="Import local image layer (PNG, JPG, WebP, SVG)"
+              role="tab"
+              aria-selected={topNavMode === tab.id}
+              className={`photo-v2-mode-tab ${topNavMode === tab.id ? 'active' : ''}`}
+              onClick={() => {
+                setTopNavMode(tab.id);
+                if (tab.id === 'new') {
+                  setLeftTab('templates');
+                  setLeftCollapsed(false);
+                } else if (tab.id === 'library') {
+                  setStockPickerOpen(true);
+                } else if (tab.id === 'edit') {
+                  setLeftTab('adjustments');
+                  setLeftCollapsed(false);
+                } else if (tab.id === 'save') {
+                  handleSaveJson();
+                } else if (tab.id === 'share') {
+                  handleExport('image/png');
+                }
+              }}
             >
-              <Upload size={14} /> Import
+              {tab.label}
             </button>
+          ))}
+        </nav>
 
-            <button
-              id="photo-stock-photos-btn"
-              type="button"
-              className="btn btn-sm"
-              onClick={() => setStockPickerOpen(true)}
-              title="Browse open-source Stock Photos (CC0 Starter Pack & Openverse)"
-            >
-              <ImageIcon size={14} /> Stock Photos
-            </button>
-
-            <div className="photo-toolbar-sep" />
-
-            <button
-              id="photo-undo-btn"
-              type="button"
-              className="btn btn-sm"
-              onClick={handleUndo}
-              disabled={past.length === 0}
-              title="Undo (Cmd/Ctrl+Z)"
-            >
-              <Undo2 size={14} /> Undo
-            </button>
-            <button
-              id="photo-redo-btn"
-              type="button"
-              className="btn btn-sm"
-              onClick={handleRedo}
-              disabled={future.length === 0}
-              title="Redo (Cmd/Ctrl+Shift+Z)"
-            >
-              <Redo2 size={14} /> Redo
-            </button>
-
-            <div className="photo-toolbar-sep" />
-
-            <button
-              id="photo-save-json-btn"
-              type="button"
-              className="btn btn-sm"
-              onClick={handleSaveJson}
-              title="Save canvas state as JSON (Cmd/Ctrl+S)"
-            >
-              <FileJson size={14} /> Save JSON
-            </button>
-            <button
-              id="photo-load-json-btn"
-              type="button"
-              className="btn btn-sm"
-              onClick={() => jsonInputRef.current?.click()}
-              title="Load canvas state from JSON"
-            >
-              <FolderOpen size={14} /> Load JSON
-            </button>
-
-            <div className="photo-toolbar-sep" />
-
-            <button
-              id="photo-theme-toggle-btn"
-              type="button"
-              className="btn btn-sm"
-              onClick={() =>
-                setProjectState((prev) => ({
-                  ...prev,
-                  theme: prev.theme === 'dark' ? 'light' : 'dark',
-                }))
-              }
-              title={`Switch to ${state.theme === 'dark' ? 'Light' : 'Dark'} theme`}
-            >
-              {state.theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
-              {state.theme === 'dark' ? 'Light' : 'Dark'}
-            </button>
-
-            <div className="photo-toolbar-sep" />
-
-            <button
-              id="photo-export-jpg-btn"
-              type="button"
-              className="btn btn-sm"
-              onClick={() => handleExport('image/jpeg')}
-              title="Export canvas as JPG"
-            >
-              <Download size={14} /> JPG
-            </button>
-          </>
-        }
-        exportId="photo-export-png-btn"
-        exportLabel="Export PNG"
-        onExport={() => handleExport('image/png')}
-      />
+        <div className="photo-v2-top-right">
+          <button
+            id="photo-import-btn"
+            type="button"
+            className="photo-v2-action-btn"
+            onClick={() => imageInputRef.current?.click()}
+            title="Import image layer"
+          >
+            <Upload size={13} />
+            <span>Import</span>
+          </button>
+          <button
+            id="photo-stock-photos-btn"
+            type="button"
+            className="photo-v2-icon-btn"
+            onClick={() => setStockPickerOpen(true)}
+            title="Stock Photos"
+          >
+            <ImageIcon size={14} />
+          </button>
+          <button
+            id="photo-undo-btn"
+            type="button"
+            className="photo-v2-icon-btn"
+            onClick={handleUndo}
+            disabled={past.length === 0}
+            title="Undo (Cmd/Ctrl+Z)"
+          >
+            <Undo2 size={14} />
+          </button>
+          <button
+            id="photo-redo-btn"
+            type="button"
+            className="photo-v2-icon-btn"
+            onClick={handleRedo}
+            disabled={future.length === 0}
+            title="Redo (Cmd/Ctrl+Shift+Z)"
+          >
+            <Redo2 size={14} />
+          </button>
+          <button
+            id="photo-save-json-btn"
+            type="button"
+            className="photo-v2-icon-btn"
+            onClick={handleSaveJson}
+            title="Save JSON"
+          >
+            <FileJson size={14} />
+          </button>
+          <button
+            id="photo-load-json-btn"
+            type="button"
+            className="photo-v2-icon-btn"
+            onClick={() => jsonInputRef.current?.click()}
+            title="Load JSON"
+          >
+            <FolderOpen size={14} />
+          </button>
+          <button
+            id="photo-theme-toggle-btn"
+            type="button"
+            className="photo-v2-icon-btn"
+            onClick={() =>
+              setProjectState((prev) => ({
+                ...prev,
+                theme: prev.theme === 'dark' ? 'light' : 'dark',
+              }))
+            }
+            title={`Switch to ${state.theme === 'dark' ? 'Light' : 'Dark'} theme`}
+          >
+            {state.theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
+          </button>
+          <button
+            id="photo-export-png-btn"
+            type="button"
+            className="photo-v2-export-btn"
+            onClick={() => handleExport('image/png')}
+            title="Export PNG"
+          >
+            <Download size={13} />
+            <span>Export</span>
+          </button>
+          <button
+            id="photo-help-btn"
+            type="button"
+            className="photo-v2-help-btn"
+            onClick={() => window.dispatchEvent(new CustomEvent('gleedwave:open-help'))}
+            title="Help & Shortcuts"
+          >
+            <HelpCircle size={14} />
+            <span>Help</span>
+          </button>
+        </div>
+      </header>
 
       {/* 3-Pane Workspace: Left Rail + Center Konva Stage + Right Properties Panel */}
       <div className="photo-editor-body">

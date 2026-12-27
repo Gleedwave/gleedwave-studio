@@ -25,6 +25,13 @@ import {
   Type,
   Unlock,
   Upload,
+  Wand2,
+  Crop,
+  RotateCw,
+  SunMedium,
+  Palette,
+  Maximize2,
+  Frame,
 } from 'lucide-react';
 import { FontPicker } from '../FontPicker';
 import { TextPresetsPanel } from '../TextPresetsPanel';
@@ -170,52 +177,58 @@ export function LeftRail({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
 
+  const [activeRailKey, setActiveRailKey] = useState<string>('edit');
+  const [activeBasicTool, setActiveBasicTool] = useState<string>('auto-fix');
+
+  const railButtons: {
+    key: string;
+    tab: PhotoLeftTab;
+    label: string;
+    Icon: typeof Wand2;
+  }[] = [
+    { key: 'edit', tab: 'adjustments', label: 'Edit', Icon: Wand2 },
+    { key: 'adjust', tab: 'adjustments', label: 'Adjust', Icon: SlidersHorizontal },
+    { key: 'effects', tab: 'adjustments', label: 'Effects', Icon: Sparkles },
+    { key: 'text', tab: 'text', label: 'Text', Icon: Type },
+    { key: 'shapes', tab: 'elements', label: 'Shapes', Icon: Shapes },
+    { key: 'layers', tab: 'layers', label: 'Layers', Icon: Layers },
+    { key: 'frames', tab: 'templates', label: 'Frames', Icon: Frame },
+    { key: 'borders', tab: 'elements', label: 'Borders', Icon: Square },
+  ];
+
   const topDownLayers = [...layers].reverse();
 
   return (
-    <div className={`photo-left-area ${collapsed ? 'drawer-collapsed' : ''}`}>
-      {/* Slim Left Tab Rail */}
-      <nav className="photo-icon-rail" aria-label="Photo editor tools">
-        {RAIL_TABS.map((tab) => {
-          const Icon = tab.icon;
-          const isActive = !collapsed && activeTab === tab.id;
+    <div className={`photo-left-area photo-v2-left-area ${collapsed ? 'drawer-collapsed' : ''}`}>
+      {/* Narrow Far-Left Vertical Icon Rail */}
+      <nav className="photo-icon-rail photo-v2-icon-rail" aria-label="Photo editor tools">
+        {railButtons.map(({ key, tab, label, Icon }) => {
+          const isActive = !collapsed && activeTab === tab && (activeRailKey === key || (tab !== 'adjustments' && tab !== 'elements'));
           return (
             <button
-              key={tab.id}
-              id={`photo-rail-tab-${tab.id}`}
+              key={key}
+              id={`photo-rail-tab-${key}`}
               type="button"
               className={`photo-rail-btn ${isActive ? 'active' : ''}`}
               onClick={() => {
-                if (activeTab === tab.id && !collapsed) {
+                if (activeRailKey === key && activeTab === tab && !collapsed) {
                   onToggleCollapsed();
                 } else {
-                  onSelectTab(tab.id);
+                  setActiveRailKey(key);
+                  onSelectTab(tab);
                 }
               }}
               aria-pressed={isActive}
-              title={tab.label}
+              title={label}
             >
               <Icon size={17} />
-              <span>{tab.label}</span>
-              {tab.id === 'layers' && layers.length > 0 && (
+              <span>{label}</span>
+              {tab === 'layers' && layers.length > 0 && (
                 <em className="photo-rail-count">{layers.length}</em>
               )}
             </button>
           );
         })}
-
-        {onOpenStockPhotos && (
-          <button
-            id="photo-rail-stock-photos-btn"
-            type="button"
-            className="photo-rail-btn"
-            onClick={onOpenStockPhotos}
-            title="Stock Photos Library"
-          >
-            <ImageIcon size={17} />
-            <span>Photos</span>
-          </button>
-        )}
 
         <div className="photo-rail-spacer" />
 
@@ -235,10 +248,12 @@ export function LeftRail({
 
       {/* Expandable Panel Drawer */}
       {!collapsed && (
-        <aside className="photo-left-drawer" aria-label={`${activeTab} panel`}>
+        <aside className="photo-left-drawer photo-v2-drawer" aria-label={`${activeTab} panel`}>
           <div className="photo-drawer-header">
             <span className="photo-drawer-title">
-              {RAIL_TABS.find((t) => t.id === activeTab)?.label ?? 'Panel'}
+              {activeTab === 'adjustments'
+                ? 'BASIC'
+                : RAIL_TABS.find((t) => t.id === activeTab)?.label ?? 'Panel'}
             </span>
             <button
               type="button"
@@ -422,22 +437,68 @@ export function LeftRail({
               </>
             )}
 
-            {/* 4. ADJUSTMENTS */}
+            {/* 4. BASIC TOOLS + ADJUSTMENTS */}
             {activeTab === 'adjustments' && (
-              <AdjustmentsPanel
-                targetLayer={targetImageLayer}
-                presets={colorPresets}
-                showBefore={showBefore}
-                onToggleBeforeAfter={onToggleBeforeAfter}
-                onBeginEdit={onBeginAdjustment}
-                onChangeAdjustment={onChangeAdjustment}
-                onApplyPreset={onApplyColorPreset}
-                onChangeLutIntensity={onChangeLutIntensity}
-                onClearActiveLut={onClearActiveLut}
-                onImportCubeFile={onImportCubeFile}
-                onDeleteCustomPreset={onDeleteCustomPreset}
-                onResetAdjustments={onResetAdjustments}
-              />
+              <>
+                <div className="photo-v2-basic-list" role="list" aria-label="Basic Photo Tools">
+                  {(
+                    [
+                      { id: 'auto-fix', label: 'Auto-Fix', Icon: Wand2 },
+                      { id: 'crop', label: 'Crop', Icon: Crop },
+                      { id: 'rotate', label: 'Rotate', Icon: RotateCw },
+                      { id: 'exposure', label: 'Exposure', Icon: SunMedium },
+                      { id: 'colors', label: 'Colors', Icon: Palette },
+                      { id: 'sharpen', label: 'Sharpen', Icon: Sparkles },
+                      { id: 'resize', label: 'Resize', Icon: Maximize2 },
+                    ] as const
+                  ).map(({ id, label, Icon }) => (
+                    <button
+                      key={id}
+                      id={`photo-basic-${id}`}
+                      type="button"
+                      className={`photo-v2-basic-row ${activeBasicTool === id ? 'active' : ''}`}
+                      onClick={() => {
+                        setActiveBasicTool(id);
+                        if (id === 'auto-fix') {
+                          onBeginAdjustment();
+                          onChangeAdjustment('exposure', 8);
+                          onChangeAdjustment('contrast', 14);
+                          onChangeAdjustment('vibrance', 16);
+                          onChangeAdjustment('clarity', 12);
+                        } else if (id === 'exposure') {
+                          onBeginAdjustment();
+                          onChangeAdjustment('exposure', 12);
+                        } else if (id === 'colors') {
+                          onBeginAdjustment();
+                          onChangeAdjustment('saturation', 15);
+                        } else if (id === 'sharpen') {
+                          onBeginAdjustment();
+                          onChangeAdjustment('clarity', 24);
+                        } else if (id === 'resize' || id === 'crop') {
+                          onSelectTab('templates');
+                        }
+                      }}
+                    >
+                      <Icon size={15} />
+                      <span>{label}</span>
+                    </button>
+                  ))}
+                </div>
+                <AdjustmentsPanel
+                  targetLayer={targetImageLayer}
+                  presets={colorPresets}
+                  showBefore={showBefore}
+                  onToggleBeforeAfter={onToggleBeforeAfter}
+                  onBeginEdit={onBeginAdjustment}
+                  onChangeAdjustment={onChangeAdjustment}
+                  onApplyPreset={onApplyColorPreset}
+                  onChangeLutIntensity={onChangeLutIntensity}
+                  onClearActiveLut={onClearActiveLut}
+                  onImportCubeFile={onImportCubeFile}
+                  onDeleteCustomPreset={onDeleteCustomPreset}
+                  onResetAdjustments={onResetAdjustments}
+                />
+              </>
             )}
 
             {/* 5. LAYERS */}

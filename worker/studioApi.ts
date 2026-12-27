@@ -3,8 +3,7 @@
  * `gleedwave-studio-app` static assets).
  *
  * Routes:
- *   GET  /api/r2/*                                 -> Public R2 catalog (templates, thumbs, fonts, video loops, showcase media, WASM engines)
- *   GET  /wasm-embed/*                             -> COEP/COOP-isolated R2 read-through for iframe-embedded WASM canvases (e.g. /stage Texture Paint)
+ *   GET  /api/r2/*                                 -> Public R2 catalog (templates, thumbs, fonts, video loops, showcase media)
  *   GET  /api/brands/:userId/:brandId/kit.json     -> Read Shared Brand Kit from R2 `/brands/{user_id}/{brand_id}/kit.json`
  *   PUT  /api/brands/:userId/:brandId/kit.json     -> Write Shared Brand Kit to R2
  *   POST /api/brands/:userId/:brandId/assets       -> Upload logoLight / logoDark / watermark to R2

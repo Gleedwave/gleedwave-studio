@@ -71,13 +71,13 @@ export function RightInspectorRail({
   const [lufsMasterEnabled, setLufsMasterEnabled] = useState(true);
   const [eqBands, setEqBands] = useState({ low: 1.5, lowMid: -0.5, highMid: 2.0, high: 1.2 });
 
-  const renderSoundCraftProBanner = () => (
+  const renderMasterDspPanel = () => (
     <div
-      id="soundcraft-pro-engine-banner"
+      id="audio-master-dsp-panel"
       style={{
-        padding: '8px 11px',
-        background: 'linear-gradient(135deg, rgba(37,99,235,0.18) 0%, rgba(124,58,237,0.18) 100%)',
-        borderBottom: '1px solid rgba(148,163,184,0.18)',
+        padding: '9px 11px',
+        background: 'rgba(24, 24, 27, 0.72)',
+        borderBottom: '1px solid rgba(148,163,184,0.16)',
         display: 'flex',
         flexDirection: 'column',
         gap: 8,
@@ -89,15 +89,15 @@ export function RightInspectorRail({
             display: 'inline-flex',
             alignItems: 'center',
             gap: 6,
-            fontSize: '0.67rem',
+            fontSize: '0.68rem',
             fontWeight: 800,
-            letterSpacing: '0.07em',
-            color: '#93c5fd',
+            letterSpacing: '0.06em',
+            color: '#4ade80',
             textTransform: 'uppercase',
           }}
         >
-          <Cpu size={12} color="#60a5fa" />
-          SOUNDCRAFT PRO ENGINE
+          <Cpu size={12} color="#22c55e" />
+          WEB AUDIO DSP BUS
         </span>
         <span
           className="mono"
@@ -106,8 +106,8 @@ export function RightInspectorRail({
             fontWeight: 700,
             padding: '2px 6px',
             borderRadius: 999,
-            background: lufsMasterEnabled ? 'rgba(16,185,129,0.18)' : 'rgba(148,163,184,0.18)',
-            color: lufsMasterEnabled ? '#6ee7b7' : '#cbd5e1',
+            background: lufsMasterEnabled ? 'rgba(34,197,94,0.18)' : 'rgba(148,163,184,0.18)',
+            color: lufsMasterEnabled ? '#86efac' : '#cbd5e1',
           }}
         >
           {lufsMasterEnabled ? '-14.0 LUFS' : 'Bypass'}
@@ -117,11 +117,11 @@ export function RightInspectorRail({
       {/* Voice Denoise / Enhance */}
       <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: '0.68rem' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-          <span>Voice Denoise / Enhance</span>
+          <span>Voice Denoise / Clarity</span>
           <span className="mono">{voiceDenoise}%</span>
         </div>
         <input
-          id="soundcraft-voice-denoise"
+          id="audio-voice-denoise"
           type="range"
           min={0}
           max={100}
@@ -180,30 +180,30 @@ export function RightInspectorRail({
 
       {/* -14 LUFS Mastering Toggle */}
       <button
-        id="soundcraft-lufs-master-btn"
+        id="audio-lufs-master-btn"
         type="button"
         onClick={() => setLufsMasterEnabled((v) => !v)}
         style={{
           width: '100%',
           height: 26,
           borderRadius: 7,
-          border: '1px solid rgba(96,165,250,0.34)',
-          background: lufsMasterEnabled ? 'rgba(37,99,235,0.28)' : 'rgba(15,23,42,0.5)',
+          border: '1px solid rgba(34,197,94,0.34)',
+          background: lufsMasterEnabled ? 'rgba(34,197,94,0.2)' : 'rgba(15,23,42,0.5)',
           color: '#f8fafc',
           fontSize: '0.68rem',
           fontWeight: 700,
           cursor: 'pointer',
         }}
       >
-        {lufsMasterEnabled ? '✓ -14 LUFS Broadcast Mastering Active' : 'Enable -14 LUFS Mastering'}
+        {lufsMasterEnabled ? '✓ -14 LUFS Limiter Active' : 'Enable -14 LUFS Limiter'}
       </button>
     </div>
   );
 
   if (!selectedTrack) {
     return (
-      <aside className="as-right-rail" aria-label="SOUNDCRAFT PRO ENGINE Inspector">
-        {renderSoundCraftProBanner()}
+      <aside className="as-right-rail" aria-label="Track DSP Inspector">
+        {renderMasterDspPanel()}
         <div className="as-empty-card">
           <Sliders size={18} />
           <strong>Inspector</strong>
@@ -216,8 +216,8 @@ export function RightInspectorRail({
   const fx = selectedTrack.fx;
 
   return (
-    <aside className="as-right-rail" aria-label="SOUNDCRAFT PRO ENGINE Inspector">
-      {renderSoundCraftProBanner()}
+    <aside className="as-right-rail" aria-label="Track DSP Inspector">
+      {renderMasterDspPanel()}
       <div className="as-inspector-head">
         <div>
           <div className="as-inspector-kicker">

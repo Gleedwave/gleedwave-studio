@@ -1,8 +1,8 @@
-import {
-  fetchWasmBinary,
-  fetchWasmEngineManifest,
-  type WasmEngineManifest,
-} from '../lib/wasmLoader';
+/**
+ * Pure browser-native binary & file inspector for Gleedwave Code.
+ * Uses Web Crypto (SHA-256), Shannon entropy analysis, magic-byte signatures,
+ * and hex/ASCII dumps with zero external WASM dependencies.
+ */
 
 export interface InspectionFactRow {
   label: string;
@@ -31,153 +31,155 @@ export interface CodeInspectionReport {
   hexPreview: InspectionHexRow[];
 }
 
-interface CodeInspectorExports {
-  memory: WebAssembly.Memory;
-  engine_version: () => number;
-  alloc: (len: number) => number;
-  dealloc: (ptr: number, len: number) => void;
-  inspect_file: (
-    namePtr: number,
-    nameLen: number,
-    dataPtr: number,
-    dataLen: number,
-  ) => number;
-  last_result_len: () => number;
-}
-
 interface LoadedCodeInspector {
-  exports: CodeInspectorExports;
-  source: 'r2' | 'local';
+  source: 'native';
   wasmBytes: number;
   version: number;
 }
 
-let cachedInspector: LoadedCodeInspector | null = null;
-let inflightInspector: Promise<LoadedCodeInspector> | null = null;
-
-async function fetchLocalCodeManifest(signal?: AbortSignal): Promise<WasmEngineManifest> {
-  const res = await fetch('/wasm-local/code/v1/manifest.json', {
-    credentials: 'same-origin',
-    cache: 'no-cache',
-    signal,
-  });
-  if (!res.ok) {
-    throw new Error(`Local code WASM manifest unavailable (${res.status})`);
-  }
-  const manifest = (await res.json()) as WasmEngineManifest;
-  const rewrite = (url: string | null): string | null => {
-    if (!url) return null;
-    const idx = url.indexOf('/code/v1/');
-    return idx >= 0 ? `/wasm-local${url.slice(idx)}` : url;
-  };
-  return {
-    ...manifest,
-    entry: {
-      ...manifest.entry,
-      wasmUrl: rewrite(manifest.entry.wasmUrl),
-    },
-    files: manifest.files.map((f) => ({
-      ...f,
-      url: rewrite(f.url) || f.url,
-    })),
-  };
+export async function ensureCodeInspectorWasm(
+  _signal?: AbortSignal,
+): Promise<LoadedCodeInspector> {
+  return { source: 'native', wasmBytes: 0, version: 1 };
 }
 
-export async function ensureCodeInspectorWasm(
-  signal?: AbortSignal,
-): Promise<LoadedCodeInspector> {
-  if (cachedInspector) return cachedInspector;
-  if (inflightInspector) return inflightInspector;
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
+}
 
-  inflightInspector = (async () => {
-    let manifest: WasmEngineManifest;
-    let source: 'r2' | 'local';
-    try {
-      manifest = await fetchWasmEngineManifest('code', 'v1', signal);
-      source = 'r2';
-    } catch {
-      manifest = await fetchLocalCodeManifest(signal);
-      source = 'local';
-    }
-
-    const wasmUrl = manifest.entry.wasmUrl;
-    if (!wasmUrl) {
-      throw new Error('Code inspector manifest is missing wasmUrl');
-    }
-
-    const wasmBytes = await fetchWasmBinary(wasmUrl, {
-      gzipEmbedded: manifest.entry.gzipEmbedded,
-      expectedSha256: manifest.entry.wasmSha256,
-      totalBytesHint: manifest.entry.wasmBytes,
-      signal,
-    });
-
-    const wasmBuffer = wasmBytes.buffer.slice(
-      wasmBytes.byteOffset,
-      wasmBytes.byteOffset + wasmBytes.byteLength,
-    ) as ArrayBuffer;
-    const mod = await WebAssembly.compile(wasmBuffer);
-    const importObj: Record<string, Record<string, () => number>> = {};
-    for (const imp of WebAssembly.Module.imports(mod)) {
-      if (!importObj[imp.module]) importObj[imp.module] = {};
-      importObj[imp.module][imp.name] = () => 0;
-    }
-    const instance = await WebAssembly.instantiate(mod, importObj);
-    const exports = instance.exports as unknown as CodeInspectorExports;
-
-    const loaded: LoadedCodeInspector = {
-      exports,
-      source,
-      wasmBytes: wasmBytes.byteLength,
-      version: exports.engine_version(),
-    };
-    cachedInspector = loaded;
-    return loaded;
-  })();
-
-  try {
-    return await inflightInspector;
-  } finally {
-    inflightInspector = null;
+function computeEntropy(bytes: Uint8Array): number {
+  if (bytes.length === 0) return 0;
+  const freq = new Uint32Array(256);
+  for (let i = 0; i < bytes.length; i += 1) {
+    freq[bytes[i]] += 1;
   }
+  let h = 0;
+  const n = bytes.length;
+  for (let i = 0; i < 256; i += 1) {
+    if (freq[i] === 0) continue;
+    const p = freq[i] / n;
+    h -= p * Math.log2(p);
+  }
+  return Math.round(h * 1000) / 1000;
+}
+
+function detectFileKind(fileName: string, bytes: Uint8Array): { kind: string; summary: string } {
+  const b0 = bytes[0] ?? 0;
+  const b1 = bytes[1] ?? 0;
+  const b2 = bytes[2] ?? 0;
+  const b3 = bytes[3] ?? 0;
+  if (bytes.length >= 4 && b0 === 0x00 && b1 === 0x61 && b2 === 0x73 && b3 === 0x6d) {
+    return { kind: 'WebAssembly Binary (.wasm)', summary: 'Valid WebAssembly module magic header (\\0asm).' };
+  }
+  if (bytes.length >= 4 && b0 === 0x89 && b1 === 0x50 && b2 === 0x4e && b3 === 0x47) {
+    return { kind: 'PNG Image', summary: 'Portable Network Graphics image container.' };
+  }
+  if (bytes.length >= 3 && b0 === 0xff && b1 === 0xd8 && b2 === 0xff) {
+    return { kind: 'JPEG Image', summary: 'JPEG/JFIF compressed raster image.' };
+  }
+  if (bytes.length >= 4 && b0 === 0x50 && b1 === 0x4b && b2 === 0x03 && b3 === 0x04) {
+    return { kind: 'ZIP Archive', summary: 'PKZIP archive container.' };
+  }
+  if (bytes.length >= 4 && b0 === 0x25 && b1 === 0x50 && b2 === 0x44 && b3 === 0x46) {
+    return { kind: 'PDF Document', summary: 'Portable Document Format header (%PDF).' };
+  }
+  if (bytes.length >= 4 && b0 === 0x7f && b1 === 0x45 && b2 === 0x4c && b3 === 0x46) {
+    return { kind: 'ELF Executable', summary: 'Unix/Linux Executable and Linkable Format binary.' };
+  }
+  if (bytes.length >= 4 && b0 === 0x67 && b1 === 0x6c && b2 === 0x54 && b3 === 0x46) {
+    return { kind: 'glTF Binary (.glb)', summary: 'Khronos binary glTF 3D scene container.' };
+  }
+  const ext = fileName.split('.').pop()?.toLowerCase() ?? '';
+  if (['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs'].includes(ext)) {
+    return { kind: 'JavaScript / TypeScript Source', summary: `UTF-8 source file (.${ext}).` };
+  }
+  if (['json', 'jsonc'].includes(ext)) {
+    return { kind: 'JSON Data', summary: 'Structured JSON text document.' };
+  }
+  if (['html', 'css', 'svg', 'xml', 'md', 'txt'].includes(ext)) {
+    return { kind: `Text / Markup (.${ext})`, summary: `UTF-8 text document (.${ext}).` };
+  }
+  return { kind: 'Binary / Generic File', summary: 'Inspectable byte stream analyzed via native browser engine.' };
+}
+
+function buildHexPreview(bytes: Uint8Array, maxBytes = 256): InspectionHexRow[] {
+  const limit = Math.min(bytes.length, maxBytes);
+  const rows: InspectionHexRow[] = [];
+  for (let offset = 0; offset < limit; offset += 16) {
+    const slice = bytes.subarray(offset, Math.min(offset + 16, limit));
+    const hex = Array.from(slice)
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join(' ');
+    const ascii = Array.from(slice)
+      .map((b) => (b >= 32 && b <= 126 ? String.fromCharCode(b) : '.'))
+      .join('');
+    rows.push({
+      offset: offset.toString(16).padStart(8, '0'),
+      hex,
+      ascii,
+    });
+  }
+  return rows;
 }
 
 export async function inspectBytesWithWasm(
   fileName: string,
   bytes: Uint8Array,
-  signal?: AbortSignal,
+  _signal?: AbortSignal,
 ): Promise<{
   report: CodeInspectionReport;
-  source: 'r2' | 'local';
+  source: 'native';
   wasmBytes: number;
+  version: number;
 }> {
-  const { exports, source, wasmBytes } = await ensureCodeInspectorWasm(signal);
-  const encoder = new TextEncoder();
-  const decoder = new TextDecoder();
-
-  const nameBytes = encoder.encode(fileName || 'untitled.bin');
-  const namePtr = exports.alloc(nameBytes.byteLength);
-  const dataPtr = exports.alloc(Math.max(1, bytes.byteLength));
-
+  let sha256 = 'unavailable';
   try {
-    new Uint8Array(exports.memory.buffer, namePtr, nameBytes.byteLength).set(nameBytes);
-    if (bytes.byteLength > 0) {
-      new Uint8Array(exports.memory.buffer, dataPtr, bytes.byteLength).set(bytes);
-    }
-
-    const resultPtr = exports.inspect_file(
-      namePtr,
-      nameBytes.byteLength,
-      dataPtr,
-      bytes.byteLength,
-    );
-    const resultLen = exports.last_result_len();
-    const jsonBytes = new Uint8Array(exports.memory.buffer, resultPtr, resultLen);
-    const report = JSON.parse(decoder.decode(jsonBytes)) as CodeInspectionReport;
-
-    return { report, source, wasmBytes };
-  } finally {
-    exports.dealloc(namePtr, nameBytes.byteLength);
-    exports.dealloc(dataPtr, Math.max(1, bytes.byteLength));
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    const digest = await crypto.subtle.digest('SHA-256', copy.buffer);
+    sha256 = Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  } catch {
+    // Fallback if crypto.subtle unavailable
   }
+
+  const entropy = computeEntropy(bytes);
+  const { kind, summary } = detectFileKind(fileName, bytes);
+  const sizeLabel = formatBytes(bytes.byteLength);
+
+  const report: CodeInspectionReport = {
+    engine: 'gleedwave-native-inspector',
+    fileName,
+    detectedKind: kind,
+    summary,
+    confidence: 'observed',
+    sizeBytes: bytes.byteLength,
+    sizeLabel,
+    sha256,
+    entropyBitsPerByte: entropy,
+    facts: [
+      { label: 'File Name', value: fileName },
+      { label: 'Detected Format', value: kind },
+      { label: 'Size', value: `${sizeLabel} (${bytes.byteLength.toLocaleString()} bytes)` },
+      { label: 'Shannon Entropy', value: `${entropy.toFixed(3)} bits/byte` },
+      { label: 'SHA-256', value: sha256.slice(0, 16) + '…' },
+    ],
+    limitations: [],
+    nativeDetails: {
+      magicHex: Array.from(bytes.subarray(0, 8))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join(' '),
+    },
+    hexPreview: buildHexPreview(bytes, 256),
+  };
+
+  return {
+    report,
+    source: 'native',
+    wasmBytes: 0,
+    version: 1,
+  };
 }

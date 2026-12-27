@@ -269,7 +269,7 @@ export function StudioUtilityModals({
                   <strong>
                     {isolated ? 'Active (SharedArrayBuffer ready)' : 'Standard mode'}
                   </strong>
-                  . Self-hosted FFmpeg.wasm and R2-hosted WASM engine workers run safely under
+                  . Self-hosted FFmpeg.wasm and native browser engines run safely under
                   COOP/COEP headers.
                 </p>
               </div>
@@ -280,16 +280,12 @@ export function StudioUtilityModals({
                 </div>
                 <p className="utility-paragraph">
                   Gleedwave Studio incorporates open-source components and assets. Full license
-                  texts and NOTICE files ship in <code>OPEN_SOURCE_CREDITS.md</code> and{' '}
-                  <code>THIRD_PARTY_LICENSES/</code>.
+                  texts and attribution notices ship in <code>OPEN_SOURCE_CREDITS.md</code>.
                 </p>
                 <ul className="studio-oss-list">
                   <li>
-                    <strong>WASM Engine Components (MIT OR Apache-2.0):</strong> Includes modules
-                    derived from open-source SoundCraft, TextureCraft, FilmCraft, and Craft Anything
-                    by the ArtCraft team and contributors (Copyright © 2026 ArtCraft Team and
-                    contributors). Gleedwave Studio is an independent product and is not affiliated
-                    with or endorsed by ArtCraft.
+                    <strong>Core Creative Libraries:</strong> React, Konva, Excalidraw, Three.js,
+                    WaveSurfer.js, Monaco Editor, and FFmpeg.wasm.
                   </li>
                   <li>
                     <strong>Templates, Fonts &amp; 3D Assets:</strong> Canvix &amp; OpenTempl (MIT),

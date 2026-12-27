@@ -11,10 +11,8 @@ import {
   RotateCcw,
   Plus,
   LayoutGrid,
-  ChevronDown,
   FileCode2,
   FileJson,
-  Send,
   LayoutTemplate,
   Image as ImageIcon,
   Film,
@@ -22,9 +20,30 @@ import {
   Upload,
   Type,
   X,
+  MousePointer2,
+  StickyNote,
+  Pencil,
+  ArrowUpRight,
+  Mic,
+  Video,
+  MonitorUp,
+  MoreHorizontal,
+  HelpCircle,
+  LogOut,
+  Users,
+  MessageSquare,
+  ZoomIn,
+  ZoomOut,
+  Grid3X3,
+  Undo2,
+  Redo2,
+  Share2,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { EditorToolbar } from '../components/EditorToolbar';
+import { GleedwaveEmblem } from '../components/GleedwaveBrand';
+import { updateStudioPrefs } from '../utils/studioTheme';
 import { LazyStockPhotoPicker } from '../components/LazyStockPhotoPicker';
 import { TextPresetsPanel } from '../components/TextPresetsPanel';
 import {
@@ -33,8 +52,6 @@ import {
   type TextPreset,
 } from '../lib/textPresets';
 import { fetchStockPhotoAsDataUrl, type StockPhoto } from '../lib/stockPhotos';
-import { FontPicker, type FontSelectionMeta } from '../components/FontPicker';
-import { FONT_SCRIPT_FILTERS } from '../lib/multilingualFonts';
 import { useStudioProject } from '../utils/projectStore';
 import { useStudioPrefs } from '../utils/studioTheme';
 import { useBrainStore } from '../utils/brainStore';
@@ -400,12 +417,6 @@ export default function BoardPage() {
   const [stockPickerOpen, setStockPickerOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const imageUploadInputRef = useRef<HTMLInputElement | null>(null);
-  const [boardFont, setBoardFont] = useState<string>(
-    () => activeKit.fonts.body || '"Inter", system-ui, sans-serif',
-  );
-  const [boardFontMeta, setBoardFontMeta] = useState<FontSelectionMeta | undefined>(
-    undefined,
-  );
   const loadedProjectIdRef = useRef<string | null>(null);
   const lastSceneSigRef = useRef<string>('');
   const lastCountRef = useRef<number>(0);
@@ -912,243 +923,276 @@ export default function BoardPage() {
     [projectId, setData],
   );
 
-  const handleInsertBoardText = useCallback(
-    (overrideMeta?: FontSelectionMeta, label?: string) => {
-      if (!excalidrawAPI) return;
-      const meta = overrideMeta ?? boardFontMeta;
-      const sampleEntry = meta?.script
-        ? FONT_SCRIPT_FILTERS.find((s) => s.id === meta.script)
-        : undefined;
-      const text = sampleEntry?.sample ?? 'New Board Note';
-      const existing = excalidrawAPI.getSceneElements().filter((el) => !el.isDeleted);
-      const offset = (existing.length % 6) * 28;
-      const skeleton = [
-        {
-          type: 'text',
-          x: 120 + offset,
-          y: 120 + offset,
-          text,
-          fontSize: 28,
-          fontFamily: 2,
-          textAlign: meta?.rtl ? 'right' : 'left',
-          strokeColor: prefs.theme === 'dark' ? '#f8fafc' : '#0f172a',
-        },
-      ];
-      const converted = convertToExcalidrawElements(
-        skeleton as Parameters<typeof convertToExcalidrawElements>[0],
-      );
-      const next = [...existing, ...converted];
-      const bg = excalidrawAPI.getAppState().viewBackgroundColor || '#ffffff';
-      excalidrawAPI.updateScene({ elements: next });
-      setElementCount(next.length);
-      setData({
-        elements: next as unknown as readonly Record<string, unknown>[],
-        viewBackgroundColor: bg,
-      });
-      showToast(
-        label ? `Loaded "${label}" & added text note.` : `Inserted "${text}" on board.`,
-      );
-    },
-    [boardFontMeta, excalidrawAPI, prefs.theme, setData, showToast],
-  );
+  const [activeBoardTool, setActiveBoardTool] = useState<'selection' | 'text' | 'rectangle' | 'freedraw' | 'arrow'>('selection');
+  const [conferenceOpen, setConferenceOpen] = useState(true);
+  const [micOn, setMicOn] = useState(false);
+  const [camOn, setCamOn] = useState(false);
+  const [screenOn, setScreenOn] = useState(false);
+  const [boardNotes, setBoardNotes] = useState([
+    { id: 'n1', author: 'Dingnoei', initials: 'DW', color: '#2563eb', role: 'Host', text: 'Mapped out the core user flow and export pipeline.' },
+    { id: 'n2', author: 'Maya K.', initials: 'MK', color: '#7c5cff', role: 'Design', text: 'Added 105 Text Presets drawer for quick headers.' },
+    { id: 'n3', author: 'Alex L.', initials: 'AL', color: '#10b981', role: 'Eng', text: 'Ready for review — feel free to drop sticky notes.' },
+  ]);
+  const [noteDraft, setNoteDraft] = useState('');
+  const [boardDarkOverride, setBoardDarkOverride] = useState<boolean | null>(null);
+  const isBoardDark = boardDarkOverride ?? false; // Bright airy dotted-grid default with Dark Mode toggle
+
+  const handleSelectExcalidrawTool = (tool: 'selection' | 'text' | 'rectangle' | 'freedraw' | 'arrow') => {
+    setActiveBoardTool(tool);
+    if (tool === 'text') {
+      setTextPanelOpen((v) => !v);
+    } else {
+      setTextPanelOpen(false);
+    }
+    try {
+      excalidrawAPI?.setActiveTool({ type: tool } as Parameters<ExcalidrawImperativeAPI['setActiveTool']>[0]);
+    } catch {
+      // Ignore if API not mounted yet
+    }
+  };
 
   return (
-    <div className="workspace-page">
-      <EditorToolbar
-        toolId="board"
-        toolLabel="Board"
-        projectName={projectName}
-        onProjectNameChange={setProjectName}
-        saveStatus={saveStatus}
-        badge={<span className="chip mono">{elementCount} elements</span>}
-        actions={
-          <>
-            <div className="board-font-toolbar-group">
-              <FontPicker
-                id="board-font-picker"
-                compact
-                value={boardFont}
-                brandFonts={activeKit.fonts}
-                ariaLabel="Board font family"
-                onChange={(cssFamily, displayName, meta) => {
-                  setBoardFont(cssFamily);
-                  setBoardFontMeta(meta);
-                  showToast(`Selected font "${displayName}".`);
-                }}
-              />
-              <button
-                id="board-insert-text-btn"
-                type="button"
-                className="btn btn-sm"
-                disabled={!excalidrawAPI}
-                onClick={() => handleInsertBoardText()}
-                title="Insert text note onto board using active script"
-              >
-                + Text
-              </button>
-            </div>
+    <div className={`workspace-page board-v2-shell ${isBoardDark ? 'board-v2-dark' : 'board-v2-light'}`}>
+      {/* Top Header: Logo badge, breadcrumb (> Board / Flowchart), collaborator avatar stack (+N), Share pill, overflow, help, exit */}
+      <header className="board-v2-header" aria-label="Board Header">
+        <div className="board-v2-head-left">
+          <button
+            type="button"
+            className="board-v2-logo-badge"
+            onClick={() => navigate('/')}
+            title="Gleedwave Studio Home"
+          >
+            <GleedwaveEmblem size={20} />
+          </button>
+          <span className="board-v2-breadcrumb">
+            <span className="board-v2-crumb-sep">&gt;</span>
+            <span>Board / Flowchart</span>
+            <span className="board-v2-crumb-sep">/</span>
+          </span>
+          <input
+            type="text"
+            className="board-v2-title-input"
+            value={projectName}
+            onChange={(e) => setProjectName(e.target.value)}
+            aria-label="Board Name"
+            placeholder="Untitled Flowchart"
+          />
+          <span className="board-v2-count-pill mono">{elementCount} items · {saveStatus === 'saving' ? 'Saving…' : 'Saved'}</span>
+        </div>
 
-            <div className="studio-handoff-anchor">
-              <button
-                id="board-templates-btn"
-                type="button"
-                className="btn btn-sm"
-                disabled={!excalidrawAPI}
-                onClick={() => {
-                  setTemplatesOpen((v) => !v);
-                  setHandoffMenuOpen(false);
-                }}
-                aria-expanded={templatesOpen}
-              >
-                <LayoutGrid size={14} /> Templates <ChevronDown size={12} />
-              </button>
-              {templatesOpen && (
-                <div className="studio-handoff-menu align-left" role="menu">
-                  <div className="studio-handoff-head">
-                    Starter Diagrams ({activeKit.name})
-                  </div>
-                  {(
-                    [
-                      ['architecture', 'System Architecture', 'Client → Edge → Local WASM + R2'],
-                      ['userflow', 'User Flow', 'Start → Action → Decision → Export'],
-                      ['mindmap', 'Campaign Mindmap', 'Central hub + 4 Studio channels'],
-                      ['wireframe', 'UI Wireframe', 'Nav, Hero & 3-column card grid'],
-                    ] as const
-                  ).map(([id, label, desc]) => (
-                    <button
-                      key={id}
-                      id={`board-tpl-${id}`}
-                      type="button"
-                      className="studio-handoff-item"
-                      onClick={() => handleInsertTemplate(id, label)}
-                    >
-                      <LayoutGrid size={14} />
-                      <span>
-                        <strong>{label}</strong>
-                        <small>{desc}</small>
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+        <div className="board-v2-head-right">
+          {/* Collaborator Avatar Stack (+N) */}
+          <div className="board-v2-avatar-stack" title="Active Collaborators">
+            <span className="board-v2-avatar" style={{ background: '#2563eb' }}>DW</span>
+            <span className="board-v2-avatar" style={{ background: '#7c5cff' }}>MK</span>
+            <span className="board-v2-avatar" style={{ background: '#10b981' }}>AL</span>
+            <span className="board-v2-avatar more">+2</span>
+          </div>
 
+          {/* Share Pill Button (Handoff & Export) */}
+          <div className="studio-handoff-anchor">
             <button
-              id="board-export-svg-btn"
+              id="board-handoff-menu-btn"
               type="button"
-              className="btn btn-sm"
-              onClick={() => void handleExportSvg()}
-              disabled={!excalidrawAPI}
-              title="Export crisp vector SVG"
+              className="board-v2-share-pill"
+              disabled={!excalidrawAPI || handoffBusy}
+              onClick={() => {
+                setHandoffMenuOpen((v) => !v);
+                setTemplatesOpen(false);
+              }}
+              aria-expanded={handoffMenuOpen}
             >
-              <FileCode2 size={14} /> SVG
+              <Share2 size={13} />
+              <span>Share</span>
             </button>
-            <button
-              id="board-export-json-btn"
-              type="button"
-              className="btn btn-sm"
-              onClick={handleExportSceneJson}
-              disabled={!excalidrawAPI}
-              title="Save .excalidraw scene JSON"
-            >
-              <FileJson size={14} /> .excalidraw
-            </button>
-            <button
-              id="board-new-btn"
-              type="button"
-              className="btn btn-sm"
-              onClick={handleNewBoard}
-            >
-              <Plus size={14} /> New
-            </button>
-            <button
-              id="board-reset-btn"
-              type="button"
-              className="btn btn-sm"
-              onClick={handleReset}
-              disabled={!excalidrawAPI}
-            >
-              <RotateCcw size={14} /> Clear
-            </button>
+            {handoffMenuOpen && (
+              <div className="studio-handoff-menu" role="menu">
+                <div className="studio-handoff-head">Export &amp; Cross-App Handoff</div>
+                <button
+                  id="board-export-btn"
+                  type="button"
+                  className="studio-handoff-item"
+                  onClick={() => void handleExportPng()}
+                >
+                  <ImageIcon size={14} />
+                  <span>
+                    <strong>Export PNG</strong>
+                    <small>Download crisp high-DPI diagram PNG</small>
+                  </span>
+                </button>
+                <button
+                  id="board-export-svg-btn"
+                  type="button"
+                  className="studio-handoff-item"
+                  onClick={() => void handleExportSvg()}
+                >
+                  <FileCode2 size={14} />
+                  <span>
+                    <strong>Export SVG</strong>
+                    <small>Scalable vector diagram</small>
+                  </span>
+                </button>
+                <button
+                  id="board-export-json-btn"
+                  type="button"
+                  className="studio-handoff-item"
+                  onClick={handleExportSceneJson}
+                >
+                  <FileJson size={14} />
+                  <span>
+                    <strong>Save .excalidraw</strong>
+                    <small>Editable scene JSON</small>
+                  </span>
+                </button>
+                <div className="studio-handoff-sep" />
+                <button
+                  id="board-send-canvas-btn"
+                  type="button"
+                  className="studio-handoff-item"
+                  onClick={() => void handleHandoff('canvas')}
+                >
+                  <LayoutTemplate size={14} />
+                  <span>
+                    <strong>Send PNG to Design</strong>
+                    <small>Drop diagram into a slide or poster</small>
+                  </span>
+                </button>
+                <button
+                  id="board-send-photo-btn"
+                  type="button"
+                  className="studio-handoff-item"
+                  onClick={() => void handleHandoff('photo')}
+                >
+                  <ImageIcon size={14} />
+                  <span>
+                    <strong>Touch Up in Photo</strong>
+                    <small>Add filters or brand watermark</small>
+                  </span>
+                </button>
+                <button
+                  id="board-send-cut-btn"
+                  type="button"
+                  className="studio-handoff-item"
+                  onClick={() => void handleHandoff('cut')}
+                >
+                  <Film size={14} />
+                  <span>
+                    <strong>Send to Cut</strong>
+                    <small>Use diagram as a video explainer slide</small>
+                  </span>
+                </button>
+                <button
+                  id="board-save-drive-btn"
+                  type="button"
+                  className="studio-handoff-item"
+                  onClick={() => void handleHandoff('drive')}
+                >
+                  <HardDrive size={14} />
+                  <span>
+                    <strong>Save to Drive</strong>
+                    <small>Upload PNG to drive.gleedwave.ai</small>
+                  </span>
+                </button>
+              </div>
+            )}
+          </div>
 
-            <div className="studio-handoff-anchor">
-              <button
-                id="board-handoff-menu-btn"
-                type="button"
-                className="btn btn-sm"
-                disabled={!excalidrawAPI || handoffBusy}
-                onClick={() => {
-                  setHandoffMenuOpen((v) => !v);
-                  setTemplatesOpen(false);
-                }}
-                aria-expanded={handoffMenuOpen}
-              >
-                <Send size={13} /> Send to <ChevronDown size={12} />
-              </button>
-              {handoffMenuOpen && (
-                <div className="studio-handoff-menu" role="menu">
-                  <div className="studio-handoff-head">Cross-App Handoff</div>
+          {/* Overflow / Templates Menu */}
+          <div className="studio-handoff-anchor">
+            <button
+              id="board-templates-btn"
+              type="button"
+              className="board-v2-icon-btn"
+              onClick={() => {
+                setTemplatesOpen((v) => !v);
+                setHandoffMenuOpen(false);
+              }}
+              title="Diagram Templates & Board Actions"
+              aria-expanded={templatesOpen}
+            >
+              <MoreHorizontal size={15} />
+            </button>
+            {templatesOpen && (
+              <div className="studio-handoff-menu" role="menu">
+                <div className="studio-handoff-head">Starter Diagrams ({activeKit.name})</div>
+                {(
+                  [
+                    ['architecture', 'System Architecture', 'Client → Edge → Native Engine'],
+                    ['userflow', 'User Flow', 'Start → Action → Decision → Export'],
+                    ['mindmap', 'Campaign Mindmap', 'Central hub + 4 Studio channels'],
+                    ['wireframe', 'UI Wireframe', 'Nav, Hero & 3-column card grid'],
+                  ] as const
+                ).map(([id, label, desc]) => (
                   <button
-                    id="board-send-canvas-btn"
+                    key={id}
+                    id={`board-tpl-${id}`}
                     type="button"
                     className="studio-handoff-item"
-                    onClick={() => void handleHandoff('canvas')}
+                    onClick={() => handleInsertTemplate(id, label)}
                   >
-                    <LayoutTemplate size={14} />
+                    <LayoutGrid size={14} />
                     <span>
-                      <strong>Send PNG to Design</strong>
-                      <small>Drop diagram into a slide or poster</small>
+                      <strong>{label}</strong>
+                      <small>{desc}</small>
                     </span>
                   </button>
-                  <button
-                    id="board-send-photo-btn"
-                    type="button"
-                    className="studio-handoff-item"
-                    onClick={() => void handleHandoff('photo')}
-                  >
-                    <ImageIcon size={14} />
-                    <span>
-                      <strong>Touch Up in Photo</strong>
-                      <small>Add filters, vignette or brand watermark</small>
-                    </span>
-                  </button>
-                  <button
-                    id="board-send-cut-btn"
-                    type="button"
-                    className="studio-handoff-item"
-                    onClick={() => void handleHandoff('cut')}
-                  >
-                    <Film size={14} />
-                    <span>
-                      <strong>Send to Cut</strong>
-                      <small>Use diagram as a video explainer slide</small>
-                    </span>
-                  </button>
-                  <div className="studio-handoff-sep" />
-                  <button
-                    id="board-save-drive-btn"
-                    type="button"
-                    className="studio-handoff-item"
-                    onClick={() => void handleHandoff('drive')}
-                  >
-                    <HardDrive size={14} />
-                    <span>
-                      <strong>Save to Drive</strong>
-                      <small>Upload PNG to drive.gleedwave.ai</small>
-                    </span>
-                  </button>
-                </div>
-              )}
-            </div>
-          </>
-        }
-        exportId="board-export-btn"
-        exportLabel="Export PNG"
-        onExport={() => void handleExportPng()}
-        exportDisabled={!excalidrawAPI}
-      />
+                ))}
+                <div className="studio-handoff-sep" />
+                <button type="button" className="studio-handoff-item" onClick={handleNewBoard}>
+                  <Plus size={14} />
+                  <span><strong>New Board</strong></span>
+                </button>
+                <button type="button" className="studio-handoff-item" onClick={handleReset}>
+                  <RotateCcw size={14} />
+                  <span><strong>Clear Canvas</strong></span>
+                </button>
+              </div>
+            )}
+          </div>
 
-      <div className="board-container">
+          <button
+            type="button"
+            className={`board-v2-icon-btn ${conferenceOpen ? 'active' : ''}`}
+            onClick={() => setConferenceOpen((v) => !v)}
+            title="Toggle Conference & Comments Sidebar"
+          >
+            <MessageSquare size={15} />
+          </button>
+
+          <button
+            type="button"
+            className="board-v2-icon-btn"
+            onClick={() => {
+              const nextDark = !isBoardDark;
+              setBoardDarkOverride(nextDark);
+              updateStudioPrefs({ theme: nextDark ? 'dark' : 'light' });
+            }}
+            title={`Switch to ${isBoardDark ? 'Light' : 'Dark'} Board`}
+          >
+            {isBoardDark ? <Sun size={15} /> : <Moon size={15} />}
+          </button>
+
+          <button
+            type="button"
+            className="board-v2-icon-btn"
+            onClick={() => window.dispatchEvent(new CustomEvent('gleedwave:open-help'))}
+            title="Help & Shortcuts"
+          >
+            <HelpCircle size={15} />
+          </button>
+
+          <button
+            type="button"
+            className="board-v2-icon-btn"
+            onClick={() => navigate('/')}
+            title="Exit to Studio Home"
+          >
+            <LogOut size={15} />
+          </button>
+        </div>
+      </header>
+
+      <div className="board-container board-v2-canvas-wrap">
         <input
           ref={imageUploadInputRef}
           id="board-upload-image-input"
@@ -1161,68 +1205,166 @@ export default function BoardPage() {
             if (f) void handleUploadLocalImage(f);
           }}
         />
-        <aside className="board-left-photo-rail" aria-label="Board image tools">
+
+        {/* Left Floating Vertical Tool Pill */}
+        <aside className="board-v2-floating-pill" aria-label="Board Tools">
           <button
-            id="board-insert-photo-btn"
             type="button"
-            className="board-rail-tool-btn"
-            disabled={!excalidrawAPI}
-            onClick={() => setStockPickerOpen(true)}
-            title="Insert open-source Stock Photo centered in viewport"
+            className={`board-v2-pill-btn ${activeBoardTool === 'selection' && !textPanelOpen ? 'active' : ''}`}
+            onClick={() => handleSelectExcalidrawTool('selection')}
+            title="Select (V)"
           >
-            <ImageIcon size={16} />
-            <span>Insert Photo</span>
-          </button>
-          <button
-            id="board-upload-image-btn"
-            type="button"
-            className="board-rail-tool-btn"
-            disabled={!excalidrawAPI}
-            onClick={() => imageUploadInputRef.current?.click()}
-            title="Upload local image centered in viewport"
-          >
-            <Upload size={16} />
-            <span>Upload Image</span>
+            <MousePointer2 size={16} />
           </button>
           <button
             id="board-text-presets-btn"
             type="button"
-            className={`board-rail-tool-btn ${textPanelOpen ? 'active' : ''}`}
-            disabled={!excalidrawAPI}
-            onClick={() => setTextPanelOpen((v) => !v)}
-            title="Open 100+ styled Text Presets"
+            className={`board-v2-pill-btn ${textPanelOpen ? 'active' : ''}`}
+            onClick={() => handleSelectExcalidrawTool('text')}
+            title="Text & 105 Styled Text Presets"
             aria-expanded={textPanelOpen}
           >
             <Type size={16} />
-            <span>Text</span>
+          </button>
+          <button
+            type="button"
+            className={`board-v2-pill-btn ${activeBoardTool === 'rectangle' ? 'active' : ''}`}
+            onClick={() => handleSelectExcalidrawTool('rectangle')}
+            title="Sticky Note / Shapes"
+          >
+            <StickyNote size={16} />
+          </button>
+          <button
+            type="button"
+            className={`board-v2-pill-btn ${activeBoardTool === 'freedraw' ? 'active' : ''}`}
+            onClick={() => handleSelectExcalidrawTool('freedraw')}
+            title="Freehand Draw"
+          >
+            <Pencil size={16} />
+          </button>
+          <button
+            type="button"
+            className={`board-v2-pill-btn ${activeBoardTool === 'arrow' ? 'active' : ''}`}
+            onClick={() => handleSelectExcalidrawTool('arrow')}
+            title="Connector / Arrow"
+          >
+            <ArrowUpRight size={16} />
+          </button>
+          <div className="board-v2-pill-sep" />
+          <button
+            id="board-insert-photo-btn"
+            type="button"
+            className="board-v2-pill-btn"
+            disabled={!excalidrawAPI}
+            onClick={() => setStockPickerOpen(true)}
+            title="Insert Stock Photo"
+          >
+            <ImageIcon size={16} />
+          </button>
+          <button
+            id="board-upload-image-btn"
+            type="button"
+            className="board-v2-pill-btn"
+            disabled={!excalidrawAPI}
+            onClick={() => imageUploadInputRef.current?.click()}
+            title="Upload Local Image"
+          >
+            <Upload size={16} />
           </button>
         </aside>
 
+        {/* Bottom-Left Floating Control Bars (Media/Collab + Zoom/Grid/Undo/Redo) */}
+        <div className="board-v2-bottom-left" aria-label="Collaboration and Canvas Controls">
+          <div className="board-v2-float-bar">
+            <button
+              type="button"
+              className={`board-v2-bar-btn ${micOn ? 'active' : ''}`}
+              onClick={() => setMicOn((v) => !v)}
+              title={micOn ? 'Mute Microphone' : 'Unmute Microphone'}
+            >
+              <Mic size={14} />
+            </button>
+            <button
+              type="button"
+              className={`board-v2-bar-btn ${camOn ? 'active' : ''}`}
+              onClick={() => setCamOn((v) => !v)}
+              title={camOn ? 'Turn Camera Off' : 'Turn Camera On'}
+            >
+              <Video size={14} />
+            </button>
+            <button
+              type="button"
+              className={`board-v2-bar-btn ${screenOn ? 'active' : ''}`}
+              onClick={() => setScreenOn((v) => !v)}
+              title={screenOn ? 'Stop Screen Share' : 'Share Screen'}
+            >
+              <MonitorUp size={14} />
+            </button>
+          </div>
+          <div className="board-v2-float-bar">
+            <button
+              type="button"
+              className="board-v2-bar-btn"
+              onClick={() => {
+                const appState = excalidrawAPI?.getAppState();
+                const z = (appState?.zoom?.value ?? 1) * 0.85;
+                excalidrawAPI?.updateScene({ appState: { zoom: { value: Math.max(0.2, z) as never } } });
+              }}
+              title="Zoom Out"
+            >
+              <ZoomOut size={14} />
+            </button>
+            <button
+              type="button"
+              className="board-v2-bar-btn"
+              onClick={() => {
+                const appState = excalidrawAPI?.getAppState();
+                const z = (appState?.zoom?.value ?? 1) * 1.15;
+                excalidrawAPI?.updateScene({ appState: { zoom: { value: Math.min(4, z) as never } } });
+              }}
+              title="Zoom In"
+            >
+              <ZoomIn size={14} />
+            </button>
+            <button
+              type="button"
+              className="board-v2-bar-btn"
+              onClick={() => {
+                const cur = excalidrawAPI?.getAppState()?.gridSize ?? null;
+                excalidrawAPI?.updateScene({ appState: { gridSize: cur ? null : 20 } as never });
+              }}
+              title="Toggle Dotted Grid"
+            >
+              <Grid3X3 size={14} />
+            </button>
+            <button
+              type="button"
+              className="board-v2-bar-btn"
+              onClick={() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }))}
+              title="Undo"
+            >
+              <Undo2 size={14} />
+            </button>
+            <button
+              type="button"
+              className="board-v2-bar-btn"
+              onClick={() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, shiftKey: true, bubbles: true }))}
+              title="Redo"
+            >
+              <Redo2 size={14} />
+            </button>
+          </div>
+        </div>
+
+        {/* Shared 105 Text Presets Drawer */}
         {textPanelOpen && (
           <aside
             id="board-text-presets-drawer"
             aria-label="Board text presets"
-            style={{
-              width: 288,
-              flexShrink: 0,
-              borderRight: '1px solid var(--border-subtle, rgba(148,163,184,0.2))',
-              background: prefs.theme === 'dark' ? '#0f172a' : '#ffffff',
-              display: 'flex',
-              flexDirection: 'column',
-              padding: 12,
-              zIndex: 12,
-              overflow: 'hidden',
-            }}
+            className="board-v2-text-drawer"
           >
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                marginBottom: 8,
-              }}
-            >
-              <span style={{ fontSize: '0.82rem', fontWeight: 750 }}>Text Presets</span>
+            <div className="board-v2-drawer-head">
+              <span>Text Presets (105)</span>
               <button
                 type="button"
                 className="studio-icon-btn"
@@ -1234,7 +1376,7 @@ export default function BoardPage() {
             </div>
             <div style={{ flex: 1, minHeight: 0 }}>
               <TextPresetsPanel
-                surface={prefs.theme === 'dark' ? 'dark' : 'light'}
+                surface={isBoardDark ? 'dark' : 'light'}
                 addButtonLabel="Add a text box"
                 onAddTextBox={() => handleInsertBoardTextPreset()}
                 onSelectPreset={(preset) => handleInsertBoardTextPreset(preset)}
@@ -1243,12 +1385,84 @@ export default function BoardPage() {
           </aside>
         )}
 
-        <Excalidraw
-          excalidrawAPI={setExcalidrawAPI}
-          theme={prefs.theme === 'dark' ? 'dark' : 'light'}
-          onChange={handleExcalidrawChange}
-          UIOptions={BOARD_UI_OPTIONS}
-        />
+        <div className="board-v2-excalidraw-host">
+          <Excalidraw
+            excalidrawAPI={setExcalidrawAPI}
+            theme={isBoardDark ? 'dark' : 'light'}
+            onChange={handleExcalidrawChange}
+            UIOptions={BOARD_UI_OPTIONS}
+          />
+        </div>
+
+        {/* Right Collapsible Conference / Comments Sidebar */}
+        {conferenceOpen && (
+          <aside className="board-v2-conference" aria-label="Conference and Comments">
+            <div className="board-v2-conf-head">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <Users size={15} />
+                <strong>Conference</strong>
+                <span className="board-v2-conf-badge">{boardNotes.length}</span>
+              </div>
+              <button
+                type="button"
+                className="studio-icon-btn"
+                onClick={() => setConferenceOpen(false)}
+                aria-label="Collapse Conference Sidebar"
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <div className="board-v2-conf-chips">
+              {boardNotes.map((n) => (
+                <span key={n.id} className="board-v2-conf-chip">
+                  <span className="board-v2-chip-dot" style={{ background: n.color }}>{n.initials}</span>
+                  <span>{n.author}</span>
+                </span>
+              ))}
+            </div>
+            <div className="board-v2-conf-cards">
+              {boardNotes.map((n) => (
+                <div key={n.id} className="board-v2-note-card">
+                  <div className="board-v2-note-head">
+                    <span className="board-v2-avatar sm" style={{ background: n.color }}>{n.initials}</span>
+                    <strong>{n.author}</strong>
+                    <span className="board-v2-note-role">{n.role}</span>
+                  </div>
+                  <p>{n.text}</p>
+                </div>
+              ))}
+            </div>
+            <form
+              className="board-v2-conf-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const trimmed = noteDraft.trim();
+                if (!trimmed) return;
+                setBoardNotes((prev) => [
+                  ...prev,
+                  {
+                    id: `n-${Date.now()}`,
+                    author: prefs.displayName || 'You',
+                    initials: (prefs.displayName || 'YO').slice(0, 2).toUpperCase(),
+                    color: '#2563eb',
+                    role: 'Now',
+                    text: trimmed,
+                  },
+                ]);
+                setNoteDraft('');
+              }}
+            >
+              <input
+                type="text"
+                value={noteDraft}
+                onChange={(e) => setNoteDraft(e.target.value)}
+                placeholder="Add a board comment…"
+                aria-label="Add board comment"
+              />
+              <button type="submit">Post</button>
+            </form>
+          </aside>
+        )}
       </div>
 
       <LazyStockPhotoPicker

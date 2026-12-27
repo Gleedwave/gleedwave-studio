@@ -431,6 +431,33 @@ export function VnMediaLibrary({
       style={{ width }}
       aria-label="Media and Asset Browser"
     >
+      {/* Segmented [ Library | Media ] Toggle */}
+      <div className="cut-v2-drawer-segment" role="tablist" aria-label="Source Mode">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab !== 'media' || mediaSection !== 'uploads'}
+          className={`cut-v2-seg-btn ${activeTab !== 'media' || mediaSection !== 'uploads' ? 'active' : ''}`}
+          onClick={() => {
+            if (activeTab === 'media') setMediaSection('default');
+          }}
+        >
+          Library
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'media' && mediaSection === 'uploads'}
+          className={`cut-v2-seg-btn ${activeTab === 'media' && mediaSection === 'uploads' ? 'active' : ''}`}
+          onClick={() => {
+            onChangeTab('media');
+            setMediaSection('uploads');
+          }}
+        >
+          Media
+        </button>
+      </div>
+
       {/* Top Compact Icon Tabs (Media | Photos | Elements | Text | Audio) */}
       <div className="vn-lib-tabs nle-top-icon-tabs" role="tablist" aria-label="Media Library Categories">
         {(

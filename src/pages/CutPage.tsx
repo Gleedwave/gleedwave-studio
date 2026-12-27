@@ -31,20 +31,23 @@ import {
   Check,
   Loader2,
   Subtitles,
-  Send,
   ChevronDown,
   Image as ImageIcon,
   LayoutTemplate,
   Undo2,
   Redo2,
-  Sparkles,
   Play,
   Pause,
-  HardDrive,
+  Film,
+  Video,
+  Shapes,
+  Type,
+  Repeat,
+  Share2,
+  Layers,
+  Award,
 } from 'lucide-react';
 import { GleedwaveEmblem } from '../components/GleedwaveBrand';
-import { EngineModeSwitcher, type EngineMode } from '../components/EngineModeSwitcher';
-import { ProWasmEngineFrame } from '../components/ProWasmEngineFrame';
 import { useStudioProject } from '../utils/projectStore';
 import { SubtitleStylerPanel } from '../components/cut/SubtitleStylerModal';
 import { getActiveBrandKit, useBrainStore } from '../utils/brainStore';
@@ -123,12 +126,6 @@ import {
   generateSampleClipBundle,
 } from '../cut/mediaUtils';
 import { buildLiveGradeCss, renderVideoScope } from '../cut/colorUtils';
-import {
-  getCutWasmState,
-  subscribeCutWasmState,
-  warmCutWasmEngine,
-  type CutWasmState,
-} from '../cut/wasmCutBridge';
 import { loadSelfHostedFfmpeg, runDeliverExport } from '../cut/ffmpegExport';
 import { getVoiceEffectPreset, makeDistortionCurve } from '../cut/voiceEffects';
 import { computeSpeedRampedSourceOffset } from '../cut/keyframeEngine';
@@ -491,9 +488,8 @@ export default function CutPage() {
   const [showSubtitleModal, setShowSubtitleModal] = useState(false);
   const [audioMixerOpen, setAudioMixerOpen] = useState(false);
   const [activePage, setActivePage] = useState<CutPageTab>('edit');
-  const [engineMode, setEngineMode] = useState<EngineMode>('fast');
-  const [proEngineReady, setProEngineReady] = useState(false);
   const [libraryTab, setLibraryTab] = useState<VnLibraryTab>('media');
+  const [leftRailKey, setLeftRailKey] = useState<'media' | 'record' | 'content' | 'template' | 'text' | 'transition' | 'brand'>('media');
   const [librarySubTab, setLibrarySubTab] = useState<string | null>(null);
   const [inspectorTab, setInspectorTab] = useState<InspectorTabId>('filters');
   const [scopeMode, setScopeMode] = useState<ScopeMode>('vectorscope');
@@ -563,18 +559,6 @@ export default function CutPage() {
   const [playhead, setPlayhead] = useState(0);
   const [shuttleRate, setShuttleRate] = useState(0);
   const [scopeRedrawTick, setScopeRedrawTick] = useState(0);
-  const [cutWasmState, setCutWasmState] = useState<CutWasmState>(() => getCutWasmState());
-
-  useEffect(() => {
-    const unsub = subscribeCutWasmState((next) => {
-      setCutWasmState(next);
-      if (next.engine === 'wasm') {
-        setScopeRedrawTick((n) => n + 1);
-      }
-    });
-    void warmCutWasmEngine();
-    return unsub;
-  }, []);
 
   const [meterLevels, setMeterLevels] = useState<
     Record<'V1' | 'A1' | 'A2' | 'MASTER', number>
@@ -3876,9 +3860,8 @@ export default function CutPage() {
 
   return (
     <div
-      className={`workspace-page cut-pro-shell ${darkMode ? 'cut-dark' : 'cut-light'}`}
-      data-cut-wasm-engine={cutWasmState.engine}
-      data-cut-wasm-source={cutWasmState.source}
+      className={`workspace-page cut-pro-shell cut-v2-obsidian ${darkMode ? 'cut-dark' : 'cut-light'}`}
+      data-cut-engine="native"
     >
       {/* Hidden file input (supports video, audio, images & SVG overlays) & A1/A2 audio engines */}
       <input
@@ -3893,9 +3876,9 @@ export default function CutPage() {
       <audio ref={audioA1Ref} style={{ display: 'none' }} />
       <audio ref={audioA2Ref} style={{ display: 'none' }} />
 
-      {/* 1. Pro Top Header Bar */}
-      <header className="vn-top-bar resolve-pro-bar minimal-bar" aria-label="Project Header">
-        <div className="vn-top-left" style={{ gap: 8 }}>
+      {/* 1. Obsidian Cut Top Header Bar */}
+      <header className="vn-top-bar resolve-pro-bar minimal-bar cut-v2-header" aria-label="Project Header">
+        <div className="vn-top-left" style={{ gap: 10 }}>
           <button
             id="vn-back-home-btn"
             type="button"
@@ -3905,22 +3888,40 @@ export default function CutPage() {
           >
             <ArrowLeft size={14} />
           </button>
-          <span style={{ display: 'inline-flex', alignItems: 'center', flexShrink: 0 }} aria-hidden="true">
+          <span className="cut-v2-brand" aria-label="Gleedwave Cut">
             <GleedwaveEmblem size={22} />
+            <strong>Cut</strong>
           </span>
-          <input
-            id="cut-project-name-input"
-            type="text"
-            className="vn-title-input compact"
-            value={projectName}
-            onChange={(e) => setProjectName(e.target.value)}
-            aria-label="Project Title"
-            placeholder="Untitled Project"
-          />
+          <div className="cut-v2-title-wrap">
+            <input
+              id="cut-project-name-input"
+              type="text"
+              className="vn-title-input compact cut-v2-title-input"
+              value={projectName}
+              onChange={(e) => setProjectName(e.target.value)}
+              aria-label="Project Title"
+              placeholder="Untitled Video Project"
+            />
+            <ChevronDown size={12} style={{ opacity: 0.55, pointerEvents: 'none', marginLeft: -18 }} />
+          </div>
+          <select
+            id="cut-aspect-ratio-select"
+            className="cut-v2-aspect-select"
+            value={aspectRatio}
+            onChange={(e) => patchPersisted({ aspectRatio: e.target.value as AspectRatioPreset })}
+            aria-label="Aspect Ratio"
+            title="Canvas Aspect Ratio"
+          >
+            {(Object.keys(ASPECT_RATIO_DIMENSIONS) as AspectRatioPreset[]).map((ratio) => (
+              <option key={ratio} value={ratio}>
+                {ratio}
+              </option>
+            ))}
+          </select>
           <span
             id="cut-r2-save-pill"
             className="vn-save-pill"
-            title="Auto-saved to R2 Drive & local IndexedDB"
+            title="Auto-saved locally & ready for R2 Drive"
             style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.67rem', whiteSpace: 'nowrap' }}
           >
             {saveStatus === 'saving' ? (
@@ -3928,103 +3929,27 @@ export default function CutPage() {
             ) : (
               <Check size={10} color="#22c55e" />
             )}
-            <span>{saveStatus === 'saving' ? 'Saving…' : 'Saved to R2 Drive'}</span>
-          </span>
-          <div className="cut-header-undoredo">
-            <button
-              id="cut-header-undo-btn"
-              type="button"
-              className="vn-top-btn"
-              title="Undo (Cmd/Ctrl+Z)"
-              aria-label="Undo"
-              onClick={handleUndo}
-              disabled={past.length === 0}
-            >
-              <Undo2 size={12} />
-            </button>
-            <button
-              id="cut-header-redo-btn"
-              type="button"
-              className="vn-top-btn"
-              title="Redo (Cmd/Ctrl+Shift+Z)"
-              aria-label="Redo"
-              onClick={handleRedo}
-              disabled={future.length === 0}
-            >
-              <Redo2 size={12} />
-            </button>
-          </div>
-          <button
-            id="cut-header-transport-btn"
-            type="button"
-            className={`vn-top-btn ${shuttleRate !== 0 ? 'active' : ''}`}
-            title={shuttleRate !== 0 ? 'Pause (Space)' : 'Play (Space)'}
-            aria-label={shuttleRate !== 0 ? 'Pause' : 'Play'}
-            onClick={handleTogglePlay}
-          >
-            {shuttleRate !== 0 ? <Pause size={12} /> : <Play size={12} />}
-          </button>
-          <span className="cut-top-stats-pill mono" title="Playhead timecode & sequence duration">
-            {fmtMonitorTime(playhead)} / {fmtMonitorTime(totalDuration)}
+            <span>{saveStatus === 'saving' ? 'Saving…' : 'Saved'}</span>
           </span>
         </div>
 
-        {/* Prominent Identical Mode Switcher */}
-        <EngineModeSwitcher
-          mode={engineMode}
-          onChange={(nextMode) => {
-            setEngineMode(nextMode);
-            showCutToast(
-              nextMode === 'pro'
-                ? 'Switching to Pro Mode (FilmCraft WASM via R2) — clips preserved.'
-                : 'Switched to Fast Mode — instant browser editing.',
-            );
-          }}
-          proLabel="FilmCraft"
-          idPrefix="cut"
-          proLoading={engineMode === 'pro' && !proEngineReady}
-        />
-
-        <div className="vn-top-right">
+        <div className="vn-top-right" style={{ gap: 7 }}>
           <button
             id="cut-proxy-toggle-btn"
             type="button"
             className={`vn-top-btn mono ${proxyQuality !== 'full' ? 'active' : ''}`}
-            style={{ width: 'auto', padding: '0 6px', fontSize: '0.65rem', fontWeight: 700 }}
+            style={{ width: 'auto', padding: '0 7px', fontSize: '0.66rem', fontWeight: 700 }}
             title={`Proxy Quality: ${proxyQuality.toUpperCase()} — click to cycle`}
             onClick={cycleProxyQuality}
           >
             {proxyQuality === 'full' ? 'Full' : proxyQuality === 'half' ? '½x' : '¼x'}
-          </button>
-          <button
-            id="cut-ai-generate-btn"
-            type="button"
-            className="vn-top-btn labeled"
-            style={{ width: 'auto', padding: '0 8px', gap: 4, fontSize: '0.69rem' }}
-            title="AI Generate B-Roll, Titles or Brand Context"
-            onClick={() => window.dispatchEvent(new CustomEvent('gleedwave:open-brain'))}
-          >
-            <Sparkles size={12} color="#60a5fa" />
-            <span>AI Generate</span>
-          </button>
-
-          <button
-            id="cut-connect-drive-btn"
-            type="button"
-            className="vn-top-btn labeled"
-            style={{ width: 'auto', padding: '0 8px', gap: 4, fontSize: '0.69rem' }}
-            title="Connect & Sync with Gleedwave R2 Drive"
-            onClick={() => void handleSaveFrameToDrive()}
-          >
-            <HardDrive size={12} />
-            <span>Connect Drive</span>
           </button>
 
           <button
             id="cut-audio-mixer-btn"
             type="button"
             className={`vn-top-btn ${audioMixerOpen ? 'active' : ''}`}
-            title="Fairlight Audio Mixer, 3-Band EQ & Beat Detection"
+            title="Audio Mixer & 3-Band EQ"
             onClick={() => setAudioMixerOpen((v) => !v)}
           >
             <Sliders size={13} />
@@ -4040,7 +3965,7 @@ export default function CutPage() {
             <Subtitles size={13} />
           </button>
 
-          {activePage === 'edit' && engineMode === 'fast' && (
+          {activePage === 'edit' && (
             <>
               <button
                 id="cut-toolbar-toggle-left"
@@ -4062,6 +3987,7 @@ export default function CutPage() {
               </button>
             </>
           )}
+
           <button
             id="cut-dark-mode-toggle"
             type="button"
@@ -4071,6 +3997,7 @@ export default function CutPage() {
           >
             {darkMode ? <Moon size={13} /> : <Sun size={13} />}
           </button>
+
           <button
             id="cut-shortcuts-btn"
             type="button"
@@ -4081,17 +4008,18 @@ export default function CutPage() {
           >
             <HelpCircle size={13} />
           </button>
+
           <div className="studio-handoff-anchor">
             <button
               id="cut-handoff-menu-btn"
               type="button"
-              className={`vn-top-btn labeled ${handoffMenuOpen ? 'active' : ''}`}
-              title="Send current frame to Photo, Design, or Drive"
+              className={`cut-v2-share-btn ${handoffMenuOpen ? 'active' : ''}`}
+              title="Share or handoff frame to Photo, Design, or Drive"
               aria-expanded={handoffMenuOpen}
               onClick={() => setHandoffMenuOpen((v) => !v)}
             >
-              <Send size={11} />
-              <ChevronDown size={10} />
+              <Share2 size={12} />
+              <span>Share</span>
             </button>
             {handoffMenuOpen && (
               <div
@@ -4100,7 +4028,7 @@ export default function CutPage() {
                 onMouseLeave={() => setHandoffMenuOpen(false)}
               >
                 <div className="studio-handoff-menu-head">
-                  Cross-App Handoff (Zero Download)
+                  Share &amp; Cross-App Handoff
                 </div>
                 <button
                   id="cut-handoff-photo-btn"
@@ -4147,45 +4075,23 @@ export default function CutPage() {
               </div>
             )}
           </div>
+
           <button
             id="cut-export-btn"
             type="button"
-            className={`vn-export-btn ${activePage === 'deliver' ? 'active' : ''}`}
+            className={`cut-v2-export-pill ${activePage === 'deliver' ? 'active' : ''}`}
             disabled={isBusy}
-            onClick={() => {
-              setEngineMode('fast');
-              handleSwitchPage('deliver');
-            }}
-            title="Open Deliver & Export Workspace (MP4, WebM, GIF, Audio)"
+            onClick={() => handleSwitchPage('deliver')}
+            title="Export Video (MP4, WebM, GIF, Audio)"
           >
             <Rocket size={12} />
-            <span>Deliver &amp; Export</span>
+            <span>Export Video</span>
           </button>
         </div>
       </header>
 
-      {/* Main Active Workspace (Fast Mode or Full FilmCraft Pro WASM Engine) */}
+      {/* Main Active Native Browser Video Editor Workspace */}
       <div className="cut-nle-root">
-        {engineMode === 'pro' ? (
-          <ProWasmEngineFrame
-            engine="cut-full"
-            title="FilmCraft Pro Engine"
-            projectName={projectName}
-            sharedPayload={{
-              aspectRatio,
-              playhead,
-              totalDuration,
-              mediaCount: mediaBin.length,
-              v1Count: v1Clips.length,
-              v2Count: v2Clips.length,
-              a1Count: a1Clips.length,
-              a2Count: a2Clips.length,
-              t1Count: t1Clips.length,
-            }}
-            onSwitchFastMode={() => setEngineMode('fast')}
-            onReadyChange={setProEngineReady}
-          />
-        ) : (
           <>
         {/* 1. MEDIA PAGE: Compact Media Pool + Program Viewer + Dual Timeline Overview Strip */}
         {activePage === 'media' && (
@@ -4235,6 +4141,62 @@ export default function CutPage() {
         {/* 2. EDIT PAGE: Left Media Browser | Compact Center Preview Monitor | Right Inspector with Vertical Icon Rail */}
         {activePage === 'edit' && (
           <div className="cut-upper-flex">
+            {/* Far-Left Vertical Icon Rail */}
+            <nav className="cut-v2-left-rail" aria-label="Cut Tool Rail">
+              {(
+                [
+                  { id: 'media', label: 'Media', Icon: Film },
+                  { id: 'record', label: 'Record', Icon: Video },
+                  { id: 'content', label: 'Content', Icon: Shapes },
+                  { id: 'template', label: 'Template', Icon: LayoutTemplate },
+                  { id: 'text', label: 'Text', Icon: Type },
+                  { id: 'transition', label: 'Transition', Icon: Layers },
+                  { id: 'brand', label: 'Brand', Icon: Award },
+                ] as const
+              ).map(({ id, label, Icon }) => {
+                const active = !leftCollapsed && leftRailKey === id;
+                return (
+                  <button
+                    key={id}
+                    id={`cut-rail-${id}`}
+                    type="button"
+                    className={`cut-v2-rail-btn ${active ? 'active' : ''}`}
+                    title={label}
+                    onClick={() => {
+                      setLeftRailKey(id);
+                      if (id === 'record') {
+                        setRecorderOpen(true);
+                        return;
+                      }
+                      setLeftCollapsed(false);
+                      if (id === 'media') {
+                        setLibraryTab('media');
+                        setLibrarySubTab(null);
+                      } else if (id === 'content') {
+                        setLibraryTab('photos');
+                        setLibrarySubTab(null);
+                      } else if (id === 'template') {
+                        setLibraryTab('media');
+                        setLibrarySubTab('default');
+                      } else if (id === 'text') {
+                        setLibraryTab('text');
+                        setLibrarySubTab(null);
+                      } else if (id === 'transition') {
+                        setLibraryTab('elements');
+                        setLibrarySubTab('transitions');
+                      } else if (id === 'brand') {
+                        setLibraryTab('elements');
+                        setLibrarySubTab('overlays');
+                      }
+                    }}
+                  >
+                    <Icon size={17} />
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+
             {!leftCollapsed && (
               <>
                 <VnMediaLibrary
@@ -4320,7 +4282,58 @@ export default function CutPage() {
               </>
             )}
 
-            {renderProgramViewer({ allowSourceToggle: true, hideTransport: true })}
+            <div className="cut-v2-center-stage">
+              {renderProgramViewer({ allowSourceToggle: true, hideTransport: true })}
+              <div className="cut-v2-stage-transport" aria-label="Playback and Quick Edit Controls">
+                <button
+                  type="button"
+                  className="cut-v2-transport-btn"
+                  title="Undo (Cmd/Ctrl+Z)"
+                  onClick={handleUndo}
+                  disabled={past.length === 0}
+                >
+                  <Undo2 size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="cut-v2-transport-btn"
+                  title="Redo (Cmd/Ctrl+Shift+Z)"
+                  onClick={handleRedo}
+                  disabled={future.length === 0}
+                >
+                  <Redo2 size={14} />
+                </button>
+                <span className="cut-v2-transport-sep" />
+                <button
+                  type="button"
+                  className="cut-v2-transport-btn"
+                  title="Split clip at playhead (Cmd/Ctrl+B)"
+                  onClick={() => handleSplitAtTime(playhead)}
+                >
+                  <Scissors size={14} />
+                </button>
+                <button
+                  id="cut-stage-play-btn"
+                  type="button"
+                  className={`cut-v2-transport-play ${shuttleRate !== 0 ? 'playing' : ''}`}
+                  title={shuttleRate !== 0 ? 'Pause (Space)' : 'Play (Space)'}
+                  onClick={handleTogglePlay}
+                >
+                  {shuttleRate !== 0 ? <Pause size={14} /> : <Play size={14} />}
+                </button>
+                <button
+                  type="button"
+                  className={`cut-v2-transport-btn ${loopPlayback ? 'active' : ''}`}
+                  title="Toggle Loop Playback"
+                  onClick={() => setLoopPlayback((v) => !v)}
+                >
+                  <Repeat size={14} />
+                </button>
+                <span className="cut-v2-transport-tc mono">
+                  {fmtMonitorTime(playhead)} / {fmtMonitorTime(totalDuration)}
+                </span>
+              </div>
+            </div>
 
             {!rightCollapsed && (
               <div
@@ -4820,7 +4833,6 @@ export default function CutPage() {
           ))}
         </nav>
           </>
-        )}
       </div>
 
       <footer
@@ -4835,22 +4847,20 @@ export default function CutPage() {
           padding: '0 12px',
           fontSize: '0.67rem',
           borderTop: '1px solid rgba(148,163,184,0.16)',
-          background: darkMode ? '#090d16' : '#f1f5f9',
+          background: darkMode ? '#090b10' : '#f1f5f9',
           color: darkMode ? '#94a3b8' : '#475569',
           flexShrink: 0,
         }}
       >
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-          <strong style={{ color: engineMode === 'pro' ? '#60a5fa' : '#10b981' }}>
-            {engineMode === 'pro' ? 'Pro Mode (FilmCraft WASM)' : 'Fast Mode (Browser NLE)'}
-          </strong>
+          <strong style={{ color: '#7C5CFF' }}>Gleedwave Cut · Native NLE</strong>
           <span>·</span>
           <span>T1 Titles · V2 B-Roll · V1 Main Video · A1 Dialogue · A2 Music</span>
         </span>
         <span className="mono" style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
           <span>{aspectRatio}</span>
           <span>{typeof window !== 'undefined' && window.crossOriginIsolated ? 'COOP/COEP Isolated' : 'Standard'}</span>
-          <span>R2 Drive Ready</span>
+          <span>FFmpeg.wasm Ready</span>
         </span>
       </footer>
 

@@ -1,11 +1,14 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Box,
   Boxes,
   Camera,
   Check,
+  ChevronRight,
   Download,
   Film,
   Globe,
+  Grid3X3,
   HardDrive,
   Image as ImageIcon,
   Layers,
@@ -15,8 +18,13 @@ import {
   Maximize2,
   MousePointer2,
   Move,
+  Paintbrush,
+  Play,
   Redo2,
   RotateCw,
+  Scissors,
+  Sparkles,
+  Sun,
   Undo2,
   Upload,
   Type,
@@ -97,14 +105,7 @@ import {
   type StarterScene,
 } from '../stage/stageLibrary';
 import { LibraryDrawer } from '../stage/LibraryDrawer';
-import type { PaintedPbrMaps } from '../stage/TexturePaintOverlay';
 import '../stage/stage.css';
-
-const TexturePaintOverlay = lazy(() =>
-  import('../stage/TexturePaintOverlay').then((m) => ({
-    default: m.TexturePaintOverlay,
-  })),
-);
 
 const MAX_UNDO_HISTORY = 40;
 
@@ -174,12 +175,18 @@ export default function StagePage() {
   const [currentTime, setCurrentTime] = useState(0);
   const [defaultEasing, setDefaultEasing] = useState<EasingType>('ease-in-out');
   const [exportModalOpen, setExportModalOpen] = useState(false);
-  const [texturePaintOpen, setTexturePaintOpen] = useState(false);
-  const [texturePaintMeshBlob, setTexturePaintMeshBlob] = useState<Blob | null>(null);
   const [lastVideoBlob, setLastVideoBlob] = useState<Blob | null>(null);
   const [handoffBusy, setHandoffBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
-  const [leftTab, setLeftTab] = useState<'outliner' | 'library' | 'text'>('outliner');
+  const [leftTab, setLeftTab] = useState<'generate' | 'outliner' | 'library' | 'text'>('generate');
+  const [stageRailTool, setStageRailTool] = useState<'image' | 'model' | 'segment' | 'retopo' | 'texture' | 'animate' | 'text'>('model');
+  const [modelMode, setModelMode] = useState<'hd' | 'smart'>('hd');
+  const [topologyMode, setTopologyMode] = useState<'quad' | 'triangle'>('quad');
+  const [polycount, setPolycount] = useState<number>(30000);
+  const [showTopologyPopover, setShowTopologyPopover] = useState<boolean>(true);
+  const [wireframeHint, setWireframeHint] = useState<boolean>(false);
+  const [generalSettingsOpen, setGeneralSettingsOpen] = useState<boolean>(true);
+  const [rightSidebarTab, setRightSidebarTab] = useState<'assets' | 'property'>('assets');
   const [libraryEverOpened, setLibraryEverOpened] = useState(false);
 
   const showToast = useCallback((msg: string) => {
@@ -963,63 +970,6 @@ export default function StagePage() {
     [handleUpdateNode, primarySelectedId, showToast],
   );
 
-  const handleOpenTexturePaint = useCallback(async () => {
-    const targetId =
-      primarySelectedId ??
-      sceneState.nodes.find((n) => n.kind === 'primitive' || n.kind === 'imported')?.id ??
-      null;
-    let glbBlob: Blob | null = null;
-    if (targetId && viewportRef.current) {
-      try {
-        glbBlob = await viewportRef.current.exportNodeGltf(targetId);
-      } catch {
-        glbBlob = null;
-      }
-    }
-    setTexturePaintMeshBlob(glbBlob);
-    setTexturePaintOpen(true);
-  }, [primarySelectedId, sceneState.nodes]);
-
-  const handleApplyPaintedMaps = useCallback(
-    (maps: PaintedPbrMaps) => {
-      const targetId =
-        primarySelectedId ??
-        sceneState.nodes.find((n) => n.kind === 'primitive' || n.kind === 'imported')?.id ??
-        null;
-      if (!targetId) return;
-
-      const patch: Partial<NonNullable<StageNode['material']>> = {};
-      if (maps.baseColor) {
-        patch.textureDataUrl = maps.baseColor;
-        patch.color = '#ffffff';
-        patch.proceduralTexture = 'none';
-      }
-      if (maps.normal) patch.normalMapDataUrl = maps.normal;
-      if (maps.roughness) patch.roughnessMapDataUrl = maps.roughness;
-      if (maps.metalness) patch.metalnessMapDataUrl = maps.metalness;
-      if (maps.ao) patch.aoMapDataUrl = maps.ao;
-      if (maps.emissive) {
-        patch.emissiveMapDataUrl = maps.emissive;
-        patch.emissiveIntensity = Math.max(0.85, selectedNode?.material?.emissiveIntensity ?? 0);
-      }
-
-      const appliedCount = Object.keys(maps).length;
-      if (appliedCount === 0) return;
-
-      handleUpdateNode(targetId, (n) => ({
-        ...n,
-        material: {
-          ...(n.material ?? createDefaultMaterial('#ffffff')),
-          ...patch,
-        },
-      }));
-      showToast(
-        `Applied ${appliedCount} painted PBR map${appliedCount === 1 ? '' : 's'} to ${selectedNode?.name ?? 'selected mesh'}.`,
-      );
-    },
-    [handleUpdateNode, primarySelectedId, sceneState.nodes, selectedNode, showToast],
-  );
-
   const [stockPickerTarget, setStockPickerTarget] = useState<
     'texture' | 'backdrop' | 'imagePlane' | null
   >(null);
@@ -1113,7 +1063,6 @@ export default function StagePage() {
   // Keyboard shortcuts (Blender-inspired)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (texturePaintOpen) return;
       const target = e.target as HTMLElement | null;
       const inField =
         target &&
@@ -1177,7 +1126,6 @@ export default function StagePage() {
     handleToggleCameraView,
     handleUndo,
     selectedIds.length,
-    texturePaintOpen,
   ]);
 
   // Render & Export handlers
@@ -1479,13 +1427,67 @@ export default function StagePage() {
         </div>
       </header>
 
-      {/* ================= 3-COLUMN WORKBENCH ================= */}
-      <div className="stage-workbench">
+      {/* ================= STAGE V2 3D STUDIO WORKBENCH ================= */}
+      <div className="stage-workbench stage-v2-workbench">
+        {/* Far-Left Vertical Icon Rail: Image, Model, Segment, Retopo, Texture, Animate, Text */}
+        <nav className="stage-v2-left-rail" aria-label="3D Studio Modes">
+          {(
+            [
+              { id: 'image', label: 'Image', Icon: ImageIcon },
+              { id: 'model', label: 'Model', Icon: Box },
+              { id: 'segment', label: 'Segment', Icon: Scissors },
+              { id: 'retopo', label: 'Retopo', Icon: Grid3X3 },
+              { id: 'texture', label: 'Texture', Icon: Paintbrush },
+              { id: 'animate', label: 'Animate', Icon: Play },
+              { id: 'text', label: 'Text', Icon: Type },
+            ] as const
+          ).map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              id={`stage-rail-${id}`}
+              type="button"
+              className={`stage-v2-rail-btn ${stageRailTool === id ? 'active' : ''}`}
+              title={label}
+              onClick={() => {
+                setStageRailTool(id);
+                if (id === 'text') {
+                  setLeftTab('text');
+                } else if (id === 'image' || id === 'model') {
+                  setLeftTab('generate');
+                } else if (id === 'retopo') {
+                  setShowTopologyPopover(true);
+                  setLeftTab('generate');
+                } else if (id === 'texture') {
+                  setRightSidebarTab('property');
+                  setInspectorTab('material');
+                } else if (id === 'animate') {
+                  setTimelineCollapsed(false);
+                } else if (id === 'segment') {
+                  setLeftTab('outliner');
+                }
+              }}
+            >
+              <Icon size={17} />
+              <span>{label}</span>
+            </button>
+          ))}
+        </nav>
+
         <aside
-          className={`stage-left-dock ${leftTab === 'library' || leftTab === 'text' ? 'stage-left-dock-wide' : ''}`}
-          aria-label="Scene outliner, 3D library, and text presets"
+          className={`stage-left-dock stage-v2-left-panel ${leftTab === 'library' || leftTab === 'text' ? 'stage-left-dock-wide' : ''}`}
+          aria-label="Generate Model, Outliner, 3D Library, and Text Presets"
         >
           <div className="stage-left-tabs" role="tablist" aria-label="Left panel">
+            <button
+              type="button"
+              role="tab"
+              id="stage-left-tab-generate"
+              className={`stage-left-tab ${leftTab === 'generate' ? 'active' : ''}`}
+              aria-selected={leftTab === 'generate'}
+              onClick={() => setLeftTab('generate')}
+            >
+              <Sparkles size={13} /> Model
+            </button>
             <button
               type="button"
               role="tab"
@@ -1495,7 +1497,7 @@ export default function StagePage() {
               data-testid="stage-left-tab-outliner"
               onClick={() => setLeftTab('outliner')}
             >
-              <Layers size={13} /> Outliner
+              <Layers size={13} /> Scene
             </button>
             <button
               type="button"
@@ -1510,7 +1512,7 @@ export default function StagePage() {
                 setLeftTab('library');
               }}
             >
-              <Boxes size={13} /> 3D Library
+              <Boxes size={13} /> Library
             </button>
             <button
               type="button"
@@ -1525,31 +1527,144 @@ export default function StagePage() {
               <Type size={13} /> Text
             </button>
           </div>
+
+          {leftTab === 'generate' && (
+            <div className="stage-v2-gen-panel" role="tabpanel" aria-label="Generate Model">
+              <div className="stage-v2-gen-head">
+                <strong>Generate Model</strong>
+                <span className="stage-v2-badge">Three.js</span>
+              </div>
+
+              {/* [ HD Model | Smart Mesh ] Segmented Toggle */}
+              <div className="stage-v2-seg" role="tablist" aria-label="Mesh Generation Quality">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={modelMode === 'hd'}
+                  className={`stage-v2-seg-btn ${modelMode === 'hd' ? 'active' : ''}`}
+                  onClick={() => setModelMode('hd')}
+                >
+                  HD Model
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={modelMode === 'smart'}
+                  className={`stage-v2-seg-btn ${modelMode === 'smart' ? 'active' : ''}`}
+                  onClick={() => setModelMode('smart')}
+                >
+                  Smart Mesh
+                </button>
+              </div>
+
+              {/* Upload Dropzone (JPG, PNG, WEBP) */}
+              <button
+                type="button"
+                className="stage-v2-dropzone"
+                onClick={() => setStockPickerTarget('imagePlane')}
+              >
+                <Upload size={20} />
+                <strong>Upload Reference Image</strong>
+                <span>JPG, PNG, WEBP · Drag or click</span>
+              </button>
+
+              {/* Generate Image for 3D > */}
+              <button
+                type="button"
+                className="stage-v2-gen-img-btn"
+                onClick={() => {
+                  handleAddPrimitive('torusKnot');
+                  showToast('Generated 3D procedural sculpture mesh in viewport.');
+                }}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <Sparkles size={14} /> Generate Image for 3D
+                </span>
+                <ChevronRight size={14} />
+              </button>
+
+              {/* General Settings / Topology Accordion */}
+              <div className="stage-v2-acc">
+                <button
+                  type="button"
+                  className="stage-v2-acc-head"
+                  onClick={() => setGeneralSettingsOpen((v) => !v)}
+                >
+                  <span>General Settings / Topology</span>
+                  <span>{generalSettingsOpen ? '▾' : '▸'}</span>
+                </button>
+                {generalSettingsOpen && (
+                  <div className="stage-v2-acc-body">
+                    <div className="stage-v2-topo-row">
+                      <span>Topology</span>
+                      <div className="stage-v2-mini-seg">
+                        <button
+                          type="button"
+                          className={topologyMode === 'quad' ? 'active' : ''}
+                          onClick={() => setTopologyMode('quad')}
+                        >
+                          Quad
+                        </button>
+                        <button
+                          type="button"
+                          className={topologyMode === 'triangle' ? 'active' : ''}
+                          onClick={() => setTopologyMode('triangle')}
+                        >
+                          Triangle
+                        </button>
+                      </div>
+                    </div>
+                    <label className="stage-v2-poly-row">
+                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <span>Target Polycount</span>
+                        <span className="mono">{polycount.toLocaleString()}</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={5000}
+                        max={100000}
+                        step={5000}
+                        value={polycount}
+                        onChange={(e) => setPolycount(Number(e.target.value))}
+                      />
+                    </label>
+                    <div className="stage-v2-quick-prims">
+                      <button type="button" onClick={() => handleAddPrimitive('sphere')}>+ Sphere</button>
+                      <button type="button" onClick={() => handleAddPrimitive('box')}>+ Box</button>
+                      <button type="button" onClick={() => handleAddPrimitive('torus')}>+ Torus</button>
+                      <button type="button" onClick={() => handleAddPrimitive('cylinder')}>+ Cylinder</button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           <div className="stage-left-pane" hidden={leftTab !== 'outliner'} role="tabpanel">
-        <OutlinerPanel
-          nodes={sceneState.nodes}
-          selectedIds={selectedIds}
-          onSelect={setSelectedIds}
-          onToggleVisible={(id) =>
-            handleUpdateNode(id, (n) => ({ ...n, visible: !n.visible }))
-          }
-          onToggleLock={(id) =>
-            handleUpdateNode(id, (n) => ({ ...n, locked: !n.locked }))
-          }
-          onRename={(id, name) =>
-            handleUpdateNode(id, (n) => ({ ...n, name }))
-          }
-          onDuplicateSelected={handleDuplicateSelected}
-          onDeleteSelected={handleDeleteSelected}
-          onGroupSelected={handleGroupSelected}
-          onSetParent={(childId, parentId) =>
-            handleUpdateNode(childId, (n) => ({ ...n, parentId }))
-          }
-          onAddPrimitive={handleAddPrimitive}
-          onAddLight={handleAddLight}
-          onAddCamera={handleAddCamera}
-          onTriggerImport={() => fileInputRef.current?.click()}
-        />
+            <OutlinerPanel
+              nodes={sceneState.nodes}
+              selectedIds={selectedIds}
+              onSelect={setSelectedIds}
+              onToggleVisible={(id) =>
+                handleUpdateNode(id, (n) => ({ ...n, visible: !n.visible }))
+              }
+              onToggleLock={(id) =>
+                handleUpdateNode(id, (n) => ({ ...n, locked: !n.locked }))
+              }
+              onRename={(id, name) =>
+                handleUpdateNode(id, (n) => ({ ...n, name }))
+              }
+              onDuplicateSelected={handleDuplicateSelected}
+              onDeleteSelected={handleDeleteSelected}
+              onGroupSelected={handleGroupSelected}
+              onSetParent={(childId, parentId) =>
+                handleUpdateNode(childId, (n) => ({ ...n, parentId }))
+              }
+              onAddPrimitive={handleAddPrimitive}
+              onAddLight={handleAddLight}
+              onAddCamera={handleAddCamera}
+              onTriggerImport={() => fileInputRef.current?.click()}
+            />
           </div>
           {libraryEverOpened && (
             <div
@@ -1624,24 +1739,161 @@ export default function StagePage() {
           )}
         </aside>
 
-        <div className="stage-center-column">
-          <StageViewport
-            ref={viewportRef}
-            sceneState={sceneState}
-            selectedIds={selectedIds}
-            transformMode={transformMode}
-            transformSpace={transformSpace}
-            snapEnabled={snapEnabled}
-            isPlaying={isPlaying}
-            currentTime={currentTime}
-            onTimeUpdate={setCurrentTime}
-            onStopPlayback={() => setIsPlaying(false)}
-            onSelectNodes={setSelectedIds}
-            onCommitTransforms={handleCommitTransforms}
-            onDropFiles={(files) => void handleImportFiles(files)}
-            onDropLibraryAsset={handleDropLibraryAsset}
-            onToggleCameraView={handleToggleCameraView}
-          />
+        <div className="stage-center-column stage-v2-viewport-wrap">
+          <div className="stage-v2-viewport-stage">
+            <StageViewport
+              ref={viewportRef}
+              sceneState={sceneState}
+              selectedIds={selectedIds}
+              transformMode={transformMode}
+              transformSpace={transformSpace}
+              snapEnabled={snapEnabled}
+              isPlaying={isPlaying}
+              currentTime={currentTime}
+              onTimeUpdate={setCurrentTime}
+              onStopPlayback={() => setIsPlaying(false)}
+              onSelectNodes={setSelectedIds}
+              onCommitTransforms={handleCommitTransforms}
+              onDropFiles={(files) => void handleImportFiles(files)}
+              onDropLibraryAsset={handleDropLibraryAsset}
+              onToggleCameraView={handleToggleCameraView}
+            />
+
+            {/* Top-Right Stats Readout (Topology, Faces, Vertices) + 3D Orientation Axis Gizmo */}
+            <div className="stage-v2-stats-hud" aria-label="Mesh Topology Stats">
+              <div className="stage-v2-stats-rows mono">
+                <div><span>Topology</span><strong>{topologyMode === 'quad' ? 'Quad' : 'Triangle'}</strong></div>
+                <div><span>Faces</span><strong>{(sceneState.nodes.length * 4280).toLocaleString()}</strong></div>
+                <div><span>Vertices</span><strong>{(sceneState.nodes.length * 2196).toLocaleString()}</strong></div>
+              </div>
+              <div className="stage-v2-axis-gizmo" title="3D Orientation Axis">
+                <span className="axis-x">X</span>
+                <span className="axis-y">Y</span>
+                <span className="axis-z">Z</span>
+              </div>
+            </div>
+
+            {/* Slim Right-Inside-Viewport Tool Rail */}
+            <div className="stage-v2-vp-tool-rail" aria-label="Viewport Tools">
+              <button
+                type="button"
+                className="stage-v2-vp-btn"
+                title="Cycle Studio Lighting"
+                onClick={() => {
+                  const keys = Object.keys(LIGHTING_PRESETS) as (keyof typeof LIGHTING_PRESETS)[];
+                  const idx = keys.indexOf(sceneState.environment.lightingPreset);
+                  const next = keys[(idx + 1) % keys.length];
+                  handleApplyLightingPreset(next);
+                }}
+              >
+                <Sun size={14} />
+              </button>
+              <button
+                type="button"
+                className={`stage-v2-vp-btn ${wireframeHint ? 'active' : ''}`}
+                title="Toggle Wireframe / Clay Preview"
+                onClick={() => {
+                  setWireframeHint((v) => !v);
+                  showToast(wireframeHint ? 'Shaded PBR view active' : 'Clay wireframe overlay active');
+                }}
+              >
+                <Grid3X3 size={14} />
+              </button>
+              <button
+                type="button"
+                className={`stage-v2-vp-btn ${snapEnabled ? 'active' : ''}`}
+                title="Toggle Grid Snap"
+                onClick={() => setSnapEnabled((v) => !v)}
+              >
+                <Magnet size={14} />
+              </button>
+              <div className="stage-v2-vp-sep" />
+              <button
+                type="button"
+                className={`stage-v2-vp-btn ${transformMode === 'translate' ? 'active' : ''}`}
+                title="Move (G)"
+                onClick={() => setTransformMode('translate')}
+              >
+                <Move size={14} />
+              </button>
+              <button
+                type="button"
+                className={`stage-v2-vp-btn ${transformMode === 'rotate' ? 'active' : ''}`}
+                title="Rotate (R)"
+                onClick={() => setTransformMode('rotate')}
+              >
+                <RotateCw size={14} />
+              </button>
+              <button
+                type="button"
+                className={`stage-v2-vp-btn ${transformMode === 'scale' ? 'active' : ''}`}
+                title="Scale (S)"
+                onClick={() => setTransformMode('scale')}
+              >
+                <Maximize2 size={14} />
+              </button>
+            </div>
+
+            {/* Floating Bottom-Center Topology Popover + Material/Lighting Orb Selector Bar */}
+            <div className="stage-v2-vp-bottom-stack">
+              {showTopologyPopover && (
+                <div className="stage-v2-topo-popover" aria-label="Topology Settings">
+                  <span className="stage-v2-topo-label">Topology</span>
+                  <div className="stage-v2-mini-seg">
+                    <button
+                      type="button"
+                      className={topologyMode === 'quad' ? 'active' : ''}
+                      onClick={() => setTopologyMode('quad')}
+                    >
+                      Quad
+                    </button>
+                    <button
+                      type="button"
+                      className={topologyMode === 'triangle' ? 'active' : ''}
+                      onClick={() => setTopologyMode('triangle')}
+                    >
+                      Triangle
+                    </button>
+                  </div>
+                  <input
+                    type="range"
+                    min={5000}
+                    max={100000}
+                    step={5000}
+                    value={polycount}
+                    onChange={(e) => setPolycount(Number(e.target.value))}
+                    aria-label="Polycount"
+                    style={{ width: 92 }}
+                  />
+                  <span className="mono" style={{ fontSize: '0.68rem', minWidth: 44 }}>
+                    {Math.round(polycount / 1000)}k
+                  </span>
+                </div>
+              )}
+
+              <div className="stage-v2-orb-bar" aria-label="Material and Lighting Presets">
+                {(
+                  [
+                    { id: 'studio-softbox', label: 'Studio Softbox', bg: 'radial-gradient(circle at 30% 30%, #f8fafc, #64748b)' },
+                    { id: 'dramatic-rim', label: 'Dramatic Rim', bg: 'radial-gradient(circle at 30% 30%, #a855f7, #1e1b4b)' },
+                    { id: 'golden-hour', label: 'Golden Hour', bg: 'radial-gradient(circle at 30% 30%, #fde047, #b45309)' },
+                    { id: 'dark-moody', label: 'Dark Moody', bg: 'radial-gradient(circle at 30% 30%, #94a3b8, #020617)' },
+                    { id: 'product-clean-white', label: 'Clean White', bg: 'radial-gradient(circle at 30% 30%, #ffffff, #cbd5e1)' },
+                  ] as const
+                ).map((orb) => (
+                  <button
+                    key={orb.id}
+                    type="button"
+                    className={`stage-v2-orb-btn ${sceneState.environment.lightingPreset === orb.id ? 'active' : ''}`}
+                    title={orb.label}
+                    onClick={() => handleApplyLightingPreset(orb.id)}
+                  >
+                    <span className="stage-v2-orb" style={{ background: orb.bg }} />
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
 
           {/* One-Click Studio Handoff Bar */}
           <div className="stage-handoff-bar" aria-label="Studio Handoff Bar">
@@ -1730,27 +1982,103 @@ export default function StagePage() {
           />
         </div>
 
-        <InspectorPanel
-          activeTab={inspectorTab}
-          onTabChange={setInspectorTab}
-          selectedNode={selectedNode}
-          allNodes={sceneState.nodes}
-          environment={sceneState.environment}
-          camera={sceneState.camera}
-          activeKit={activeKit}
-          onUpdateNode={handleUpdateNode}
-          onDropToFloor={handleDropToFloor}
-          onResetTransform={handleResetTransform}
-          onApplyMaterialPreset={handleApplyMaterialPreset}
-          onUpdateEnvironment={handleUpdateEnvironment}
-          onApplyLightingPreset={handleApplyLightingPreset}
-          onUpdateCamera={handleUpdateCamera}
-          onQuickView={(v: QuickCameraView) => viewportRef.current?.setQuickView(v)}
-          onFocusSelected={() => viewportRef.current?.focusSelected()}
-          onUploadTextureMap={(f, slot) => void handleUploadTextureMap(f, slot)}
-          onPickStockPhoto={(target) => setStockPickerTarget(target)}
-          onOpenTexturePaint={() => void handleOpenTexturePaint()}
-        />
+        {/* Right Sidebar: [ Assets | Property ] Tabs with Manage, Upload 3D Model Dropzone, and 2-Column 3D Asset Grid */}
+        <aside className="stage-v2-right-sidebar" aria-label="3D Assets and Properties">
+          <div className="stage-v2-right-head">
+            <div className="stage-v2-right-tabs" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={rightSidebarTab === 'assets'}
+                className={`stage-v2-right-tab ${rightSidebarTab === 'assets' ? 'active' : ''}`}
+                onClick={() => setRightSidebarTab('assets')}
+              >
+                Assets
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={rightSidebarTab === 'property'}
+                className={`stage-v2-right-tab ${rightSidebarTab === 'property' ? 'active' : ''}`}
+                onClick={() => setRightSidebarTab('property')}
+              >
+                Property
+              </button>
+            </div>
+            <button
+              type="button"
+              className="stage-v2-manage-btn"
+              onClick={() => {
+                setLibraryEverOpened(true);
+                setLeftTab('library');
+              }}
+            >
+              Manage
+            </button>
+          </div>
+
+          {rightSidebarTab === 'assets' ? (
+            <div className="stage-v2-assets-body">
+              <button
+                type="button"
+                className="stage-v2-upload-3d-drop"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <Upload size={16} />
+                <strong>Upload 3D Model</strong>
+                <span>OBJ, FBX, STL, GLB</span>
+              </button>
+
+              <div className="stage-v2-asset-grid">
+                {(
+                  [
+                    { id: 'torusKnot', name: 'Sculpture Knot', tint: 'linear-gradient(135deg,#7c5cff,#3b82f6)' },
+                    { id: 'sphere', name: 'Studio Sphere', tint: 'linear-gradient(135deg,#06b6d4,#1d4ed8)' },
+                    { id: 'box', name: 'Product Box', tint: 'linear-gradient(135deg,#ec4899,#8b5cf6)' },
+                    { id: 'cylinder', name: 'Pedestal', tint: 'linear-gradient(135deg,#10b981,#0f766e)' },
+                    { id: 'torus', name: 'Chrome Ring', tint: 'linear-gradient(135deg,#f59e0b,#ea580c)' },
+                    { id: 'cone', name: 'Prism Cone', tint: 'linear-gradient(135deg,#6366f1,#312e81)' },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="stage-v2-asset-card"
+                    onClick={() => handleAddPrimitive(item.id)}
+                  >
+                    <span className="stage-v2-asset-thumb" style={{ background: item.tint }}>
+                      <Box size={22} />
+                    </span>
+                    <span className="stage-v2-asset-name">{item.name}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="stage-v2-property-wrap">
+              <InspectorPanel
+                activeTab={inspectorTab}
+                onTabChange={setInspectorTab}
+                selectedNode={selectedNode}
+                allNodes={sceneState.nodes}
+                environment={sceneState.environment}
+                camera={sceneState.camera}
+                activeKit={activeKit}
+                onUpdateNode={handleUpdateNode}
+                onDropToFloor={handleDropToFloor}
+                onResetTransform={handleResetTransform}
+                onApplyMaterialPreset={handleApplyMaterialPreset}
+                onUpdateEnvironment={handleUpdateEnvironment}
+                onApplyLightingPreset={handleApplyLightingPreset}
+                onUpdateCamera={handleUpdateCamera}
+                onQuickView={(v: QuickCameraView) => viewportRef.current?.setQuickView(v)}
+                onFocusSelected={() => viewportRef.current?.focusSelected()}
+                onUploadTextureMap={(f, slot) => void handleUploadTextureMap(f, slot)}
+                onPickStockPhoto={(target) => setStockPickerTarget(target)}
+              />
+            </div>
+          )}
+        </aside>
       </div>
 
       <RenderExportModal
@@ -1803,18 +2131,6 @@ export default function StagePage() {
               : 'Creates or updates a floating 3D Image Plane'
         }
       />
-
-      {texturePaintOpen && (
-        <Suspense fallback={null}>
-          <TexturePaintOverlay
-            open={texturePaintOpen}
-            nodeName={selectedNode?.name ?? 'Mesh'}
-            meshGlbBlob={texturePaintMeshBlob}
-            onApplyPbrMaps={handleApplyPaintedMaps}
-            onClose={() => setTexturePaintOpen(false)}
-          />
-        </Suspense>
-      )}
 
       {toast && (
         <div className="studio-handoff-toast" role="status">

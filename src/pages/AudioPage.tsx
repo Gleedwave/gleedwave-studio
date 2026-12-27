@@ -67,12 +67,6 @@ import {
   type TrackKind,
 } from '../audio/types';
 import { AudioDawEngine, getProjectEndSeconds } from '../audio/webAudioEngine';
-import {
-  getAudioWasmDspStatus,
-  loadAudioWasmBundle,
-  subscribeAudioWasmDspStatus,
-  type WasmDspStatus,
-} from '../audio/wasmDspBridge';
 import { BottomInstrumentDock } from '../audio/components/BottomInstrumentDock';
 import { CreateOverviewView } from '../audio/components/CreateOverviewView';
 import { LeftComposerRail } from '../audio/components/LeftComposerRail';
@@ -82,8 +76,6 @@ import { TimelineWorkspace } from '../audio/components/TimelineWorkspace';
 import { TopHeaderBar } from '../audio/components/TopHeaderBar';
 import { TransportBar } from '../audio/components/TransportBar';
 import { LazyStockPhotoPicker } from '../components/LazyStockPhotoPicker';
-import { type EngineMode } from '../components/EngineModeSwitcher';
-import { ProWasmEngineFrame } from '../components/ProWasmEngineFrame';
 import { fetchStockPhotoAsDataUrl, type StockPhoto } from '../lib/stockPhotos';
 import '../audio/audioStudio.css';
 
@@ -210,8 +202,6 @@ export default function AudioPage() {
 
   // Playback & Engine State
   const engineRef = useRef<AudioDawEngine | null>(null);
-  const [engineMode, setEngineMode] = useState<EngineMode>('fast');
-  const [proEngineReady, setProEngineReady] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [currentTimeSec, setCurrentTimeSec] = useState(0);
@@ -221,6 +211,8 @@ export default function AudioPage() {
   const [lastAiResult, setLastAiResult] = useState<AiActionResult | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const [dspPreset, setDspPreset] = useState('Studio Warm');
+  const [dspActive, setDspActive] = useState({ filter: true, delay: true, reverb: true, adsr: true, limiter: true });
 
   const [savedAudioProjects, setSavedAudioProjects] = useState<StudioProjectSummary[]>(() =>
     listRecentProjects().filter((p) => p.toolId === 'audio'),
@@ -245,14 +237,6 @@ export default function AudioPage() {
       engineRef.current = new AudioDawEngine();
     }
     return engineRef.current;
-  }, []);
-
-  const [dspStatus, setDspStatus] = useState<WasmDspStatus>(() => getAudioWasmDspStatus());
-
-  useEffect(() => {
-    const unsubscribe = subscribeAudioWasmDspStatus(setDspStatus);
-    void loadAudioWasmBundle();
-    return unsubscribe;
   }, []);
 
   useEffect(() => {
@@ -1393,14 +1377,29 @@ export default function AudioPage() {
     <div
       className="as-shell"
       data-audio-tier={entitlements.tier}
-      data-dsp-engine={dspStatus.mode}
-      data-dsp-source={dspStatus.source ?? 'none'}
+      data-dsp-engine="native-web-audio"
     >
-      {/* 1. Top Studio Header Bar */}
+      {/* 1. Top Studio Header & DAW Transport Bar */}
       <TopHeaderBar
         projectName={projectName}
         onProjectNameChange={setProjectName}
         saveStatus={saveStatus}
+        isPlaying={isPlaying}
+        isRecording={isRecording}
+        loopEnabled={state.loopEnabled}
+        onTogglePlay={() => void handleTogglePlay()}
+        onStop={() => {
+          engineRef.current?.stop();
+          setIsPlaying(false);
+        }}
+        onSkipStart={handleSkipStart}
+        onToggleLoop={() =>
+          commitState((p) => ({ ...p, loopEnabled: !p.loopEnabled }), false)
+        }
+        onToggleRecord={() => {
+          setDockOpen(true);
+          setDockTab('mic');
+        }}
         bpm={state.bpm}
         onBpmChange={(bpm) => commitState((p) => ({ ...p, bpm }), false)}
         musicalKey={state.musicalKey}
@@ -1437,36 +1436,9 @@ export default function AudioPage() {
         coverArtUrl={coverArt?.dataUrl ?? null}
         coverArtTitle={coverArt?.title ?? null}
         onOpenCoverArtPicker={() => setCoverArtPickerOpen(true)}
-        engineMode={engineMode}
-        onEngineModeChange={(nextMode) => {
-          setEngineMode(nextMode);
-          showToast(
-            nextMode === 'pro'
-              ? 'Switching to Pro Mode (SoundCraft WASM via R2) — tracks preserved.'
-              : 'Switched to Fast Mode — instant Web Audio DAW.',
-          );
-        }}
-        proLoading={engineMode === 'pro' && !proEngineReady}
       />
 
-      {/* 2. Main 3-Column Studio Workspace (or Full SoundCraft Pro WASM Engine) */}
-      {engineMode === 'pro' ? (
-        <ProWasmEngineFrame
-          engine="audio-full"
-          title="SoundCraft Pro Engine"
-          projectName={projectName}
-          sharedPayload={{
-            bpm: state.bpm,
-            musicalKey: state.musicalKey,
-            timeSignature: state.timeSignature,
-            trackCount: state.tracks.length,
-            clipCount: state.clips.length,
-            tracks: state.tracks.map((t) => ({ id: t.id, name: t.name, kind: t.kind })),
-          }}
-          onSwitchFastMode={() => setEngineMode('fast')}
-          onReadyChange={setProEngineReady}
-        />
-      ) : (
+      {/* 2. Main 3-Column Native Web Audio DAW Workspace */}
       <div className="as-main-grid">
         {/* Left Panel — Composer & Library Rail */}
         <LeftComposerRail
@@ -1704,10 +1676,139 @@ export default function AudioPage() {
           }}
         />
       </div>
-      )}
+
+      {/* 2b. Compact Bottom DSP / Effect Rack */}
+      <section className="audio-v2-dsp-rack" aria-label="DSP Effect Rack">
+        <div className="audio-v2-dsp-card">
+          <div className="audio-v2-dsp-head">
+            <button
+              type="button"
+              className={`audio-v2-dsp-dot ${dspActive.filter ? 'on' : ''}`}
+              onClick={() => setDspActive((p) => ({ ...p, filter: !p.filter }))}
+              aria-label="Toggle Filter DSP"
+            />
+            <strong>FILTER</strong>
+            <select
+              className="audio-v2-dsp-select"
+              value={dspPreset}
+              onChange={(e) => setDspPreset(e.target.value)}
+              aria-label="DSP Style Preset"
+            >
+              <option value="Studio Warm">Studio Warm</option>
+              <option value="Analog Tape">Analog Tape</option>
+              <option value="Airy Vocal">Airy Vocal</option>
+              <option value="Lo-Fi Vinyl">Lo-Fi Vinyl</option>
+            </select>
+          </div>
+          <div className="audio-v2-knob-row">
+            <label className="audio-v2-knob">
+              <span>FREQ</span>
+              <input
+                type="range"
+                min={-12}
+                max={12}
+                value={selectedTrack?.fx.eqHighDb ?? 0}
+                onChange={(e) =>
+                  selectedTrack && handleUpdateTrackFx(selectedTrack.id, { eqHighDb: Number(e.target.value) })
+                }
+              />
+            </label>
+            <label className="audio-v2-knob">
+              <span>RES</span>
+              <input
+                type="range"
+                min={-12}
+                max={12}
+                value={selectedTrack?.fx.eqMidDb ?? 0}
+                onChange={(e) =>
+                  selectedTrack && handleUpdateTrackFx(selectedTrack.id, { eqMidDb: Number(e.target.value) })
+                }
+              />
+            </label>
+          </div>
+        </div>
+
+        <div className="audio-v2-dsp-card">
+          <div className="audio-v2-dsp-head">
+            <button
+              type="button"
+              className={`audio-v2-dsp-dot ${dspActive.delay ? 'on' : ''}`}
+              onClick={() => setDspActive((p) => ({ ...p, delay: !p.delay }))}
+              aria-label="Toggle Delay & Reverb DSP"
+            />
+            <strong>SPACE</strong>
+            <span className="audio-v2-dsp-tag">Stereo</span>
+          </div>
+          <div className="audio-v2-knob-row">
+            <label className="audio-v2-knob">
+              <span>DELAY</span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={Math.round((selectedTrack?.fx.delayMix ?? 0.15) * 100)}
+                onChange={(e) =>
+                  selectedTrack && handleUpdateTrackFx(selectedTrack.id, { delayMix: Number(e.target.value) / 100 })
+                }
+              />
+            </label>
+            <label className="audio-v2-knob">
+              <span>REVERB</span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={Math.round((selectedTrack?.fx.reverbMix ?? 0.2) * 100)}
+                onChange={(e) =>
+                  selectedTrack && handleUpdateTrackFx(selectedTrack.id, { reverbMix: Number(e.target.value) / 100 })
+                }
+              />
+            </label>
+          </div>
+        </div>
+
+        <div className="audio-v2-dsp-card">
+          <div className="audio-v2-dsp-head">
+            <button
+              type="button"
+              className={`audio-v2-dsp-dot ${dspActive.adsr ? 'on' : ''}`}
+              onClick={() => setDspActive((p) => ({ ...p, adsr: !p.adsr }))}
+              aria-label="Toggle Dynamics & Limiter"
+            />
+            <strong>DYNAMICS</strong>
+            <span className="audio-v2-dsp-tag">-14 LUFS</span>
+          </div>
+          <div className="audio-v2-knob-row">
+            <label className="audio-v2-knob">
+              <span>ADSR</span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={Math.round((selectedTrack?.fx.saturation ?? 0.1) * 100)}
+                onChange={(e) =>
+                  selectedTrack && handleUpdateTrackFx(selectedTrack.id, { saturation: Number(e.target.value) / 100 })
+                }
+              />
+            </label>
+            <label className="audio-v2-knob">
+              <span>LIMITER</span>
+              <input
+                type="range"
+                min={-36}
+                max={0}
+                value={Math.round(selectedTrack?.fx.compThreshold ?? -16)}
+                onChange={(e) =>
+                  selectedTrack &&
+                  handleUpdateTrackFx(selectedTrack.id, { compThreshold: Number(e.target.value) })
+                }
+              />
+            </label>
+          </div>
+        </div>
+      </section>
 
       {/* 3. Bottom Transport & Live Play Dock */}
-      {engineMode === 'fast' && (
       <TransportBar
         isPlaying={isPlaying}
         isRecording={isRecording}
@@ -1736,7 +1837,6 @@ export default function AudioPage() {
         }
         onToggleDock={() => setDockOpen((o) => !o)}
       />
-      )}
 
       <footer
         id="audio-slim-status-bar"
@@ -1750,22 +1850,20 @@ export default function AudioPage() {
           padding: '0 12px',
           fontSize: '0.67rem',
           borderTop: '1px solid rgba(148,163,184,0.16)',
-          background: 'var(--bg-surface, #090d16)',
+          background: 'var(--bg-surface, #141519)',
           color: 'var(--text-muted, #94a3b8)',
           flexShrink: 0,
         }}
       >
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-          <strong style={{ color: engineMode === 'pro' ? '#60a5fa' : '#10b981' }}>
-            {engineMode === 'pro' ? 'Pro Mode (SoundCraft WASM)' : 'Fast Mode (Web Audio DAW)'}
-          </strong>
+          <strong style={{ color: '#22c55e' }}>Gleedwave Audio · Web Audio DAW</strong>
           <span>·</span>
-          <span>A1 Vocals/Dialogue · A2 Music · A3 SFX · -14 LUFS Master</span>
+          <span>Multi-Track Waveform Mixer · -14 LUFS Master</span>
         </span>
         <span className="mono" style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
-          <span>{state.bpm} BPM · {state.musicalKey}</span>
+          <span>{state.bpm.toFixed(2)} BPM · {state.musicalKey}</span>
           <span>{typeof window !== 'undefined' && window.crossOriginIsolated ? 'COOP/COEP Isolated' : 'Standard'}</span>
-          <span>R2 Drive Ready</span>
+          <span>44.1 kHz Stereo</span>
         </span>
       </footer>
 

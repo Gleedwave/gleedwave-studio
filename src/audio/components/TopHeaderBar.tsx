@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  Bell,
   Check,
   CloudUpload,
   Crown,
@@ -8,16 +9,23 @@ import {
   Image as ImageIcon,
   Layers,
   Lock,
+  Mic,
   Music2,
   Palette,
+  Pause,
+  Play,
   Redo2,
+  Repeat,
+  RotateCcw,
+  SkipBack,
+  SkipForward,
   Sparkles,
+  Square,
   Timer,
   Undo2,
   FileText,
 } from 'lucide-react';
 import type { SaveStatus } from '../../utils/projectStore';
-import { EngineModeSwitcher, type EngineMode } from '../../components/EngineModeSwitcher';
 import type {
   AudioEntitlementConfig,
   AudioSubscriptionTier,
@@ -34,9 +42,14 @@ interface TopHeaderBarProps {
   projectName: string;
   onProjectNameChange: (name: string) => void;
   saveStatus: SaveStatus;
-  engineMode: EngineMode;
-  onEngineModeChange: (mode: EngineMode) => void;
-  proLoading?: boolean;
+  isPlaying: boolean;
+  isRecording: boolean;
+  loopEnabled: boolean;
+  onTogglePlay: () => void;
+  onStop: () => void;
+  onSkipStart: () => void;
+  onToggleLoop: () => void;
+  onToggleRecord: () => void;
   bpm: number;
   onBpmChange: (bpm: number) => void;
   musicalKey: MusicalKey;
@@ -67,9 +80,14 @@ export function TopHeaderBar({
   projectName,
   onProjectNameChange,
   saveStatus,
-  engineMode,
-  onEngineModeChange,
-  proLoading = false,
+  isPlaying,
+  isRecording,
+  loopEnabled,
+  onTogglePlay,
+  onStop,
+  onSkipStart,
+  onToggleLoop,
+  onToggleRecord,
   bpm,
   onBpmChange,
   musicalKey,
@@ -208,15 +226,71 @@ export function TopHeaderBar({
         </div>
       </div>
 
-      {/* Center: Prominent Mode Switcher + Workspace View Switcher */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <EngineModeSwitcher
-          mode={engineMode}
-          onChange={onEngineModeChange}
-          proLabel="SoundCraft"
-          idPrefix="audio"
-          proLoading={proLoading}
-        />
+      {/* Center: Studio DAW Top Transport Bar + Workspace View Switcher */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div className="audio-v2-transport-cluster" role="group" aria-label="DAW Transport Controls">
+          <button
+            type="button"
+            className="audio-v2-tr-btn"
+            title="Skip to Start"
+            onClick={onSkipStart}
+          >
+            <SkipBack size={13} />
+          </button>
+          <button
+            id="audio-top-play-btn"
+            type="button"
+            className={`audio-v2-play-circle ${isPlaying ? 'playing' : ''}`}
+            title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
+            onClick={onTogglePlay}
+          >
+            {isPlaying ? <Pause size={14} /> : <Play size={14} />}
+          </button>
+          <button
+            type="button"
+            className="audio-v2-tr-btn"
+            title="Stop"
+            onClick={onStop}
+          >
+            <Square size={12} />
+          </button>
+          <button
+            type="button"
+            className="audio-v2-tr-btn"
+            title="Return to Bar 1"
+            onClick={onSkipStart}
+          >
+            <RotateCcw size={13} />
+          </button>
+          <button
+            type="button"
+            className={`audio-v2-tr-btn ${loopEnabled ? 'active' : ''}`}
+            title="Toggle Loop"
+            onClick={onToggleLoop}
+          >
+            <Repeat size={13} />
+          </button>
+          <button
+            type="button"
+            className="audio-v2-tr-btn"
+            title="Next Marker"
+            onClick={onSkipStart}
+          >
+            <SkipForward size={13} />
+          </button>
+          <span className="audio-v2-bpm-badge mono" title="Tempo (BPM)">
+            {bpm.toFixed(2)}
+          </span>
+          <button
+            type="button"
+            className={`audio-v2-tr-btn rec ${isRecording ? 'active' : ''}`}
+            title="Record Mic Track"
+            onClick={onToggleRecord}
+          >
+            <Mic size={13} />
+          </button>
+        </div>
+
         <nav className="as-view-switcher" aria-label="Workspace view">
           <button
             id="audio-view-create"
@@ -400,6 +474,21 @@ export function TopHeaderBar({
             </div>
           )}
         </div>
+
+        <div className="audio-v2-collab-stack" title="Active Session Collaborators">
+          <span className="audio-v2-avatar" style={{ background: '#7c5cff' }}>DW</span>
+          <span className="audio-v2-avatar" style={{ background: '#ec4899' }}>MK</span>
+          <span className="audio-v2-avatar" style={{ background: '#10b981' }}>AL</span>
+        </div>
+
+        <button
+          type="button"
+          className="as-icon-btn"
+          title="Studio Notifications"
+          aria-label="Notifications"
+        >
+          <Bell size={14} />
+        </button>
 
         <button
           id="audio-open-export-btn"

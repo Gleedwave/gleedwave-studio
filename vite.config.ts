@@ -30,76 +30,13 @@ function studioSelfHostedAssets(): Plugin {
   const fontsUrlPrefix = '/excalidraw-assets/fonts/';
   const ffmpegUrlPrefix = '/ffmpeg-core/';
 
-  const wasmLocalDir = path.resolve(import.meta.dirname, 'r2-staging/wasm');
-  const wasmLocalPrefix = '/wasm-local/';
-
-  const serveWasmLocal = (
-    reqPath: string,
-    res: {
-      statusCode: number;
-      setHeader: (name: string, value: string) => void;
-      end: (body?: string) => void;
-    },
-    pipeTarget: NodeJS.WritableStream,
-  ): boolean => {
-    if (!reqPath.startsWith(wasmLocalPrefix)) return false;
-    const relPath = decodeURIComponent(reqPath.slice(wasmLocalPrefix.length));
-    const target = path.resolve(wasmLocalDir, relPath);
-    if (
-      !target.startsWith(wasmLocalDir) ||
-      !fs.existsSync(target) ||
-      fs.statSync(target).isDirectory()
-    ) {
-      return false;
-    }
-    const lower = target.toLowerCase();
-    if (lower.endsWith('.wasm')) {
-      res.setHeader('Content-Type', 'application/wasm');
-    } else if (lower.endsWith('.js') || lower.endsWith('.mjs')) {
-      res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
-    } else if (lower.endsWith('.json')) {
-      res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    } else if (lower.endsWith('.html')) {
-      res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    } else if (lower.endsWith('.ttf')) {
-      res.setHeader('Content-Type', 'font/ttf');
-    } else if (lower.endsWith('.hdr')) {
-      res.setHeader('Content-Type', 'image/vnd.radiance');
-    } else {
-      res.setHeader('Content-Type', 'application/octet-stream');
-    }
-    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    if (lower.endsWith('manifest.json') || lower.endsWith('.html')) {
-      res.setHeader('Cache-Control', 'no-cache');
-    } else {
-      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-    }
-    fs.createReadStream(target).pipe(pipeTarget);
-    return true;
-  };
-
   return {
     name: 'studio-self-hosted-assets',
-    configurePreviewServer(server) {
-      server.middlewares.use((req, res, next) => {
-        const reqPath = req.url?.split('?')[0];
-        if (reqPath && serveWasmLocal(reqPath, res, res)) {
-          return;
-        }
-        next();
-      });
-    },
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         const reqPath = req.url?.split('?')[0];
         if (!reqPath) {
           next();
-          return;
-        }
-
-        // 0. Local staged WASM engines (r2-staging/wasm -> /wasm-local/*; dev/preview fallback only)
-        if (serveWasmLocal(reqPath, res, res)) {
           return;
         }
 
