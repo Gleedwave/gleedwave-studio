@@ -1,4 +1,4 @@
-import { memo, useDeferredValue, useMemo, useRef, useState, type DragEvent } from 'react';
+import { memo, useDeferredValue, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import {
   LayoutTemplate,
   Shapes,
@@ -76,6 +76,10 @@ interface LeftAssetRailProps {
   activeTab: LeftRailTab | null;
   onSelectTab: (tab: LeftRailTab | null) => void;
   activeTemplateId?: string;
+  defaultTemplateCategory?: string;
+  defaultTemplateMediaType?: 'all' | 'static' | 'video';
+  documentFilterKey?: string;
+  onTemplateCategoryChange?: (category: string) => void;
   catalogEntries: TemplateCatalogEntry[];
   catalogLoading: boolean;
   loadingTemplateId: string | null;
@@ -162,6 +166,7 @@ const CatalogTemplateCard = memo(function CatalogTemplateCard({
       id={`canvas-tpl-${entry.id}`}
       type="button"
       className={`cnv-template-card ${isActive ? 'active' : ''}`}
+      data-category={entry.category}
       onClick={onClick}
       title={`${entry.title} (${entry.width}×${entry.height} · ${entry.aspectRatio || entry.aspect_ratio})`}
     >
@@ -205,6 +210,10 @@ export function LeftAssetRail({
   activeTab,
   onSelectTab,
   activeTemplateId,
+  defaultTemplateCategory,
+  defaultTemplateMediaType,
+  documentFilterKey,
+  onTemplateCategoryChange,
   catalogEntries,
   catalogLoading,
   loadingTemplateId,
@@ -240,26 +249,51 @@ export function LeftAssetRail({
   const { collection, activeKit, selectKit } = useSharedBrandKit();
   const [tplSearch, setTplSearch] = useState('');
   const deferredSearch = useDeferredValue(tplSearch);
-  const [tplCategory, setTplCategory] = useState<string>('All');
+  const [tplCategory, setTplCategory] = useState<string>(
+    () => defaultTemplateCategory || 'All',
+  );
   const [tplFormat, setTplFormat] = useState<string>('All');
-  const [tplType, setTplType] = useState<'all' | 'static' | 'video'>('all');
+  const [tplType, setTplType] = useState<'all' | 'static' | 'video'>(
+    () => defaultTemplateMediaType || 'all',
+  );
   const [tplVisibleCount, setTplVisibleCount] = useState<number>(RAIL_PAGE_SIZE);
+  const userOverrodeCatRef = useRef(false);
+  const lastDocFilterKeyRef = useRef<string | undefined>(documentFilterKey);
+
+  // Sync Design panel filter when the active document's category resolves or changes
+  useEffect(() => {
+    if (lastDocFilterKeyRef.current !== documentFilterKey) {
+      lastDocFilterKeyRef.current = documentFilterKey;
+      userOverrodeCatRef.current = false;
+    }
+    if (!userOverrodeCatRef.current && defaultTemplateCategory) {
+      setTplCategory(defaultTemplateCategory);
+      setTplVisibleCount(RAIL_PAGE_SIZE);
+    }
+  }, [defaultTemplateCategory, documentFilterKey]);
+
+  useEffect(() => {
+    if (!userOverrodeCatRef.current && defaultTemplateMediaType) {
+      setTplType(defaultTemplateMediaType);
+    }
+  }, [defaultTemplateMediaType, documentFilterKey]);
+
   const [elCategory, setElCategory] = useState<string>('All');
   const [elSearch, setElSearch] = useState('');
   const [dropActive, setDropActive] = useState(false);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
 
-  const { designCategories, categoryCounts, designFormats } = useMemo(() => {
-    const counts: Record<string, number> = { All: catalogEntries.length };
+  const { designCategories, designFormats } = useMemo(() => {
+    const presentSet = new Set<string>();
     const formatSet = new Set<string>();
     for (const entry of catalogEntries) {
-      counts[entry.category] = (counts[entry.category] ?? 0) + 1;
+      presentSet.add(entry.category);
       const ratio = entry.aspectRatio || entry.aspect_ratio;
       if (ratio) formatSet.add(ratio);
     }
-    const corePresent = CORE_TEMPLATE_CATEGORIES.filter((c) => (counts[c] ?? 0) > 0);
-    const extras = Object.keys(counts)
+    const corePresent = CORE_TEMPLATE_CATEGORIES.filter((c) => presentSet.has(c));
+    const extras = [...presentSet]
       .filter((c) => c !== 'All' && !(CORE_TEMPLATE_CATEGORIES as readonly string[]).includes(c))
       .sort();
     const cats = ['All', ...(corePresent.length > 0 ? corePresent : CORE_TEMPLATE_CATEGORIES), ...extras];
@@ -269,7 +303,7 @@ export function LeftAssetRail({
       ...PREFERRED_FORMATS.filter((f) => formatSet.has(f)),
       ...[...formatSet].filter((f) => !(PREFERRED_FORMATS as readonly string[]).includes(f)).sort(),
     ];
-    return { designCategories: cats, categoryCounts: counts, designFormats: fmts };
+    return { designCategories: cats, designFormats: fmts };
   }, [catalogEntries]);
 
   const filteredCatalog = useMemo(
@@ -362,11 +396,6 @@ export function LeftAssetRail({
                   {layers.length}
                 </span>
               )}
-              {activeTab === 'design' && catalogEntries.length > 0 && (
-                <span className="cnv-count-pill" style={{ marginLeft: 6 }}>
-                  {filteredCatalog.length}
-                </span>
-              )}
             </span>
             <button
               type="button"
@@ -400,7 +429,6 @@ export function LeftAssetRail({
                 <div className="cnv-pill-row">
                   {designCategories.map((cat) => {
                     const slug = cat.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-                    const count = categoryCounts[cat] ?? 0;
                     return (
                       <button
                         key={cat}
@@ -408,14 +436,13 @@ export function LeftAssetRail({
                         type="button"
                         className={`cnv-filter-pill ${tplCategory === cat ? 'active' : ''}`}
                         onClick={() => {
+                          userOverrodeCatRef.current = true;
                           setTplCategory(cat);
                           setTplVisibleCount(RAIL_PAGE_SIZE);
+                          onTemplateCategoryChange?.(cat);
                         }}
                       >
                         <span>{cat}</span>
-                        {count > 0 && (
-                          <span className="cnv-filter-pill-count">{count}</span>
-                        )}
                       </button>
                     );
                   })}
@@ -442,6 +469,7 @@ export function LeftAssetRail({
                     className="cnv-mini-select"
                     value={tplType}
                     onChange={(e) => {
+                      userOverrodeCatRef.current = true;
                       setTplType(e.target.value as 'all' | 'static' | 'video');
                       setTplVisibleCount(RAIL_PAGE_SIZE);
                     }}
@@ -477,7 +505,7 @@ export function LeftAssetRail({
                         className="cnv-load-more-btn"
                         onClick={() => setTplVisibleCount((n) => n + RAIL_PAGE_SIZE)}
                       >
-                        Load more ({filteredCatalog.length - paginatedCatalog.length} remaining)
+                        Load more
                       </button>
                     )}
                   </>

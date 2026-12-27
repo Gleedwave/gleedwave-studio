@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Undo2,
@@ -55,6 +55,7 @@ import {
 import {
   fetchTemplateDocument,
   fetchTemplatesIndex,
+  inferCategoryFromLabelOrSize,
   instantiateTemplateDocument,
   type TemplateCatalogEntry,
 } from '../components/canvas/templateCatalog';
@@ -94,8 +95,12 @@ const FEATURED_SIZE_IDS = new Set([
 
 export default function CanvasPage() {
   const { projectId: routeProjectId } = useParams<{ projectId?: string }>();
+  const location = useLocation();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const routeState =
+    (location.state as { templateCategory?: string; templateMediaType?: 'static' | 'video' } | null) ??
+    null;
   const { activeKit } = useBrainStore();
   const initialDoc = useMemo(() => createInitialCanvasDocument(), []);
 
@@ -345,6 +350,75 @@ export default function CanvasPage() {
   const activePage: CanvasPageData =
     doc.pages.find((p) => p.id === doc.activePageId) ?? doc.pages[0];
 
+  const matchedCatalogEntry = useMemo(
+    () => (doc.templateId ? catalogEntries.find((e) => e.id === doc.templateId) : undefined),
+    [catalogEntries, doc.templateId],
+  );
+
+  const urlCategoryParam = searchParams.get('category')?.trim() || undefined;
+  const urlMediaTypeParam = searchParams.get('mediaType')?.trim() || undefined;
+
+  const activeDocumentCategory = useMemo(() => {
+    if (urlCategoryParam) return urlCategoryParam;
+    if (routeState?.templateCategory && routeState.templateCategory !== 'All') {
+      return routeState.templateCategory;
+    }
+    if (doc.templateCategory && doc.templateCategory !== 'All') {
+      return doc.templateCategory;
+    }
+    if (matchedCatalogEntry?.category) {
+      return matchedCatalogEntry.category;
+    }
+    return inferCategoryFromLabelOrSize(projectName, activePage.width, activePage.height);
+  }, [
+    urlCategoryParam,
+    routeState?.templateCategory,
+    doc.templateCategory,
+    matchedCatalogEntry?.category,
+    projectName,
+    activePage.width,
+    activePage.height,
+  ]);
+
+  const activeDocumentMediaType = useMemo<'all' | 'static' | 'video'>(() => {
+    if (urlMediaTypeParam === 'video') return 'video';
+    if (routeState?.templateMediaType === 'video') return 'video';
+    if (doc.templateMediaType === 'video') return 'video';
+    if (matchedCatalogEntry?.type === 'video') return 'video';
+    return 'all';
+  }, [
+    urlMediaTypeParam,
+    routeState?.templateMediaType,
+    doc.templateMediaType,
+    matchedCatalogEntry?.type,
+  ]);
+
+  // Keep ?category= in the URL so refreshing /design/edit preserves the context-aware filter
+  useEffect(() => {
+    if (!activeDocumentCategory) return;
+    if (urlCategoryParam === activeDocumentCategory) return;
+    if (urlCategoryParam === 'All') return;
+    const next = new URLSearchParams(window.location.search);
+    next.set('category', activeDocumentCategory);
+    if (activeDocumentMediaType === 'video') {
+      next.set('mediaType', 'video');
+    }
+    setSearchParams(next, { replace: true });
+  }, [activeDocumentCategory, activeDocumentMediaType, urlCategoryParam, setSearchParams]);
+
+  const handleTemplateCategoryChange = useCallback(
+    (category: string) => {
+      const next = new URLSearchParams(window.location.search);
+      if (category === 'All') {
+        next.set('category', 'All');
+      } else {
+        next.set('category', category);
+      }
+      setSearchParams(next, { replace: true });
+    },
+    [setSearchParams],
+  );
+
   const selectedLayers = useMemo(
     () => activePage.layers.filter((l) => selectedIds.includes(l.id)),
     [activePage.layers, selectedIds],
@@ -429,10 +503,20 @@ export default function CanvasPage() {
         showToast(`Could not load template "${entry.title}".`);
         return;
       }
-      const instantiated = instantiateTemplateDocument(loaded, entry.id);
+      const instantiated = instantiateTemplateDocument(
+        loaded,
+        entry.id,
+        entry.category,
+        entry.type,
+      );
       commitDocChange(() => instantiated);
       setProjectName(entry.title);
       setSelectedIds([]);
+      const next = new URLSearchParams(window.location.search);
+      next.set('category', entry.category);
+      if (entry.type === 'video') next.set('mediaType', 'video');
+      else next.delete('mediaType');
+      setSearchParams(next, { replace: true });
     } finally {
       setLoadingTemplateId(null);
     }
@@ -1737,6 +1821,10 @@ export default function CanvasPage() {
           activeTab={leftTab}
           onSelectTab={setLeftTab}
           activeTemplateId={doc.templateId}
+          defaultTemplateCategory={activeDocumentCategory}
+          defaultTemplateMediaType={activeDocumentMediaType}
+          documentFilterKey={routeProjectId || doc.templateId || 'default'}
+          onTemplateCategoryChange={handleTemplateCategoryChange}
           catalogEntries={catalogEntries}
           catalogLoading={catalogLoading}
           loadingTemplateId={loadingTemplateId}

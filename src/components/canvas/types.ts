@@ -173,6 +173,8 @@ export interface CanvasPageData {
 export interface CanvasDocument {
   schemaVersion: 2;
   templateId?: string;
+  templateCategory?: string;
+  templateMediaType?: 'static' | 'video';
   activePageId: string;
   pages: CanvasPageData[];
 }
@@ -490,6 +492,14 @@ export function normalizeCanvasDocument(
     return {
       schemaVersion: 2,
       templateId: typeof obj.templateId === 'string' ? obj.templateId : undefined,
+      templateCategory:
+        typeof obj.templateCategory === 'string' && obj.templateCategory
+          ? obj.templateCategory
+          : undefined,
+      templateMediaType:
+        obj.templateMediaType === 'video' || obj.templateMediaType === 'static'
+          ? obj.templateMediaType
+          : undefined,
       activePageId,
       pages,
     };

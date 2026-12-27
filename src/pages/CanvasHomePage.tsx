@@ -58,6 +58,7 @@ import {
   CORE_TEMPLATE_CATEGORIES,
   fetchTemplateDocument,
   fetchTemplatesIndex,
+  inferCategoryFromLabelOrSize,
   instantiateTemplateDocument,
   resolveTemplateAssetUrl,
   type TemplateCatalogCategory,
@@ -455,6 +456,7 @@ export default function CanvasHomePage() {
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
+  const [showAllRecents, setShowAllRecents] = useState(false);
 
   // Custom Size & More Presets modals
   const [customModalOpen, setCustomModalOpen] = useState(false);
@@ -524,16 +526,16 @@ export default function CanvasHomePage() {
 
   const deferredGallerySearch = useDeferredValue(gallerySearch);
 
-  const { galleryCategories, categoryCounts, galleryFormats } = useMemo(() => {
-    const counts: Record<string, number> = { All: catalog.length };
+  const { galleryCategories, galleryFormats } = useMemo(() => {
+    const presentSet = new Set<string>();
     const formatSet = new Set<string>();
     for (const entry of catalog) {
-      counts[entry.category] = (counts[entry.category] ?? 0) + 1;
+      presentSet.add(entry.category);
       const ratio = entry.aspectRatio || entry.aspect_ratio;
       if (ratio) formatSet.add(ratio);
     }
-    const corePresent = CORE_TEMPLATE_CATEGORIES.filter((c) => (counts[c] ?? 0) > 0);
-    const extras = Object.keys(counts)
+    const corePresent = CORE_TEMPLATE_CATEGORIES.filter((c) => presentSet.has(c));
+    const extras = [...presentSet]
       .filter((c) => c !== 'All' && !(CORE_TEMPLATE_CATEGORIES as readonly string[]).includes(c))
       .sort();
     const cats = ['All', ...(corePresent.length > 0 ? corePresent : CORE_TEMPLATE_CATEGORIES), ...extras];
@@ -542,7 +544,7 @@ export default function CanvasHomePage() {
       ...PREFERRED_GALLERY_FORMATS.filter((f) => formatSet.has(f)),
       ...[...formatSet].filter((f) => !(PREFERRED_GALLERY_FORMATS as readonly string[]).includes(f)).sort(),
     ];
-    return { galleryCategories: cats, categoryCounts: counts, galleryFormats: fmts };
+    return { galleryCategories: cats, galleryFormats: fmts };
   }, [catalog]);
 
   const filteredTemplates = useMemo(() => {
@@ -603,7 +605,34 @@ export default function CanvasHomePage() {
 
   // ---- Project creation & handoff to Design Edit Page ----
 
-  const launchNewProject = async (name: string, document: CanvasDocument) => {
+  const buildEditUrl = (
+    projectId: string,
+    opts?: { category?: string; mediaType?: 'static' | 'video'; tab?: string },
+  ) => {
+    const params = new URLSearchParams();
+    if (opts?.tab) params.set('tab', opts.tab);
+    if (opts?.category && opts.category !== 'All') params.set('category', opts.category);
+    if (opts?.mediaType === 'video') params.set('mediaType', 'video');
+    const qs = params.toString();
+    return `/design/edit/${encodeURIComponent(projectId)}${qs ? `?${qs}` : ''}`;
+  };
+
+  const launchNewProject = async (
+    name: string,
+    document: CanvasDocument,
+    opts?: { category?: string; mediaType?: 'static' | 'video'; tab?: string },
+  ) => {
+    const firstPage = document.pages[0];
+    const resolvedCategory =
+      opts?.category ||
+      document.templateCategory ||
+      inferCategoryFromLabelOrSize(name, firstPage?.width, firstPage?.height);
+    const resolvedMediaType = opts?.mediaType || document.templateMediaType;
+    const enrichedDoc: CanvasDocument = {
+      ...document,
+      ...(resolvedCategory ? { templateCategory: resolvedCategory } : {}),
+      ...(resolvedMediaType ? { templateMediaType: resolvedMediaType } : {}),
+    };
     const projectId = createProjectId('canvas');
     await saveProject<CanvasDocument>({
       id: projectId,
@@ -611,15 +640,28 @@ export default function CanvasHomePage() {
       name: name.trim() || 'Untitled Design',
       updatedAt: Date.now(),
       schemaVersion: 2,
-      summary: summarizeDoc(document),
-      data: document,
+      summary: summarizeDoc(enrichedDoc),
+      data: enrichedDoc,
     });
-    navigate(`/design/edit/${encodeURIComponent(projectId)}`);
+    navigate(
+      buildEditUrl(projectId, {
+        category: resolvedCategory,
+        mediaType: resolvedMediaType,
+        tab: opts?.tab,
+      }),
+      {
+        state: {
+          templateCategory: resolvedCategory,
+          templateMediaType: resolvedMediaType,
+        },
+      },
+    );
   };
 
   const handleLaunchPreset = async (label: string, width: number, height: number) => {
     const doc = createBlankCanvasDocument(width, height, label);
-    await launchNewProject(label, doc);
+    const category = inferCategoryFromLabelOrSize(label, width, height);
+    await launchNewProject(label, doc, { category });
   };
 
   const handleLaunchTemplate = async (entry: TemplateCatalogEntry) => {
@@ -627,8 +669,17 @@ export default function CanvasHomePage() {
     try {
       const loaded = await fetchTemplateDocument(entry);
       if (!loaded) return;
-      const instantiated = instantiateTemplateDocument(loaded, entry.id);
-      await launchNewProject(entry.title, instantiated);
+      const instantiated = instantiateTemplateDocument(
+        loaded,
+        entry.id,
+        entry.category,
+        entry.type,
+      );
+      await launchNewProject(entry.title, instantiated, {
+        category: entry.category,
+        mediaType: entry.type,
+        tab: 'design',
+      });
     } finally {
       setLaunchingTemplateId(null);
     }
@@ -1024,7 +1075,7 @@ export default function CanvasHomePage() {
               <div className="cnvh-rail-stack">
                 <p className="cnvh-rail-desc">
                   {recents.length > 0
-                    ? `${recents.length} saved design${recents.length === 1 ? '' : 's'} on this device.`
+                    ? 'Your saved designs on this device.'
                     : 'No saved designs yet.'}
                 </p>
                 {recents.slice(0, 8).map((proj) => (
@@ -1221,7 +1272,7 @@ export default function CanvasHomePage() {
             </div>
           </section>
 
-        {/* 3. "See what's new" Featured Template Collections + Searchable Gallery */}
+        {/* 2. "See what's new" Auto-Scrolling Featured Template Collections */}
         <section className="cnvh-section" aria-label="Featured template collections">
           <div className="cnvh-section-head">
             <h2 className="cnvh-section-title">See what&apos;s new</h2>
@@ -1239,86 +1290,378 @@ export default function CanvasHomePage() {
                 setGalleryOpen((v) => !v);
               }}
             >
-              <span>
-                {galleryOpen
-                  ? 'Hide template gallery'
-                  : catalog.length > 0
-                    ? `Browse all ${catalog.length} templates`
-                    : 'Browse all templates'}
-              </span>
+              <span>{galleryOpen ? 'Hide template gallery' : 'Browse all templates'}</span>
               <ArrowRight size={13} />
             </button>
           </div>
 
-          <div className="cnvh-collections-track">
-            {FEATURED_COLLECTIONS.map((col) => {
-              const { count, samples } = getCollectionMeta(col);
-              const isSelected = activeCollectionId === col.id && galleryOpen;
-              return (
-                <button
-                  key={col.id}
-                  id={`canvas-collection-${col.id}`}
-                  type="button"
-                  className={`cnvh-collection-card ${isSelected ? 'active' : ''}`}
-                  style={{ background: col.bg, color: col.ink }}
-                  onClick={() => handleOpenCollection(col)}
+          <div
+            className="cnvh-collections-marquee"
+            aria-label="Featured collections carousel"
+          >
+            <div className="cnvh-collections-track">
+              {[0, 1].map((loopIdx) => (
+                <div
+                  key={loopIdx}
+                  className="cnvh-collections-group"
+                  aria-hidden={loopIdx === 1 ? 'true' : undefined}
                 >
-                  <div className="cnvh-collection-head">
-                    <span className="cnvh-collection-title">{col.title}</span>
-                    <span className="cnvh-collection-sub">{col.subtitle}</span>
-                  </div>
-
-                  {count > 0 && (
-                    <span className="cnvh-collection-count">{count} templates</span>
-                  )}
-
-                  <div className="cnvh-collection-fan" aria-hidden="true">
-                    {samples.map((s, idx) => {
-                      const thumbSrc = resolveTemplateAssetUrl(s.thumb_url);
-                      return (
-                        <div
-                          key={s.id}
-                          className={`cnvh-fan-card f${idx}${thumbSrc ? ' has-img' : ''}`}
-                          style={
-                            thumbSrc
-                              ? undefined
-                              : {
-                                  background: s.bgEnd
-                                    ? `linear-gradient(135deg, ${s.bg ?? '#fff'}, ${s.bgEnd})`
-                                    : (s.bg ?? '#ffffff'),
-                                  color: s.ink ?? '#0f172a',
-                                }
-                          }
-                        >
-                          {thumbSrc ? (
-                            <img
-                              src={thumbSrc}
-                              alt=""
-                              className="cnvh-fan-img"
-                              loading="lazy"
-                              decoding="async"
-                              crossOrigin={/^https?:\/\//i.test(thumbSrc) ? 'anonymous' : undefined}
-                            />
-                          ) : (
-                            <>
-                              <span
-                                className="cnvh-fan-bar"
-                                style={{ background: s.accent ?? '#2563eb' }}
-                              />
-                              <span className="cnvh-fan-txt">{s.headline || s.title}</span>
-                            </>
-                          )}
+                  {FEATURED_COLLECTIONS.map((col) => {
+                    const { samples } = getCollectionMeta(col);
+                    const isSelected = activeCollectionId === col.id && galleryOpen;
+                    return (
+                      <button
+                        key={`${col.id}-${loopIdx}`}
+                        id={loopIdx === 0 ? `canvas-collection-${col.id}` : undefined}
+                        type="button"
+                        tabIndex={loopIdx === 1 ? -1 : undefined}
+                        className={`cnvh-collection-card ${isSelected ? 'active' : ''}`}
+                        style={{ background: col.bg, color: col.ink }}
+                        onClick={() => handleOpenCollection(col)}
+                      >
+                        <div className="cnvh-collection-head">
+                          <span className="cnvh-collection-title">{col.title}</span>
+                          <span className="cnvh-collection-sub">{col.subtitle}</span>
                         </div>
-                      );
-                    })}
-                  </div>
+
+                        <div className="cnvh-collection-fan" aria-hidden="true">
+                          {samples.map((s, idx) => {
+                            const thumbSrc = resolveTemplateAssetUrl(s.thumb_url);
+                            return (
+                              <div
+                                key={s.id}
+                                className={`cnvh-fan-card f${idx}${thumbSrc ? ' has-img' : ''}`}
+                                style={
+                                  thumbSrc
+                                    ? undefined
+                                    : {
+                                        background: s.bgEnd
+                                          ? `linear-gradient(135deg, ${s.bg ?? '#fff'}, ${s.bgEnd})`
+                                          : (s.bg ?? '#ffffff'),
+                                        color: s.ink ?? '#0f172a',
+                                      }
+                                }
+                              >
+                                {thumbSrc ? (
+                                  <img
+                                    src={thumbSrc}
+                                    alt=""
+                                    className="cnvh-fan-img"
+                                    loading="lazy"
+                                    decoding="async"
+                                    crossOrigin={/^https?:\/\//i.test(thumbSrc) ? 'anonymous' : undefined}
+                                  />
+                                ) : (
+                                  <>
+                                    <span
+                                      className="cnvh-fan-bar"
+                                      style={{ background: s.accent ?? '#2563eb' }}
+                                    />
+                                    <span className="cnvh-fan-txt">{s.headline || s.title}</span>
+                                  </>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* 3. "Recents" Compact 2-Row Grid / List Section (directly under "See what's new") */}
+        <section
+          ref={recentsSectionRef}
+          id="canvas-home-recents"
+          className="cnvh-section"
+          aria-label="Recent designs"
+        >
+          <div className="cnvh-section-head">
+            <h2 className="cnvh-section-title">Recents</h2>
+
+            <div className="cnvh-recents-controls">
+              <select
+                aria-label="Filter by owner"
+                className="cnvh-filter-select"
+                value={ownerFilter}
+                onChange={(e) => setOwnerFilter(e.target.value as 'all' | 'me')}
+              >
+                <option value="all">Owner: Anyone</option>
+                <option value="me">Owner: Me (Local)</option>
+              </select>
+
+              <select
+                aria-label="Filter by design type"
+                className="cnvh-filter-select"
+                value={typeFilter}
+                onChange={(e) => setTypeFilter(e.target.value)}
+              >
+                <option value="all">Type: All</option>
+                <option value="social">Social</option>
+                <option value="thumbnail">Thumbnails</option>
+                <option value="poster">Posters & Print</option>
+                <option value="deck">Decks</option>
+                <option value="custom">Custom</option>
+              </select>
+
+              <button
+                type="button"
+                className="cnvh-filter-select"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                onClick={() =>
+                  setSortBy((prev) => (prev === 'updated' ? 'name' : 'updated'))
+                }
+                title="Toggle sort order"
+              >
+                <ArrowUpDown size={12} />
+                <span>{sortBy === 'updated' ? 'Last edited' : 'Name A–Z'}</span>
+              </button>
+
+              <div className="cnvh-view-toggle" role="group" aria-label="View layout">
+                <button
+                  type="button"
+                  className={viewMode === 'grid' ? 'active' : ''}
+                  onClick={() => setViewMode('grid')}
+                  title="Grid view"
+                  aria-label="Grid view"
+                >
+                  <LayoutGrid size={14} />
                 </button>
-              );
-            })}
+                <button
+                  type="button"
+                  className={viewMode === 'list' ? 'active' : ''}
+                  onClick={() => setViewMode('list')}
+                  title="List view"
+                  aria-label="List view"
+                >
+                  <List size={14} />
+                </button>
+              </div>
+            </div>
           </div>
 
-          {/* Searchable, Paginated R2 Template Gallery */}
-          {galleryOpen && (
+          {visibleRecents.length === 0 ? (
+            <div className="cnvh-empty-recents">
+              <strong>No recent designs yet</strong>
+              <span>
+                Pick any template below, type an idea into Gleedwave AI, or start with a blank design.
+              </span>
+              <button
+                id="canvas-home-new-blank-btn"
+                type="button"
+                className="btn btn-sm btn-accent"
+                onClick={() => void handleLaunchPreset('Untitled Design', 1080, 1080)}
+              >
+                <Plus size={14} /> Create blank 1080×1080 design
+              </button>
+            </div>
+          ) : viewMode === 'grid' ? (
+            <>
+              <div className="cnvh-recents-grid">
+                {(showAllRecents ? visibleRecents : visibleRecents.slice(0, 8)).map((proj) => {
+                  const doc = recentDocs[proj.id];
+                  const firstPage = doc?.pages[0];
+                  const isRenaming = renamingId === proj.id;
+                  return (
+                    <div
+                      key={proj.id}
+                      id={`canvas-recent-${proj.id}`}
+                      className={`cnvh-recent-card ${openMenuId === proj.id ? 'menu-open' : ''}`}
+                      onClick={() => {
+                        if (!isRenaming) {
+                          const cat =
+                            doc?.templateCategory ||
+                            inferCategoryFromLabelOrSize(
+                              proj.name,
+                              firstPage?.width,
+                              firstPage?.height,
+                            );
+                          navigate(
+                            buildEditUrl(proj.id, {
+                              category: cat,
+                              mediaType: doc?.templateMediaType,
+                            }),
+                          );
+                        }
+                      }}
+                    >
+                      <div className="cnvh-recent-thumb">
+                        {firstPage ? (
+                          <PageThumbnail page={firstPage} maxWidth={164} maxHeight={96} />
+                        ) : (
+                          <LayoutTemplate size={22} color="#94a3b8" />
+                        )}
+                      </div>
+
+                      <div className="cnvh-recent-foot">
+                        <div className="cnvh-recent-info">
+                          {isRenaming ? (
+                            <input
+                              className="cnvh-recent-rename-input"
+                              autoFocus
+                              value={renameDraft}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={(e) => setRenameDraft(e.target.value)}
+                              onBlur={() => void handleCommitRename(proj)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') void handleCommitRename(proj);
+                                if (e.key === 'Escape') setRenamingId(null);
+                              }}
+                            />
+                          ) : (
+                            <span className="cnvh-recent-title">{proj.name}</span>
+                          )}
+                          <span className="cnvh-recent-meta">
+                            Edited {formatRelativeTime(proj.updatedAt)}
+                          </span>
+                        </div>
+
+                        <div
+                          className="cnvh-menu-anchor"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            className="cnvh-dots-btn"
+                            aria-label={`Actions for ${proj.name}`}
+                            onClick={() =>
+                              setOpenMenuId((cur) => (cur === proj.id ? null : proj.id))
+                            }
+                          >
+                            <DotsIcon size={15} />
+                          </button>
+
+                          {openMenuId === proj.id && (
+                            <div className="cnvh-card-menu">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenMenuId(null);
+                                  setRenamingId(proj.id);
+                                  setRenameDraft(proj.name);
+                                }}
+                              >
+                                <Pencil size={13} /> Rename
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDuplicateRecent(proj)}
+                              >
+                                <Copy size={13} /> Duplicate
+                              </button>
+                              <button
+                                type="button"
+                                className="danger"
+                                onClick={() => void handleDeleteRecent(proj.id)}
+                              >
+                                <Trash2 size={13} /> Delete
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              {visibleRecents.length > 8 && (
+                <div className="cnvh-recents-footer">
+                  <button
+                    type="button"
+                    className="cnvh-link-btn"
+                    onClick={() => setShowAllRecents((v) => !v)}
+                  >
+                    {showAllRecents ? 'Show less' : 'Show more'}
+                  </button>
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="cnvh-recents-list">
+                {(showAllRecents ? visibleRecents : visibleRecents.slice(0, 8)).map((proj) => {
+                  const firstPage = recentDocs[proj.id]?.pages[0];
+                  return (
+                    <div
+                      key={proj.id}
+                      className={`cnvh-recent-list-row ${openMenuId === proj.id ? 'menu-open' : ''}`}
+                      onClick={() =>
+                        navigate(`/design/edit/${encodeURIComponent(proj.id)}`)
+                      }
+                    >
+                      <div className="cnvh-recent-list-thumb">
+                        {firstPage ? (
+                          <PageThumbnail page={firstPage} maxWidth={58} maxHeight={40} />
+                        ) : (
+                          <LayoutTemplate size={16} color="#94a3b8" />
+                        )}
+                      </div>
+                      <div className="cnvh-recent-info">
+                        <span className="cnvh-recent-title">{proj.name}</span>
+                        <span className="cnvh-recent-meta">
+                          Edited {formatRelativeTime(proj.updatedAt)}
+                        </span>
+                      </div>
+                      <div
+                        className="cnvh-menu-anchor"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          className="cnvh-dots-btn"
+                          aria-label={`Actions for ${proj.name}`}
+                          onClick={() =>
+                            setOpenMenuId((cur) => (cur === proj.id ? null : proj.id))
+                          }
+                        >
+                          <DotsIcon size={15} />
+                        </button>
+                        {openMenuId === proj.id && (
+                          <div className="cnvh-card-menu">
+                            <button
+                              type="button"
+                              onClick={() => void handleDuplicateRecent(proj)}
+                            >
+                              <Copy size={13} /> Duplicate
+                            </button>
+                            <button
+                              type="button"
+                              className="danger"
+                              onClick={() => void handleDeleteRecent(proj.id)}
+                            >
+                              <Trash2 size={13} /> Delete
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              {visibleRecents.length > 8 && (
+                <div className="cnvh-recents-footer">
+                  <button
+                    type="button"
+                    className="cnvh-link-btn"
+                    onClick={() => setShowAllRecents((v) => !v)}
+                  >
+                    {showAllRecents ? 'Show less' : 'Show more'}
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+        </section>
+
+        {/* 4. Searchable, Paginated R2 Template Gallery */}
+        {galleryOpen && (
+          <section className="cnvh-section" aria-label="Template gallery">
             <div ref={galleryRef} id="canvas-home-template-gallery" className="cnvh-gallery-panel">
               <div className="cnvh-gallery-toolbar">
                 <div className="cnvh-gallery-chips">
@@ -1337,11 +1680,6 @@ export default function CanvasHomePage() {
                         }}
                       >
                         <span>{cat}</span>
-                        {(categoryCounts[cat] ?? 0) > 0 && (
-                          <span className="cnvh-cat-chip-count">
-                            {categoryCounts[cat]}
-                          </span>
-                        )}
                       </button>
                     );
                   })}
@@ -1450,11 +1788,6 @@ export default function CanvasHomePage() {
 
                   {totalGalleryPages > 1 && (
                     <div className="cnvh-pagination-bar" id="canvas-home-pagination">
-                      <span className="cnvh-pagination-info">
-                        Showing {(safeGalleryPage - 1) * GALLERY_PAGE_SIZE + 1}–
-                        {Math.min(safeGalleryPage * GALLERY_PAGE_SIZE, filteredTemplates.length)} of{' '}
-                        {filteredTemplates.length} templates
-                      </span>
                       <div className="cnvh-pagination-btns">
                         <button
                           type="button"
@@ -1465,7 +1798,7 @@ export default function CanvasHomePage() {
                           Previous
                         </button>
                         <span className="mono" style={{ fontSize: '0.76rem', padding: '0 6px' }}>
-                          Page {safeGalleryPage} / {totalGalleryPages}
+                          Page {safeGalleryPage}
                         </span>
                         <button
                           type="button"
@@ -1481,258 +1814,8 @@ export default function CanvasHomePage() {
                 </>
               )}
             </div>
-          )}
-        </section>
-
-        {/* 4. "Recents" Grid / List Section */}
-        <section
-          ref={recentsSectionRef}
-          id="canvas-home-recents"
-          className="cnvh-section"
-          aria-label="Recent designs"
-        >
-          <div className="cnvh-section-head">
-            <h2 className="cnvh-section-title">Recents</h2>
-
-            <div className="cnvh-recents-controls">
-              <select
-                aria-label="Filter by owner"
-                className="cnvh-filter-select"
-                value={ownerFilter}
-                onChange={(e) => setOwnerFilter(e.target.value as 'all' | 'me')}
-              >
-                <option value="all">Owner: Anyone</option>
-                <option value="me">Owner: Me (Local)</option>
-              </select>
-
-              <select
-                aria-label="Filter by design type"
-                className="cnvh-filter-select"
-                value={typeFilter}
-                onChange={(e) => setTypeFilter(e.target.value)}
-              >
-                <option value="all">Type: All</option>
-                <option value="social">Social</option>
-                <option value="thumbnail">Thumbnails</option>
-                <option value="poster">Posters & Print</option>
-                <option value="deck">Decks</option>
-                <option value="custom">Custom</option>
-              </select>
-
-              <button
-                type="button"
-                className="cnvh-filter-select"
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
-                onClick={() =>
-                  setSortBy((prev) => (prev === 'updated' ? 'name' : 'updated'))
-                }
-                title="Toggle sort order"
-              >
-                <ArrowUpDown size={12} />
-                <span>{sortBy === 'updated' ? 'Last edited' : 'Name A–Z'}</span>
-              </button>
-
-              <div className="cnvh-view-toggle" role="group" aria-label="View layout">
-                <button
-                  type="button"
-                  className={viewMode === 'grid' ? 'active' : ''}
-                  onClick={() => setViewMode('grid')}
-                  title="Grid view"
-                  aria-label="Grid view"
-                >
-                  <LayoutGrid size={14} />
-                </button>
-                <button
-                  type="button"
-                  className={viewMode === 'list' ? 'active' : ''}
-                  onClick={() => setViewMode('list')}
-                  title="List view"
-                  aria-label="List view"
-                >
-                  <List size={14} />
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {visibleRecents.length === 0 ? (
-            <div className="cnvh-empty-recents">
-              <strong>No recent designs yet</strong>
-              <span>
-                Pick any template above, type an idea into Gleedwave AI, or start with a blank design.
-              </span>
-              <button
-                id="canvas-home-new-blank-btn"
-                type="button"
-                className="btn btn-sm btn-accent"
-                onClick={() => void handleLaunchPreset('Untitled Design', 1080, 1080)}
-              >
-                <Plus size={14} /> Create blank 1080×1080 design
-              </button>
-            </div>
-          ) : viewMode === 'grid' ? (
-            <div className="cnvh-recents-grid">
-              {visibleRecents.map((proj) => {
-                const doc = recentDocs[proj.id];
-                const firstPage = doc?.pages[0];
-                const isRenaming = renamingId === proj.id;
-                return (
-                  <div
-                    key={proj.id}
-                    id={`canvas-recent-${proj.id}`}
-                    className={`cnvh-recent-card ${openMenuId === proj.id ? 'menu-open' : ''}`}
-                    onClick={() => {
-                      if (!isRenaming) {
-                        navigate(`/design/edit/${encodeURIComponent(proj.id)}`);
-                      }
-                    }}
-                  >
-                    <div className="cnvh-recent-thumb">
-                      {firstPage ? (
-                        <PageThumbnail page={firstPage} maxWidth={184} maxHeight={132} />
-                      ) : (
-                        <LayoutTemplate size={24} color="#94a3b8" />
-                      )}
-                    </div>
-
-                    <div className="cnvh-recent-foot">
-                      <div className="cnvh-recent-info">
-                        {isRenaming ? (
-                          <input
-                            className="cnvh-recent-rename-input"
-                            autoFocus
-                            value={renameDraft}
-                            onClick={(e) => e.stopPropagation()}
-                            onChange={(e) => setRenameDraft(e.target.value)}
-                            onBlur={() => void handleCommitRename(proj)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') void handleCommitRename(proj);
-                              if (e.key === 'Escape') setRenamingId(null);
-                            }}
-                          />
-                        ) : (
-                          <span className="cnvh-recent-title">{proj.name}</span>
-                        )}
-                        <span className="cnvh-recent-meta">
-                          {proj.summary ? `${proj.summary} · ` : ''}
-                          {formatRelativeTime(proj.updatedAt)}
-                        </span>
-                      </div>
-
-                      <div
-                        className="cnvh-menu-anchor"
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <button
-                          type="button"
-                          className="cnvh-dots-btn"
-                          aria-label={`Actions for ${proj.name}`}
-                          onClick={() =>
-                            setOpenMenuId((cur) => (cur === proj.id ? null : proj.id))
-                          }
-                        >
-                          <DotsIcon size={15} />
-                        </button>
-
-                        {openMenuId === proj.id && (
-                          <div className="cnvh-card-menu">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setOpenMenuId(null);
-                                setRenamingId(proj.id);
-                                setRenameDraft(proj.name);
-                              }}
-                            >
-                              <Pencil size={13} /> Rename
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void handleDuplicateRecent(proj)}
-                            >
-                              <Copy size={13} /> Duplicate
-                            </button>
-                            <button
-                              type="button"
-                              className="danger"
-                              onClick={() => void handleDeleteRecent(proj.id)}
-                            >
-                              <Trash2 size={13} /> Delete
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="cnvh-recents-list">
-              {visibleRecents.map((proj) => {
-                const firstPage = recentDocs[proj.id]?.pages[0];
-                return (
-                  <div
-                    key={proj.id}
-                    className={`cnvh-recent-list-row ${openMenuId === proj.id ? 'menu-open' : ''}`}
-                    onClick={() =>
-                      navigate(`/design/edit/${encodeURIComponent(proj.id)}`)
-                    }
-                  >
-                    <div className="cnvh-recent-list-thumb">
-                      {firstPage ? (
-                        <PageThumbnail page={firstPage} maxWidth={58} maxHeight={40} />
-                      ) : (
-                        <LayoutTemplate size={16} color="#94a3b8" />
-                      )}
-                    </div>
-                    <div className="cnvh-recent-info">
-                      <span className="cnvh-recent-title">{proj.name}</span>
-                      <span className="cnvh-recent-meta">
-                        {proj.summary || 'Design'} · Edited{' '}
-                        {formatRelativeTime(proj.updatedAt)}
-                      </span>
-                    </div>
-                    <div
-                      className="cnvh-menu-anchor"
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <button
-                        type="button"
-                        className="cnvh-dots-btn"
-                        aria-label={`Actions for ${proj.name}`}
-                        onClick={() =>
-                          setOpenMenuId((cur) => (cur === proj.id ? null : proj.id))
-                        }
-                      >
-                        <DotsIcon size={15} />
-                      </button>
-                      {openMenuId === proj.id && (
-                        <div className="cnvh-card-menu">
-                          <button
-                            type="button"
-                            onClick={() => void handleDuplicateRecent(proj)}
-                          >
-                            <Copy size={13} /> Duplicate
-                          </button>
-                          <button
-                            type="button"
-                            className="danger"
-                            onClick={() => void handleDeleteRecent(proj.id)}
-                          >
-                            <Trash2 size={13} /> Delete
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
+          </section>
+        )}
       </div>
 
       {/* Custom Size Modal */}

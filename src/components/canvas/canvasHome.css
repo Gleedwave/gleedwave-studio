@@ -353,7 +353,8 @@
   position: absolute;
   left: var(--arc-x, 50%);
   top: var(--arc-y, 20px);
-  transform: translate(-50%, 0);
+  transform: translate3d(-50%, 0, 0);
+  will-change: transform;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -364,17 +365,38 @@
   color: #334155;
   text-decoration: none;
   cursor: pointer;
-  animation: cnvh-arc-float var(--arc-dur, 6.8s) ease-in-out var(--arc-delay, 0s) infinite;
+  animation: cnvh-arc-float var(--arc-dur, 6.4s) ease-in-out var(--arc-delay, 0s) infinite;
   transition: z-index 0s, color 140ms ease;
 }
 
 @keyframes cnvh-arc-float {
   0%,
   100% {
-    transform: translate(-50%, 0);
+    transform: translate3d(-50%, 0, 0) rotate(0deg);
+  }
+  25% {
+    transform: translate3d(
+        calc(-50% + var(--arc-drift-x, 4px)),
+        calc(var(--arc-bob-y, -7px) * 0.65),
+        0
+      )
+      rotate(1deg);
   }
   50% {
-    transform: translate(calc(-50% + var(--arc-drift-x, 3px)), var(--arc-bob-y, -7px));
+    transform: translate3d(
+        calc(-50% + var(--arc-drift-x, 4px) * 0.5),
+        var(--arc-bob-y, -7px),
+        0
+      )
+      rotate(0deg);
+  }
+  75% {
+    transform: translate3d(
+        calc(-50% - var(--arc-drift-x, 4px) * 0.55),
+        calc(var(--arc-bob-y, -7px) * 0.45),
+        0
+      )
+      rotate(-1deg);
   }
 }
 
@@ -408,7 +430,7 @@
 
 .cnvh-arc-node:hover .cnvh-arc-badge,
 .cnvh-arc-node:focus-visible .cnvh-arc-badge {
-  transform: translateY(-6px) scale(1.09);
+  transform: translateY(-7px) scale(1.1);
   background: var(--arc-color, #2563eb);
   color: #ffffff;
   border-color: var(--arc-color, #2563eb);
@@ -425,6 +447,14 @@
   text-align: center;
   color: #334155;
   text-shadow: 0 1px 0 rgba(255, 255, 255, 0.7);
+  transition: color 140ms ease, transform 160ms ease;
+}
+
+.cnvh-arc-node:hover .cnvh-arc-label,
+.cnvh-arc-node:focus-visible .cnvh-arc-label {
+  color: #0f172a;
+  font-weight: 750;
+  transform: translateY(-1px);
 }
 
 .cnvh-arc-tooltip {
@@ -617,8 +647,15 @@
   .cnvh-arc-node,
   .cnvh-arc-orbit-line,
   .cnvh-spark,
-  .cnvh-spark-dot {
+  .cnvh-spark-dot,
+  .cnvh-collections-track {
     animation: none !important;
+  }
+
+  .cnvh-collections-marquee {
+    overflow-x: auto;
+    mask-image: none;
+    -webkit-mask-image: none;
   }
 }
 
@@ -704,12 +741,55 @@
   border-color: rgba(37, 99, 235, 0.3);
 }
 
+.cnvh-collections-marquee {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  padding: 4px 0 10px;
+  mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000000 3%,
+    #000000 97%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000000 3%,
+    #000000 97%,
+    transparent 100%
+  );
+}
+
 .cnvh-collections-track {
   display: flex;
+  width: max-content;
+  gap: 0;
+  padding: 2px 0;
+  will-change: transform;
+  animation: cnvh-collections-scroll 38s linear infinite;
+}
+
+.cnvh-collections-marquee:hover .cnvh-collections-track,
+.cnvh-collections-marquee:focus-within .cnvh-collections-track {
+  animation-play-state: paused;
+}
+
+@keyframes cnvh-collections-scroll {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.cnvh-collections-group {
+  display: flex;
   gap: 14px;
-  overflow-x: auto;
-  padding: 2px 2px 8px;
-  scrollbar-width: thin;
+  padding-right: 14px;
+  flex-shrink: 0;
 }
 
 .cnvh-collection-card {
@@ -1145,8 +1225,26 @@
 
 .cnvh-recents-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(216px, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 1024px) {
+  .cnvh-recents-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 680px) {
+  .cnvh-recents-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.cnvh-recents-footer {
+  display: flex;
+  justify-content: center;
+  padding-top: 2px;
 }
 
 .cnvh-recents-list {
@@ -1159,7 +1257,7 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  border-radius: 15px;
+  border-radius: 14px;
   border: 1px solid rgba(15, 23, 42, 0.08);
   background: #ffffff;
   overflow: visible;
@@ -1180,12 +1278,12 @@
 }
 
 .cnvh-recent-thumb {
-  height: 156px;
-  border-radius: 14px 14px 0 0;
+  height: 112px;
+  border-radius: 13px 13px 0 0;
   background: #f1f5f9;
   display: grid;
   place-items: center;
-  padding: 12px;
+  padding: 8px;
   overflow: hidden;
   position: relative;
 }
@@ -1195,7 +1293,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 11px 12px;
+  padding: 8px 10px;
   border-top: 1px solid rgba(15, 23, 42, 0.06);
 }
 

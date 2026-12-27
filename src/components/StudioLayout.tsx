@@ -250,10 +250,8 @@ export function StudioLayout() {
                 >
                   {showMoreRecent ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
                   <span>
-                    {recentProjects.length > RECENT_COLLAPSED_COUNT
-                      ? showMoreRecent
-                        ? 'Show less'
-                        : `Show more (${recentProjects.length - RECENT_COLLAPSED_COUNT})`
+                    {recentProjects.length > RECENT_COLLAPSED_COUNT && showMoreRecent
+                      ? 'Show less'
                       : 'Show more'}
                   </span>
                 </button>

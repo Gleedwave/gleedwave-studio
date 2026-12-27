@@ -297,6 +297,42 @@ export function getCachedTemplateDocument(id: string): CanvasDocument | null {
   return docCache.get(id) ?? null;
 }
 
+export function inferCategoryFromLabelOrSize(
+  label?: string,
+  width?: number,
+  height?: number,
+): TemplateCatalogCategory | undefined {
+  const hay = (label ?? '').toLowerCase();
+  if (/\b(business card|name\s?card|visiting card)\b/.test(hay)) return 'Business Card';
+  if (/\b(youtube|thumbnail)\b/.test(hay)) return 'YouTube Thumbnail';
+  if (/\b(resume|curriculum|cv)\b/.test(hay)) return 'Resume / CV';
+  if (/\b(invitation|invite|wedding|rsvp|certificate|thank[- ]?you)\b/.test(hay)) {
+    return 'Invitation / Event Card';
+  }
+  if (/\b(infographic|checklist)\b/.test(hay)) return 'Infographic';
+  if (/\b(presentation|slide|pitch|deck)\b/.test(hay)) return 'Presentation Slide';
+  if (/\b(story|reel|tiktok|short)\b/.test(hay)) return 'Instagram/TikTok Story';
+  if (/\b(quote)\b/.test(hay)) return 'Quote Card';
+  if (/\b(promo|sale|offer|product)\b/.test(hay)) return 'Product Promo';
+  if (/\b(banner|header|cover)\b/.test(hay)) return 'Banner / Header';
+  if (/\b(flyer|poster|brochure|menu|invoice|a4)\b/.test(hay)) return 'Flyer / Poster';
+  if (/\b(instagram|social)\b/.test(hay)) return 'Instagram Post';
+
+  if (width && height) {
+    const r = width / Math.max(1, height);
+    if (width <= 1200 && height <= 720 && r >= 1.55 && r <= 1.95 && !(width === 1280 && height === 720)) {
+      return 'Business Card';
+    }
+    if (width === 1280 && height === 720) return 'YouTube Thumbnail';
+    if (width === 1920 && height === 1080) return 'Presentation Slide';
+    if (r >= 2.5) return 'Banner / Header';
+    if (r > 0.5 && r < 0.62) return 'Instagram/TikTok Story';
+    if (r >= 0.95 && r <= 1.05 && width >= 800) return 'Instagram Post';
+    if (r >= 0.66 && r <= 0.76 && height >= 1000) return 'Flyer / Poster';
+  }
+  return undefined;
+}
+
 export async function fetchTemplateDocument(
   entry: TemplateCatalogEntry,
 ): Promise<CanvasDocument | null> {
@@ -317,6 +353,8 @@ export async function fetchTemplateDocument(
         createInitialCanvasDocument(),
       );
       normalized.templateId = entry.id;
+      normalized.templateCategory = entry.category;
+      normalized.templateMediaType = entry.type;
       for (const page of normalized.pages) {
         for (const layer of page.layers) {
           if ((layer.kind === 'image' || layer.kind === 'video') && layer.src) {
@@ -346,6 +384,8 @@ export async function fetchTemplateDocument(
 export function instantiateTemplateDocument(
   templateDoc: CanvasDocument,
   templateId: string,
+  templateCategory?: string,
+  templateMediaType?: 'static' | 'video',
 ): CanvasDocument {
   const pages = templateDoc.pages.map((p) => {
     const cloned = structuredClone(p);
@@ -361,6 +401,8 @@ export function instantiateTemplateDocument(
   return {
     schemaVersion: 2,
     templateId,
+    templateCategory: templateCategory ?? templateDoc.templateCategory,
+    templateMediaType: templateMediaType ?? templateDoc.templateMediaType,
     activePageId: pages[0]?.id ?? createId('page'),
     pages,
   };
