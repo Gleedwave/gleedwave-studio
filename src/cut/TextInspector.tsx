@@ -277,6 +277,15 @@ export function TextInspector({
           onChange={(v) => patch({ letterSpacing: v })}
         />
         <Slider
+          label="Scale"
+          value={Math.round((clip.scale ?? 1) * 100)}
+          min={25}
+          max={300}
+          step={1}
+          unit="%"
+          onChange={(v) => patch({ scale: v / 100 })}
+        />
+        <Slider
           label="Rotation"
           value={clip.rotation ?? 0}
           min={-180}
@@ -307,25 +316,116 @@ export function TextInspector({
       </div>
 
       <div className="te-insp-group">
-        <div className="te-insp-title">Color &amp; Stroke</div>
-        <div className="te-swatch-row">
-          {swatches.map((hex, i) => (
+        <div className="te-insp-title">
+          <span>Fill &amp; Stroke</span>
+          <div className="te-fill-mode-seg" role="group" aria-label="Fill mode">
             <button
-              key={`${hex}-${i}`}
               type="button"
-              title={`Apply ${hex}`}
-              className={`te-swatch ${clip.color.toLowerCase() === hex.toLowerCase() ? 'active' : ''}`}
-              style={{ background: hex }}
-              onClick={() => patch({ color: hex })}
-            />
-          ))}
-          <input
-            type="color"
-            aria-label="Text color"
-            value={toHex(clip.color)}
-            onChange={(e) => patch({ color: e.target.value })}
-          />
+              className={`cut-micro-btn ${!clip.fillGradient?.enabled ? 'active' : ''}`}
+              onClick={() =>
+                patch({
+                  fillGradient: {
+                    enabled: false,
+                    from: clip.fillGradient?.from ?? '#7C5CFF',
+                    to: clip.fillGradient?.to ?? '#EC4899',
+                    angle: clip.fillGradient?.angle ?? 90,
+                  },
+                })
+              }
+            >
+              Solid
+            </button>
+            <button
+              type="button"
+              className={`cut-micro-btn ${clip.fillGradient?.enabled ? 'active' : ''}`}
+              onClick={() =>
+                patch({
+                  fillGradient: {
+                    enabled: true,
+                    from: clip.fillGradient?.from ?? '#7C5CFF',
+                    to: clip.fillGradient?.to ?? '#EC4899',
+                    angle: clip.fillGradient?.angle ?? 90,
+                  },
+                })
+              }
+            >
+              Gradient
+            </button>
+          </div>
         </div>
+        {clip.fillGradient?.enabled ? (
+          <div className="te-inline-row" style={{ marginBottom: 6 }}>
+            <label className="te-inline-label">
+              <span>From</span>
+              <input
+                type="color"
+                aria-label="Gradient start color"
+                value={toHex(clip.fillGradient.from)}
+                onChange={(e) =>
+                  patch({
+                    fillGradient: {
+                      ...clip.fillGradient!,
+                      from: e.target.value,
+                    },
+                  })
+                }
+              />
+            </label>
+            <label className="te-inline-label">
+              <span>To</span>
+              <input
+                type="color"
+                aria-label="Gradient end color"
+                value={toHex(clip.fillGradient.to)}
+                onChange={(e) =>
+                  patch({
+                    fillGradient: {
+                      ...clip.fillGradient!,
+                      to: e.target.value,
+                    },
+                  })
+                }
+              />
+            </label>
+            <div style={{ flex: 1 }}>
+              <Slider
+                label="Angle"
+                value={clip.fillGradient.angle ?? 90}
+                min={0}
+                max={360}
+                step={5}
+                unit="°"
+                onChange={(v) =>
+                  patch({
+                    fillGradient: {
+                      ...clip.fillGradient!,
+                      angle: v,
+                    },
+                  })
+                }
+              />
+            </div>
+          </div>
+        ) : (
+          <div className="te-swatch-row">
+            {swatches.map((hex, i) => (
+              <button
+                key={`${hex}-${i}`}
+                type="button"
+                title={`Apply ${hex}`}
+                className={`te-swatch ${clip.color.toLowerCase() === hex.toLowerCase() ? 'active' : ''}`}
+                style={{ background: hex }}
+                onClick={() => patch({ color: hex })}
+              />
+            ))}
+            <input
+              type="color"
+              aria-label="Text color"
+              value={toHex(clip.color)}
+              onChange={(e) => patch({ color: e.target.value })}
+            />
+          </div>
+        )}
         <div className="te-inline-row">
           <label className="te-inline-label">
             <span>Stroke</span>

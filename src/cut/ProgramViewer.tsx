@@ -1493,6 +1493,7 @@ export function ProgramViewer({
       </div>
 
       {/* Compact Transport & Info Strip Directly Beneath Preview Frame */}
+      {!hideTransport && (
       <div className="vn-monitor-info-strip" aria-label="Monitor Info Strip">
         <div className="vn-monitor-left-group">
           {onChangeViewerMode && (
@@ -1723,8 +1724,9 @@ export function ProgramViewer({
           </button>
         </div>
       </div>
+      )}
 
-      {/* Optional Transport Bar (shown on Color page; Edit page uses the Resolve Middle Action Toolbar) */}
+      {/* Optional Transport Bar (shown on Color page; Edit page uses the unified stage transport) */}
       {!hideTransport && (
         <div className="cut-stage-transport">
           <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>

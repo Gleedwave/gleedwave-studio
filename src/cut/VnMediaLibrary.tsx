@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   FolderOpen,
   Shapes,
-  Type,
   Music,
   Wand2,
   Plus,
@@ -19,7 +18,6 @@ import {
   Stamp,
   Palette,
   Video,
-  Subtitles,
   SlidersHorizontal,
   Check,
   Layers,
@@ -55,16 +53,14 @@ import {
 import type { BrandKit } from '../utils/brainStore';
 import type { StockPhoto } from '../lib/stockPhotos';
 import { LazyStockPhotoPicker } from '../components/LazyStockPhotoPicker';
-import { CaptionsPanel } from './CaptionsPanel';
 import { TextPresetGallery } from './TextPresetGallery';
 
-export type VnLibraryTab = 'media' | 'photos' | 'elements' | 'text' | 'audio';
+export type VnLibraryTab = 'media' | 'photos' | 'elements' | 'text' | 'audio' | 'brand';
 
 type MediaSidebarId = 'favorites' | 'default' | 'uploads';
 type MediaKindFilter = 'all' | 'video' | 'image' | 'audio';
 type MediaSortMode = 'default' | 'name' | 'duration';
 type ElementsSidebarId = 'overlays' | 'effects' | 'filters' | 'transitions';
-type TextSidebarId = 'all' | 'Cinematic' | 'Lower Third' | 'Social' | 'srt';
 type AudioSidebarId = 'all' | 'sfx' | 'uploads' | 'favorites';
 
 export interface TitlePresetItem {
@@ -170,22 +166,9 @@ export function VnMediaLibrary({
   generatingSfxId = null,
   activeTargetV1,
   activeBrandKit,
-  playhead,
-  captionCues = [],
-  captionStyle,
-  captionsVisible,
   stockPhotoTarget = 'V1',
   onChangeStockPhotoTarget,
   onSelectStockPhoto,
-  onToggleCaptionsVisible,
-  onReplaceCaptionCues,
-  onAddCaptionCue,
-  onUpdateCaptionCue,
-  onDeleteCaptionCue,
-  onUpdateCaptionStyle,
-  onSeekTo,
-  onExportSrt,
-  onStatus,
   onOpenRecorder,
   onOpenStockPhotos,
   onTriggerImport,
@@ -206,12 +189,11 @@ export function VnMediaLibrary({
   const [mediaKindFilter, setMediaKindFilter] = useState<MediaKindFilter>('all');
   const [mediaSort, setMediaSort] = useState<MediaSortMode>('default');
   const [elementsSection, setElementsSection] = useState<ElementsSidebarId>('overlays');
-  const [textSection, setTextSection] = useState<TextSidebarId>('all');
   const [audioSection, setAudioSection] = useState<AudioSidebarId>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
 
-  // Sync sub-section when parent requests a specific sub-tab (e.g. SRT captions or Transitions)
+  // Sync sub-section when parent requests a specific sub-tab (e.g. Transitions)
   useEffect(() => {
     if (!requestedSubTab) return;
     if (
@@ -222,15 +204,6 @@ export function VnMediaLibrary({
         requestedSubTab === 'transitions')
     ) {
       setElementsSection(requestedSubTab);
-    } else if (
-      activeTab === 'text' &&
-      (requestedSubTab === 'all' ||
-        requestedSubTab === 'Cinematic' ||
-        requestedSubTab === 'Lower Third' ||
-        requestedSubTab === 'Social' ||
-        requestedSubTab === 'srt')
-    ) {
-      setTextSection(requestedSubTab);
     } else if (
       activeTab === 'audio' &&
       (requestedSubTab === 'all' ||
@@ -969,86 +942,54 @@ export function VnMediaLibrary({
       )}
 
       {/* ====================================================================
-          4. TEXT TAB — Title Presets & SRT Captions (NO Font section in toolbox)
+          4. TEXT TAB — Full /design 105 Text Presets + Heading/Subheading/Body
           ==================================================================== */}
       {activeTab === 'text' && (
         <div className="nle-browser-body" id="edit-text-browser">
-          <div className="nle-split-browser">
-            <nav className="nle-sub-sidebar" aria-label="Text Categories">
-              {(
-                [
-                  ['all', 'Presets', Type],
-                  ['srt', 'Captions', Subtitles],
-                ] as const
-              ).map(([id, label, Icon]) => (
-                <button
-                  key={id}
-                  id={`edit-text-sub-${id}`}
-                  type="button"
-                  className={`nle-sub-nav-btn ${textSection === id ? 'active' : ''}`}
-                  onClick={() => setTextSection(id)}
-                >
-                  <Icon size={12} />
-                  <span>{label}</span>
-                </button>
-              ))}
-            </nav>
+          <div className="nle-grid-pane" style={{ padding: '10px 10px 16px' }}>
+            <TextPresetGallery onAddTitlePreset={onAddTitlePreset} />
+          </div>
+        </div>
+      )}
 
-            <div className="nle-grid-pane">
-              {textSection === 'srt' ? (
-                <CaptionsPanel
-                  cues={captionCues}
-                  style={captionStyle}
-                  visible={captionsVisible}
-                  playhead={playhead}
-                  activeBrandKit={activeBrandKit}
-                  onToggleVisible={onToggleCaptionsVisible}
-                  onReplaceCues={onReplaceCaptionCues}
-                  onAddCue={onAddCaptionCue}
-                  onUpdateCue={onUpdateCaptionCue}
-                  onDeleteCue={onDeleteCaptionCue}
-                  onUpdateStyle={onUpdateCaptionStyle}
-                  onSeekTo={onSeekTo}
-                  onExportSrt={onExportSrt}
-                  onStatus={onStatus}
-                />
-              ) : (
-                <div className="vn-lib-section">
-                  <div className="vn-brand-quick-card compact" id="cut-lib-brand-card">
-                    <div className="vn-brand-quick-head">
-                      <span className="vn-brand-quick-title">
-                        <Palette size={11} />
-                        <span>{activeBrandKit.name}</span>
-                      </span>
-                      <span className="vn-brand-dots">
-                        <i style={{ background: activeBrandKit.primaryColor }} />
-                        <i style={{ background: activeBrandKit.accentColor }} />
-                      </span>
-                    </div>
-                    <div className="vn-brand-quick-actions">
-                      <button
-                        id="cut-lib-add-brand-intro"
-                        type="button"
-                        className="vn-brand-quick-btn accent"
-                        onClick={onAddBrandIntroCard}
-                        title="Insert brand-colored intro title onto T1"
-                      >
-                        <Sparkles size={10} /> Brand Intro
-                      </button>
-                      <button
-                        id="cut-lib-drop-brand-logo"
-                        type="button"
-                        className="vn-brand-quick-btn"
-                        onClick={onDropBrandLogo}
-                        title="Drop active Brand Kit watermark onto O1"
-                      >
-                        <Stamp size={10} /> Brand Logo
-                      </button>
-                    </div>
-                  </div>
-                  <TextPresetGallery onAddTitlePreset={onAddTitlePreset} />
-                </div>
-              )}
+      {/* ====================================================================
+          4b. BRAND TAB — Brand Kit Logo, Intro Card & Swatches
+          ==================================================================== */}
+      {activeTab === 'brand' && (
+        <div className="nle-browser-body" id="edit-brand-browser">
+          <div className="nle-grid-pane" style={{ padding: '12px' }}>
+            <div className="vn-brand-quick-card" id="cut-lib-brand-card">
+              <div className="vn-brand-quick-head">
+                <span className="vn-brand-quick-title">
+                  <Palette size={13} />
+                  <span>{activeBrandKit.name}</span>
+                </span>
+                <span className="vn-brand-dots">
+                  <i style={{ background: activeBrandKit.primaryColor }} />
+                  <i style={{ background: activeBrandKit.accentColor }} />
+                  <i style={{ background: activeBrandKit.secondaryColor }} />
+                </span>
+              </div>
+              <div className="vn-brand-quick-actions" style={{ marginTop: 10 }}>
+                <button
+                  id="cut-lib-add-brand-intro"
+                  type="button"
+                  className="vn-brand-quick-btn accent"
+                  onClick={onAddBrandIntroCard}
+                  title="Insert brand-colored intro title onto T1"
+                >
+                  <Sparkles size={11} /> Add Brand Intro
+                </button>
+                <button
+                  id="cut-lib-drop-brand-logo"
+                  type="button"
+                  className="vn-brand-quick-btn"
+                  onClick={onDropBrandLogo}
+                  title="Drop active Brand Kit watermark onto O1"
+                >
+                  <Stamp size={11} /> Drop Brand Logo
+                </button>
+              </div>
             </div>
           </div>
         </div>

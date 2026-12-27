@@ -1,0 +1,335 @@
+import { useMemo } from 'react';
+import {
+  X,
+  Rocket,
+  Download,
+  Loader2,
+  CheckCircle2,
+  ShieldCheck,
+  Film,
+  XCircle,
+} from 'lucide-react';
+import {
+  ASPECT_RATIO_DIMENSIONS,
+  type AspectRatioPreset,
+  type DeliverQueueItem,
+  type DeliverSettings,
+  type ExportFormatId,
+  type ExportQualityPreset,
+  type ResolutionTier,
+  fmtBytes,
+  fmtShortTime,
+} from './types';
+
+interface ExportVideoModalProps {
+  open: boolean;
+  projectName: string;
+  settings: DeliverSettings;
+  aspectRatio: AspectRatioPreset;
+  totalDuration: number;
+  isolated: boolean;
+  ffmpegStatus: 'idle' | 'loading' | 'ready' | 'processing' | 'error';
+  progress: number;
+  etaSeconds?: number | null;
+  statusMessage: string;
+  latestExport: DeliverQueueItem | null;
+  onClose: () => void;
+  onChangeSettings: (next: DeliverSettings) => void;
+  onRenderImmediate: () => void;
+  onCancelRender?: () => void;
+}
+
+const RES_OPTIONS: { id: ResolutionTier; label: string; scale: number }[] = [
+  { id: '720p', label: '720p HD', scale: 720 / 1080 },
+  { id: '1080p', label: '1080p Full HD', scale: 1 },
+  { id: '4k', label: '4K Ultra HD', scale: 2 },
+];
+
+const FPS_OPTIONS = [24, 30, 60];
+
+const FORMAT_OPTIONS: { id: ExportFormatId; label: string; desc: string }[] = [
+  { id: 'mp4', label: 'MP4', desc: 'H.264 · Universal' },
+  { id: 'webm', label: 'WebM', desc: 'VP9 · Web' },
+];
+
+const QUALITY_OPTIONS: { id: ExportQualityPreset; label: string; kbps: number }[] = [
+  { id: 'draft', label: 'Draft', kbps: 3500 },
+  { id: 'web', label: 'Web', kbps: 8000 },
+  { id: 'high', label: 'High', kbps: 16000 },
+  { id: 'master', label: 'Master', kbps: 28000 },
+];
+
+function computeDims(aspectRatio: AspectRatioPreset, tier: ResolutionTier) {
+  const base = ASPECT_RATIO_DIMENSIONS[aspectRatio] ?? ASPECT_RATIO_DIMENSIONS['16:9'];
+  const factor = RES_OPTIONS.find((r) => r.id === tier)?.scale ?? 1;
+  return {
+    width: Math.max(320, Math.round((base.width * factor) / 2) * 2),
+    height: Math.max(320, Math.round((base.height * factor) / 2) * 2),
+  };
+}
+
+export function ExportVideoModal({
+  open,
+  projectName,
+  settings,
+  aspectRatio,
+  totalDuration,
+  isolated,
+  ffmpegStatus,
+  progress,
+  etaSeconds,
+  statusMessage,
+  latestExport,
+  onClose,
+  onChangeSettings,
+  onRenderImmediate,
+  onCancelRender,
+}: ExportVideoModalProps) {
+  const currentRes: ResolutionTier =
+    settings.resolutionTier === '720p' || settings.resolutionTier === '4k'
+      ? settings.resolutionTier
+      : '1080p';
+  const currentFormat: ExportFormatId = settings.format === 'webm' ? 'webm' : 'mp4';
+  const currentQuality: ExportQualityPreset = settings.qualityPreset ?? 'high';
+  const currentFps = FPS_OPTIONS.includes(settings.fps) ? settings.fps : 30;
+
+  const dims = useMemo(() => computeDims(aspectRatio, currentRes), [aspectRatio, currentRes]);
+  const isBusy = ffmpegStatus === 'loading' || ffmpegStatus === 'processing';
+  const pct = Math.max(0, Math.min(100, Math.round(progress * 100)));
+
+  if (!open) return null;
+
+  const patchSettings = (patch: Partial<DeliverSettings>) => {
+    const nextRes = (patch.resolutionTier ?? currentRes) as ResolutionTier;
+    const nextDims = computeDims(aspectRatio, nextRes);
+    onChangeSettings({
+      ...settings,
+      ...patch,
+      width: nextDims.width,
+      height: nextDims.height,
+    });
+  };
+
+  return (
+    <div
+      id="cut-export-modal"
+      className="cut-modal-backdrop cut-v2-export-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Export Video"
+      onClick={() => {
+        if (!isBusy) onClose();
+      }}
+    >
+      <div className="cut-v2-export-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="cut-v2-export-head">
+          <div className="cut-v2-export-title">
+            <span className="cut-v2-export-icon">
+              <Rocket size={15} />
+            </span>
+            <div>
+              <strong>Export Video</strong>
+              <small>
+                {projectName || 'Untitled Video Project'} · Unified Canvas 2D + FFmpeg.wasm
+              </small>
+            </div>
+          </div>
+          <button
+            id="cut-export-modal-close"
+            type="button"
+            className="cut-micro-btn"
+            aria-label="Close export modal"
+            disabled={isBusy}
+            onClick={onClose}
+          >
+            <X size={14} />
+          </button>
+        </div>
+
+        <div className="cut-v2-export-body">
+          {/* Summary strip */}
+          <div className="cut-v2-export-summary">
+            <span>
+              <Film size={12} /> {dims.width}×{dims.height} · {aspectRatio}
+            </span>
+            <span className="mono">{currentFps} FPS</span>
+            <span className="mono">{fmtShortTime(totalDuration)}</span>
+            <span className="cut-v2-coep-pill">
+              <ShieldCheck size={11} /> {isolated ? 'COOP/COEP Isolated' : 'Single-Thread'}
+            </span>
+          </div>
+
+          {/* Resolution */}
+          <div className="cut-v2-export-field">
+            <label>Resolution</label>
+            <div className="cut-v2-seg-grid cols-3" role="radiogroup" aria-label="Export Resolution">
+              {RES_OPTIONS.map((r) => (
+                <button
+                  key={r.id}
+                  id={`cut-export-res-${r.id}`}
+                  type="button"
+                  role="radio"
+                  aria-checked={currentRes === r.id}
+                  className={`cut-v2-opt-btn ${currentRes === r.id ? 'active' : ''}`}
+                  disabled={isBusy}
+                  onClick={() => patchSettings({ resolutionTier: r.id })}
+                >
+                  <strong>{r.id.toUpperCase()}</strong>
+                  <small>{r.label.replace(/^\S+\s*/, '')}</small>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Frame Rate & Format */}
+          <div className="cut-v2-export-two-col">
+            <div className="cut-v2-export-field">
+              <label>Frame Rate (FPS)</label>
+              <div className="cut-v2-seg-grid cols-3" role="radiogroup" aria-label="Frame Rate">
+                {FPS_OPTIONS.map((fps) => (
+                  <button
+                    key={fps}
+                    id={`cut-export-fps-${fps}`}
+                    type="button"
+                    role="radio"
+                    aria-checked={currentFps === fps}
+                    className={`cut-v2-opt-btn compact ${currentFps === fps ? 'active' : ''}`}
+                    disabled={isBusy}
+                    onClick={() => patchSettings({ fps })}
+                  >
+                    <strong>{fps}</strong>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="cut-v2-export-field">
+              <label>Format</label>
+              <div className="cut-v2-seg-grid cols-2" role="radiogroup" aria-label="Format">
+                {FORMAT_OPTIONS.map((fmt) => (
+                  <button
+                    key={fmt.id}
+                    id={`cut-export-fmt-${fmt.id}`}
+                    type="button"
+                    role="radio"
+                    aria-checked={currentFormat === fmt.id}
+                    className={`cut-v2-opt-btn compact ${currentFormat === fmt.id ? 'active' : ''}`}
+                    disabled={isBusy}
+                    onClick={() =>
+                      patchSettings({
+                        format: fmt.id,
+                      })
+                    }
+                  >
+                    <strong>{fmt.label}</strong>
+                    <small>{fmt.desc}</small>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Quality */}
+          <div className="cut-v2-export-field">
+            <label>Quality</label>
+            <div className="cut-v2-seg-grid cols-4" role="radiogroup" aria-label="Export Quality">
+              {QUALITY_OPTIONS.map((q) => (
+                <button
+                  key={q.id}
+                  id={`cut-export-qual-${q.id}`}
+                  type="button"
+                  role="radio"
+                  aria-checked={currentQuality === q.id}
+                  className={`cut-v2-opt-btn compact ${currentQuality === q.id ? 'active' : ''}`}
+                  disabled={isBusy}
+                  onClick={() =>
+                    patchSettings({
+                      qualityPreset: q.id,
+                      bitrateKbps: q.kbps,
+                    })
+                  }
+                >
+                  <strong>{q.label}</strong>
+                  <small>{(q.kbps / 1000).toFixed(1)} Mbps</small>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Live Progress Bar */}
+          {(isBusy || pct > 0 || latestExport?.outputUrl) && (
+            <div className="cut-v2-export-progress-card">
+              <div className="cut-v2-export-progress-head">
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  {isBusy ? (
+                    <Loader2 size={13} className="spin" color="#7C5CFF" />
+                  ) : (
+                    <CheckCircle2 size={13} color="#22c55e" />
+                  )}
+                  <span>{statusMessage || (isBusy ? 'Rendering video…' : 'Export complete')}</span>
+                </span>
+                <span className="mono">
+                  {pct}%{etaSeconds && isBusy ? ` · ~${Math.ceil(etaSeconds)}s` : ''}
+                </span>
+              </div>
+              <div
+                className="cut-v2-progress-track"
+                role="progressbar"
+                aria-valuenow={pct}
+                aria-valuemin={0}
+                aria-valuemax={100}
+              >
+                <div className="cut-v2-progress-fill" style={{ width: `${pct}%` }} />
+              </div>
+              {latestExport?.outputUrl && !isBusy && (
+                <div className="cut-v2-export-done-row">
+                  <span className="mono">
+                    {latestExport.outputName} · {fmtBytes(latestExport.outputBytes ?? 0)}
+                  </span>
+                  <a
+                    href={latestExport.outputUrl}
+                    download={latestExport.outputName || `${projectName || 'cut-export'}.${currentFormat}`}
+                    className="cut-v2-download-link"
+                  >
+                    <Download size={12} /> Download
+                  </a>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="cut-v2-export-foot">
+          {isBusy && onCancelRender ? (
+            <button
+              id="cut-export-cancel-btn"
+              type="button"
+              className="cut-v2-share-btn"
+              onClick={onCancelRender}
+            >
+              <XCircle size={13} /> Cancel Render
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="cut-v2-share-btn"
+              onClick={onClose}
+            >
+              Close
+            </button>
+          )}
+          <button
+            id="cut-export-start-btn"
+            type="button"
+            className="cut-v2-export-pill"
+            disabled={isBusy}
+            onClick={onRenderImmediate}
+          >
+            {isBusy ? <Loader2 size={13} className="spin" /> : <Rocket size={13} />}
+            <span>{isBusy ? `Exporting ${pct}%…` : `Export ${currentFormat.toUpperCase()}`}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

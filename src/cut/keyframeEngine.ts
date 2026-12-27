@@ -13,7 +13,7 @@ export const SPEED_RAMP_PRESETS: Record<
   { label: string; desc: string; points: SpeedRampPoint[] }
 > = {
   constant: {
-    label: 'Constant',
+    label: 'Normal',
     desc: 'Flat uniform playback speed',
     points: [
       { t: 0, speed: 1 },
@@ -49,6 +49,18 @@ export const SPEED_RAMP_PRESETS: Record<
       { t: 0.55, speed: 2.8 },
       { t: 0.8, speed: 0.7 },
       { t: 1, speed: 2.0 },
+    ],
+  },
+  'jump-cut': {
+    label: 'Jump Cut',
+    desc: 'Snappy high-speed jumps between normal-speed beats',
+    points: [
+      { t: 0, speed: 1.0 },
+      { t: 0.2, speed: 3.5 },
+      { t: 0.4, speed: 1.0 },
+      { t: 0.6, speed: 3.5 },
+      { t: 0.8, speed: 1.0 },
+      { t: 1, speed: 2.5 },
     ],
   },
   'flash-in': {

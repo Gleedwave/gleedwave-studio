@@ -54,6 +54,7 @@ export type SpeedRampPresetId =
   | 'hero'
   | 'bullet'
   | 'montage'
+  | 'jump-cut'
   | 'flash-in'
   | 'flash-out'
   | 'custom';
@@ -122,7 +123,11 @@ export const ASPECT_RATIO_DIMENSIONS: Record<
 
 export type InspectorTabId =
   | 'filters'
+  | 'adjust'
+  | 'effects'
+  | 'captions'
   | 'speed'
+  | 'fade'
   | 'volume'
   | 'voice'
   | 'mask'
@@ -350,6 +355,8 @@ export interface AudioClip {
   sourceDuration: number;
   speed: number;
   volume: number;
+  muted?: boolean;
+  noiseReduction?: boolean;
   fadeIn: number;
   fadeOut: number;
   linkedGroupId?: string;
@@ -357,6 +364,13 @@ export interface AudioClip {
 }
 
 export type ViewerZoomMode = 'fit' | '50' | '100';
+
+export interface TextGradientSpec {
+  enabled: boolean;
+  from: string;
+  to: string;
+  angle: number; // deg
+}
 
 export interface TextClip {
   id: string;
@@ -368,12 +382,14 @@ export interface TextClip {
   start: number;
   duration: number;
   color: string;
+  fillGradient?: TextGradientSpec;
   bgColor: string;
   pillBg?: boolean;
   textShadow?: boolean;
   fontFamily?: string;
   textDirection?: 'auto' | 'ltr' | 'rtl';
   fontSize: number;
+  scale?: number; // 0.25 .. 3
   strokeColor?: string;
   strokeWidth?: number; // 0 .. 8
   letterSpacing?: number; // -2 .. 12 px

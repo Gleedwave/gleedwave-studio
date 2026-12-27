@@ -14,10 +14,6 @@ import {
   Magnet,
   Trash2,
   Copy,
-  SkipBack,
-  SkipForward,
-  Play,
-  Pause,
   Diamond,
   Sparkles,
   Gauge,
@@ -243,7 +239,6 @@ export function MagneticTimeline({
   t1Visible,
   o1Visible,
   channels,
-  isPlaying,
   canUndo,
   canRedo,
   isRecordingVoiceover,
@@ -252,9 +247,6 @@ export function MagneticTimeline({
   linkToggleState = 'disabled',
   onUndo,
   onRedo,
-  onTogglePlay,
-  onPrevCut,
-  onNextCut,
   onToggleLinkSelected,
   onSelectTool,
   onSetPlayhead,
@@ -571,7 +563,7 @@ export function MagneticTimeline({
         : [...safeSelected, key];
       onSelectKeys(next);
       if (effectiveMode === 'move') return;
-    } else if (!safeSelected.includes(key)) {
+    } else if (!safeSelected.includes(key) || safeSelected.length === 1) {
       onSelectKeys([key]);
     }
 
@@ -1773,41 +1765,7 @@ export function MagneticTimeline({
           )}
         </div>
 
-        {/* CENTER GROUP: Transport Controls (Prev Cut | Play / Pause | Next Cut) */}
-        <div className="vn-tb-group center">
-          <button
-            id="cut-prev-cut-btn"
-            type="button"
-            className="vn-tb-btn"
-            title="Previous Cut / Clip Edge (↑)"
-            aria-label="Previous cut"
-            onClick={onPrevCut}
-          >
-            <SkipBack size={13} />
-          </button>
-          <button
-            id="cut-play-btn"
-            type="button"
-            className={`vn-tb-play-btn ${isPlaying ? 'playing' : ''}`}
-            title="Play / Pause (Space)"
-            aria-label={isPlaying ? 'Pause' : 'Play'}
-            onClick={onTogglePlay}
-          >
-            {isPlaying ? <Pause size={14} /> : <Play size={14} />}
-          </button>
-          <button
-            id="cut-next-cut-btn"
-            type="button"
-            className="vn-tb-btn"
-            title="Next Cut / Clip Edge (↓)"
-            aria-label="Next cut"
-            onClick={onNextCut}
-          >
-            <SkipForward size={13} />
-          </button>
-        </div>
-
-        {/* RIGHT GROUP: Core Clip Tools (Speed, Volume, Transitions, Captions/SRT, Keyframe, Crop, Mic) + Zoom */}
+        {/* RIGHT GROUP: Core Clip Tools + Zoom */}
         <div className="vn-tb-group right">
           <button
             id="vn-tool-speed"

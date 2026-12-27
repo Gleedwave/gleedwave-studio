@@ -41,6 +41,14 @@ export function App() {
   return (
     <BrowserRouter>
       <Routes>
+        <Route
+          path="cut"
+          element={
+            <Suspense fallback={<RouteLoading />}>
+              <CutPage />
+            </Suspense>
+          }
+        />
         <Route element={<StudioLayout />}>
           <Route index element={<StudioHome />} />
           <Route
@@ -72,14 +80,6 @@ export function App() {
             element={
               <Suspense fallback={<RouteLoading />}>
                 <UtilitiesPage />
-              </Suspense>
-            }
-          />
-          <Route
-            path="cut"
-            element={
-              <Suspense fallback={<RouteLoading />}>
-                <CutPage />
               </Suspense>
             }
           />

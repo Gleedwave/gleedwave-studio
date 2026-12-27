@@ -327,11 +327,14 @@ export function drawTextClip(
   const align = clip.align ?? 'center';
   const strokeW = (clip.strokeWidth ?? 0) * scale;
 
+  const clipScale = clip.scale ?? 1;
+  const totalScale = animScale * clipScale;
+
   ctx.save();
   ctx.globalAlpha *= alpha;
   ctx.translate(layout.cx + animDx, layout.cy + animDy);
   if (layout.rotation) ctx.rotate((layout.rotation * Math.PI) / 180);
-  if (animScale !== 1) ctx.scale(animScale, animScale);
+  if (totalScale !== 1) ctx.scale(totalScale, totalScale);
 
   const boxW = stable.w;
   const boxH = layout.h;
@@ -347,6 +350,17 @@ export function drawTextClip(
     else ctx.rect(left, top, boxW, boxH);
     ctx.fill();
     ctx.restore();
+  }
+
+  let fillStyle: string | CanvasGradient = clip.color;
+  if (clip.fillGradient?.enabled) {
+    const rad = ((clip.fillGradient.angle ?? 90) * Math.PI) / 180;
+    const dx = Math.cos(rad) * (boxW / 2);
+    const dy = Math.sin(rad) * (boxH / 2);
+    const grad = ctx.createLinearGradient(-dx, -dy, dx, dy);
+    grad.addColorStop(0, clip.fillGradient.from || '#7C5CFF');
+    grad.addColorStop(1, clip.fillGradient.to || '#EC4899');
+    fillStyle = grad;
   }
 
   ctx.textBaseline = 'middle';
@@ -389,18 +403,18 @@ export function drawTextClip(
       ctx.lineWidth = strokeW * 2;
       ctx.strokeText(line.text, x, cy);
       clearShadow();
-      ctx.fillStyle = clip.color;
+      ctx.fillStyle = fillStyle;
       ctx.fillText(line.text, x, cy);
     } else {
       setShadow();
-      ctx.fillStyle = clip.color;
+      ctx.fillStyle = fillStyle;
       ctx.fillText(line.text, x, cy);
       clearShadow();
     }
 
     if (clip.underline || clip.strikethrough) {
       const thick = Math.max(1, line.fontPx / 15);
-      ctx.fillStyle = clip.color;
+      ctx.fillStyle = fillStyle;
       if (clip.underline) {
         ctx.fillRect(x, cy + line.fontPx * 0.4, line.width, thick);
       }
@@ -412,5 +426,11 @@ export function drawTextClip(
     y += lh;
   }
   ctx.restore();
-  return stable;
+  return {
+    cx: stable.cx,
+    cy: stable.cy,
+    w: stable.w * clipScale,
+    h: stable.h * clipScale,
+    rotation: stable.rotation,
+  };
 }
