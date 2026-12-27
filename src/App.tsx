@@ -18,6 +18,7 @@ const CanvasPage = lazy(() => import('./pages/CanvasPage'));
 const BoardPage = lazy(() => import('./pages/BoardPage'));
 const PhotoPage = lazy(() => import('./pages/PhotoPage'));
 const AudioPage = lazy(() => import('./pages/AudioPage'));
+const WebPage = lazy(() => import('./pages/WebPage'));
 const CodePage = lazy(() => import('./pages/CodePage'));
 const BrainPage = lazy(() => import('./pages/BrainPage'));
 const ShowcasePage = lazy(() => import('./pages/ShowcasePage'));
@@ -54,6 +55,14 @@ export function App() {
           element={
             <Suspense fallback={<RouteLoading />}>
               <AudioPage />
+            </Suspense>
+          }
+        />
+        <Route
+          path="web"
+          element={
+            <Suspense fallback={<RouteLoading />}>
+              <WebPage />
             </Suspense>
           }
         />

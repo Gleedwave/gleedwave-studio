@@ -106,6 +106,20 @@ export const STUDIO_TOOLS: StudioTool[] = [
     coiBenefit: 'Ready for AudioWorklet & WASM DSP processors',
   },
   {
+    id: 'web',
+    path: '/web',
+    name: 'Gleedwave Web',
+    shortName: 'Web',
+    category: 'Website',
+    tagline: 'Website templates & AI visual builder',
+    description:
+      'Figma + Lovable hybrid website builder with 24 R2 starter templates, responsive breakpoints, 1,960 Google Fonts, AI section generation, and clean HTML/ZIP export.',
+    engine: 'Visual DOM · 24 R2 Templates',
+    status: 'live',
+    accent: '#7c3aed',
+    coiBenefit: '100% COEP-isolated live canvas & local ZIP export',
+  },
+  {
     id: 'code',
     path: '/code',
     name: 'Gleedwave Code',

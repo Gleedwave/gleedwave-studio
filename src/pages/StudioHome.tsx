@@ -100,6 +100,14 @@ const QUICK_LAUNCH_CARDS: QuickLaunchCardDef[] = [
     tint: 'emerald',
   },
   {
+    id: 'quick-card-web',
+    title: 'Web (AI Builder)',
+    subtitle: '24 Website templates · Visual & AI builder',
+    toolId: 'web',
+    path: '/web',
+    tint: 'violet',
+  },
+  {
     id: 'quick-card-board',
     title: 'Whiteboard (Board)',
     subtitle: 'Collaborate freely · Flowcharts & brainstorming',
@@ -146,6 +154,13 @@ const SLASH_COMMANDS: {
     desc: 'Multi-track DAW & waveform studio',
     toolId: 'audio',
     path: '/audio',
+  },
+  {
+    cmd: '/web',
+    label: 'Web',
+    desc: 'Website templates & AI visual builder',
+    toolId: 'web',
+    path: '/web',
   },
   {
     cmd: '/board',

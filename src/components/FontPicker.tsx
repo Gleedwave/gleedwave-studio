@@ -177,7 +177,7 @@ export function FontPicker({
 
     const isDark =
       document.documentElement.dataset.theme === 'dark' ||
-      Boolean(el.closest('.cut-dark, .photo-ws.dark'));
+      Boolean(el.closest('.cut-dark, .photo-ws.dark, .web-ws.dark'));
 
     setPopoverStyle({ top, left, isDark });
   }, [align]);

@@ -14,7 +14,7 @@ import {
 import { ingestImageFile } from '../components/canvas/canvasStorage';
 import type { CanvasDocument } from '../components/canvas/types';
 
-export type StudioToolId = 'canvas' | 'cut' | 'photo' | 'stage' | 'board' | 'audio' | 'code';
+export type StudioToolId = 'canvas' | 'cut' | 'photo' | 'stage' | 'board' | 'audio' | 'web' | 'code';
 
 export interface InferredToolRoute {
   toolId: StudioToolId;
@@ -41,6 +41,20 @@ export function getProjectRoute(project: StudioProjectSummary): string {
 
 export function inferToolFromPrompt(rawPrompt: string): InferredToolRoute {
   const lower = rawPrompt.trim().toLowerCase();
+
+  if (
+    /\b(website|landing page|homepage|saas site|portfolio site|web builder|storefront|ecommerce site|web template)\b/.test(
+      lower,
+    )
+  ) {
+    return {
+      toolId: 'web',
+      label: 'Web',
+      category: 'Website',
+      path: '/web',
+      reason: 'Website templates & AI builder',
+    };
+  }
 
   if (
     /\b(video|cut|trim|clip|reel|shorts|footage|timeline|mp4|webm|montage|trailer|vlog|subtitles?|caption video|edit a video)\b/.test(

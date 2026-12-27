@@ -7,6 +7,7 @@ import {
   LayoutTemplate,
   Image as ImageIcon,
   Music,
+  Globe,
   PenTool,
   Box,
   HardDrive,
@@ -32,6 +33,7 @@ export const GLEEDWAVE_STUDIO_APPS: SuiteAppEntry[] = [
   { id: 'design', label: 'Design', href: '/design', accent: '#14b8a6', Icon: LayoutTemplate },
   { id: 'photo', label: 'Photo', href: '/photo', accent: '#0ea5e9', Icon: ImageIcon },
   { id: 'audio', label: 'Audio', href: '/audio', accent: '#10b981', Icon: Music },
+  { id: 'web', label: 'Web', href: '/web', accent: '#7c3aed', Icon: Globe },
   { id: 'board', label: 'Board', href: '/board', accent: '#6366f1', Icon: PenTool },
   { id: 'stage', label: 'Stage', href: '/stage', accent: '#3b82f6', Icon: Box },
 ];

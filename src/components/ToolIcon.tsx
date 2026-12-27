@@ -6,6 +6,7 @@ import {
   Image,
   AudioWaveform,
   Code2,
+  Globe,
   Sparkles,
 } from 'lucide-react';
 
@@ -29,6 +30,8 @@ export function ToolIcon({ toolId, size = 17, color }: ToolIconProps) {
       return <Image size={size} color={color} />;
     case 'audio':
       return <AudioWaveform size={size} color={color} />;
+    case 'web':
+      return <Globe size={size} color={color} />;
     case 'code':
       return <Code2 size={size} color={color} />;
     default:
