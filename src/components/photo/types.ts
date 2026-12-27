@@ -3,6 +3,7 @@ import type { CubeLutData } from '../../lib/colorPresets';
 export type CanvasTheme = 'dark' | 'light';
 
 export type PhotoLeftTab =
+  | 'images'
   | 'transform'
   | 'adjust'
   | 'effects'
@@ -453,6 +454,29 @@ export interface PhotoProjectState extends PhotoDocumentSnapshot {
   snapEnabled: boolean;
   showGrid: boolean;
   exportQuality: number; // 0.1..1 for JPG/WebP
+}
+
+export type FilmstripSource = 'project' | 'imported' | 'stock';
+
+export type FilmstripFilter = 'all' | 'project' | 'imported' | 'favorites' | 'stock';
+
+export interface FilmstripPhotoItem {
+  id: string;
+  title: string;
+  source: FilmstripSource;
+  thumbUrl: string;
+  fullUrl: string;
+  width: number;
+  height: number;
+  stockId?: string;
+  snapshot?: PhotoDocumentSnapshot;
+  edited?: boolean;
+}
+
+export interface CopiedPhotoEdits {
+  adjustments: Partial<ColorAdjustments>;
+  activeLut: ActiveLutState | null;
+  sourceTitle: string;
 }
 
 export interface SnapGuide {

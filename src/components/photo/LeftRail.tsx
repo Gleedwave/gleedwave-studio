@@ -56,6 +56,7 @@ import {
   type CropRect,
   type DocumentBorderConfig,
   type DocumentBorderStyle,
+  type FilmstripPhotoItem,
   type FrameMaskKind,
   type ImageLayer,
   type LayerBlendMode,
@@ -68,7 +69,9 @@ import {
 import { CANVAS_SIZE_PRESETS } from './templates';
 import { AdjustmentsPanel } from './AdjustmentsPanel';
 import { EffectsPanel } from './EffectsPanel';
+import { ImagesPanel } from './ImagesPanel';
 import type { MagicWandSelection } from './retouchEngine';
+import type { PhotoLibraryItem } from '../../photo/photoLibrary';
 
 interface LeftRailProps {
   activeTab: PhotoLeftTab;
@@ -149,9 +152,19 @@ interface LeftRailProps {
   onToggleClippingMask: (id: string) => void;
   onMergeDown: (id: string) => void;
   onFlattenLayers: () => void;
+  // Images Library & Imported Photos
+  importedPhotos: FilmstripPhotoItem[];
+  favoriteIds: Set<string>;
+  activePhotoId: string | null;
+  onToggleFavorite: (id: string) => void;
+  onOpenStockAsBase: (item: PhotoLibraryItem) => void;
+  onAddStockAsLayer: (item: PhotoLibraryItem) => void;
+  onOpenImportedAsBase: (item: FilmstripPhotoItem) => void;
+  onAddImportedAsLayer: (item: FilmstripPhotoItem) => void;
 }
 
 const RAIL_TABS: { id: PhotoLeftTab; label: string; title: string; Icon: typeof Crop }[] = [
+  { id: 'images', label: 'Images', title: 'Images & Stock 100', Icon: ImageIcon },
   { id: 'transform', label: 'Edit', title: 'Transform & Edit', Icon: Crop },
   { id: 'adjust', label: 'Adjust', title: 'Tone, Light & Color', Icon: SlidersHorizontal },
   { id: 'effects', label: 'Effects', title: 'Filters, LUTs & Effects', Icon: Sparkles },
@@ -272,6 +285,14 @@ export function LeftRail({
   onToggleClippingMask,
   onMergeDown,
   onFlattenLayers,
+  importedPhotos,
+  favoriteIds,
+  activePhotoId,
+  onToggleFavorite,
+  onOpenStockAsBase,
+  onAddStockAsLayer,
+  onOpenImportedAsBase,
+  onAddImportedAsLayer,
 }: LeftRailProps) {
   const [dragFromBottomIdx, setDragFromBottomIdx] = useState<number | null>(null);
   const [dragOverBottomIdx, setDragOverBottomIdx] = useState<number | null>(null);
@@ -362,6 +383,21 @@ export function LeftRail({
           </div>
 
           <div className="photo-drawer-body">
+            {/* 0. IMAGES LIBRARY (100 Curated R2 Stock Photos + Imported Photos) */}
+            {activeTab === 'images' && (
+              <ImagesPanel
+                importedPhotos={importedPhotos}
+                favoriteIds={favoriteIds}
+                activePhotoId={activePhotoId}
+                onToggleFavorite={onToggleFavorite}
+                onUploadClick={onUploadImageClick}
+                onOpenStockAsBase={onOpenStockAsBase}
+                onAddStockAsLayer={onAddStockAsLayer}
+                onOpenImportedAsBase={onOpenImportedAsBase}
+                onAddImportedAsLayer={onAddImportedAsLayer}
+              />
+            )}
+
             {/* 1. TRANSFORM / EDIT (Geometry & Quick Fix ONLY — zero Light/Color/LUT duplicates) */}
             {activeTab === 'transform' && (
               <>

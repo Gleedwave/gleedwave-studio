@@ -38,12 +38,17 @@ import {
   DEFAULT_DOCUMENT_BORDER,
   DEFAULT_RETOUCH_SETTINGS,
   createLayerId,
+  isNeutralAdjustments,
+  type ActiveLutState,
   type AdjustmentLayer,
   type ColorAdjustments,
+  type CopiedPhotoEdits,
   type CropAspectPreset,
   type CropRect,
   type DocumentBorderConfig,
   type ExportMime,
+  type FilmstripFilter,
+  type FilmstripPhotoItem,
   type FrameMaskKind,
   type ImageLayer,
   type PhotoDocumentSnapshot,
@@ -70,6 +75,7 @@ import { KonvaStage, type KonvaStageHandle } from '../components/photo/KonvaStag
 import { LeftRail } from '../components/photo/LeftRail';
 import { PropertiesPanel } from '../components/photo/PropertiesPanel';
 import { PhotoExportModal } from '../components/photo/PhotoExportModal';
+import { PhotoFilmstrip } from '../components/photo/PhotoFilmstrip';
 import { computeAutoFixAdjustments } from '../components/photo/colorEngine';
 import { loadHtmlImage } from '../components/photo/renderPipeline';
 import {
@@ -78,10 +84,104 @@ import {
   selectionToMaskDataUrl,
   type MagicWandSelection,
 } from '../components/photo/retouchEngine';
+import {
+  PHOTO_STARTER_LIBRARY,
+  type PhotoLibraryItem,
+} from '../photo/photoLibrary';
 import type { TextPreset } from '../lib/textPresets';
 import '../components/photo/photoEditor.css';
 
 const MAX_HISTORY = 50;
+const FILMSTRIP_COLLAPSED_KEY = 'gleedwave.photo.filmstrip.collapsed.v1';
+const PHOTO_FAVORITES_KEY = 'gleedwave.photo.favorites.v1';
+
+const FALLBACK_CANVAS_THUMB =
+  'data:image/svg+xml;utf8,' +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="120" viewBox="0 0 160 120"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#1e293b"/><stop offset="100%" stop-color="#0f172a"/></linearGradient></defs><rect width="160" height="120" fill="url(#g)"/><rect x="34" y="28" width="92" height="64" rx="8" fill="none" stroke="#475569" stroke-width="2"/><circle cx="62" cy="50" r="7" fill="#3b82f6"/><path d="M44 82l24-22 18 16 14-12 16 18z" fill="#334155"/></svg>',
+  );
+
+function isSnapshotEdited(snap: PhotoDocumentSnapshot): boolean {
+  if (!isNeutralAdjustments(snap.adjustments)) return true;
+  if (snap.activePresetId) return true;
+  if (snap.layers.length > 1) return true;
+  for (const l of snap.layers) {
+    if (l.kind === 'image') {
+      if (!isNeutralAdjustments(l.adjustments)) return true;
+      if (l.activeLut) return true;
+      if (l.rotation !== 0 || l.flipX || l.flipY) return true;
+      if (l.frameMask && l.frameMask !== 'none') return true;
+    } else {
+      return true;
+    }
+  }
+  return false;
+}
+
+function getSnapshotThumbUrl(snap: PhotoDocumentSnapshot): string {
+  for (let i = snap.layers.length - 1; i >= 0; i--) {
+    const l = snap.layers[i];
+    if (l.kind === 'image' && l.src) return l.src;
+  }
+  return FALLBACK_CANVAS_THUMB;
+}
+
+function buildStockPhotoSnapshot(item: PhotoLibraryItem): PhotoDocumentSnapshot {
+  const baseLayer: ImageLayer = {
+    id: createLayerId('img'),
+    name: item.title,
+    kind: 'image',
+    visible: true,
+    locked: false,
+    opacity: 100,
+    blendMode: 'normal',
+    x: 0,
+    y: 0,
+    width: item.width,
+    height: item.height,
+    rotation: 0,
+    flipX: false,
+    flipY: false,
+    src: item.fullUrl,
+    naturalWidth: item.width,
+    naturalHeight: item.height,
+    adjustments: { ...DEFAULT_ADJUSTMENTS },
+    activeLut: null,
+  };
+  return {
+    docWidth: item.width,
+    docHeight: item.height,
+    backgroundColor: '#0f172a',
+    transparentBackground: false,
+    border: { ...DEFAULT_DOCUMENT_BORDER },
+    layers: [baseLayer],
+    selectedLayerId: baseLayer.id,
+    adjustments: { ...DEFAULT_ADJUSTMENTS },
+    activePresetId: null,
+  };
+}
+
+function readStoredFavorites(): Set<string> {
+  try {
+    const raw = window.localStorage.getItem(PHOTO_FAVORITES_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return new Set(parsed.filter((v): v is string => typeof v === 'string'));
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return new Set();
+}
+
+function readStoredFilmstripCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(FILMSTRIP_COLLAPSED_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
 
 let cachedInitialProject: PhotoProjectState | null = null;
 
@@ -178,6 +278,7 @@ export default function PhotoPage() {
 
   const stageRef = useRef<KonvaStageHandle | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const filmstripInputRef = useRef<HTMLInputElement | null>(null);
   const replaceImageInputRef = useRef<HTMLInputElement | null>(null);
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
   const interactionSnapshotRef = useRef<PhotoDocumentSnapshot | null>(null);
@@ -186,7 +287,7 @@ export default function PhotoPage() {
 
   const navigate = useNavigate();
   const [topNavMode, setTopNavMode] = useState<'new' | 'library' | 'edit' | 'export'>('edit');
-  const [leftTab, setLeftTab] = useState<PhotoLeftTab>('transform');
+  const [leftTab, setLeftTab] = useState<PhotoLeftTab>('images');
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [rightCollapsed, setRightCollapsed] = useState(false);
   const [showBefore, setShowBefore] = useState(false);
@@ -196,6 +297,31 @@ export default function PhotoPage() {
   const [stockPickerOpen, setStockPickerOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [newProjectModalOpen, setNewProjectModalOpen] = useState(false);
+
+  // Lightroom-style Bottom Photos Filmstrip & Multi-Photo State
+  const [filmstripCollapsed, setFilmstripCollapsed] = useState<boolean>(
+    readStoredFilmstripCollapsed,
+  );
+  const [filmstripFilter, setFilmstripFilter] = useState<FilmstripFilter>('all');
+  const [favoriteIds, setFavoriteIds] = useState<Set<string>>(readStoredFavorites);
+  const [copiedEdits, setCopiedEdits] = useState<CopiedPhotoEdits | null>(null);
+  const [activePhotoId, setActivePhotoId] = useState<string>('project-main');
+  const [projectPhotos, setProjectPhotos] = useState<FilmstripPhotoItem[]>(() => {
+    const snap = extractSnapshot(state);
+    return [
+      {
+        id: 'project-main',
+        title: projectName || 'Studio Photo',
+        source: 'project',
+        thumbUrl: getSnapshotThumbUrl(snap),
+        fullUrl: getSnapshotThumbUrl(snap),
+        width: snap.docWidth,
+        height: snap.docHeight,
+        snapshot: snap,
+        edited: isSnapshotEdited(snap),
+      },
+    ];
+  });
 
   // Interactive Transform / Crop / Straighten state
   const [cropRect, setCropRect] = useState<CropRect | null>(null);
@@ -1013,6 +1139,488 @@ export default function PhotoPage() {
     }
   };
 
+  // ============================================================
+  // Lightroom-Style Multi-Photo Filmstrip & Stock 100 Actions
+  // ============================================================
+
+  // Keep the active filmstrip entry's edited badge & thumbnail in sync with live edits
+  useEffect(() => {
+    const liveSnap = extractSnapshot(state);
+    const liveEdited = isSnapshotEdited(liveSnap);
+    const liveThumb = getSnapshotThumbUrl(liveSnap);
+    setProjectPhotos((prev) =>
+      prev.map((item) => {
+        if (item.id !== activePhotoId) return item;
+        const nextThumb =
+          item.source === 'stock'
+            ? item.thumbUrl
+            : liveThumb !== FALLBACK_CANVAS_THUMB
+              ? liveThumb
+              : item.thumbUrl;
+        if (
+          item.edited === liveEdited &&
+          item.thumbUrl === nextThumb &&
+          item.width === liveSnap.docWidth &&
+          item.height === liveSnap.docHeight
+        ) {
+          return item;
+        }
+        return {
+          ...item,
+          thumbUrl: nextThumb,
+          width: liveSnap.docWidth,
+          height: liveSnap.docHeight,
+          edited: liveEdited,
+        };
+      }),
+    );
+  }, [state, activePhotoId]);
+
+  const importedPhotos = useMemo(
+    () => projectPhotos.filter((p) => p.source === 'imported'),
+    [projectPhotos],
+  );
+
+  const handleToggleFilmstripCollapsed = useCallback(() => {
+    setFilmstripCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(FILMSTRIP_COLLAPSED_KEY, String(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
+  const handleToggleFavorite = useCallback((id: string) => {
+    setFavoriteIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      try {
+        window.localStorage.setItem(PHOTO_FAVORITES_KEY, JSON.stringify([...next]));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
+  const activateSnapshot = useCallback(
+    (snap: PhotoDocumentSnapshot, nextId: string, nextTitle?: string) => {
+      interactionSnapshotRef.current = null;
+      setCropRect(null);
+      setStraightenDeg(0);
+      setShowBefore(false);
+      setPast([]);
+      setFuture([]);
+      setActivePhotoId(nextId);
+      setProjectState((prev) => ({
+        ...prev,
+        ...snap,
+      }));
+      if (nextTitle) {
+        setProjectName(nextTitle);
+      }
+      window.requestAnimationFrame(() =>
+        stageRef.current?.fitToScreen(snap.docWidth, snap.docHeight),
+      );
+    },
+    [setProjectState, setProjectName],
+  );
+
+  const projectPhotosRef = useRef(projectPhotos);
+  projectPhotosRef.current = projectPhotos;
+
+  const handleSelectProjectPhoto = useCallback(
+    (targetId: string) => {
+      if (targetId === activePhotoId) return;
+      const currentSnap = extractSnapshot(stateRef.current);
+      const currentEdited = isSnapshotEdited(currentSnap);
+
+      const found = projectPhotosRef.current.find((item) => item.id === targetId);
+      const targetSnapshot = found?.snapshot ?? null;
+      const targetTitle = found?.title;
+
+      setProjectPhotos((prev) =>
+        prev.map((item) =>
+          item.id === activePhotoId
+            ? {
+                ...item,
+                snapshot: currentSnap,
+                edited: currentEdited,
+                width: currentSnap.docWidth,
+                height: currentSnap.docHeight,
+              }
+            : item,
+        ),
+      );
+
+      if (targetSnapshot) {
+        activateSnapshot(targetSnapshot, targetId, targetTitle);
+      }
+    },
+    [activePhotoId, activateSnapshot],
+  );
+
+  const handleOpenStockAsBase = useCallback(
+    (item: PhotoLibraryItem) => {
+      if (item.id === activePhotoId) {
+        showToast(`"${item.title}" is already open.`);
+        return;
+      }
+      const currentSnap = extractSnapshot(stateRef.current);
+      const currentEdited = isSnapshotEdited(currentSnap);
+
+      const existing = projectPhotosRef.current.find((p) => p.id === item.id);
+      const nextSnap = existing?.snapshot ?? buildStockPhotoSnapshot(item);
+
+      setProjectPhotos((prev) => {
+        const saved = prev.map((p) =>
+          p.id === activePhotoId
+            ? {
+                ...p,
+                snapshot: currentSnap,
+                edited: currentEdited,
+                width: currentSnap.docWidth,
+                height: currentSnap.docHeight,
+              }
+            : p,
+        );
+        if (saved.some((p) => p.id === item.id)) {
+          return saved;
+        }
+        const entry: FilmstripPhotoItem = {
+          id: item.id,
+          title: item.title,
+          source: 'stock',
+          thumbUrl: item.thumbUrl,
+          fullUrl: item.fullUrl,
+          width: item.width,
+          height: item.height,
+          stockId: item.id,
+          snapshot: nextSnap,
+          edited: false,
+        };
+        return [...saved, entry];
+      });
+
+      activateSnapshot(nextSnap, item.id, item.title);
+      showToast(`Opened "${item.title}" as base photo.`);
+    },
+    [activePhotoId, activateSnapshot, showToast],
+  );
+
+  const addRemoteOrLocalAsLayer = useCallback(
+    (title: string, src: string, naturalWidth: number, naturalHeight: number) => {
+      const docW = stateRef.current.docWidth;
+      const docH = stateRef.current.docHeight;
+      const scale = Math.min((docW * 0.72) / Math.max(1, naturalWidth), (docH * 0.72) / Math.max(1, naturalHeight), 1);
+      const w = Math.max(48, Math.round(naturalWidth * scale));
+      const h = Math.max(48, Math.round(naturalHeight * scale));
+      const layer: ImageLayer = {
+        id: createLayerId('img'),
+        name: title,
+        kind: 'image',
+        visible: true,
+        locked: false,
+        opacity: 100,
+        blendMode: 'normal',
+        x: Math.round((docW - w) / 2),
+        y: Math.round((docH - h) / 2),
+        width: w,
+        height: h,
+        rotation: 0,
+        flipX: false,
+        flipY: false,
+        src,
+        naturalWidth,
+        naturalHeight,
+        adjustments: { ...DEFAULT_ADJUSTMENTS },
+        activeLut: null,
+      };
+      commitDocChange((prev) => ({
+        ...prev,
+        layers: [...prev.layers, layer],
+        selectedLayerId: layer.id,
+      }));
+      setRightCollapsed(false);
+      showToast(`Added "${title}" as a layer.`);
+    },
+    [commitDocChange, showToast],
+  );
+
+  const handleAddStockAsLayer = useCallback(
+    (item: PhotoLibraryItem) => {
+      addRemoteOrLocalAsLayer(item.title, item.fullUrl, item.width, item.height);
+    },
+    [addRemoteOrLocalAsLayer],
+  );
+
+  const handleOpenImportedAsBase = useCallback(
+    (item: FilmstripPhotoItem) => {
+      handleSelectProjectPhoto(item.id);
+    },
+    [handleSelectProjectPhoto],
+  );
+
+  const handleAddImportedAsLayer = useCallback(
+    (item: FilmstripPhotoItem) => {
+      addRemoteOrLocalAsLayer(item.title, item.fullUrl, item.width, item.height);
+    },
+    [addRemoteOrLocalAsLayer],
+  );
+
+  const handleImportFilmstripFiles = useCallback(
+    async (files: FileList | File[]) => {
+      const list = Array.from(files).filter(
+        (f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp|avif|svg)$/i.test(f.name),
+      );
+      if (list.length === 0) return;
+
+      const currentSnap = extractSnapshot(stateRef.current);
+      const currentEdited = isSnapshotEdited(currentSnap);
+      const created: FilmstripPhotoItem[] = [];
+
+      for (const file of list) {
+        try {
+          const { layer, naturalWidth, naturalHeight } = await readImageFileToLayer(
+            file,
+            stateRef.current.docWidth,
+            stateRef.current.docHeight,
+          );
+          const fullLayer: ImageLayer = {
+            ...layer,
+            x: 0,
+            y: 0,
+            width: naturalWidth,
+            height: naturalHeight,
+          };
+          const snap: PhotoDocumentSnapshot = {
+            docWidth: naturalWidth,
+            docHeight: naturalHeight,
+            backgroundColor: '#0f172a',
+            transparentBackground: false,
+            border: { ...DEFAULT_DOCUMENT_BORDER },
+            layers: [fullLayer],
+            selectedLayerId: fullLayer.id,
+            adjustments: { ...DEFAULT_ADJUSTMENTS },
+            activePresetId: null,
+          };
+          created.push({
+            id: createLayerId('photo'),
+            title: file.name.replace(/\.[^.]+$/, '') || 'Imported Photo',
+            source: 'imported',
+            thumbUrl: fullLayer.src,
+            fullUrl: fullLayer.src,
+            width: naturalWidth,
+            height: naturalHeight,
+            snapshot: snap,
+            edited: false,
+          });
+        } catch {
+          // skip unreadable file
+        }
+      }
+
+      if (created.length === 0) return;
+
+      setProjectPhotos((prev) => [
+        ...prev.map((p) =>
+          p.id === activePhotoId
+            ? { ...p, snapshot: currentSnap, edited: currentEdited }
+            : p,
+        ),
+        ...created,
+      ]);
+
+      const first = created[0];
+      if (first.snapshot) {
+        activateSnapshot(first.snapshot, first.id, first.title);
+      }
+      showToast(`Imported ${created.length} photo${created.length === 1 ? '' : 's'} to filmstrip.`);
+    },
+    [activePhotoId, activateSnapshot, showToast],
+  );
+
+  const handleFilmstripFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files && e.target.files.length > 0) {
+      void handleImportFilmstripFiles(e.target.files);
+      e.target.value = '';
+    }
+  };
+
+  const applyEditsToSnapshot = useCallback(
+    (
+      snap: PhotoDocumentSnapshot,
+      adj: Partial<ColorAdjustments>,
+      lut: ActiveLutState | null,
+    ): PhotoDocumentSnapshot => {
+      let appliedToLayer = false;
+      const nextLayers = snap.layers.map((l) => {
+        if (l.kind === 'image') {
+          appliedToLayer = true;
+          return {
+            ...l,
+            adjustments: { ...DEFAULT_ADJUSTMENTS, ...adj },
+            activeLut: lut ? { ...lut } : null,
+          };
+        }
+        return l;
+      });
+      return {
+        ...snap,
+        layers: nextLayers,
+        adjustments: appliedToLayer
+          ? { ...DEFAULT_ADJUSTMENTS }
+          : { ...DEFAULT_ADJUSTMENTS, ...adj },
+        activePresetId: lut?.id ?? null,
+      };
+    },
+    [],
+  );
+
+  const handleCopyEdits = useCallback(
+    (photoId?: string) => {
+      const targetId = photoId ?? activePhotoId;
+      let adj: Partial<ColorAdjustments> = { ...DEFAULT_ADJUSTMENTS };
+      let lut: ActiveLutState | null = null;
+      let sourceTitle = projectName;
+
+      if (targetId === activePhotoId) {
+        if (targetImageLayer) {
+          adj = { ...DEFAULT_ADJUSTMENTS, ...(targetImageLayer.adjustments ?? {}) };
+          lut = targetImageLayer.activeLut ? { ...targetImageLayer.activeLut } : null;
+          sourceTitle = targetImageLayer.name || projectName;
+        } else {
+          adj = { ...stateRef.current.adjustments };
+        }
+      } else {
+        const entry = projectPhotos.find((p) => p.id === targetId);
+        if (entry?.snapshot) {
+          const imgLayer = [...entry.snapshot.layers]
+            .reverse()
+            .find((l): l is ImageLayer => l.kind === 'image');
+          adj = { ...DEFAULT_ADJUSTMENTS, ...(imgLayer?.adjustments ?? entry.snapshot.adjustments) };
+          lut = imgLayer?.activeLut ? { ...imgLayer.activeLut } : null;
+          sourceTitle = entry.title;
+        } else {
+          const stock = PHOTO_STARTER_LIBRARY.find((s) => s.id === targetId);
+          sourceTitle = stock?.title ?? 'Photo';
+        }
+      }
+
+      setCopiedEdits({ adjustments: adj, activeLut: lut, sourceTitle });
+      showToast(`Copied edits from "${sourceTitle}".`);
+    },
+    [activePhotoId, targetImageLayer, projectName, projectPhotos, showToast],
+  );
+
+  const handlePasteEdits = useCallback(
+    (photoId?: string) => {
+      if (!copiedEdits) {
+        showToast('Copy edits from a photo first.');
+        return;
+      }
+      const targetId = photoId ?? activePhotoId;
+
+      if (targetId === activePhotoId) {
+        setShowBefore(false);
+        commitDocChange((prev) => {
+          const updated = applyEditsToSnapshot(
+            extractSnapshot(prev),
+            copiedEdits.adjustments,
+            copiedEdits.activeLut,
+          );
+          return { ...prev, ...updated };
+        });
+        showToast(`Pasted edits from "${copiedEdits.sourceTitle}".`);
+        return;
+      }
+
+      setProjectPhotos((prev) => {
+        const exists = prev.some((p) => p.id === targetId);
+        if (exists) {
+          return prev.map((p) => {
+            if (p.id !== targetId || !p.snapshot) return p;
+            const updatedSnap = applyEditsToSnapshot(
+              p.snapshot,
+              copiedEdits.adjustments,
+              copiedEdits.activeLut,
+            );
+            return { ...p, snapshot: updatedSnap, edited: isSnapshotEdited(updatedSnap) };
+          });
+        }
+        const stock = PHOTO_STARTER_LIBRARY.find((s) => s.id === targetId);
+        if (!stock) return prev;
+        const baseSnap = buildStockPhotoSnapshot(stock);
+        const updatedSnap = applyEditsToSnapshot(
+          baseSnap,
+          copiedEdits.adjustments,
+          copiedEdits.activeLut,
+        );
+        return [
+          ...prev,
+          {
+            id: stock.id,
+            title: stock.title,
+            source: 'stock',
+            thumbUrl: stock.thumbUrl,
+            fullUrl: stock.fullUrl,
+            width: stock.width,
+            height: stock.height,
+            stockId: stock.id,
+            snapshot: updatedSnap,
+            edited: isSnapshotEdited(updatedSnap),
+          },
+        ];
+      });
+      showToast(`Pasted edits from "${copiedEdits.sourceTitle}".`);
+    },
+    [copiedEdits, activePhotoId, commitDocChange, applyEditsToSnapshot, showToast],
+  );
+
+  const handleSyncAllEdits = useCallback(() => {
+    const sourceAdj: Partial<ColorAdjustments> = targetImageLayer
+      ? { ...DEFAULT_ADJUSTMENTS, ...(targetImageLayer.adjustments ?? {}) }
+      : { ...stateRef.current.adjustments };
+    const sourceLut: ActiveLutState | null = targetImageLayer?.activeLut
+      ? { ...targetImageLayer.activeLut }
+      : null;
+
+    let count = 0;
+    setProjectPhotos((prev) =>
+      prev.map((p) => {
+        if (p.id === activePhotoId || !p.snapshot) return p;
+        count += 1;
+        const updatedSnap = applyEditsToSnapshot(p.snapshot, sourceAdj, sourceLut);
+        return { ...p, snapshot: updatedSnap, edited: isSnapshotEdited(updatedSnap) };
+      }),
+    );
+    showToast(`Synced active edits across ${Math.max(1, count)} project photo${count === 1 ? '' : 's'}.`);
+  }, [targetImageLayer, activePhotoId, applyEditsToSnapshot, showToast]);
+
+  const handleRemoveFilmstripPhoto = useCallback(
+    (id: string) => {
+      setProjectPhotos((prev) => {
+        if (prev.length <= 1) return prev;
+        const remaining = prev.filter((p) => p.id !== id);
+        if (id === activePhotoId && remaining.length > 0) {
+          const fallback = remaining[0];
+          if (fallback.snapshot) {
+            window.requestAnimationFrame(() =>
+              activateSnapshot(fallback.snapshot!, fallback.id, fallback.title),
+            );
+          }
+        }
+        return remaining;
+      });
+      showToast('Removed photo from filmstrip.');
+    },
+    [activePhotoId, activateSnapshot, showToast],
+  );
+
   useEffect(() => {
     if (locationHandoffRef.current) return;
     const handoff = location.state as StudioHandoffState | null;
@@ -1359,6 +1967,15 @@ export default function PhotoPage() {
         style={{ display: 'none' }}
       />
       <input
+        ref={filmstripInputRef}
+        id="photo-filmstrip-upload-input"
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/avif,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg"
+        multiple
+        onChange={handleFilmstripFileChange}
+        style={{ display: 'none' }}
+      />
+      <input
         ref={replaceImageInputRef}
         type="file"
         accept="image/png,image/jpeg,image/webp,image/avif,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg"
@@ -1424,7 +2041,8 @@ export default function PhotoPage() {
                 if (tab.id === 'new') {
                   setNewProjectModalOpen(true);
                 } else if (tab.id === 'library') {
-                  setStockPickerOpen(true);
+                  setLeftTab('images');
+                  setLeftCollapsed(false);
                 } else if (tab.id === 'edit') {
                   setLeftCollapsed(false);
                 } else if (tab.id === 'export') {
@@ -1597,6 +2215,14 @@ export default function PhotoPage() {
           onToggleClippingMask={handleToggleClippingMask}
           onMergeDown={handleMergeDown}
           onFlattenLayers={() => void handleFlattenLayers()}
+          importedPhotos={importedPhotos}
+          favoriteIds={favoriteIds}
+          activePhotoId={activePhotoId}
+          onToggleFavorite={handleToggleFavorite}
+          onOpenStockAsBase={handleOpenStockAsBase}
+          onAddStockAsLayer={handleAddStockAsLayer}
+          onOpenImportedAsBase={handleOpenImportedAsBase}
+          onAddImportedAsLayer={handleAddImportedAsLayer}
         />
 
         <KonvaStage
@@ -1652,7 +2278,10 @@ export default function PhotoPage() {
           onCommitRetouchImage={handleCommitRetouchImage}
           onDropFiles={(files) => void importImageFiles(files, false)}
           onUploadImageClick={() => imageInputRef.current?.click()}
-          onOpenStockPhotos={() => setStockPickerOpen(true)}
+          onOpenStockPhotos={() => {
+            setLeftTab('images');
+            setLeftCollapsed(false);
+          }}
         />
 
         <PropertiesPanel
@@ -1692,6 +2321,26 @@ export default function PhotoPage() {
           }}
         />
       </div>
+
+      {/* Lightroom-style Bottom Photos Filmstrip */}
+      <PhotoFilmstrip
+        collapsed={filmstripCollapsed}
+        onToggleCollapsed={handleToggleFilmstripCollapsed}
+        filter={filmstripFilter}
+        onChangeFilter={setFilmstripFilter}
+        projectPhotos={projectPhotos}
+        activePhotoId={activePhotoId}
+        favoriteIds={favoriteIds}
+        copiedEdits={copiedEdits}
+        onSelectProjectPhoto={handleSelectProjectPhoto}
+        onSelectStockPhoto={handleOpenStockAsBase}
+        onImportPhotosClick={() => filmstripInputRef.current?.click()}
+        onToggleFavorite={handleToggleFavorite}
+        onCopyEdits={handleCopyEdits}
+        onPasteEdits={handlePasteEdits}
+        onSyncAllEdits={handleSyncAllEdits}
+        onRemovePhoto={handleRemoveFilmstripPhoto}
+      />
 
       {/* New Project / Templates Modal */}
       {newProjectModalOpen && (
