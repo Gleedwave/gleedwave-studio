@@ -12,7 +12,7 @@ const PREFS_STORAGE_KEY = 'gleedwave_studio_prefs_v1';
 const PREFS_CHANGED_EVENT = 'gleedwave:prefs-changed';
 
 const DEFAULT_PREFS: StudioPrefs = {
-  theme: 'dark',
+  theme: 'light',
   displayName: 'Dingnoei',
   sidebarCollapsed: false,
 };
