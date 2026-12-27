@@ -14,11 +14,14 @@ import {
   Copy,
   Disc3,
   Drum,
+  Film,
+  Flag,
   Guitar,
   Layers,
   Magnet,
   Mic,
   Music2,
+  PanelBottom,
   Piano,
   Plus,
   Scissors,
@@ -35,6 +38,9 @@ import {
   type AutomationParam,
   type AutomationPoint,
   type DawTrack,
+  type EditMode,
+  type GridResolution,
+  type TimelineMarker,
   type TrackKind,
 } from '../types';
 import { computeTrackCrossfades } from '../webAudioEngine';
@@ -49,6 +55,12 @@ interface TimelineWorkspaceProps {
   zoomPxPerSec: number;
   snapEnabled: boolean;
   bpm: number;
+  meter: string;
+  editMode: EditMode;
+  gridResolution: GridResolution;
+  markers: TimelineMarker[];
+  clipsPanelOpen: boolean;
+  bottomDockOpen: boolean;
   punchInEnabled: boolean;
   punchInSec: number;
   punchOutSec: number;
@@ -57,6 +69,14 @@ interface TimelineWorkspaceProps {
   onSelectTrack: (trackId: string) => void;
   onSelectClip: (clipId: string, trackId: string) => void;
   onScrub: (sec: number) => void;
+  onChangeEditMode: (mode: EditMode) => void;
+  onChangeGridResolution: (res: GridResolution) => void;
+  onChangeBpm: (bpm: number) => void;
+  onChangeMeter: (meter: string) => void;
+  onJumpToMarker: (marker: TimelineMarker) => void;
+  onAddMarkerAtPlayhead: () => void;
+  onToggleClipsPanel: () => void;
+  onToggleBottomDock: () => void;
   onToggleRecordArm: () => void;
   onToggleTrackArm: (trackId: string) => void;
   onTogglePunchIn: () => void;
@@ -93,6 +113,7 @@ interface TimelineWorkspaceProps {
   onAddTakeToTrack: (trackId: string) => void;
   onBuildCompToTrack: (trackId: string) => void;
   onDropR2ClipOnTrack?: (r2ClipId: string, trackId: string, startSec: number) => void;
+  onDropProjectClipOnTrack?: (clipId: string, trackId: string, startSec: number) => void;
 }
 
 export function TrackKindIcon({ kind, size = 15 }: { kind: TrackKind; size?: number }) {
@@ -334,6 +355,22 @@ function AutomationLaneSvg({
   );
 }
 
+const EDIT_MODES: { id: EditMode; label: string }[] = [
+  { id: 'shuffle', label: 'SHUFFLE' },
+  { id: 'spot', label: 'SPOT' },
+  { id: 'slip', label: 'SLIP' },
+  { id: 'grid', label: 'GRID' },
+];
+
+const GRID_RESOLUTIONS: { id: GridResolution; label: string; beats: number }[] = [
+  { id: '1/4', label: '1/4 note', beats: 1 },
+  { id: '1/8', label: '1/8 note', beats: 0.5 },
+  { id: '1/16', label: '1/16 note', beats: 0.25 },
+  { id: '1/32', label: '1/32 note', beats: 0.125 },
+];
+
+const METER_OPTIONS = ['4/4', '3/4', '6/8', '5/4'];
+
 export function TimelineWorkspace({
   tracks,
   clips,
@@ -344,6 +381,12 @@ export function TimelineWorkspace({
   zoomPxPerSec,
   snapEnabled,
   bpm,
+  meter,
+  editMode,
+  gridResolution,
+  markers,
+  clipsPanelOpen,
+  bottomDockOpen,
   punchInEnabled,
   punchInSec,
   punchOutSec,
@@ -352,6 +395,14 @@ export function TimelineWorkspace({
   onSelectTrack,
   onSelectClip,
   onScrub,
+  onChangeEditMode,
+  onChangeGridResolution,
+  onChangeBpm,
+  onChangeMeter,
+  onJumpToMarker,
+  onAddMarkerAtPlayhead,
+  onToggleClipsPanel,
+  onToggleBottomDock,
   onToggleRecordArm,
   onToggleTrackArm,
   onTogglePunchIn,
@@ -379,6 +430,7 @@ export function TimelineWorkspace({
   onAddTakeToTrack,
   onBuildCompToTrack,
   onDropR2ClipOnTrack,
+  onDropProjectClipOnTrack,
 }: TimelineWorkspaceProps) {
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [editingTrackId, setEditingTrackId] = useState<string | null>(null);
@@ -422,7 +474,20 @@ export function TimelineWorkspace({
   const timelineWidthPx = Math.max(760, Math.round(timelineSeconds * zoomPxPerSec));
   const playheadLeftPx = Math.max(0, currentTimeSec * zoomPxPerSec);
 
-  const tickStepSec = zoomPxPerSec >= 34 ? 5 : zoomPxPerSec >= 18 ? 10 : 15;
+  const beatsPerBar = Math.max(2, Number(meter.split('/')[0]) || 4);
+  const beatSec = 60 / Math.max(40, bpm);
+  const barSec = beatSec * beatsPerBar;
+  const barStep = zoomPxPerSec * barSec < 42 ? 2 : 1;
+  const barTicks = useMemo(() => {
+    const arr: { bar: number; sec: number }[] = [];
+    const totalBars = Math.ceil(timelineSeconds / barSec) + 1;
+    for (let b = 0; b < totalBars; b += barStep) {
+      arr.push({ bar: b + 1, sec: b * barSec });
+    }
+    return arr;
+  }, [timelineSeconds, barSec, barStep]);
+
+  const tickStepSec = zoomPxPerSec >= 34 ? 5 : zoomPxPerSec >= 18 ? 5 : 10;
   const ticks = useMemo(() => {
     const arr: number[] = [];
     for (let s = 0; s <= timelineSeconds; s += tickStepSec) {
@@ -488,9 +553,20 @@ export function TimelineWorkspace({
     if (!dragClip || dragClip.id !== clip.id) return;
     const dx = e.clientX - dragClip.startClientX;
     let nextSec = Math.max(0, dragClip.origStartSec + dx / zoomPxPerSec);
-    if (snapEnabled) {
-      const beatSec = 60 / Math.max(40, bpm);
-      nextSec = Math.round(nextSec / beatSec) * beatSec;
+    if (editMode === 'grid' || (snapEnabled && editMode !== 'slip')) {
+      const resMeta =
+        GRID_RESOLUTIONS.find((g) => g.id === gridResolution) ?? GRID_RESOLUTIONS[2];
+      const stepSec = beatSec * resMeta.beats;
+      nextSec = Math.round(nextSec / stepSec) * stepSec;
+    } else if (editMode === 'spot') {
+      nextSec = Math.round(nextSec * 10) / 10;
+    } else if (editMode === 'shuffle') {
+      const prevClip = clips
+        .filter((c) => c.trackId === clip.trackId && c.id !== clip.id && c.startSec < nextSec)
+        .sort((a, b) => b.startSec + b.durationSec - (a.startSec + a.durationSec))[0];
+      if (prevClip && Math.abs(nextSec - (prevClip.startSec + prevClip.durationSec)) < 1.2) {
+        nextSec = prevClip.startSec + prevClip.durationSec;
+      }
     }
     onMoveClip(clip.id, Number(nextSec.toFixed(3)));
   };
@@ -508,6 +584,15 @@ export function TimelineWorkspace({
   };
 
   const handleLaneDrop = (e: ReactDragEvent<HTMLDivElement>, trackId: string) => {
+    const projectClipId = e.dataTransfer.getData('application/x-gleedwave-project-clip');
+    if (projectClipId && onDropProjectClipOnTrack) {
+      e.preventDefault();
+      const rect = e.currentTarget.getBoundingClientRect();
+      const relX = Math.max(0, e.clientX - rect.left);
+      const startSec = Number(Math.max(0, relX / zoomPxPerSec).toFixed(2));
+      onDropProjectClipOnTrack(projectClipId, trackId, startSec);
+      return;
+    }
     const r2Id = e.dataTransfer.getData('application/x-gleedwave-r2-clip');
     if (!r2Id || !onDropR2ClipOnTrack) return;
     e.preventDefault();
@@ -521,9 +606,50 @@ export function TimelineWorkspace({
 
   return (
     <section className="audio-timeline-shell" aria-label="Multi-Track Timeline">
-      {/* Compact Toolbar Above Ruler */}
+      {/* Compact Edit Header Controls Above Ruler */}
       <div className="audio-timeline-toolbar">
         <div className="audio-tl-tool-group">
+          {/* Edit Mode Pills: SHUFFLE / SPOT / SLIP / GRID */}
+          <div
+            id="audio-edit-mode-group"
+            className="audio-edit-mode-group"
+            role="group"
+            aria-label="Edit mode"
+          >
+            {EDIT_MODES.map((m) => (
+              <button
+                key={m.id}
+                id={`audio-edit-mode-${m.id}`}
+                type="button"
+                className={`audio-edit-mode-pill ${editMode === m.id ? 'active' : ''}`}
+                aria-pressed={editMode === m.id}
+                onClick={() => onChangeEditMode(m.id)}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Grid Resolution Selector */}
+          <label className="audio-grid-res-wrap" title="Grid resolution">
+            <span className="audio-grid-res-label">Grid</span>
+            <select
+              id="audio-grid-res-select"
+              className="audio-grid-res-select mono"
+              value={gridResolution}
+              onChange={(e) => onChangeGridResolution(e.target.value as GridResolution)}
+              aria-label="Grid resolution"
+            >
+              {GRID_RESOLUTIONS.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <span className="audio-tl-divider" aria-hidden="true" />
+
           <button
             id="audio-tl-record-btn"
             type="button"
@@ -623,6 +749,30 @@ export function TimelineWorkspace({
 
         <div className="audio-tl-right-group">
           <button
+            id="audio-dock-toggle-btn"
+            type="button"
+            className={`audio-tl-pill-toggle ${bottomDockOpen ? 'active' : ''}`}
+            onClick={onToggleBottomDock}
+            aria-pressed={bottomDockOpen}
+            title="Toggle MIDI Editor / Memory Locations / Undo History Dock"
+          >
+            <PanelBottom size={13} />
+            <span>MIDI</span>
+          </button>
+
+          <button
+            id="audio-clips-toggle-btn"
+            type="button"
+            className={`audio-tl-pill-toggle ${clipsPanelOpen ? 'active' : ''}`}
+            onClick={onToggleClipsPanel}
+            aria-pressed={clipsPanelOpen}
+            title="Toggle Clips Panel"
+          >
+            <Film size={13} />
+            <span>Clips</span>
+          </button>
+
+          <button
             id="audio-snap-toggle"
             type="button"
             className={`audio-tl-btn ${snapEnabled ? 'active' : ''}`}
@@ -651,12 +801,36 @@ export function TimelineWorkspace({
         </div>
       </div>
 
-      {/* Main Split: Track Headers Column + Scrollable Lanes & Ruler */}
+      {/* Main Split: Track Headers Column + Scrollable Lanes & Dual Ruler */}
       <div className="audio-timeline-grid">
         {/* Left: Track Headers */}
         <div className="audio-headers-col">
-          <div className="audio-headers-corner">
-            <span>Tracks ({tracks.length})</span>
+          <div className="audio-headers-corner pro-ruler-labels">
+            <div className="audio-ruler-label-row">
+              <span>Bars|Beats</span>
+            </div>
+            <div className="audio-ruler-label-row">
+              <span>Min:Secs</span>
+            </div>
+            <div className="audio-ruler-label-row tempo">
+              <span>Tempo</span>
+            </div>
+            <div className="audio-ruler-label-row meter">
+              <span>Meter</span>
+            </div>
+            <div className="audio-ruler-label-row markers">
+              <span>Markers</span>
+              <button
+                id="audio-add-marker-ruler-btn"
+                type="button"
+                className="audio-marker-add-mini"
+                onClick={onAddMarkerAtPlayhead}
+                title="Add marker at playhead"
+                aria-label="Add marker at playhead"
+              >
+                <Plus size={10} />
+              </button>
+            </div>
           </div>
           <div className="audio-headers-list">
             {tracks.map((track, idx) => {
@@ -960,37 +1134,114 @@ export function TimelineWorkspace({
         {/* Right: Scrollable Ruler + Clip Lanes + Sub-lanes + Playhead */}
         <div className="audio-lanes-scroll" ref={lanesScrollRef}>
           <div className="audio-lanes-inner" style={{ width: `${timelineWidthPx}px` }}>
-            {/* Time Ruler + Punch-In Range */}
+            {/* Dual Ruler (Bars|Beats + Min:Secs) + Tempo / Meter / Markers Lanes */}
             <div
               id="audio-timeline-ruler"
               ref={rulerRef}
-              className="audio-ruler"
+              className="audio-ruler pro-dual-ruler"
               onPointerDown={handleRulerPointerDown}
               onPointerMove={handleRulerPointerMove}
               onPointerUp={handleRulerPointerUp}
               onPointerCancel={handleRulerPointerUp}
             >
-              {punchInEnabled && (
-                <div
-                  className="audio-punch-range-bar"
-                  style={{
-                    left: `${punchInSec * zoomPxPerSec}px`,
-                    width: `${Math.max(12, (punchOutSec - punchInSec) * zoomPxPerSec)}px`,
+              {/* Row 1: Bars|Beats */}
+              <div className="audio-ruler-row bars">
+                {punchInEnabled && (
+                  <div
+                    className="audio-punch-range-bar"
+                    style={{
+                      left: `${punchInSec * zoomPxPerSec}px`,
+                      width: `${Math.max(12, (punchOutSec - punchInSec) * zoomPxPerSec)}px`,
+                    }}
+                    title={`Punch-In: ${punchInSec}s – ${punchOutSec}s`}
+                  >
+                    <span>PUNCH IN/OUT</span>
+                  </div>
+                )}
+                {barTicks.map((bt) => (
+                  <div
+                    key={bt.bar}
+                    className="audio-ruler-tick bar"
+                    style={{ left: `${bt.sec * zoomPxPerSec}px` }}
+                  >
+                    <span className="mono">{bt.bar}</span>
+                  </div>
+                ))}
+              </div>
+
+              {/* Row 2: Min:Secs */}
+              <div className="audio-ruler-row time">
+                {ticks.map((sec) => (
+                  <div
+                    key={sec}
+                    className="audio-ruler-tick"
+                    style={{ left: `${sec * zoomPxPerSec}px` }}
+                  >
+                    <span className="mono">{formatShortTime(sec)}</span>
+                  </div>
+                ))}
+              </div>
+
+              {/* Row 3: Tempo Lane */}
+              <div
+                className="audio-ruler-row tempo"
+                onPointerDown={(e) => e.stopPropagation()}
+              >
+                <button
+                  id="audio-tempo-lane-pill"
+                  type="button"
+                  className="audio-lane-chip tempo mono"
+                  onClick={() => {
+                    const presets = [96, 104, 110, 120, 128, 140];
+                    const idx = presets.indexOf(bpm);
+                    onChangeBpm(presets[(idx + 1) % presets.length]);
                   }}
-                  title={`Punch-In: ${punchInSec}s – ${punchOutSec}s`}
+                  title="Click to cycle project tempo"
                 >
-                  <span>PUNCH IN/OUT</span>
-                </div>
-              )}
-              {ticks.map((sec) => (
-                <div
-                  key={sec}
-                  className="audio-ruler-tick"
-                  style={{ left: `${sec * zoomPxPerSec}px` }}
+                  ▸ {bpm} BPM
+                </button>
+              </div>
+
+              {/* Row 4: Meter Lane */}
+              <div
+                className="audio-ruler-row meter"
+                onPointerDown={(e) => e.stopPropagation()}
+              >
+                <button
+                  id="audio-meter-lane-pill"
+                  type="button"
+                  className="audio-lane-chip meter mono"
+                  onClick={() => {
+                    const idx = METER_OPTIONS.indexOf(meter);
+                    onChangeMeter(METER_OPTIONS[(idx + 1) % METER_OPTIONS.length]);
+                  }}
+                  title="Click to cycle time signature"
                 >
-                  <span className="mono">{formatShortTime(sec)}</span>
-                </div>
-              ))}
+                  {meter}
+                </button>
+              </div>
+
+              {/* Row 5: Clickable Markers Lane */}
+              <div
+                id="audio-markers-lane"
+                className="audio-ruler-row markers"
+                onPointerDown={(e) => e.stopPropagation()}
+              >
+                {markers.map((mk) => (
+                  <button
+                    key={mk.id}
+                    id={`audio-marker-${mk.id}`}
+                    type="button"
+                    className="audio-marker-flag"
+                    style={{ left: `${mk.timeSec * zoomPxPerSec}px` }}
+                    onClick={() => onJumpToMarker(mk)}
+                    title={`Jump to ${mk.name} (${formatShortTime(mk.timeSec)})`}
+                  >
+                    <Flag size={9} style={{ color: mk.color }} />
+                    <span>{mk.name}</span>
+                  </button>
+                ))}
+              </div>
             </div>
 
             {/* Track Lanes */}

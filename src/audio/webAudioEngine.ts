@@ -582,11 +582,22 @@ function createLiveTrackStrip(
 
   const trackGain = ctx.createGain();
   const panner = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
+  const hrtfPanner = typeof ctx.createPanner === 'function' ? ctx.createPanner() : null;
+  if (hrtfPanner) {
+    hrtfPanner.panningModel = 'HRTF';
+    hrtfPanner.distanceModel = 'inverse';
+    hrtfPanner.refDistance = 1;
+    hrtfPanner.maxDistance = 12;
+    hrtfPanner.rolloffFactor = 0.75;
+    hrtfPanner.coneInnerAngle = 360;
+  }
+  const bedGain = ctx.createGain();
+  const objectGain = ctx.createGain();
   const analyser = ctx.createAnalyser();
   analyser.fftSize = 2048;
   analyser.smoothingTimeConstant = 0.78;
 
-  // Wire serial chain: EQ -> [Gate] -> DeEsser -> Comp -> SidechainGain -> Saturation -> Widener -> Parallel FX -> Limiter -> Pan -> Gain -> Analyser
+  // Wire serial chain: EQ -> [Gate] -> DeEsser -> Comp -> SidechainGain -> Saturation -> Widener -> Parallel FX -> Limiter -> (Bed StereoPan | Object HRTF 3D Pan) -> Gain -> Analyser
   let tail: AudioNode = eqChain.output;
   if (gateNode) {
     tail.connect(gateNode);
@@ -624,7 +635,15 @@ function createLiveTrackStrip(
   chorusWet.connect(busSum);
 
   busSum.connect(limiter);
-  if (panner) {
+  if (panner && hrtfPanner) {
+    limiter.connect(bedGain);
+    bedGain.connect(panner);
+    panner.connect(trackGain);
+
+    limiter.connect(objectGain);
+    objectGain.connect(hrtfPanner);
+    hrtfPanner.connect(trackGain);
+  } else if (panner) {
     limiter.connect(panner);
     panner.connect(trackGain);
   } else {
@@ -721,6 +740,21 @@ function createLiveTrackStrip(
     trackGain.gain.setTargetAtTime(gainVal, now, 0.015);
     if (panner) {
       panner.pan.setTargetAtTime(Math.max(-1, Math.min(1, nextTrack.pan)), now, 0.015);
+    }
+    if (hrtfPanner) {
+      const isObj = nextTrack.spatialMode === 'object';
+      bedGain.gain.setTargetAtTime(isObj ? 0 : 1, now, 0.02);
+      objectGain.gain.setTargetAtTime(isObj ? 1 : 0, now, 0.02);
+      const sx = Math.max(-1, Math.min(1, nextTrack.spatialPos?.x ?? nextTrack.pan)) * 3.0;
+      const sy = Math.max(0, Math.min(1, nextTrack.spatialPos?.z ?? 0)) * 2.2;
+      const sz = -Math.max(-1, Math.min(1, nextTrack.spatialPos?.y ?? 0.75)) * 3.0;
+      if (hrtfPanner.positionX) {
+        hrtfPanner.positionX.setTargetAtTime(sx, now, 0.02);
+        hrtfPanner.positionY.setTargetAtTime(sy, now, 0.02);
+        hrtfPanner.positionZ.setTargetAtTime(sz, now, 0.02);
+      } else if (typeof hrtfPanner.setPosition === 'function') {
+        hrtfPanner.setPosition(sx, sy, sz);
+      }
     }
     for (const [busId, sg] of sendGains.entries()) {
       const sendLevel = isAudible ? Math.max(0, Math.min(1, nextTrack.sends?.[busId] ?? 0)) : 0;
@@ -1304,6 +1338,36 @@ export class AudioDawEngine {
       }
       this.lastScheduledBeat = targetBeat;
     }, 40);
+  }
+
+  playMidiPreviewNote(pitch: number, velocity = 100): void {
+    try {
+      const ctx = this.ensureContext();
+      if (!ctx) return;
+      if (ctx.state === 'suspended') {
+        void ctx.resume().catch(() => {});
+      }
+      const freq = 440 * Math.pow(2, (pitch - 69) / 12);
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const filter = ctx.createBiquadFilter();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now);
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(Math.min(8000, freq * 5), now);
+      const amp = Math.max(0.05, Math.min(0.32, (velocity / 127) * 0.28));
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(amp, now + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.24);
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.masterGain ?? ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.26);
+    } catch {
+      // ignore if audio context unavailable
+    }
   }
 
   dispose(): void {

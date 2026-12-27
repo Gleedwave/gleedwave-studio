@@ -46,10 +46,17 @@ import {
   type AutomationParam,
   type AutomationPoint,
   type DawTrack,
+  type EditMode,
   type FxInsertId,
+  type GridResolution,
   type LibraryAssetItem,
+  type MidiNote,
+  type MixerInsertPluginId,
   type MusicalKey,
   type ProEqConfig,
+  type SpatialMode,
+  type SpatialPosition,
+  type TimelineMarker,
   type TrackKind,
   type TrackTake,
 } from '../audio/types';
@@ -58,11 +65,16 @@ import { AudioIconRail } from '../audio/components/AudioIconRail';
 import {
   EffectsDrawer,
   LibraryDrawer,
-  MixerView,
   RecordDrawer,
 } from '../audio/components/AudioSideDrawers';
 import { AudioTopBar } from '../audio/components/AudioTopBar';
+import { ClipsPanel } from '../audio/components/ClipsPanel';
+import {
+  EditBottomDock,
+  type BottomDockTab,
+} from '../audio/components/EditBottomDock';
 import { ProEqEditor } from '../audio/components/ProEqEditor';
+import { ProMixerView } from '../audio/components/ProMixerView';
 import { TimelineWorkspace } from '../audio/components/TimelineWorkspace';
 import { TrackDetailsPanel } from '../audio/components/TrackDetailsPanel';
 import { TransportBar } from '../audio/components/TransportBar';
@@ -152,20 +164,30 @@ export default function AudioPage() {
     }
   }, [theme]);
 
-  // History Stacks
-  const [undoStack, setUndoStack] = useState<AudioStudioProjectState[]>([]);
-  const [redoStack, setRedoStack] = useState<AudioStudioProjectState[]>([]);
+  // History Stacks (labeled for Undo History dock rollback)
+  interface HistoryEntry {
+    id: string;
+    label: string;
+    timestamp: number;
+    state: AudioStudioProjectState;
+  }
+  const [undoStack, setUndoStack] = useState<HistoryEntry[]>([]);
+  const [redoStack, setRedoStack] = useState<HistoryEntry[]>([]);
 
   const commitState = useCallback(
     (
       updater: (prev: AudioStudioProjectState) => AudioStudioProjectState,
       recordUndo = true,
+      label = 'Edit Session',
     ) => {
       setProjectData((prevRaw) => {
         const prev = normalizeAudioProjectState(prevRaw);
         const next = updater(prev);
         if (recordUndo) {
-          setUndoStack((hist) => [...hist.slice(-(MAX_HISTORY - 1)), prev]);
+          setUndoStack((hist) => [
+            ...hist.slice(-(MAX_HISTORY - 1)),
+            { id: createId('hist'), label, timestamp: Date.now(), state: prev },
+          ]);
           setRedoStack([]);
         }
         return next;
@@ -178,8 +200,11 @@ export default function AudioPage() {
     setUndoStack((hist) => {
       if (hist.length === 0) return hist;
       const previous = hist[hist.length - 1];
-      setRedoStack((r) => [...r, stateRef.current]);
-      setProjectData(previous);
+      setRedoStack((r) => [
+        ...r,
+        { id: createId('redo'), label: previous.label, timestamp: Date.now(), state: stateRef.current },
+      ]);
+      setProjectData(previous.state);
       return hist.slice(0, -1);
     });
   }, [setProjectData]);
@@ -188,11 +213,30 @@ export default function AudioPage() {
     setRedoStack((hist) => {
       if (hist.length === 0) return hist;
       const next = hist[hist.length - 1];
-      setUndoStack((u) => [...u, stateRef.current]);
-      setProjectData(next);
+      setUndoStack((u) => [
+        ...u,
+        { id: createId('hist'), label: next.label, timestamp: Date.now(), state: stateRef.current },
+      ]);
+      setProjectData(next.state);
       return hist.slice(0, -1);
     });
   }, [setProjectData]);
+
+  const handleRollbackToHistoryIndex = useCallback(
+    (index: number) => {
+      setUndoStack((hist) => {
+        const entry = hist[index];
+        if (!entry) return hist;
+        setRedoStack((r) => [
+          ...r,
+          { id: createId('redo'), label: 'Before Rollback', timestamp: Date.now(), state: stateRef.current },
+        ]);
+        setProjectData(entry.state);
+        return hist.slice(0, index);
+      });
+    },
+    [setProjectData],
+  );
 
   // Active Navigation & Selection
   const [activeTab, setActiveTab] = useState<AudioRailTab>('tracks');
@@ -202,9 +246,15 @@ export default function AudioPage() {
   const [selectedClipId, setSelectedClipId] = useState<string | null>(
     () => state.clips[0]?.id ?? null,
   );
-  const [detailsOpen, setDetailsOpen] = useState<boolean>(() =>
+  const [detailsOpen, setDetailsOpen] = useState<boolean>(false);
+  const [clipsPanelOpen, setClipsPanelOpen] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
   );
+  const [bottomDockOpen, setBottomDockOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : false,
+  );
+  const [bottomDockTab, setBottomDockTab] = useState<BottomDockTab>('midi');
+  const [bottomDockHeight, setBottomDockHeight] = useState<number>(224);
   const [eqTargetMode, setEqTargetMode] = useState<'track' | 'master'>('track');
   const [exportOpen, setExportOpen] = useState(false);
   const [saveToast, setSaveToast] = useState<string | null>(null);
@@ -391,6 +441,13 @@ export default function AudioPage() {
         muted: false,
         solo: false,
         armed: false,
+        inputMonitor: false,
+        inputSource: 'In 1',
+        automationMode: 'read',
+        spatialMode: 'bed',
+        spatialPos: { x: 0, y: 0.8, z: 0 },
+        insertSlots: ['eq', null, null, null, null],
+        sendSlots: ['bus-reverb', null, null, null, null],
         sampleRate: 48000,
         bitDepth: '32-bit float',
         fx: createDefaultFx(),
@@ -404,7 +461,7 @@ export default function AudioPage() {
         activeAutomationParam: 'volume',
         automation: {},
       };
-      commitState((prev) => ({ ...prev, tracks: [...prev.tracks, newTrack] }));
+      commitState((prev) => ({ ...prev, tracks: [...prev.tracks, newTrack] }), true, `Add ${newTrack.name}`);
       setSelectedTrackId(newTrack.id);
     },
     [commitState],
@@ -992,6 +1049,13 @@ export default function AudioPage() {
               muted: false,
               solo: false,
               armed: true,
+              inputMonitor: false,
+              inputSource: 'Mic 1',
+              automationMode: 'read',
+              spatialMode: 'bed',
+              spatialPos: { x: 0, y: 0.85, z: 0 },
+              insertSlots: ['eq', 'compressor', null, null, null],
+              sendSlots: ['bus-reverb', null, null, null, null],
               sampleRate: decoded.sampleRate,
               bitDepth: '32-bit float',
               fx: createDefaultFx({ reverbMix: 0.14, compAmount: 0.3 }),
@@ -1164,6 +1228,153 @@ export default function AudioPage() {
     [commitState],
   );
 
+  const handleAddMarker = useCallback(
+    (customName?: string) => {
+      commitState(
+        (prev) => {
+          const nextNum =
+            prev.markers.reduce((m, item) => Math.max(m, item.number), 0) + 1;
+          const colors = ['#eab308', '#22d3ee', '#a855f7', '#10b981', '#f97316'];
+          const mk: TimelineMarker = {
+            id: createId('mk'),
+            number: nextNum,
+            name: customName || `Marker ${nextNum}`,
+            timeSec: Number(currentTimeSec.toFixed(2)),
+            color: colors[(nextNum - 1) % colors.length],
+          };
+          return { ...prev, markers: [...prev.markers, mk] };
+        },
+        true,
+        customName ? `Add Marker "${customName}"` : 'Add Marker',
+      );
+    },
+    [commitState, currentTimeSec],
+  );
+
+  const handleDeleteMarker = useCallback(
+    (markerId: string) => {
+      commitState(
+        (prev) => ({ ...prev, markers: prev.markers.filter((m) => m.id !== markerId) }),
+        true,
+        'Delete Marker',
+      );
+    },
+    [commitState],
+  );
+
+  const handleAddMidiNote = useCallback(
+    (note: MidiNote) => {
+      commitState(
+        (prev) => ({ ...prev, midiNotes: [...prev.midiNotes, note] }),
+        true,
+        'Add MIDI Note',
+      );
+    },
+    [commitState],
+  );
+
+  const handleUpdateMidiNote = useCallback(
+    (noteId: string, patch: Partial<MidiNote>) => {
+      commitState(
+        (prev) => ({
+          ...prev,
+          midiNotes: prev.midiNotes.map((n) => (n.id === noteId ? { ...n, ...patch } : n)),
+        }),
+        false,
+      );
+    },
+    [commitState],
+  );
+
+  const handleDeleteMidiNote = useCallback(
+    (noteId: string) => {
+      commitState(
+        (prev) => ({ ...prev, midiNotes: prev.midiNotes.filter((n) => n.id !== noteId) }),
+        true,
+        'Delete MIDI Note',
+      );
+    },
+    [commitState],
+  );
+
+  const handleDropProjectClipOnTrack = useCallback(
+    (clipId: string, targetTrackId: string, startSec: number) => {
+      const source = stateRef.current.clips.find((c) => c.id === clipId);
+      const targetTrack = stateRef.current.tracks.find((t) => t.id === targetTrackId);
+      if (!source || !targetTrack) return;
+      const copy: AudioClip = {
+        ...source,
+        id: createId('clip'),
+        trackId: targetTrackId,
+        color: targetTrack.color,
+        startSec,
+      };
+      commitState(
+        (prev) => ({ ...prev, clips: [...prev.clips, copy] }),
+        true,
+        `Place ${source.name}`,
+      );
+      setSelectedClipId(copy.id);
+      setSelectedTrackId(targetTrackId);
+    },
+    [commitState],
+  );
+
+  const handleSetTrackInsertSlot = useCallback(
+    (trackId: string, slotIndex: number, pluginId: MixerInsertPluginId | null) => {
+      commitState(
+        (prev) => ({
+          ...prev,
+          tracks: prev.tracks.map((t) => {
+            if (t.id !== trackId) return t;
+            const slots = [...t.insertSlots];
+            slots[slotIndex] = pluginId;
+            const nextFx = { ...t.fx };
+            if (pluginId === 'compressor' && nextFx.compAmount < 0.1) nextFx.compAmount = 0.35;
+            if (pluginId === 'saturation') nextFx.saturationEnabled = true;
+            if (pluginId === 'chorus' && nextFx.chorusMix < 0.05) nextFx.chorusMix = 0.25;
+            if (pluginId === 'convolutionReverb' && nextFx.reverbMix < 0.05) nextFx.reverbMix = 0.25;
+            if (pluginId === 'delay' && nextFx.delayMix < 0.05) nextFx.delayMix = 0.2;
+            if (pluginId === 'limiter') nextFx.limiterEnabled = true;
+            if (pluginId === 'deEsser') nextFx.deEsserEnabled = true;
+            if (pluginId === 'noiseGate') nextFx.noiseGateEnabled = true;
+            return { ...t, insertSlots: slots, fx: nextFx };
+          }),
+        }),
+        true,
+        pluginId ? `Insert ${pluginId}` : 'Clear Insert Slot',
+      );
+    },
+    [commitState],
+  );
+
+  const handleSetTrackSendSlot = useCallback(
+    (trackId: string, slotIndex: number, busId: string | null) => {
+      commitState(
+        (prev) => ({
+          ...prev,
+          tracks: prev.tracks.map((t) => {
+            if (t.id !== trackId) return t;
+            const prevBusId = t.sendSlots[slotIndex];
+            const sendSlots = [...t.sendSlots];
+            sendSlots[slotIndex] = busId;
+            const sends = { ...t.sends };
+            if (prevBusId && !sendSlots.includes(prevBusId)) {
+              sends[prevBusId] = 0;
+            }
+            if (busId && (sends[busId] ?? 0) < 0.05) {
+              sends[busId] = 0.28;
+            }
+            return { ...t, sendSlots, sends };
+          }),
+        }),
+        true,
+        busId ? `Route Send to ${busId}` : 'Clear Send Slot',
+      );
+    },
+    [commitState],
+  );
+
   const saveLabel = saveToast ?? (saveStatus === 'saving' ? 'Saving…' : 'Save');
 
   return (
@@ -1286,7 +1497,7 @@ export default function AudioPage() {
               theme={theme}
             />
           ) : activeTab === 'mixer' ? (
-            <MixerView
+            <ProMixerView
               tracks={state.tracks}
               buses={state.buses}
               selectedTrackId={selectedTrack?.id ?? null}
@@ -1297,10 +1508,39 @@ export default function AudioPage() {
               onSelectTrack={(id) => setSelectedTrackId(id)}
               onToggleMute={(id) => updateTrack(id, (t) => ({ ...t, muted: !t.muted }))}
               onToggleSolo={(id) => updateTrack(id, (t) => ({ ...t, solo: !t.solo }))}
+              onToggleInputMonitor={(id) =>
+                updateTrack(id, (t) => ({ ...t, inputMonitor: !t.inputMonitor }), false)
+              }
               onChangeTrackVolume={(id, volumeDb) =>
                 updateTrack(id, (t) => ({ ...t, volumeDb }), false)
               }
               onChangeTrackPan={(id, pan) => updateTrack(id, (t) => ({ ...t, pan }), false)}
+              onChangeTrackSpatialMode={(id, spatialMode: SpatialMode) =>
+                updateTrack(id, (t) => ({ ...t, spatialMode }))
+              }
+              onUpdateTrackSpatialPos={(id, spatialPos: SpatialPosition) =>
+                updateTrack(id, (t) => ({ ...t, spatialPos, pan: spatialPos.x }), false)
+              }
+              onChangeTrackIo={(id, patch) =>
+                updateTrack(id, (t) => ({ ...t, ...patch }), false)
+              }
+              onSetTrackInsertSlot={handleSetTrackInsertSlot}
+              onSetTrackSendSlot={handleSetTrackSendSlot}
+              onChangeTrackSendLevel={(id, busId, level) =>
+                updateTrack(
+                  id,
+                  (t) => ({ ...t, sends: { ...t.sends, [busId]: level } }),
+                  false,
+                )
+              }
+              onChangeTrackFx={(id, patch) =>
+                updateTrack(id, (t) => ({ ...t, fx: { ...t.fx, ...patch } }), false)
+              }
+              onOpenTrackEq={(trackId) => {
+                setSelectedTrackId(trackId);
+                setEqTargetMode('track');
+                setActiveTab('eq');
+              }}
               onUpdateBus={handleUpdateBus}
               onChangeMasterVolume={(db) =>
                 commitState((prev) => ({ ...prev, masterVolumeDb: db }), false)
@@ -1308,94 +1548,171 @@ export default function AudioPage() {
               onClose={() => setActiveTab('tracks')}
             />
           ) : (
-            <TimelineWorkspace
-              tracks={state.tracks}
-              clips={state.clips}
-              selectedTrackId={selectedTrack?.id ?? null}
-              selectedClipId={selectedClipId}
-              currentTimeSec={currentTimeSec}
-              totalDurationSec={totalDurationSec}
-              zoomPxPerSec={state.zoomPxPerSec}
-              snapEnabled={state.snapEnabled}
-              bpm={state.bpm}
-              punchInEnabled={state.punchInEnabled}
-              punchInSec={state.punchInSec}
-              punchOutSec={state.punchOutSec}
-              trackLevels={trackLevels}
-              isRecording={isRecording}
-              onSelectTrack={(id) => {
-                setSelectedTrackId(id);
-                if (window.innerWidth >= 1024) setDetailsOpen(true);
-              }}
-              onSelectClip={(clipId, trackId) => {
-                setSelectedClipId(clipId);
-                setSelectedTrackId(trackId);
-                if (window.innerWidth >= 1024) setDetailsOpen(true);
-              }}
-              onScrub={handleScrub}
-              onToggleRecordArm={() => setActiveTab('record')}
-              onToggleTrackArm={handleToggleTrackArm}
-              onTogglePunchIn={() =>
-                commitState((prev) => ({ ...prev, punchInEnabled: !prev.punchInEnabled }), false)
-              }
-              onSplitAtPlayhead={handleSplitAtPlayhead}
-              onDuplicateClip={handleDuplicateClip}
-              onDeleteClip={handleDeleteClip}
-              onAddTrack={handleAddTrack}
-              onDeleteTrack={handleDeleteTrack}
-              onMoveTrack={handleMoveTrack}
-              onRenameTrack={(id, name) => updateTrack(id, (t) => ({ ...t, name }))}
-              onToggleMute={(id) => updateTrack(id, (t) => ({ ...t, muted: !t.muted }))}
-              onToggleSolo={(id) => updateTrack(id, (t) => ({ ...t, solo: !t.solo }))}
-              onChangeTrackVolume={(id, volumeDb) =>
-                updateTrack(id, (t) => ({ ...t, volumeDb }), false)
-              }
-              onMoveClip={handleMoveClip}
-              onUpdateClipFades={handleUpdateClipFades}
-              onToggleSnap={() =>
-                commitState((prev) => ({ ...prev, snapEnabled: !prev.snapEnabled }), false)
-              }
-              onChangeZoom={(zoomPxPerSec) =>
-                commitState((prev) => ({ ...prev, zoomPxPerSec }), false)
-              }
-              onOpenTrackEq={(trackId) => {
-                setSelectedTrackId(trackId);
-                setEqTargetMode('track');
-                setActiveTab('eq');
-              }}
-              onOpenTrackDetailsMobile={(trackId) => {
-                setSelectedTrackId(trackId);
-                setDetailsOpen(true);
-              }}
-              onToggleAutomationLane={(trackId) =>
-                updateTrack(
-                  trackId,
-                  (t) => ({ ...t, automationVisible: !t.automationVisible }),
-                  false,
-                )
-              }
-              onChangeAutomationParam={(trackId, param: AutomationParam) =>
-                updateTrack(trackId, (t) => ({ ...t, activeAutomationParam: param }), false)
-              }
-              onUpdateAutomationPoints={(
-                trackId,
-                param: AutomationParam,
-                points: AutomationPoint[],
-              ) =>
-                updateTrack(
-                  trackId,
-                  (t) => ({ ...t, automation: { ...t.automation, [param]: points } }),
-                  false,
-                )
-              }
-              onToggleTakesExpanded={(trackId) =>
-                updateTrack(trackId, (t) => ({ ...t, takesExpanded: !t.takesExpanded }), false)
-              }
-              onSelectTakeCompRange={handleSelectTakeCompRange}
-              onAddTakeToTrack={handleAddTakeToTrack}
-              onBuildCompToTrack={handleBuildCompToTrack}
-              onDropR2ClipOnTrack={handleDropR2ClipOnTrack}
-            />
+            <div className="audio-edit-shell">
+              <div className="audio-edit-top">
+                <TimelineWorkspace
+                  tracks={state.tracks}
+                  clips={state.clips}
+                  selectedTrackId={selectedTrack?.id ?? null}
+                  selectedClipId={selectedClipId}
+                  currentTimeSec={currentTimeSec}
+                  totalDurationSec={totalDurationSec}
+                  zoomPxPerSec={state.zoomPxPerSec}
+                  snapEnabled={state.snapEnabled}
+                  bpm={state.bpm}
+                  meter={state.meter}
+                  editMode={state.editMode}
+                  gridResolution={state.gridResolution}
+                  markers={state.markers}
+                  clipsPanelOpen={clipsPanelOpen}
+                  bottomDockOpen={bottomDockOpen}
+                  punchInEnabled={state.punchInEnabled}
+                  punchInSec={state.punchInSec}
+                  punchOutSec={state.punchOutSec}
+                  trackLevels={trackLevels}
+                  isRecording={isRecording}
+                  onSelectTrack={(id) => {
+                    setSelectedTrackId(id);
+                  }}
+                  onSelectClip={(clipId, trackId) => {
+                    setSelectedClipId(clipId);
+                    setSelectedTrackId(trackId);
+                  }}
+                  onScrub={handleScrub}
+                  onChangeEditMode={(editMode: EditMode) =>
+                    commitState(
+                      (prev) => ({
+                        ...prev,
+                        editMode,
+                        snapEnabled: editMode === 'grid',
+                      }),
+                      false,
+                    )
+                  }
+                  onChangeGridResolution={(gridResolution: GridResolution) =>
+                    commitState((prev) => ({ ...prev, gridResolution }), false)
+                  }
+                  onChangeBpm={(bpm) => commitState((prev) => ({ ...prev, bpm }), false)}
+                  onChangeMeter={(meter) => commitState((prev) => ({ ...prev, meter }), false)}
+                  onJumpToMarker={(mk) => handleScrub(mk.timeSec)}
+                  onAddMarkerAtPlayhead={() => handleAddMarker()}
+                  onToggleClipsPanel={() => setClipsPanelOpen((v) => !v)}
+                  onToggleBottomDock={() => setBottomDockOpen((v) => !v)}
+                  onToggleRecordArm={() => setActiveTab('record')}
+                  onToggleTrackArm={handleToggleTrackArm}
+                  onTogglePunchIn={() =>
+                    commitState((prev) => ({ ...prev, punchInEnabled: !prev.punchInEnabled }), false)
+                  }
+                  onSplitAtPlayhead={handleSplitAtPlayhead}
+                  onDuplicateClip={handleDuplicateClip}
+                  onDeleteClip={handleDeleteClip}
+                  onAddTrack={handleAddTrack}
+                  onDeleteTrack={handleDeleteTrack}
+                  onMoveTrack={handleMoveTrack}
+                  onRenameTrack={(id, name) => updateTrack(id, (t) => ({ ...t, name }))}
+                  onToggleMute={(id) => updateTrack(id, (t) => ({ ...t, muted: !t.muted }))}
+                  onToggleSolo={(id) => updateTrack(id, (t) => ({ ...t, solo: !t.solo }))}
+                  onChangeTrackVolume={(id, volumeDb) =>
+                    updateTrack(id, (t) => ({ ...t, volumeDb }), false)
+                  }
+                  onMoveClip={handleMoveClip}
+                  onUpdateClipFades={handleUpdateClipFades}
+                  onToggleSnap={() =>
+                    commitState((prev) => ({ ...prev, snapEnabled: !prev.snapEnabled }), false)
+                  }
+                  onChangeZoom={(zoomPxPerSec) =>
+                    commitState((prev) => ({ ...prev, zoomPxPerSec }), false)
+                  }
+                  onOpenTrackEq={(trackId) => {
+                    setSelectedTrackId(trackId);
+                    setEqTargetMode('track');
+                    setActiveTab('eq');
+                  }}
+                  onOpenTrackDetailsMobile={(trackId) => {
+                    setSelectedTrackId(trackId);
+                    setDetailsOpen(true);
+                  }}
+                  onToggleAutomationLane={(trackId) =>
+                    updateTrack(
+                      trackId,
+                      (t) => ({ ...t, automationVisible: !t.automationVisible }),
+                      false,
+                    )
+                  }
+                  onChangeAutomationParam={(trackId, param: AutomationParam) =>
+                    updateTrack(trackId, (t) => ({ ...t, activeAutomationParam: param }), false)
+                  }
+                  onUpdateAutomationPoints={(
+                    trackId,
+                    param: AutomationParam,
+                    points: AutomationPoint[],
+                  ) =>
+                    updateTrack(
+                      trackId,
+                      (t) => ({ ...t, automation: { ...t.automation, [param]: points } }),
+                      false,
+                    )
+                  }
+                  onToggleTakesExpanded={(trackId) =>
+                    updateTrack(trackId, (t) => ({ ...t, takesExpanded: !t.takesExpanded }), false)
+                  }
+                  onSelectTakeCompRange={handleSelectTakeCompRange}
+                  onAddTakeToTrack={handleAddTakeToTrack}
+                  onBuildCompToTrack={handleBuildCompToTrack}
+                  onDropR2ClipOnTrack={handleDropR2ClipOnTrack}
+                  onDropProjectClipOnTrack={handleDropProjectClipOnTrack}
+                />
+
+                <ClipsPanel
+                  open={clipsPanelOpen}
+                  clips={state.clips}
+                  tracks={state.tracks}
+                  selectedClipId={selectedClipId}
+                  onSelectAndJump={(clip) => {
+                    setSelectedClipId(clip.id);
+                    setSelectedTrackId(clip.trackId);
+                    handleScrub(clip.startSec);
+                  }}
+                  onPlaceClipOnSelectedTrack={(clip) => {
+                    const targetId = selectedTrack?.id ?? clip.trackId;
+                    handleDropProjectClipOnTrack(clip.id, targetId, Number(currentTimeSec.toFixed(2)));
+                  }}
+                  onClose={() => setClipsPanelOpen(false)}
+                />
+              </div>
+
+              <EditBottomDock
+                open={bottomDockOpen}
+                activeTab={bottomDockTab}
+                heightPx={bottomDockHeight}
+                selectedTrack={selectedTrack}
+                bpm={state.bpm}
+                meter={state.meter}
+                gridResolution={state.gridResolution}
+                currentTimeSec={currentTimeSec}
+                midiNotes={state.midiNotes}
+                markers={state.markers}
+                undoHistory={undoStack.map((u) => ({
+                  id: u.id,
+                  label: u.label,
+                  timestamp: u.timestamp,
+                }))}
+                onChangeTab={setBottomDockTab}
+                onChangeHeight={setBottomDockHeight}
+                onToggleOpen={() => setBottomDockOpen((v) => !v)}
+                onAddMidiNote={handleAddMidiNote}
+                onUpdateMidiNote={handleUpdateMidiNote}
+                onDeleteMidiNote={handleDeleteMidiNote}
+                onPreviewMidiNote={(pitch, vel) =>
+                  engineRef.current?.playMidiPreviewNote(pitch, vel)
+                }
+                onScrub={handleScrub}
+                onJumpToMarker={(mk) => handleScrub(mk.timeSec)}
+                onAddMarker={handleAddMarker}
+                onDeleteMarker={handleDeleteMarker}
+                onRollbackToHistoryIndex={handleRollbackToHistoryIndex}
+              />
+            </div>
           )}
         </main>
 

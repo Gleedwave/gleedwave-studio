@@ -3074,3 +3074,1545 @@
     grid-template-columns: 1fr;
   }
 }
+
+
+/* ============================================================
+   Pro-DAW Edit View, Dual Ruler, Clips Panel, Bottom Dock,
+   Pro Mix Console & 7.1.4 Spatial Renderer (Dark & Light)
+   ============================================================ */
+
+.audio-edit-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.audio-edit-top {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Edit Mode Pills (SHUFFLE / SPOT / SLIP / GRID) + Grid Resolution */
+.audio-edit-mode-group {
+  display: inline-grid;
+  grid-template-columns: repeat(4, auto);
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--au-input);
+  border: 1px solid var(--au-border);
+  flex-shrink: 0;
+}
+
+.audio-edit-mode-pill {
+  height: 24px;
+  padding: 0 7px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--au-muted);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.audio-edit-mode-pill:hover {
+  color: var(--au-ink);
+}
+
+.audio-edit-mode-pill.active {
+  background: var(--au-success);
+  color: #04130c;
+}
+
+.audio-grid-res-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 7px;
+  border-radius: 7px;
+  border: 1px solid var(--au-border);
+  background: var(--au-input);
+  flex-shrink: 0;
+}
+
+.audio-grid-res-label {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--au-success);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.audio-grid-res-select {
+  border: none;
+  background: transparent;
+  color: var(--au-ink);
+  font-size: 11px;
+  font-weight: 600;
+  outline: none;
+  cursor: pointer;
+}
+
+.audio-tl-divider {
+  width: 1px;
+  height: 18px;
+  background: var(--au-border);
+  flex-shrink: 0;
+}
+
+.audio-tl-pill-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--au-border);
+  background: var(--au-card);
+  color: var(--au-muted);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.audio-tl-pill-toggle.active {
+  background: var(--au-accent-soft);
+  border-color: var(--au-accent);
+  color: var(--au-accent);
+}
+
+/* Dual Ruler + Tempo / Meter / Markers Lanes (5 rows * 18px = 90px) */
+.audio-headers-corner.pro-ruler-labels {
+  height: 92px;
+  min-height: 92px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: stretch;
+  border-bottom: 1px solid var(--au-border-strong);
+  background: var(--au-panel);
+}
+
+.audio-ruler-label-row {
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  padding: 0 8px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--au-muted);
+  border-bottom: 1px solid var(--au-border);
+}
+
+.audio-ruler-label-row.markers {
+  border-bottom: none;
+}
+
+.audio-marker-add-mini {
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  border: 1px solid var(--au-border-strong);
+  background: var(--au-card);
+  color: var(--au-ink);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  cursor: pointer;
+}
+
+.audio-ruler.pro-dual-ruler {
+  height: 92px;
+  min-height: 92px;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  background: var(--au-panel);
+  border-bottom: 1px solid var(--au-border-strong);
+}
+
+.audio-ruler-row {
+  position: relative;
+  height: 18px;
+  border-bottom: 1px solid var(--au-border);
+  display: flex;
+  align-items: center;
+}
+
+.audio-ruler-row.tempo {
+  background: rgba(16, 185, 129, 0.08);
+}
+
+.audio-ruler-row.meter {
+  background: rgba(34, 211, 238, 0.08);
+}
+
+.audio-ruler-row.markers {
+  border-bottom: none;
+  background: rgba(234, 179, 8, 0.05);
+}
+
+.audio-ruler-tick.bar span {
+  font-weight: 700;
+  color: var(--au-ink);
+}
+
+.audio-lane-chip {
+  height: 15px;
+  margin-left: 6px;
+  padding: 0 7px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.audio-lane-chip.tempo {
+  background: rgba(16, 185, 129, 0.22);
+  border-color: rgba(16, 185, 129, 0.45);
+  color: var(--au-success);
+}
+
+.audio-lane-chip.meter {
+  background: rgba(34, 211, 238, 0.2);
+  border-color: rgba(34, 211, 238, 0.45);
+  color: var(--au-accent);
+}
+
+.audio-marker-flag {
+  position: absolute;
+  top: 1px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid var(--au-border-strong);
+  background: var(--au-card);
+  color: var(--au-ink);
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  z-index: 4;
+}
+
+.audio-marker-flag:hover {
+  border-color: var(--au-accent);
+  background: var(--au-card-hover);
+}
+
+/* Right Clips Panel */
+.audio-clips-panel {
+  width: 210px;
+  min-width: 210px;
+  max-width: 210px;
+  background: var(--au-panel);
+  border-left: 1px solid var(--au-border);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.audio-clips-head {
+  height: 36px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--au-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.audio-clips-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--au-ink);
+}
+
+.audio-clips-count {
+  font-style: normal;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--au-card);
+  color: var(--au-muted);
+}
+
+.audio-clips-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--au-border);
+  background: var(--au-input);
+  color: var(--au-muted);
+}
+
+.audio-clips-search input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--au-ink);
+  font-size: 11.5px;
+}
+
+.audio-clips-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.audio-clips-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 7px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: grab;
+  transition: background-color 100ms ease, border-color 100ms ease;
+}
+
+.audio-clips-item:hover {
+  background: var(--au-card-hover);
+}
+
+.audio-clips-item.selected {
+  background: var(--au-accent-soft);
+  border-color: var(--au-accent);
+}
+
+.audio-clips-grip {
+  color: var(--au-dim);
+  flex-shrink: 0;
+}
+
+.audio-clips-swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.audio-clips-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.audio-clips-name {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--au-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.audio-clips-sub {
+  font-size: 10px;
+  color: var(--au-muted);
+}
+
+.audio-clips-empty {
+  padding: 18px 8px;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--au-muted);
+}
+
+/* Tabbed Bottom Dock (MIDI Editor / Memory Locations / Undo History) */
+.audio-dock-collapsed-bar {
+  height: 34px;
+  min-height: 34px;
+  background: var(--au-panel);
+  border-top: 1px solid var(--au-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.audio-bottom-dock {
+  position: relative;
+  min-height: 170px;
+  max-height: 440px;
+  background: var(--au-panel);
+  border-top: 1px solid var(--au-border-strong);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.audio-dock-resize-handle {
+  height: 5px;
+  cursor: ns-resize;
+  background: transparent;
+  flex-shrink: 0;
+}
+
+.audio-dock-resize-handle:hover {
+  background: var(--au-accent-soft);
+}
+
+.audio-dock-header {
+  height: 30px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--au-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.audio-dock-header-left,
+.audio-dock-header-right {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.audio-dock-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--au-ink);
+  white-space: nowrap;
+}
+
+.audio-dock-sub {
+  font-size: 11px;
+  color: var(--au-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.audio-dock-body {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.audio-dock-footer {
+  height: 30px;
+  padding: 0 10px;
+  border-top: 1px solid var(--au-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+  background: var(--au-card);
+}
+
+.audio-dock-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.audio-dock-tab {
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--au-muted);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.audio-dock-tab:hover {
+  color: var(--au-ink);
+}
+
+.audio-dock-tab.active {
+  background: #2563eb;
+  color: #ffffff;
+}
+
+.audio-dock-toggle-btn,
+.audio-dock-action-btn,
+.audio-dock-primary-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--au-border-strong);
+  background: var(--au-card);
+  color: var(--au-ink);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.audio-dock-action-btn.danger {
+  border-color: rgba(244, 63, 94, 0.5);
+  color: var(--au-danger);
+}
+
+.audio-dock-primary-btn {
+  background: var(--au-accent);
+  border-color: var(--au-accent);
+  color: #06131a;
+}
+
+.audio-dock-primary-btn.full {
+  width: 100%;
+  height: 32px;
+}
+
+.audio-dock-status {
+  font-size: 10.5px;
+  color: var(--au-muted);
+  white-space: nowrap;
+}
+
+.mobile-only-icon {
+  display: none;
+}
+
+/* MIDI Piano Roll + Velocity Lane */
+.audio-midi-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.audio-midi-scroll {
+  flex: 1;
+  overflow: auto;
+  background: var(--au-bg);
+}
+
+.audio-midi-inner {
+  display: flex;
+  flex-direction: column;
+}
+
+.audio-midi-roll-row {
+  display: flex;
+  position: relative;
+}
+
+.audio-piano-keys {
+  width: 52px;
+  min-width: 52px;
+  position: sticky;
+  left: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--au-border-strong);
+  background: var(--au-panel);
+}
+
+.audio-piano-key {
+  width: 100%;
+  border: none;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.25);
+  padding: 0 4px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  font-size: 9px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.audio-piano-key.white {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+.audio-piano-key.black {
+  background: #1e293b;
+  color: #94a3b8;
+}
+
+.audio-midi-grid {
+  position: relative;
+  cursor: crosshair;
+  flex-shrink: 0;
+}
+
+.audio-midi-row-stripe {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-bottom: 1px solid var(--au-grid-line);
+  pointer-events: none;
+}
+
+.audio-midi-row-stripe.black {
+  background: rgba(15, 23, 42, 0.28);
+}
+
+.audio-studio-shell.light .audio-midi-row-stripe.black {
+  background: rgba(15, 23, 42, 0.05);
+}
+
+.audio-midi-beat-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--au-grid-line);
+  pointer-events: none;
+}
+
+.audio-midi-beat-line.bar {
+  background: var(--au-border-strong);
+}
+
+.audio-midi-note {
+  position: absolute;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  cursor: grab;
+  z-index: 3;
+}
+
+.audio-midi-note.selected {
+  outline: 1.5px solid #ffffff;
+  z-index: 4;
+}
+
+.audio-midi-note-resize {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 7px;
+  cursor: ew-resize;
+}
+
+.audio-midi-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1.5px;
+  background: var(--au-accent);
+  pointer-events: none;
+  z-index: 5;
+}
+
+.audio-midi-vel-row {
+  display: flex;
+  height: 44px;
+  min-height: 44px;
+  border-top: 1px solid var(--au-border-strong);
+  background: var(--au-panel);
+}
+
+.audio-midi-vel-label {
+  width: 52px;
+  min-width: 52px;
+  position: sticky;
+  left: 0;
+  z-index: 6;
+  background: var(--au-panel);
+  border-right: 1px solid var(--au-border-strong);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--au-muted);
+}
+
+.audio-midi-vel-canvas {
+  position: relative;
+  height: 100%;
+  flex-shrink: 0;
+}
+
+.audio-midi-vel-stem {
+  position: absolute;
+  bottom: 0;
+  width: 4px;
+  border-radius: 2px 2px 0 0;
+  cursor: ns-resize;
+  z-index: 3;
+}
+
+.audio-midi-vel-stem.selected {
+  filter: brightness(1.3);
+}
+
+.audio-midi-vel-dot {
+  position: absolute;
+  top: -3px;
+  left: -2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  border: 1px solid #ffffff;
+}
+
+/* Memory Locations & Undo History Lists */
+.audio-dock-list-panel {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.audio-dock-add-row {
+  display: flex;
+  gap: 6px;
+}
+
+.audio-dock-input {
+  flex: 1;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--au-border);
+  background: var(--au-input);
+  color: var(--au-ink);
+  font-size: 12px;
+  outline: none;
+}
+
+.audio-dock-table {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.audio-dock-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--au-border);
+  background: var(--au-card);
+  color: var(--au-ink);
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+}
+
+.audio-dock-row:hover {
+  background: var(--au-card-hover);
+  border-color: var(--au-border-strong);
+}
+
+.audio-memloc-num {
+  font-size: 10.5px;
+  color: var(--au-muted);
+  min-width: 24px;
+}
+
+.audio-dock-row-name {
+  flex: 1;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.audio-dock-row-meta {
+  font-size: 11px;
+  color: var(--au-muted);
+}
+
+.audio-rollback-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--au-accent-soft);
+  color: var(--au-accent);
+}
+
+.audio-dock-empty {
+  padding: 20px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--au-muted);
+}
+
+/* ============================================================
+   Pro Mix Console (Mixer Tab)
+   ============================================================ */
+
+.audio-mixer-shell.pro-console {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--au-bg);
+}
+
+.audio-mixer-head-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.audio-renderer-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--au-border-strong);
+  background: var(--au-card);
+  color: var(--au-ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.audio-renderer-toggle-btn em {
+  font-style: normal;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: #2563eb;
+  color: #ffffff;
+}
+
+.audio-renderer-toggle-btn.active {
+  background: #2563eb;
+  border-color: #3b82f6;
+  color: #ffffff;
+}
+
+.audio-renderer-toggle-btn.active em {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.audio-mixer-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+}
+
+.audio-mixer-strips.pro {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: 4px;
+  padding: 8px;
+  overflow-x: auto;
+  overflow-y: auto;
+  flex: 1;
+  min-width: 0;
+}
+
+.audio-pro-strip {
+  width: 96px;
+  min-width: 96px;
+  background: var(--au-panel);
+  border: 1px solid var(--au-border);
+  border-radius: 8px;
+  padding: 5px 5px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.audio-pro-strip.selected {
+  border-color: var(--au-accent);
+  box-shadow: 0 0 0 1px var(--au-accent-soft);
+}
+
+.audio-pro-strip.aux {
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+.audio-pro-strip.master {
+  border-color: rgba(34, 211, 238, 0.5);
+  background: var(--au-card);
+}
+
+.audio-spatial-pill {
+  height: 20px;
+  width: 100%;
+  border-radius: 4px;
+  border: 1px solid var(--au-border-strong);
+  background: var(--au-card);
+  color: var(--au-muted);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.audio-spatial-pill.object {
+  background: #2563eb;
+  border-color: #3b82f6;
+  color: #ffffff;
+}
+
+.audio-spatial-pill.aux-tag,
+.audio-spatial-pill.master-tag {
+  cursor: default;
+  color: var(--au-accent);
+}
+
+.audio-strip-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.audio-strip-sec-title {
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--au-dim);
+  text-align: center;
+}
+
+.audio-slot-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.audio-slot-pill {
+  position: relative;
+  height: 17px;
+  width: 100%;
+  padding: 0 5px;
+  border-radius: 3px;
+  border: 1px solid var(--au-border);
+  background: var(--au-input);
+  color: var(--au-dim);
+  font-size: 9.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.audio-slot-pill.static {
+  cursor: default;
+}
+
+.audio-slot-pill.insert.filled {
+  background: rgba(59, 130, 246, 0.24);
+  border-color: rgba(59, 130, 246, 0.55);
+  color: var(--au-ink);
+}
+
+.audio-slot-pill.send.filled {
+  background: rgba(16, 185, 129, 0.2);
+  border-color: rgba(16, 185, 129, 0.55);
+  color: var(--au-success);
+}
+
+.audio-send-bar {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--au-success);
+}
+
+.audio-io-select,
+.audio-io-static {
+  height: 18px;
+  width: 100%;
+  border-radius: 3px;
+  border: 1px solid var(--au-border);
+  background: var(--au-input);
+  color: var(--au-ink);
+  font-size: 9.5px;
+  padding: 0 3px;
+  text-align: center;
+  outline: none;
+}
+
+.audio-io-static {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--au-muted);
+}
+
+.audio-io-select.auto,
+.audio-io-static.auto {
+  color: var(--au-success);
+}
+
+.audio-io-select.auto.write {
+  color: var(--au-danger);
+}
+
+/* Mini Surround Panner Pad */
+.audio-strip-panner-wrap {
+  display: flex;
+  justify-content: center;
+  padding: 1px 0;
+}
+
+.audio-mini-panner {
+  width: 72px;
+  height: 54px;
+  display: block;
+}
+
+.audio-mini-panner.interactive {
+  cursor: crosshair;
+}
+
+.audio-mini-panner-bg {
+  fill: var(--au-input);
+  stroke: var(--au-border);
+  stroke-width: 1;
+}
+
+.audio-mini-spk {
+  fill: var(--au-dim);
+  opacity: 0.7;
+}
+
+/* I / S / M Buttons */
+.audio-strip-ism {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+}
+
+.audio-ism-btn {
+  flex: 1;
+  height: 22px;
+  border-radius: 4px;
+  border: 1px solid var(--au-border-strong);
+  background: var(--au-card);
+  color: var(--au-muted);
+  font-size: 10px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.audio-ism-btn.input.active {
+  background: #0ea5e9;
+  border-color: #38bdf8;
+  color: #ffffff;
+}
+
+.audio-ism-btn.solo.active {
+  background: #eab308;
+  border-color: #facc15;
+  color: #111827;
+}
+
+.audio-ism-btn.mute.active {
+  background: #ef4444;
+  border-color: #f87171;
+  color: #ffffff;
+}
+
+.audio-master-out-pill {
+  font-size: 9.5px;
+  font-weight: 800;
+  color: var(--au-accent);
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+}
+
+/* Pro Fader + Scale + Stereo Peak Meter */
+.audio-pro-fader-area {
+  flex: 1;
+  min-height: 140px;
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 3px;
+  padding: 4px 2px;
+}
+
+.audio-fader-scale {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  font-size: 8px;
+  color: var(--au-dim);
+  text-align: right;
+  width: 14px;
+}
+
+.audio-fader-track {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.audio-mixer-vslider.pro {
+  height: 132px;
+}
+
+.audio-stereo-meter {
+  display: flex;
+  gap: 2px;
+  width: 12px;
+  background: var(--au-input);
+  border-radius: 3px;
+  padding: 2px;
+  border: 1px solid var(--au-border);
+}
+
+.audio-stereo-bar {
+  flex: 1;
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+  background: rgba(148, 163, 184, 0.08);
+  border-radius: 1px;
+  overflow: hidden;
+}
+
+.audio-stereo-fill {
+  width: 100%;
+  background: linear-gradient(0deg, #10b981 0%, #22c55e 65%, #facc15 88%, #ef4444 100%);
+  transition: height 60ms linear;
+}
+
+.audio-stereo-fill.master {
+  background: linear-gradient(0deg, #06b6d4 0%, #22d3ee 65%, #facc15 88%, #ef4444 100%);
+}
+
+.audio-pro-db {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--au-success);
+  text-align: center;
+  background: var(--au-input);
+  border-radius: 4px;
+  padding: 2px 4px;
+  border: 1px solid var(--au-border);
+}
+
+.audio-pro-kind {
+  font-size: 9px;
+  text-transform: lowercase;
+  color: var(--au-dim);
+  text-align: center;
+}
+
+.audio-pro-nameplate {
+  height: 24px;
+  border-radius: 4px;
+  background: var(--au-card-hover);
+  border-bottom: 3px solid var(--au-accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--au-ink);
+}
+
+.audio-pro-nameplate span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Insert / Send Editor Popover */
+.audio-mixer-popover {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  width: 270px;
+  background: var(--au-panel);
+  border: 1px solid var(--au-border-strong);
+  border-radius: 10px;
+  box-shadow: var(--au-shadow);
+  z-index: 45;
+  overflow: hidden;
+}
+
+.audio-mixer-pop-head {
+  height: 36px;
+  padding: 0 11px;
+  border-bottom: 1px solid var(--au-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--au-ink);
+}
+
+.audio-mixer-pop-body {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.audio-pop-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--au-muted);
+}
+
+/* ============================================================
+   7.1.4 Spatial Renderer Floating Panel
+   ============================================================ */
+
+.audio-renderer-panel {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  width: 316px;
+  background: var(--au-panel);
+  border: 1px solid var(--au-border-strong);
+  border-radius: 12px;
+  box-shadow: var(--au-shadow);
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.audio-renderer-head {
+  height: 36px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--au-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.audio-renderer-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--au-ink);
+}
+
+.audio-renderer-subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  font-size: 11px;
+  color: var(--au-muted);
+  border-bottom: 1px solid var(--au-border);
+}
+
+.audio-renderer-hrtf-badge {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--au-accent-soft);
+  color: var(--au-accent);
+}
+
+.audio-renderer-stage {
+  padding: 8px;
+  background: #0b0e14;
+  display: flex;
+  justify-content: center;
+}
+
+.audio-renderer-svg {
+  width: 286px;
+  height: 286px;
+  touch-action: none;
+}
+
+.audio-renderer-front-label {
+  fill: #94a3b8;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.audio-renderer-spk-dot {
+  fill: #1f2937;
+  stroke: #4ade80;
+  stroke-width: 1.2;
+}
+
+.audio-renderer-spk-dot.inner {
+  fill: #1e293b;
+  stroke: #38bdf8;
+}
+
+.audio-renderer-spk-dot.center {
+  fill: #0f172a;
+  stroke: #22d3ee;
+}
+
+.audio-renderer-spk-label {
+  fill: #f8fafc;
+  font-size: 8.5px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.audio-renderer-obj-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.audio-renderer-coords {
+  padding: 8px 12px;
+  border-top: 1px solid var(--au-border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.audio-renderer-coord-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.audio-renderer-coord-name {
+  font-weight: 700;
+  color: var(--au-ink);
+}
+
+.audio-renderer-coord-val {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: var(--au-accent);
+}
+
+.audio-renderer-z-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10.5px;
+  color: var(--au-muted);
+}
+
+.audio-renderer-z-row input {
+  flex: 1;
+}
+
+.audio-renderer-foot {
+  height: 28px;
+  padding: 0 12px;
+  border-top: 1px solid var(--au-border);
+  background: var(--au-card);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: var(--au-muted);
+}
+
+/* ============================================================
+   Responsive Mobile (< 1024px): >= 40px Touch Targets,
+   Bottom Sheets for Clips / MIDI Dock / Inserts / Renderer,
+   0px Horizontal Page Overflow
+   ============================================================ */
+
+@media (max-width: 1023px) {
+  .audio-studio-shell {
+    width: 100%;
+    max-width: 100vw;
+    overflow-x: hidden;
+  }
+
+  .audio-timeline-toolbar {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    gap: 6px;
+    padding: 6px 8px;
+  }
+
+  .audio-edit-mode-pill,
+  .audio-tl-pill-toggle,
+  .audio-renderer-toggle-btn,
+  .audio-dock-tab,
+  .audio-ism-btn {
+    min-height: 40px;
+  }
+
+  .audio-edit-mode-pill {
+    padding: 0 9px;
+  }
+
+  .audio-grid-res-wrap {
+    min-height: 40px;
+  }
+
+  .audio-dock-collapsed-bar {
+    height: 48px;
+    min-height: 48px;
+    overflow-x: auto;
+  }
+
+  .desktop-only-icon {
+    display: none;
+  }
+
+  .mobile-only-icon {
+    display: inline-block;
+  }
+
+  .audio-dock-sub,
+  .audio-dock-status {
+    display: none;
+  }
+
+  /* Mobile Bottom Sheet for Clips Panel */
+  .audio-clips-panel {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 56px;
+    width: 100%;
+    min-width: 0;
+    max-width: 100vw;
+    height: 55vh;
+    z-index: 65;
+    border-left: none;
+    border-top: 1px solid var(--au-border-strong);
+    border-radius: 14px 14px 0 0;
+    box-shadow: var(--au-shadow);
+  }
+
+  .audio-clips-item {
+    min-height: 42px;
+  }
+
+  /* Mobile Bottom Sheet for Tabbed Dock (MIDI Editor / Memory Locations / Undo History) */
+  .audio-bottom-dock {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 56px;
+    height: 62vh !important;
+    max-height: 68vh;
+    z-index: 66;
+    border-radius: 14px 14px 0 0;
+    box-shadow: var(--au-shadow);
+  }
+
+  .audio-dock-footer {
+    height: 48px;
+    overflow-x: auto;
+  }
+
+  /* Mobile Full-Screen Sheet for 7.1.4 Spatial Renderer */
+  .audio-renderer-panel {
+    position: fixed;
+    inset: 52px 0 56px 0;
+    width: 100%;
+    border-radius: 0;
+    z-index: 70;
+  }
+
+  .audio-renderer-stage {
+    flex: 1;
+    align-items: center;
+  }
+
+  .audio-renderer-svg {
+    width: min(310px, calc(100vw - 24px));
+    height: min(310px, calc(100vw - 24px));
+  }
+
+  /* Mobile Bottom Sheet for Insert / Send Popover */
+  .audio-mixer-popover {
+    position: fixed;
+    left: 0;
+    right: 0;
+    top: auto;
+    bottom: 56px;
+    width: 100%;
+    border-radius: 14px 14px 0 0;
+    z-index: 68;
+  }
+
+  .audio-mixer-lufs-badge {
+    display: none;
+  }
+
+  .audio-pro-strip {
+    width: 104px;
+    min-width: 104px;
+  }
+
+  .audio-slot-pill {
+    min-height: 24px;
+  }
+}

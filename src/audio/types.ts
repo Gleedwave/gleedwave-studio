@@ -217,6 +217,44 @@ export const AUTOMATION_PARAM_META: Record<
   eq4Freq: { label: 'EQ Band 4 Freq', min: 500, max: 8000, defaultValue: 1850, unit: 'Hz', color: '#eab308' },
 };
 
+export type EditMode = 'shuffle' | 'spot' | 'slip' | 'grid';
+export type GridResolution = '1/4' | '1/8' | '1/16' | '1/32';
+export type SpatialMode = 'bed' | 'object';
+export type TrackAutomationMode = 'read' | 'write' | 'touch' | 'latch' | 'off';
+export type MixerInsertPluginId =
+  | 'eq'
+  | 'compressor'
+  | 'saturation'
+  | 'chorus'
+  | 'convolutionReverb'
+  | 'delay'
+  | 'limiter'
+  | 'deEsser'
+  | 'noiseGate';
+
+export interface SpatialPosition {
+  x: number; // -1 (left) .. +1 (right)
+  y: number; // -1 (rear) .. +1 (front)
+  z: number; // 0 (ear level) .. +1 (overhead)
+}
+
+export interface TimelineMarker {
+  id: string;
+  number: number;
+  name: string;
+  timeSec: number;
+  color: string;
+}
+
+export interface MidiNote {
+  id: string;
+  trackId: string;
+  pitch: number; // MIDI note 48 (C3) .. 72 (C5)
+  startBeat: number;
+  durationBeats: number;
+  velocity: number; // 1..127
+}
+
 export interface AudioBus {
   id: string;
   name: string;
@@ -242,6 +280,13 @@ export interface DawTrack {
   muted: boolean;
   solo: boolean;
   armed: boolean;
+  inputMonitor: boolean;
+  inputSource: string;
+  automationMode: TrackAutomationMode;
+  spatialMode: SpatialMode;
+  spatialPos: SpatialPosition;
+  insertSlots: (MixerInsertPluginId | null)[];
+  sendSlots: (string | null)[];
   sampleRate: number;
   bitDepth: string;
   fx: TrackFxConfig;
@@ -271,6 +316,9 @@ export interface LibraryAssetItem {
 export interface AudioStudioProjectState {
   schemaVersion: 4;
   bpm: number;
+  meter: string;
+  editMode: EditMode;
+  gridResolution: GridResolution;
   musicalKey: MusicalKey;
   zoomPxPerSec: number; // 10..120
   snapEnabled: boolean;
@@ -283,6 +331,8 @@ export interface AudioStudioProjectState {
   metronomeEnabled: boolean;
   masterVolumeDb: number;
   masterEq: ProEqConfig;
+  markers: TimelineMarker[];
+  midiNotes: MidiNote[];
   buses: AudioBus[];
   tracks: DawTrack[];
   clips: AudioClip[];
@@ -299,28 +349,81 @@ export const EQ_PRESET_LABELS: Record<EqPresetId, string> = {
   reset: 'Reset (Flat)',
 };
 
+export const MIXER_INSERT_META: Record<
+  MixerInsertPluginId,
+  { shortLabel: string; fullName: string }
+> = {
+  eq: { shortLabel: 'EQ7', fullName: 'EQ 7-Band' },
+  compressor: { shortLabel: 'Comp', fullName: 'Dynamics Compressor' },
+  saturation: { shortLabel: 'Satur', fullName: 'Tube Saturator' },
+  chorus: { shortLabel: 'Chorus', fullName: 'Stereo Chorus' },
+  convolutionReverb: { shortLabel: 'Plate', fullName: 'Plate Reverb' },
+  delay: { shortLabel: 'Delay', fullName: 'Stereo Delay' },
+  limiter: { shortLabel: 'Limiter', fullName: 'Brickwall Limiter' },
+  deEsser: { shortLabel: 'DeEss', fullName: 'De-Esser' },
+  noiseGate: { shortLabel: 'Gate', fullName: 'Noise Gate' },
+};
+
+export function createDefaultMarkers(): TimelineMarker[] {
+  return [
+    { id: 'mk-intro', number: 1, name: 'Intro', timeSec: 0, color: '#eab308' },
+    { id: 'mk-verse', number: 2, name: 'Verse', timeSec: 8, color: '#22d3ee' },
+    { id: 'mk-chorus', number: 3, name: 'Chorus', timeSec: 24, color: '#a855f7' },
+  ];
+}
+
+export function createDefaultMidiNotes(): MidiNote[] {
+  // Musical B-Minor motif on Synth / Keys tracks across beats 0..32
+  const motif: [number, number, number, number][] = [
+    [59, 0, 1.5, 104],
+    [62, 1.5, 0.5, 92],
+    [66, 2, 2, 112],
+    [64, 4, 1, 96],
+    [62, 5, 1, 88],
+    [59, 6, 2, 102],
+    [61, 8, 1.5, 98],
+    [64, 9.5, 0.5, 86],
+    [69, 10, 2, 114],
+    [66, 12, 2, 106],
+    [62, 14, 2, 94],
+    [59, 16, 1.5, 108],
+    [66, 17.5, 1, 100],
+    [71, 18.5, 1.5, 118],
+    [69, 20, 2, 110],
+    [66, 22, 2, 102],
+  ];
+  return motif.map(([pitch, startBeat, durationBeats, velocity], idx) => ({
+    id: `midi-init-${idx + 1}`,
+    trackId: 'trk-synth',
+    pitch,
+    startBeat,
+    durationBeats,
+    velocity,
+  }));
+}
+
 export function createDefaultBuses(): AudioBus[] {
   return [
     {
       id: 'bus-reverb',
-      name: 'Reverb Bus',
+      name: 'Verb',
       kind: 'reverb',
       color: '#38bdf8',
-      volumeDb: -3.0,
+      volumeDb: -4.0,
       pan: 0,
       muted: false,
       solo: false,
-      reverbIr: 'studio-hall',
+      reverbIr: 'warm-plate',
       delayTime: 0.25,
       delayFeedback: 0.3,
       compAmount: 0,
     },
     {
       id: 'bus-delay',
-      name: 'Delay Bus',
+      name: 'Delay',
       kind: 'delay',
       color: '#f472b6',
-      volumeDb: -4.5,
+      volumeDb: -5.5,
       pan: 0,
       muted: false,
       solo: false,
@@ -574,6 +677,13 @@ export function createDefaultAudioProjectState(): AudioStudioProjectState {
       muted: false,
       solo: false,
       armed: true,
+      inputMonitor: false,
+      inputSource: 'In 1',
+      automationMode: 'read',
+      spatialMode: 'bed',
+      spatialPos: { x: 0, y: 0.85, z: 0 },
+      insertSlots: ['eq', 'compressor', null, null, null],
+      sendSlots: ['bus-reverb', 'bus-delay', null, null, null],
       sampleRate: 48000,
       bitDepth: '32-bit float',
       fx: createDefaultFx({ reverbMix: 0.2, delayMix: 0, compAmount: 0.35, deEsserEnabled: true }),
@@ -606,6 +716,13 @@ export function createDefaultAudioProjectState(): AudioStudioProjectState {
       muted: false,
       solo: false,
       armed: false,
+      inputMonitor: false,
+      inputSource: 'In 1',
+      automationMode: 'read',
+      spatialMode: 'bed',
+      spatialPos: { x: -0.25, y: 0.78, z: 0 },
+      insertSlots: ['compressor', 'chorus', null, null, null],
+      sendSlots: ['bus-reverb', null, null, null, null],
       sampleRate: 48000,
       bitDepth: '32-bit float',
       fx: createDefaultFx({ reverbMix: 0.16, delayMix: 0.14, compAmount: 0.2, chorusMix: 0.12 }),
@@ -629,6 +746,13 @@ export function createDefaultAudioProjectState(): AudioStudioProjectState {
       muted: false,
       solo: false,
       armed: false,
+      inputMonitor: false,
+      inputSource: 'In 1-2',
+      automationMode: 'read',
+      spatialMode: 'bed',
+      spatialPos: { x: 0, y: 0.9, z: 0 },
+      insertSlots: ['compressor', 'saturation', null, null, null],
+      sendSlots: ['bus-reverb', null, null, null, null],
       sampleRate: 48000,
       bitDepth: '32-bit float',
       fx: createDefaultFx({ reverbMix: 0.08, delayMix: 0, compAmount: 0.45, saturationEnabled: true, saturationDrive: 0.22 }),
@@ -652,6 +776,13 @@ export function createDefaultAudioProjectState(): AudioStudioProjectState {
       muted: false,
       solo: false,
       armed: false,
+      inputMonitor: false,
+      inputSource: 'In 1',
+      automationMode: 'read',
+      spatialMode: 'bed',
+      spatialPos: { x: 0, y: 0.85, z: 0 },
+      insertSlots: ['eq', 'compressor', 'saturation', null, null],
+      sendSlots: [null, null, null, null, null],
       sampleRate: 48000,
       bitDepth: '32-bit float',
       fx: createDefaultFx({
@@ -674,14 +805,21 @@ export function createDefaultAudioProjectState(): AudioStudioProjectState {
     },
     {
       id: 'trk-synth',
-      name: 'Synth',
+      name: 'Pad',
       kind: 'synth',
       color: '#eab308',
       volumeDb: -4.8,
-      pan: 0.22,
+      pan: -0.45,
       muted: false,
       solo: false,
       armed: false,
+      inputMonitor: false,
+      inputSource: 'In 1-2',
+      automationMode: 'read',
+      spatialMode: 'object',
+      spatialPos: { x: -0.48, y: 0.45, z: 0.2 },
+      insertSlots: ['chorus', 'convolutionReverb', null, null, null],
+      sendSlots: ['bus-reverb', 'bus-delay', null, null, null],
       sampleRate: 48000,
       bitDepth: '32-bit float',
       fx: createDefaultFx({ reverbMix: 0.28, delayMix: 0.2, compAmount: 0.15, chorusMix: 0.25, stereoWidth: 130 }),
@@ -697,14 +835,21 @@ export function createDefaultAudioProjectState(): AudioStudioProjectState {
     },
     {
       id: 'trk-keys',
-      name: 'Keys',
+      name: 'Lead',
       kind: 'keys',
       color: '#10b981',
       volumeDb: -3.2,
-      pan: -0.1,
+      pan: 0.48,
       muted: false,
       solo: false,
       armed: false,
+      inputMonitor: false,
+      inputSource: 'In 1-2',
+      automationMode: 'read',
+      spatialMode: 'object',
+      spatialPos: { x: 0.48, y: -0.22, z: 0.15 },
+      insertSlots: ['eq', 'delay', null, null, null],
+      sendSlots: ['bus-reverb', null, null, null, null],
       sampleRate: 48000,
       bitDepth: '32-bit float',
       fx: createDefaultFx({ reverbMix: 0.22, delayMix: 0.08, compAmount: 0.2, chorusMix: 0.15 }),
@@ -880,6 +1025,9 @@ export function createDefaultAudioProjectState(): AudioStudioProjectState {
   return {
     schemaVersion: 4,
     bpm: 120,
+    meter: '4/4',
+    editMode: 'grid',
+    gridResolution: '1/16',
     musicalKey: 'B Minor',
     zoomPxPerSec: 18,
     snapEnabled: true,
@@ -892,6 +1040,8 @@ export function createDefaultAudioProjectState(): AudioStudioProjectState {
     metronomeEnabled: false,
     masterVolumeDb: -6.0,
     masterEq: createDefaultProEq('default'),
+    markers: createDefaultMarkers(),
+    midiNotes: createDefaultMidiNotes(),
     buses: createDefaultBuses(),
     tracks,
     clips,
@@ -953,24 +1103,82 @@ export function normalizeAudioProjectState(raw: unknown): AudioStudioProjectStat
     if (!Array.isArray(fx.insertOrder) || fx.insertOrder.length !== DEFAULT_FX_INSERT_ORDER.length) {
       fx.insertOrder = [...DEFAULT_FX_INSERT_ORDER];
     }
+    const panVal = typeof t.pan === 'number' ? Math.max(-1, Math.min(1, t.pan)) : 0;
+    const rawPos = (t as Partial<DawTrack>).spatialPos;
+    const spatialPos: SpatialPosition =
+      rawPos && typeof rawPos === 'object'
+        ? {
+            x: typeof rawPos.x === 'number' ? Math.max(-1, Math.min(1, rawPos.x)) : panVal,
+            y: typeof rawPos.y === 'number' ? Math.max(-1, Math.min(1, rawPos.y)) : 0.75,
+            z: typeof rawPos.z === 'number' ? Math.max(0, Math.min(1, rawPos.z)) : 0,
+          }
+        : { x: panVal, y: 0.75, z: 0 };
+    const defaultInserts: (MixerInsertPluginId | null)[] = [
+      eq.enabled ? 'eq' : null,
+      fx.compAmount > 0.01 ? 'compressor' : null,
+      fx.saturationEnabled ? 'saturation' : fx.chorusMix > 0.01 ? 'chorus' : null,
+      fx.reverbMix > 0.01 ? 'convolutionReverb' : null,
+      fx.limiterEnabled ? 'limiter' : null,
+    ];
+    const rawInserts = (t as Partial<DawTrack>).insertSlots;
+    const insertSlots: (MixerInsertPluginId | null)[] =
+      Array.isArray(rawInserts) && rawInserts.length === 5
+        ? rawInserts.map((s) => (s && s in MIXER_INSERT_META ? s : null))
+        : defaultInserts;
+
+    const sendsMap =
+      t.sends && typeof t.sends === 'object'
+        ? { 'bus-reverb': 0, 'bus-delay': 0, 'bus-submix': 0, ...t.sends }
+        : { 'bus-reverb': 0, 'bus-delay': 0, 'bus-submix': 0 };
+    const rawSendSlots = (t as Partial<DawTrack>).sendSlots;
+    const activeBusIds = Object.entries(sendsMap)
+      .filter(([, lvl]) => lvl > 0.01)
+      .map(([bid]) => bid);
+    const sendSlots: (string | null)[] =
+      Array.isArray(rawSendSlots) && rawSendSlots.length === 5
+        ? rawSendSlots.map((s) => (typeof s === 'string' ? s : null))
+        : [
+            activeBusIds[0] ?? null,
+            activeBusIds[1] ?? null,
+            activeBusIds[2] ?? null,
+            null,
+            null,
+          ];
+
+    const rawAutoMode = (t as Partial<DawTrack>).automationMode;
+    const automationMode: TrackAutomationMode =
+      rawAutoMode === 'write' ||
+      rawAutoMode === 'touch' ||
+      rawAutoMode === 'latch' ||
+      rawAutoMode === 'off'
+        ? rawAutoMode
+        : 'read';
+
     return {
       id: t.id || `trk-${idx + 1}`,
       name: t.name || meta.defaultName,
       kind,
       color: t.color || meta.color,
       volumeDb: typeof t.volumeDb === 'number' ? t.volumeDb : -3,
-      pan: typeof t.pan === 'number' ? Math.max(-1, Math.min(1, t.pan)) : 0,
+      pan: panVal,
       muted: Boolean(t.muted),
       solo: Boolean(t.solo),
       armed: Boolean(t.armed),
+      inputMonitor: Boolean((t as Partial<DawTrack>).inputMonitor),
+      inputSource:
+        typeof (t as Partial<DawTrack>).inputSource === 'string'
+          ? (t as Partial<DawTrack>).inputSource!
+          : 'In 1',
+      automationMode,
+      spatialMode: (t as Partial<DawTrack>).spatialMode === 'object' ? 'object' : 'bed',
+      spatialPos,
+      insertSlots,
+      sendSlots,
       sampleRate: typeof t.sampleRate === 'number' ? t.sampleRate : 48000,
       bitDepth: typeof t.bitDepth === 'string' ? t.bitDepth : '32-bit float',
       fx,
       eq,
-      sends:
-        t.sends && typeof t.sends === 'object'
-          ? { 'bus-reverb': 0, 'bus-delay': 0, 'bus-submix': 0, ...t.sends }
-          : { 'bus-reverb': 0, 'bus-delay': 0, 'bus-submix': 0 },
+      sends: sendsMap,
       outputBusId: typeof t.outputBusId === 'string' ? t.outputBusId : 'master',
       takes: Array.isArray(t.takes) ? t.takes : [],
       compSections: Array.isArray(t.compSections) ? t.compSections : [],
@@ -1024,9 +1232,46 @@ export function normalizeAudioProjectState(raw: unknown): AudioStudioProjectStat
       ? { ...createDefaultProEq('default'), ...r.masterEq }
       : createDefaultProEq('default');
 
+  const markers: TimelineMarker[] =
+    Array.isArray(r.markers) && r.markers.length > 0
+      ? r.markers.map((m, idx) => ({
+          id: m.id || `mk-${idx + 1}`,
+          number: typeof m.number === 'number' ? m.number : idx + 1,
+          name: m.name || `Marker ${idx + 1}`,
+          timeSec: Math.max(0, Number(m.timeSec) || 0),
+          color: m.color || '#eab308',
+        }))
+      : createDefaultMarkers();
+
+  const midiNotes: MidiNote[] = Array.isArray(r.midiNotes)
+    ? r.midiNotes.map((n, idx) => ({
+        id: n.id || `midi-${idx + 1}`,
+        trackId: n.trackId || tracks[0].id,
+        pitch: Math.max(36, Math.min(84, Math.round(Number(n.pitch) || 60))),
+        startBeat: Math.max(0, Number(n.startBeat) || 0),
+        durationBeats: Math.max(0.125, Number(n.durationBeats) || 1),
+        velocity: Math.max(1, Math.min(127, Math.round(Number(n.velocity) || 100))),
+      }))
+    : createDefaultMidiNotes();
+
+  const editMode: EditMode =
+    r.editMode === 'shuffle' || r.editMode === 'spot' || r.editMode === 'slip' || r.editMode === 'grid'
+      ? r.editMode
+      : 'grid';
+  const gridResolution: GridResolution =
+    r.gridResolution === '1/4' ||
+    r.gridResolution === '1/8' ||
+    r.gridResolution === '1/16' ||
+    r.gridResolution === '1/32'
+      ? r.gridResolution
+      : '1/16';
+
   return {
     schemaVersion: 4,
     bpm: typeof r.bpm === 'number' ? Math.max(40, Math.min(240, r.bpm)) : fallback.bpm,
+    meter: typeof r.meter === 'string' && r.meter.includes('/') ? r.meter : '4/4',
+    editMode,
+    gridResolution,
     musicalKey:
       r.musicalKey && MUSICAL_KEYS.includes(r.musicalKey)
         ? r.musicalKey
@@ -1048,6 +1293,8 @@ export function normalizeAudioProjectState(raw: unknown): AudioStudioProjectStat
         ? Math.max(-60, Math.min(6, r.masterVolumeDb))
         : -6.0,
     masterEq,
+    markers,
+    midiNotes,
     buses,
     tracks,
     clips,
