@@ -9,31 +9,21 @@ import {
 import {
   Undo2,
   Redo2,
-  MousePointer2,
   Scissors,
-  Magnet,
   Trash2,
-  Copy,
-  Diamond,
   Sparkles,
-  Gauge,
   Volume2,
   VolumeX,
-  Crop,
   Mic,
-  Square,
-  Subtitles,
-  Minus,
   Plus,
+  ZoomIn,
+  ZoomOut,
   Maximize2,
   Eye,
   EyeOff,
   Link2,
-  Unlink2,
-  Flag,
   Lock,
   Unlock,
-  MoveHorizontal,
   GripVertical,
   ChevronUp,
   ChevronDown,
@@ -42,7 +32,6 @@ import {
   Layers,
   Type,
   Music,
-  Wand2,
 } from 'lucide-react';
 import {
   DEFAULT_TRACK_ORDER,
@@ -234,20 +223,14 @@ export function MagneticTimeline({
   outPoint = null,
   tool,
   snapEnabled,
-  magneticRipple,
   v2Visible = true,
   t1Visible,
   o1Visible,
   channels,
   canUndo,
   canRedo,
-  isRecordingVoiceover,
-  activeInspectorTab,
-  activeV1Keyframe = false,
-  linkToggleState = 'disabled',
   onUndo,
   onRedo,
-  onToggleLinkSelected,
   onSelectTool,
   onSetPlayhead,
   onSetZoom,
@@ -255,15 +238,9 @@ export function MagneticTimeline({
   onReorderTracks,
   onSetTrackRowHeight,
   onApplyTrackHeightPreset,
-  onOpenTransitions,
   onToggleLockTrack,
-  onSetInPoint,
-  onSetOutPoint,
-  onClearInOut,
   onRippleDelete,
   onFitZoom,
-  onToggleSnap,
-  onToggleMagnetic,
   onToggleV2Visible,
   onToggleT1Visible,
   onToggleO1Visible,
@@ -271,16 +248,11 @@ export function MagneticTimeline({
   onSelectKeys,
   onSplitAtTime,
   onDeleteSelected,
-  onDuplicateSelected,
-  onAddMarker,
   onAddQuickText,
   onAddQuickOverlay,
   onQuickAddVideo,
   onQuickAddAudio,
-  onToggleKeyframe,
-  onOpenInspectorTab,
   onToggleVoiceover,
-  onSrtCaptions,
   onCycleCutTransition,
   onDropAssetOnLane,
   onDropStockOnLane,
@@ -1612,14 +1584,13 @@ export function MagneticTimeline({
 
   return (
     <div className="cut-timeline-dock" style={{ height }}>
-      {/* Clean Compact Timeline & Clip Action Toolbar */}
+      {/* Single Compact Timeline Top Row: Undo/Redo/Split/Delete/+Add Track | Timecode | Zoom Out/In/Fit + S|M|L */}
       <div
         id="vn-middle-toolbar"
-        className="vn-middle-toolbar"
+        className="vn-middle-toolbar cut-v2-tl-bar"
         role="toolbar"
         aria-label="Timeline Editing Toolbar"
       >
-        {/* LEFT GROUP: Undo/Redo, Select, Split, Trim/Slip, Duplicate, Delete, Snap, Link, Marker, I/O */}
         <div className="vn-tb-group left">
           <button
             id="cut-undo-btn"
@@ -1630,7 +1601,7 @@ export function MagneticTimeline({
             onClick={onUndo}
             disabled={!canUndo}
           >
-            <Undo2 size={13} />
+            <Undo2 size={14} />
           </button>
           <button
             id="cut-redo-btn"
@@ -1641,51 +1612,17 @@ export function MagneticTimeline({
             onClick={onRedo}
             disabled={!canRedo}
           >
-            <Redo2 size={13} />
-          </button>
-
-          <span className="vn-tb-sep" aria-hidden="true" />
-
-          <button
-            id="cut-tool-select-btn"
-            type="button"
-            className={`vn-tb-btn ${tool === 'select' ? 'active' : ''}`}
-            title="Select Tool (V / A)"
-            aria-label="Select tool"
-            onClick={() => onSelectTool('select')}
-          >
-            <MousePointer2 size={13} />
+            <Redo2 size={14} />
           </button>
           <button
             id="cut-split-btn"
             type="button"
             className={`vn-tb-btn ${tool === 'blade' ? 'active' : ''}`}
-            title="Blade / Split at playhead (B / S / Cmd+K)"
+            title="Split at playhead (Cmd/Ctrl+B)"
             aria-label="Split clip"
             onClick={handleBladeOrSplitClick}
           >
-            <Scissors size={13} />
-          </button>
-          <button
-            id="cut-tool-slip-btn"
-            type="button"
-            className={`vn-tb-btn ${tool === 'slip' ? 'active' : ''}`}
-            title="Slip Trim Tool (Y) — slide source media inside clip bounds"
-            aria-label="Trim / Slip tool"
-            onClick={() => onSelectTool(tool === 'slip' ? 'select' : 'slip')}
-          >
-            <MoveHorizontal size={13} />
-          </button>
-          <button
-            id="cut-duplicate-btn"
-            type="button"
-            className="vn-tb-btn"
-            title="Duplicate selected clip"
-            aria-label="Duplicate clip"
-            onClick={onDuplicateSelected}
-            disabled={safeSelected.length !== 1}
-          >
-            <Copy size={13} />
+            <Scissors size={14} />
           </button>
           <button
             id="cut-delete-btn"
@@ -1699,196 +1636,94 @@ export function MagneticTimeline({
             }}
             disabled={safeSelected.length === 0}
           >
-            <Trash2 size={13} />
+            <Trash2 size={14} />
           </button>
-
-          <span className="vn-tb-sep" aria-hidden="true" />
-
-          <button
-            id="cut-snap-btn"
-            type="button"
-            className={`vn-tb-btn ${snapEnabled ? 'active' : ''}`}
-            title={`Magnet / Snap ${snapEnabled ? 'On' : 'Off'} (N) · Magnetic Ripple ${magneticRipple ? 'On' : 'Off'} (Shift-click)`}
-            aria-label="Toggle snap"
-            onClick={(e) => {
-              if (e.shiftKey) onToggleMagnetic();
-              else onToggleSnap();
-            }}
-          >
-            <Magnet size={13} />
-          </button>
-          {onToggleLinkSelected && (
+          {onAddTrack && (
             <button
-              id="cut-unlink-btn"
+              id="cut-add-track-btn"
               type="button"
-              className={`vn-tb-btn ${linkToggleState === 'unlink' ? 'active' : ''}`}
-              title="Link / Unlink V1 + A1 pair (Cmd/Ctrl+L)"
-              aria-label="Link or unlink audio"
-              onClick={onToggleLinkSelected}
-              disabled={linkToggleState === 'disabled'}
+              className="cut-add-track-pill"
+              aria-haspopup="menu"
+              aria-expanded={addMenu !== null}
+              aria-label="Add Track"
+              title="Add Track (Video, Text, Overlay, Audio, SFX)"
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                setAddMenu((prev) => (prev ? null : { x: r.left, y: r.bottom + 4 }));
+              }}
             >
-              {linkToggleState === 'link' ? <Link2 size={13} /> : <Unlink2 size={13} />}
+              <Plus size={12} />
+              <span>Add Track</span>
             </button>
-          )}
-          <button
-            id="cut-marker-btn"
-            type="button"
-            className="vn-tb-btn"
-            title="Add Timeline Marker (M)"
-            aria-label="Add marker"
-            onClick={onAddMarker}
-          >
-            <Flag size={12} />
-          </button>
-          {onSetInPoint && onSetOutPoint && (
-            <div className="cut-io-btn-group">
-              <button
-                id="cut-mark-in-btn"
-                type="button"
-                className={`vn-tb-btn tiny mono ${inPoint !== null ? 'active' : ''}`}
-                title="Mark In Point (I)"
-                onClick={onSetInPoint}
-              >
-                I
-              </button>
-              <button
-                id="cut-mark-out-btn"
-                type="button"
-                className={`vn-tb-btn tiny mono ${outPoint !== null ? 'active' : ''}`}
-                title="Mark Out Point (O) · Double-click to clear"
-                onClick={onSetOutPoint}
-                onDoubleClick={onClearInOut}
-              >
-                O
-              </button>
-            </div>
           )}
         </div>
 
-        {/* RIGHT GROUP: Core Clip Tools + Zoom */}
+        <div className="cut-v2-tl-timecode mono" aria-label="Timeline Timecode">
+          <span className="cut-v2-tc-cur">{fmtTimecode(playhead)}</span>
+          <span className="cut-v2-tc-sep">/</span>
+          <span className="cut-v2-tc-tot">{fmtTimecode(totalDuration)}</span>
+        </div>
+
         <div className="vn-tb-group right">
           <button
-            id="vn-tool-speed"
-            type="button"
-            className={`vn-tb-btn ${activeInspectorTab === 'speed' ? 'active' : ''}`}
-            title="Speed & Retime"
-            aria-label="Speed"
-            onClick={() => onOpenInspectorTab('speed')}
-          >
-            <Gauge size={13} />
-          </button>
-          <button
-            id="vn-tool-volume"
-            type="button"
-            className={`vn-tb-btn ${activeInspectorTab === 'volume' ? 'active' : ''}`}
-            title="Volume, Mute & Audio Fades"
-            aria-label="Volume"
-            onClick={() => onOpenInspectorTab('volume')}
-          >
-            <Volume2 size={13} />
-          </button>
-          <button
-            id="vn-tool-transitions"
+            id="cut-zoom-out-btn"
             type="button"
             className="vn-tb-btn"
-            title="Video Transitions"
-            aria-label="Transitions"
-            onClick={() => {
-              if (onOpenTransitions) onOpenTransitions();
-              else onOpenInspectorTab('filters');
-            }}
+            title="Zoom Out"
+            aria-label="Zoom out timeline"
+            onClick={() => onSetZoom(Math.max(30, zoom - 20))}
           >
-            <Wand2 size={13} />
+            <ZoomOut size={14} />
           </button>
           <button
-            id="vn-tool-srt"
+            id="cut-zoom-in-btn"
             type="button"
             className="vn-tb-btn"
-            title="Captions / SRT — Add subtitle at playhead (Shift-click to export .srt)"
-            aria-label="Captions / SRT"
-            onClick={onSrtCaptions}
+            title="Zoom In"
+            aria-label="Zoom in timeline"
+            onClick={() => onSetZoom(Math.min(220, zoom + 20))}
           >
-            <Subtitles size={13} />
+            <ZoomIn size={14} />
           </button>
           <button
-            id="vn-tool-keyframe"
+            id="cut-fit-zoom-btn"
             type="button"
-            className={`vn-tb-btn ${activeV1Keyframe ? 'active-accent' : ''}`}
-            title="Keyframe — Toggle smooth Ken Burns zoom"
-            aria-label="Keyframe"
-            onClick={onToggleKeyframe}
+            className="vn-tb-btn"
+            title="Fit Timeline to Window (Shift+Z)"
+            aria-label="Fit timeline"
+            onClick={() => onFitZoom(scrollRef.current?.clientWidth ?? 760)}
           >
-            <Diamond size={12} />
+            <Maximize2 size={13} />
           </button>
-          <button
-            id="vn-tool-crop"
-            type="button"
-            className={`vn-tb-btn ${activeInspectorTab === 'crop' ? 'active' : ''}`}
-            title="Crop & Transform"
-            aria-label="Crop"
-            onClick={() => onOpenInspectorTab('crop')}
+          <div
+            className="cut-track-size-presets"
+            role="group"
+            aria-label="Track height density"
           >
-            <Crop size={13} />
-          </button>
-          <button
-            id="vn-tool-voiceover"
-            type="button"
-            className={`vn-tb-btn ${isRecordingVoiceover ? 'recording' : ''}`}
-            title={
-              isRecordingVoiceover
-                ? 'Stop Voiceover Recording (saves to A2)'
-                : 'Voiceover / Mic Record to A2'
-            }
-            aria-label="Voiceover microphone"
-            onClick={onToggleVoiceover}
-          >
-            {isRecordingVoiceover ? <Square size={11} /> : <Mic size={13} />}
-          </button>
-
-          <span className="vn-tb-sep" aria-hidden="true" />
-
-          <div className="vn-tb-zoom">
-            <button
-              id="cut-zoom-out-btn"
-              type="button"
-              className="vn-tb-btn tiny"
-              title="Zoom Out"
-              aria-label="Zoom out timeline"
-              onClick={() => onSetZoom(Math.max(30, zoom - 20))}
-            >
-              <Minus size={11} />
-            </button>
-            <input
-              id="cut-zoom-slider"
-              type="range"
-              min={30}
-              max={220}
-              step={5}
-              value={zoom}
-              onChange={(e) => onSetZoom(Number(e.target.value))}
-              className="range-input vn-zoom-range"
-              aria-label="Timeline zoom"
-            />
-            <button
-              id="cut-zoom-in-btn"
-              type="button"
-              className="vn-tb-btn tiny"
-              title="Zoom In"
-              aria-label="Zoom in timeline"
-              onClick={() => onSetZoom(Math.min(220, zoom + 20))}
-            >
-              <Plus size={11} />
-            </button>
-            <button
-              id="cut-fit-zoom-btn"
-              type="button"
-              className="vn-tb-btn tiny"
-              title="Fit Timeline to Window (Shift+Z)"
-              aria-label="Fit timeline"
-              onClick={() => onFitZoom(scrollRef.current?.clientWidth ?? 760)}
-            >
-              <Maximize2 size={11} />
-            </button>
+            {(['S', 'M', 'L'] as const).map((preset) => (
+              <button
+                key={preset}
+                id={`cut-track-size-${preset}`}
+                type="button"
+                className={`cut-track-preset-btn ${activeHeightPreset === preset ? 'active' : ''}`}
+                title={
+                  preset === 'S'
+                    ? 'Compact track heights'
+                    : preset === 'M'
+                      ? 'Default medium track heights'
+                      : 'Expanded tall track heights'
+                }
+                onClick={() => {
+                  if (onApplyTrackHeightPreset) {
+                    onApplyTrackHeightPreset(preset);
+                  } else if (onSetTrackHeight) {
+                    onSetTrackHeight(TRACK_HEIGHT_PRESETS[preset].V1);
+                  }
+                }}
+              >
+                {preset}
+              </button>
+            ))}
           </div>
         </div>
       </div>
@@ -1939,53 +1774,7 @@ export function MagneticTimeline({
         }
       >
         <div className="cut-track-headers">
-          <div className="cut-ruler-corner">
-            <span className="cut-tracks-title">TRACKS</span>
-            <button
-              id="cut-add-track-btn"
-              type="button"
-              className="cut-add-track-pill"
-              aria-haspopup="menu"
-              aria-expanded={addMenu !== null}
-              aria-label="Add Track"
-              onClick={(e) => {
-                const r = e.currentTarget.getBoundingClientRect();
-                setAddMenu((prev) => (prev ? null : { x: r.left, y: r.bottom + 4 }));
-              }}
-            >
-              <Plus size={10} /> Add Track
-            </button>
-            <div
-              className="cut-track-size-presets"
-              role="group"
-              aria-label="Track height presets"
-            >
-              {(['S', 'M', 'L'] as const).map((preset) => (
-                <button
-                  key={preset}
-                  id={`cut-track-size-${preset}`}
-                  type="button"
-                  className={`cut-track-preset-btn ${activeHeightPreset === preset ? 'active' : ''}`}
-                  title={
-                    preset === 'S'
-                      ? 'Compact track heights'
-                      : preset === 'M'
-                        ? 'Default medium track heights'
-                        : 'Expanded tall track heights'
-                  }
-                  onClick={() => {
-                    if (onApplyTrackHeightPreset) {
-                      onApplyTrackHeightPreset(preset);
-                    } else if (onSetTrackHeight) {
-                      onSetTrackHeight(TRACK_HEIGHT_PRESETS[preset].V1);
-                    }
-                  }}
-                >
-                  {preset}
-                </button>
-              ))}
-            </div>
-          </div>
+          <div className="cut-ruler-corner" aria-hidden="true" />
 
           {orderedTracks.map((trackId, index) => renderTrackHeader(trackId, index))}
         </div>

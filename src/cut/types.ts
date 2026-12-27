@@ -193,6 +193,9 @@ export interface ClipColorGrade {
   blacks?: number; // -100 .. 100
   clarity?: number; // -100 .. 100
   sharpen?: number; // 0 .. 100
+  brightness?: number; // -100 .. 100
+  hue?: number; // -180 .. 180 deg
+  blur?: number; // 0 .. 100 (%)
   vignette: number; // 0 .. 100 (%)
   grain?: number; // 0 .. 100 (%)
   curves?: ColorCurvesState;
@@ -609,6 +612,9 @@ export const DEFAULT_COLOR_GRADE: ClipColorGrade = {
   blacks: 0,
   clarity: 0,
   sharpen: 0,
+  brightness: 0,
+  hue: 0,
+  blur: 0,
   vignette: 0,
   grain: 0,
   curves: {

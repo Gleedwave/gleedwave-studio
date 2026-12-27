@@ -979,7 +979,7 @@ export function ProgramViewer({
                       : 'Playhead over empty gap'}
                   </div>
                   <div style={{ fontSize: '0.73rem', maxWidth: 300 }}>
-                    Click any clip in <strong>My Stocks</strong> or import media to
+                    Click any clip in <strong>Library</strong> or import media to
                     begin editing in real time.
                   </div>
                 </div>

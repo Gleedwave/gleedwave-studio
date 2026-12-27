@@ -63,11 +63,12 @@ export function buildLiveGradeCss(grade: ClipColorGrade): {
     curveMid * 0.65 +
     pivotShift;
 
+  const brightnessOffset = (grade.brightness ?? 0) * 0.006;
   const brightnessPct = Math.max(
     18,
     Math.min(
       260,
-      Math.round((1 + wheelLuma + tonalShift) * exposureMult * 100),
+      Math.round((1 + wheelLuma + tonalShift + brightnessOffset) * exposureMult * 100),
     ),
   );
   const clarityBoost = (grade.clarity ?? 0) * 0.22 + (grade.sharpen ?? 0) * 0.12;
@@ -96,7 +97,8 @@ export function buildLiveGradeCss(grade: ClipColorGrade): {
   const hueShiftCurve =
     (evaluateCurvePoints(grade.curves?.hueVsHue, 0.5) - 0.5) * 80;
   const hueDeg = Math.round(
-    grade.tint * 0.35 +
+    (grade.hue ?? 0) +
+      grade.tint * 0.35 +
       (grade.gamma.b - grade.gamma.r) * 18 +
       (grade.gain.b - grade.gain.r) * 14 +
       (offset.b - offset.r) * 16 +
@@ -104,8 +106,9 @@ export function buildLiveGradeCss(grade: ClipColorGrade): {
   );
   const sepiaPct =
     grade.temperature > 0 ? Math.round(grade.temperature * 0.28) : 0;
+  const blurPx = (grade.blur ?? 0) > 0 ? Number(((grade.blur ?? 0) * 0.12).toFixed(2)) : 0;
 
-  const filter = `brightness(${brightnessPct}%) contrast(${contrastPct}%) saturate(${satPct}%) hue-rotate(${hueDeg}deg) sepia(${sepiaPct}%)`;
+  const filter = `brightness(${brightnessPct}%) contrast(${contrastPct}%) saturate(${satPct}%) hue-rotate(${hueDeg}deg) sepia(${sepiaPct}%)${blurPx > 0 ? ` blur(${blurPx}px)` : ''}`;
 
   const rPush =
     grade.lift.r * 55 +

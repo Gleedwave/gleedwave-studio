@@ -6,9 +6,8 @@ import {
   Subtitles,
   Gauge,
   Droplets,
-  PanelRightClose,
-  PanelRightOpen,
-  RotateCcw,
+  ChevronUp,
+  ChevronDown,
   Upload,
   BookmarkPlus,
   Trash2,
@@ -188,7 +187,7 @@ export function VnInspectorPanel({
   const [openGroups, setOpenGroups] = useState({
     wb: true,
     tone: true,
-    creative: false,
+    creative: true,
     proColor: false,
     filters: true,
   });
@@ -196,7 +195,6 @@ export function VnInspectorPanel({
   const rightTab = normalizeRightTab(activeTab);
   const activeV1 = selectedV1 ?? targetV1;
   const liveColor = activeV1?.color ?? DEFAULT_COLOR_GRADE;
-  const tabTitle = RIGHT_RAIL_ITEMS.find((i) => i.id === rightTab)?.label ?? 'Adjust Colors';
 
   // Capture a real mini frame from the active video/image element for live 3×3 filter thumbnails.
   useEffect(() => {
@@ -355,276 +353,353 @@ export function VnInspectorPanel({
 
               <div className="cut-v2-adjust-scroll">
                 {/* White Balance */}
-                <div className="cut-v2-acc">
-                  <div className="cut-v2-acc-head-row">
-                    <button type="button" className="cut-v2-acc-btn" onClick={() => toggleGroup('wb')}>
+                <section className="cut-v2-sec">
+                  <div className="cut-v2-sec-head">
+                    <button type="button" className="cut-v2-sec-title" onClick={() => toggleGroup('wb')}>
                       <span>White Balance</span>
-                      <span>{openGroups.wb ? '▾' : '▸'}</span>
                     </button>
-                    <button
-                      type="button"
-                      className="cut-v2-sec-reset"
-                      title="Reset White Balance"
-                      onClick={() => activeV1 && onPatchV1Color(activeV1.id, { temperature: 0, tint: 0 })}
-                    >
-                      <RotateCcw size={10} />
-                    </button>
+                    <div className="cut-v2-sec-actions">
+                      <button
+                        type="button"
+                        className="cut-v2-sec-reset-txt"
+                        onClick={() => activeV1 && onPatchV1Color(activeV1.id, { temperature: 0, tint: 0 })}
+                      >
+                        Reset
+                      </button>
+                      <button
+                        type="button"
+                        className="cut-v2-sec-chev"
+                        aria-label="Toggle White Balance"
+                        onClick={() => toggleGroup('wb')}
+                      >
+                        {openGroups.wb ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                      </button>
+                    </div>
                   </div>
                   {openGroups.wb && (
-                    <div className="cut-v2-acc-body">
+                    <div className="cut-v2-sec-body">
                       <label className="cut-v2-slider-row">
                         <span>Temperature</span>
                         <input
                           type="range"
+                          className="cut-v2-range cut-v2-range-temp"
                           min={-100}
                           max={100}
                           value={Math.round(liveColor.temperature ?? 0)}
                           onChange={(e) => activeV1 && onPatchV1Color(activeV1.id, { temperature: Number(e.target.value) })}
                         />
-                        <span className="mono">{Math.round(liveColor.temperature ?? 0)}</span>
+                        <span className="cut-v2-num-box mono">{Math.round(liveColor.temperature ?? 0)}</span>
                       </label>
                       <label className="cut-v2-slider-row">
                         <span>Tint</span>
                         <input
                           type="range"
+                          className="cut-v2-range cut-v2-range-tint"
                           min={-100}
                           max={100}
                           value={Math.round(liveColor.tint ?? 0)}
                           onChange={(e) => activeV1 && onPatchV1Color(activeV1.id, { tint: Number(e.target.value) })}
                         />
-                        <span className="mono">{Math.round(liveColor.tint ?? 0)}</span>
+                        <span className="cut-v2-num-box mono">{Math.round(liveColor.tint ?? 0)}</span>
                       </label>
                     </div>
                   )}
-                </div>
+                </section>
 
                 {/* Tone */}
-                <div className="cut-v2-acc">
-                  <div className="cut-v2-acc-head-row">
-                    <button type="button" className="cut-v2-acc-btn" onClick={() => toggleGroup('tone')}>
+                <section className="cut-v2-sec">
+                  <div className="cut-v2-sec-head">
+                    <button type="button" className="cut-v2-sec-title" onClick={() => toggleGroup('tone')}>
                       <span>Tone</span>
-                      <span>{openGroups.tone ? '▾' : '▸'}</span>
                     </button>
-                    <button
-                      type="button"
-                      className="cut-v2-sec-reset"
-                      title="Reset Tone"
-                      onClick={() =>
-                        activeV1 && onPatchV1Color(activeV1.id, { exposure: 0, contrast: 100, saturation: 100 })
-                      }
-                    >
-                      <RotateCcw size={10} />
-                    </button>
+                    <div className="cut-v2-sec-actions">
+                      <button
+                        type="button"
+                        className="cut-v2-sec-reset-txt"
+                        onClick={() =>
+                          activeV1 &&
+                          onPatchV1Color(activeV1.id, {
+                            brightness: 0,
+                            contrast: 100,
+                            saturation: 100,
+                            exposure: 0,
+                          })
+                        }
+                      >
+                        Reset
+                      </button>
+                      <button
+                        type="button"
+                        className="cut-v2-sec-chev"
+                        aria-label="Toggle Tone"
+                        onClick={() => toggleGroup('tone')}
+                      >
+                        {openGroups.tone ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                      </button>
+                    </div>
                   </div>
                   {openGroups.tone && (
-                    <div className="cut-v2-acc-body">
+                    <div className="cut-v2-sec-body">
+                      <label className="cut-v2-slider-row">
+                        <span>Brightness</span>
+                        <input
+                          type="range"
+                          className="cut-v2-range"
+                          min={-100}
+                          max={100}
+                          value={Math.round(liveColor.brightness ?? 0)}
+                          onChange={(e) => activeV1 && onPatchV1Color(activeV1.id, { brightness: Number(e.target.value) })}
+                        />
+                        <span className="cut-v2-num-box mono">{Math.round(liveColor.brightness ?? 0)}</span>
+                      </label>
+                      <label className="cut-v2-slider-row">
+                        <span>Contrast</span>
+                        <input
+                          type="range"
+                          className="cut-v2-range"
+                          min={50}
+                          max={160}
+                          value={Math.round(liveColor.contrast ?? 100)}
+                          onChange={(e) => activeV1 && onPatchV1Color(activeV1.id, { contrast: Number(e.target.value) })}
+                        />
+                        <span className="cut-v2-num-box mono">{Math.round((liveColor.contrast ?? 100) - 100)}</span>
+                      </label>
+                      <label className="cut-v2-slider-row">
+                        <span>Saturation</span>
+                        <input
+                          type="range"
+                          className="cut-v2-range"
+                          min={0}
+                          max={200}
+                          value={Math.round(liveColor.saturation ?? 100)}
+                          onChange={(e) => activeV1 && onPatchV1Color(activeV1.id, { saturation: Number(e.target.value) })}
+                        />
+                        <span className="cut-v2-num-box mono">{Math.round((liveColor.saturation ?? 100) - 100)}</span>
+                      </label>
                       <label className="cut-v2-slider-row">
                         <span>Exposure</span>
                         <input
                           type="range"
+                          className="cut-v2-range"
                           min={-2}
                           max={2}
                           step={0.05}
                           value={Number((liveColor.exposure ?? 0).toFixed(2))}
                           onChange={(e) => activeV1 && onPatchV1Color(activeV1.id, { exposure: Number(e.target.value) })}
                         />
-                        <span className="mono">{(liveColor.exposure ?? 0).toFixed(1)}</span>
-                      </label>
-                      <label className="cut-v2-slider-row">
-                        <span>Contrast</span>
-                        <input
-                          type="range"
-                          min={50}
-                          max={160}
-                          value={Math.round(liveColor.contrast ?? 100)}
-                          onChange={(e) => activeV1 && onPatchV1Color(activeV1.id, { contrast: Number(e.target.value) })}
-                        />
-                        <span className="mono">{Math.round(liveColor.contrast ?? 100)}</span>
-                      </label>
-                      <label className="cut-v2-slider-row">
-                        <span>Saturation</span>
-                        <input
-                          type="range"
-                          min={0}
-                          max={200}
-                          value={Math.round(liveColor.saturation ?? 100)}
-                          onChange={(e) => activeV1 && onPatchV1Color(activeV1.id, { saturation: Number(e.target.value) })}
-                        />
-                        <span className="mono">{Math.round(liveColor.saturation ?? 100)}</span>
+                        <span className="cut-v2-num-box mono">{Math.round((liveColor.exposure ?? 0) * 50)}</span>
                       </label>
                     </div>
                   )}
-                </div>
+                </section>
 
                 {/* Creative */}
-                <div className="cut-v2-acc">
-                  <div className="cut-v2-acc-head-row">
-                    <button type="button" className="cut-v2-acc-btn" onClick={() => toggleGroup('creative')}>
+                <section className="cut-v2-sec">
+                  <div className="cut-v2-sec-head">
+                    <button type="button" className="cut-v2-sec-title" onClick={() => toggleGroup('creative')}>
                       <span>Creative</span>
-                      <span>{openGroups.creative ? '▾' : '▸'}</span>
                     </button>
-                    <button
-                      type="button"
-                      className="cut-v2-sec-reset"
-                      title="Reset Creative"
-                      onClick={() => {
-                        if (!activeV1) return;
-                        onPatchV1Color(activeV1.id, { clarity: 0, sharpen: 0 });
-                        onPatchV1(activeV1.id, { opacity: 1 });
-                      }}
-                    >
-                      <RotateCcw size={10} />
-                    </button>
+                    <div className="cut-v2-sec-actions">
+                      <button
+                        type="button"
+                        className="cut-v2-sec-reset-txt"
+                        onClick={() => {
+                          if (!activeV1) return;
+                          onPatchV1Color(activeV1.id, { hue: 0, sharpen: 0, blur: 0 });
+                          onPatchV1(activeV1.id, { opacity: 1 });
+                        }}
+                      >
+                        Reset
+                      </button>
+                      <button
+                        type="button"
+                        className="cut-v2-sec-chev"
+                        aria-label="Toggle Creative"
+                        onClick={() => toggleGroup('creative')}
+                      >
+                        {openGroups.creative ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                      </button>
+                    </div>
                   </div>
                   {openGroups.creative && (
-                    <div className="cut-v2-acc-body">
+                    <div className="cut-v2-sec-body">
                       <label className="cut-v2-slider-row">
-                        <span>Clarity</span>
+                        <span>Hue</span>
                         <input
                           type="range"
-                          min={-100}
-                          max={100}
-                          value={Math.round(liveColor.clarity ?? 0)}
-                          onChange={(e) => activeV1 && onPatchV1Color(activeV1.id, { clarity: Number(e.target.value) })}
+                          className="cut-v2-range cut-v2-range-hue"
+                          min={-180}
+                          max={180}
+                          value={Math.round(liveColor.hue ?? 0)}
+                          onChange={(e) => activeV1 && onPatchV1Color(activeV1.id, { hue: Number(e.target.value) })}
                         />
-                        <span className="mono">{Math.round(liveColor.clarity ?? 0)}</span>
+                        <span className="cut-v2-num-box mono">{Math.round(liveColor.hue ?? 0)}</span>
                       </label>
                       <label className="cut-v2-slider-row">
                         <span>Sharpness</span>
                         <input
                           type="range"
+                          className="cut-v2-range cut-v2-range-sharp"
                           min={0}
                           max={100}
                           value={Math.round(liveColor.sharpen ?? 0)}
                           onChange={(e) => activeV1 && onPatchV1Color(activeV1.id, { sharpen: Number(e.target.value) })}
                         />
-                        <span className="mono">{Math.round(liveColor.sharpen ?? 0)}</span>
+                        <span className="cut-v2-num-box mono">{Math.round(liveColor.sharpen ?? 0)}</span>
+                      </label>
+                      <label className="cut-v2-slider-row">
+                        <span>Blur</span>
+                        <input
+                          type="range"
+                          className="cut-v2-range cut-v2-range-accent"
+                          min={0}
+                          max={100}
+                          value={Math.round(liveColor.blur ?? 0)}
+                          onChange={(e) => activeV1 && onPatchV1Color(activeV1.id, { blur: Number(e.target.value) })}
+                        />
+                        <span className="cut-v2-num-box mono">{Math.round(liveColor.blur ?? 0)}</span>
                       </label>
                       <label className="cut-v2-slider-row">
                         <span>Opacity</span>
                         <input
                           type="range"
+                          className="cut-v2-range cut-v2-range-accent"
                           min={0}
                           max={100}
                           value={Math.round((activeV1?.opacity ?? 1) * 100)}
                           onChange={(e) => activeV1 && onPatchV1(activeV1.id, { opacity: Number(e.target.value) / 100 })}
                         />
-                        <span className="mono">{Math.round((activeV1?.opacity ?? 1) * 100)}%</span>
+                        <span className="cut-v2-num-box mono">{Math.round((activeV1?.opacity ?? 1) * 100)}</span>
                       </label>
                     </div>
                   )}
-                </div>
+                </section>
 
-                {/* Pro Color (Expandable) */}
-                <div className="cut-v2-acc" id="cut-pro-color-section">
-                  <div className="cut-v2-acc-head-row">
+                {/* Pro Color (Expandable + .cube LUT Importer) */}
+                <section className="cut-v2-sec" id="cut-pro-color-section">
+                  <div className="cut-v2-sec-head">
                     <button
                       id="cut-pro-color-toggle"
                       type="button"
-                      className="cut-v2-acc-btn"
+                      className="cut-v2-sec-title"
                       onClick={() => toggleGroup('proColor')}
                     >
                       <span>Pro Color</span>
-                      <span>{openGroups.proColor ? '▾' : '▸'}</span>
                     </button>
-                    <button
-                      type="button"
-                      className="cut-v2-sec-reset"
-                      title="Reset Pro Color"
-                      onClick={() =>
-                        activeV1 &&
-                        onPatchV1Color(activeV1.id, {
-                          highlights: 0,
-                          shadows: 0,
-                          whites: 0,
-                          blacks: 0,
-                          vibrance: 0,
-                          vignette: 0,
-                          grain: 0,
-                        })
-                      }
-                    >
-                      <RotateCcw size={10} />
-                    </button>
+                    <div className="cut-v2-sec-actions">
+                      <button
+                        type="button"
+                        className="cut-v2-sec-reset-txt"
+                        onClick={() =>
+                          activeV1 &&
+                          onPatchV1Color(activeV1.id, {
+                            highlights: 0,
+                            shadows: 0,
+                            whites: 0,
+                            blacks: 0,
+                            vibrance: 0,
+                            vignette: 0,
+                            grain: 0,
+                          })
+                        }
+                      >
+                        Reset
+                      </button>
+                      <button
+                        type="button"
+                        className="cut-v2-sec-chev"
+                        aria-label="Toggle Pro Color"
+                        onClick={() => toggleGroup('proColor')}
+                      >
+                        {openGroups.proColor ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                      </button>
+                    </div>
                   </div>
                   {openGroups.proColor && (
-                    <div className="cut-v2-acc-body">
+                    <div className="cut-v2-sec-body">
                       <label className="cut-v2-slider-row">
                         <span>Highlights</span>
                         <input
                           type="range"
+                          className="cut-v2-range"
                           min={-100}
                           max={100}
                           value={Math.round(liveColor.highlights ?? 0)}
                           onChange={(e) => activeV1 && onPatchV1Color(activeV1.id, { highlights: Number(e.target.value) })}
                         />
-                        <span className="mono">{Math.round(liveColor.highlights ?? 0)}</span>
+                        <span className="cut-v2-num-box mono">{Math.round(liveColor.highlights ?? 0)}</span>
                       </label>
                       <label className="cut-v2-slider-row">
                         <span>Shadows</span>
                         <input
                           type="range"
+                          className="cut-v2-range"
                           min={-100}
                           max={100}
                           value={Math.round(liveColor.shadows ?? 0)}
                           onChange={(e) => activeV1 && onPatchV1Color(activeV1.id, { shadows: Number(e.target.value) })}
                         />
-                        <span className="mono">{Math.round(liveColor.shadows ?? 0)}</span>
+                        <span className="cut-v2-num-box mono">{Math.round(liveColor.shadows ?? 0)}</span>
                       </label>
                       <label className="cut-v2-slider-row">
                         <span>Whites</span>
                         <input
                           type="range"
+                          className="cut-v2-range"
                           min={-100}
                           max={100}
                           value={Math.round(liveColor.whites ?? 0)}
                           onChange={(e) => activeV1 && onPatchV1Color(activeV1.id, { whites: Number(e.target.value) })}
                         />
-                        <span className="mono">{Math.round(liveColor.whites ?? 0)}</span>
+                        <span className="cut-v2-num-box mono">{Math.round(liveColor.whites ?? 0)}</span>
                       </label>
                       <label className="cut-v2-slider-row">
                         <span>Blacks</span>
                         <input
                           type="range"
+                          className="cut-v2-range"
                           min={-100}
                           max={100}
                           value={Math.round(liveColor.blacks ?? 0)}
                           onChange={(e) => activeV1 && onPatchV1Color(activeV1.id, { blacks: Number(e.target.value) })}
                         />
-                        <span className="mono">{Math.round(liveColor.blacks ?? 0)}</span>
+                        <span className="cut-v2-num-box mono">{Math.round(liveColor.blacks ?? 0)}</span>
                       </label>
                       <label className="cut-v2-slider-row">
                         <span>Vibrance</span>
                         <input
                           type="range"
+                          className="cut-v2-range"
                           min={-100}
                           max={100}
                           value={Math.round(liveColor.vibrance ?? 0)}
                           onChange={(e) => activeV1 && onPatchV1Color(activeV1.id, { vibrance: Number(e.target.value) })}
                         />
-                        <span className="mono">{Math.round(liveColor.vibrance ?? 0)}</span>
+                        <span className="cut-v2-num-box mono">{Math.round(liveColor.vibrance ?? 0)}</span>
                       </label>
                       <label className="cut-v2-slider-row">
                         <span>Vignette</span>
                         <input
                           type="range"
+                          className="cut-v2-range"
                           min={0}
                           max={100}
                           value={Math.round(liveColor.vignette ?? 0)}
                           onChange={(e) => activeV1 && onPatchV1Color(activeV1.id, { vignette: Number(e.target.value) })}
                         />
-                        <span className="mono">{Math.round(liveColor.vignette ?? 0)}</span>
+                        <span className="cut-v2-num-box mono">{Math.round(liveColor.vignette ?? 0)}</span>
                       </label>
                       <label className="cut-v2-slider-row">
                         <span>Film Grain</span>
                         <input
                           type="range"
+                          className="cut-v2-range"
                           min={0}
                           max={100}
                           value={Math.round(liveColor.grain ?? 0)}
                           onChange={(e) => activeV1 && onPatchV1Color(activeV1.id, { grain: Number(e.target.value) })}
                         />
-                        <span className="mono">{Math.round(liveColor.grain ?? 0)}</span>
+                        <span className="cut-v2-num-box mono">{Math.round(liveColor.grain ?? 0)}</span>
                       </label>
                       <button
                         id="cut-load-cube-lut-btn"
@@ -637,18 +712,37 @@ export function VnInspectorPanel({
                       </button>
                     </div>
                   )}
-                </div>
+                </section>
 
-                {/* Live 3x3 Filters Accordion */}
-                <div className="cut-v2-acc">
-                  <div className="cut-v2-acc-head-row">
-                    <button type="button" className="cut-v2-acc-btn" onClick={() => toggleGroup('filters')}>
+                {/* Live 3x3 Filters Section */}
+                <section className="cut-v2-sec cut-v2-sec-last">
+                  <div className="cut-v2-sec-head">
+                    <button type="button" className="cut-v2-sec-title" onClick={() => toggleGroup('filters')}>
                       <span>Filters</span>
-                      <span>{openGroups.filters ? '▾' : '▸'}</span>
                     </button>
+                    <div className="cut-v2-sec-actions">
+                      <button
+                        type="button"
+                        className="cut-v2-sec-reset-txt"
+                        onClick={() => {
+                          setActiveQuickFilter('none');
+                          if (activeV1) onPatchV1Color(activeV1.id, { ...DEFAULT_COLOR_GRADE });
+                        }}
+                      >
+                        Reset
+                      </button>
+                      <button
+                        type="button"
+                        className="cut-v2-sec-chev"
+                        aria-label="Toggle Filters"
+                        onClick={() => toggleGroup('filters')}
+                      >
+                        {openGroups.filters ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                      </button>
+                    </div>
                   </div>
                   {openGroups.filters && renderLiveFilterGrid()}
-                </div>
+                </section>
               </div>
             </div>
           )}
@@ -1092,17 +1186,6 @@ export function VnInspectorPanel({
         className="vn-inspector-rail cut-v2-right-rail"
         aria-label="Right Tool Rail"
       >
-        <button
-          id="cut-right-collapse-btn"
-          type="button"
-          className="vn-rail-btn"
-          title={collapsed ? `Expand ${tabTitle}` : 'Collapse Right Panel'}
-          aria-label={collapsed ? 'Expand Right Panel' : 'Collapse Right Panel'}
-          onClick={onToggleCollapse}
-        >
-          {collapsed ? <PanelRightOpen size={15} /> : <PanelRightClose size={15} />}
-        </button>
-
         {RIGHT_RAIL_ITEMS.map(({ id, label, Icon }) => {
           const isActive = !collapsed && rightTab === id;
           return (
@@ -1110,12 +1193,16 @@ export function VnInspectorPanel({
               key={id}
               id={`cut-right-rail-${id}`}
               type="button"
-              className={`vn-rail-btn ${isActive ? 'active' : ''}`}
+              className={`vn-rail-btn cut-v2-right-rail-btn ${isActive ? 'active' : ''}`}
               aria-pressed={isActive}
               title={label}
               onClick={() => {
-                if (collapsed) onToggleCollapse();
-                onChangeTab(id);
+                if (isActive) {
+                  onToggleCollapse();
+                } else {
+                  if (collapsed) onToggleCollapse();
+                  onChangeTab(id);
+                }
               }}
             >
               <Icon size={16} />

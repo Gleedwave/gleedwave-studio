@@ -21,10 +21,8 @@ import {
   SlidersHorizontal,
   Check,
   Layers,
-  ArrowUpDown,
   HardDrive,
   Maximize2,
-  Filter,
 } from 'lucide-react';
 import {
   DEFAULT_COLOR_GRADE,
@@ -57,9 +55,6 @@ import { TextPresetGallery } from './TextPresetGallery';
 
 export type VnLibraryTab = 'media' | 'photos' | 'elements' | 'text' | 'audio' | 'brand';
 
-type MediaSidebarId = 'favorites' | 'default' | 'uploads';
-type MediaKindFilter = 'all' | 'video' | 'image' | 'audio';
-type MediaSortMode = 'default' | 'name' | 'duration';
 type ElementsSidebarId = 'overlays' | 'effects' | 'filters' | 'transitions';
 type AudioSidebarId = 'all' | 'sfx' | 'uploads' | 'favorites';
 
@@ -185,18 +180,22 @@ export function VnMediaLibrary({
   onAddBrandIntroCard,
   onApplyTransition,
 }: VnMediaLibraryProps) {
-  const [mediaSection, setMediaSection] = useState<MediaSidebarId>('default');
-  const [mediaKindFilter, setMediaKindFilter] = useState<MediaKindFilter>('all');
-  const [mediaSort, setMediaSort] = useState<MediaSortMode>('default');
+  const [mediaPill, setMediaPill] = useState<'library' | 'media'>('library');
   const [elementsSection, setElementsSection] = useState<ElementsSidebarId>('overlays');
   const [audioSection, setAudioSection] = useState<AudioSidebarId>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
 
-  // Sync sub-section when parent requests a specific sub-tab (e.g. Transitions)
+  // Sync sub-section when parent requests a specific sub-tab (e.g. Transitions / Templates)
   useEffect(() => {
     if (!requestedSubTab) return;
-    if (
+    if (activeTab === 'media') {
+      if (requestedSubTab === 'uploads' || requestedSubTab === 'media') {
+        setMediaPill('media');
+      } else {
+        setMediaPill('library');
+      }
+    } else if (
       activeTab === 'elements' &&
       (requestedSubTab === 'overlays' ||
         requestedSubTab === 'effects' ||
@@ -223,34 +222,18 @@ export function VnMediaLibrary({
 
   const q = searchQuery.trim().toLowerCase();
 
-  // Filtered & sorted user uploads / media bin assets
+  // Filtered user uploads / media bin assets
   const filteredUserAssets = useMemo(() => {
     let list = [...(mediaBin ?? [])];
-    if (mediaSection === 'favorites') {
-      list = list.filter((a) => favoriteIds.includes(a.id));
-    }
-    if (mediaKindFilter !== 'all') {
-      list = list.filter((a) => a.kind === mediaKindFilter);
-    }
     if (q) {
       list = list.filter((a) => a.name.toLowerCase().includes(q));
     }
-    if (mediaSort === 'name') {
-      list.sort((a, b) => a.name.localeCompare(b.name));
-    } else if (mediaSort === 'duration') {
-      list.sort((a, b) => b.duration - a.duration);
-    }
     return list;
-  }, [mediaBin, mediaSection, mediaKindFilter, mediaSort, favoriteIds, q]);
+  }, [mediaBin, q]);
 
-  // Filtered & sorted 4K stock clips (R2-hosted catalog)
+  // Filtered 4K stock clips (19 live R2 videos)
   const filteredStockClips = useMemo(() => {
-    if (mediaSection === 'uploads') return [];
     let list = [...STOCK_4K_CLIPS];
-    if (mediaSection === 'favorites') {
-      list = list.filter((s) => favoriteIds.includes(`stock:${s.id}`));
-    }
-    if (mediaKindFilter !== 'all' && mediaKindFilter !== 'video') return [];
     if (q) {
       list = list.filter(
         (s) =>
@@ -259,13 +242,8 @@ export function VnMediaLibrary({
           s.author.toLowerCase().includes(q),
       );
     }
-    if (mediaSort === 'name') {
-      list.sort((a, b) => a.title.localeCompare(b.title));
-    } else if (mediaSort === 'duration') {
-      list.sort((a, b) => b.duration - a.duration);
-    }
     return list;
-  }, [mediaSection, mediaKindFilter, mediaSort, favoriteIds, q]);
+  }, [q]);
 
   // Elements sub-sections
   const filteredEffects = useMemo(() => {
@@ -338,240 +316,80 @@ export function VnMediaLibrary({
     return firstV1Thumb || STOCK_4K_CLIPS[0]?.posterUrl || '';
   }, [mediaBin]);
 
-  const cycleSort = () => {
-    const next: Record<MediaSortMode, MediaSortMode> = {
-      default: 'name',
-      name: 'duration',
-      duration: 'default',
-    };
-    setMediaSort(next[mediaSort]);
-  };
-
-  const cycleKindFilter = () => {
-    const next: Record<MediaKindFilter, MediaKindFilter> = {
-      all: 'video',
-      video: 'image',
-      image: 'audio',
-      audio: 'all',
-    };
-    setMediaKindFilter(next[mediaKindFilter]);
-  };
+  const featuredClips = useMemo(() => filteredStockClips.slice(0, 4), [filteredStockClips]);
+  const landscapeClips = useMemo(
+    () => (filteredStockClips.length > 4 ? filteredStockClips.slice(4) : []),
+    [filteredStockClips],
+  );
 
   return (
     <aside
       id="cut-media-panel"
-      className="vn-library-panel nle-media-browser"
+      className="vn-library-panel nle-media-browser cut-v2-left-panel"
       style={{ width }}
       aria-label="Media and Asset Browser"
     >
       {/* ====================================================================
-          1. MEDIA TAB — Sub-Sidebar (Favorites / Default / My Stocks) + 3-Col Grid
+          1. MEDIA / LIBRARY TAB — Reference Library | Media Pill Switcher + Search + Grid
           ==================================================================== */}
       {activeTab === 'media' && (
-        <div className="nle-browser-body" id="edit-media-pool-section">
-          {/* Compact Action, Search, Sort & Filter Strip */}
-          <div className="nle-media-controls-bar">
+        <div className="cut-v2-lib-body" id="edit-media-pool-section">
+          {/* Segmented Pill Switcher: Library | Media */}
+          <div className="cut-v2-pill-switcher" role="tablist" aria-label="Library or My Media">
             <button
-              id="cut-import-btn"
+              id="cut-lib-pill-library"
               type="button"
-              className="vn-import-btn compact"
-              onClick={onTriggerImport}
-              disabled={importingMedia}
-              title="Import local video, audio, or still images"
+              role="tab"
+              aria-selected={mediaPill === 'library'}
+              className={`cut-v2-pill-tab ${mediaPill === 'library' ? 'active' : ''}`}
+              onClick={() => setMediaPill('library')}
             >
-              {importingMedia ? <Loader2 size={11} className="spin" /> : <Plus size={12} />}
-              <span>Import</span>
+              Library
             </button>
             <button
-              id="cut-record-btn"
+              id="cut-lib-pill-media"
               type="button"
-              className="vn-icon-chip"
-              onClick={onOpenRecorder}
-              title="Record Screen or Webcam into Media Pool"
-              aria-label="Record Screen or Webcam"
+              role="tab"
+              aria-selected={mediaPill === 'media'}
+              className={`cut-v2-pill-tab ${mediaPill === 'media' ? 'active' : ''}`}
+              onClick={() => setMediaPill('media')}
             >
-              <Video size={13} />
-            </button>
-            <div className="nle-search-pill">
-              <Search size={11} />
-              <input
-                id="cut-media-search-input"
-                type="text"
-                placeholder="Search…"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                aria-label="Search media clips"
-              />
-            </div>
-            <button
-              id="cut-media-filter-btn"
-              type="button"
-              className={`vn-icon-chip ${mediaKindFilter !== 'all' ? 'active' : ''}`}
-              onClick={cycleKindFilter}
-              title={`Filter: ${mediaKindFilter.toUpperCase()} (click to cycle All / Video / Image / Audio)`}
-              aria-label="Filter media type"
-            >
-              <Filter size={12} />
-            </button>
-            <button
-              id="cut-media-sort-btn"
-              type="button"
-              className={`vn-icon-chip ${mediaSort !== 'default' ? 'active' : ''}`}
-              onClick={cycleSort}
-              title={`Sort: ${mediaSort} (click to cycle Default / Name / Duration)`}
-              aria-label="Sort media clips"
-            >
-              <ArrowUpDown size={12} />
+              Media
             </button>
           </div>
 
-          <div className="nle-split-browser">
-            {/* Narrow Sub-Sidebar */}
-            <nav className="nle-sub-sidebar" aria-label="Media Collections">
-              {(
-                [
-                  ['favorites', 'Favorites', Star],
-                  ['default', 'Default', FolderOpen],
-                  ['uploads', 'My Stocks', HardDrive],
-                ] as const
-              ).map(([id, label, Icon]) => (
-                <button
-                  key={id}
-                  id={`cut-media-sub-${id}`}
-                  type="button"
-                  className={`nle-sub-nav-btn ${mediaSection === id ? 'active' : ''}`}
-                  onClick={() => setMediaSection(id)}
-                  title={id === 'uploads' ? 'My Stocks & Local Uploads' : label}
-                >
-                  <Icon size={12} />
-                  <span>{label}</span>
-                </button>
-              ))}
-              <button
-                id="cut-media-sub-photos"
-                type="button"
-                className="nle-sub-nav-btn"
-                onClick={() => onChangeTab('photos')}
-                title="Stock Photos"
-              >
-                <ImageIcon size={12} />
-                <span>Photos</span>
-              </button>
-              <button
-                id="cut-media-sub-audio"
-                type="button"
-                className="nle-sub-nav-btn"
-                onClick={() => onChangeTab('audio')}
-                title="Audio, Music & SFX"
-              >
-                <Music size={12} />
-                <span>Audio</span>
-              </button>
-              {mediaKindFilter !== 'all' && (
-                <button
-                  type="button"
-                  className="nle-sub-filter-tag"
-                  onClick={() => setMediaKindFilter('all')}
-                  title="Clear media type filter"
-                >
-                  {mediaKindFilter} ×
-                </button>
-              )}
-            </nav>
+          {/* Clean Full-Width Search Bar */}
+          <div className="cut-v2-search-box">
+            <Search size={13} />
+            <input
+              id="cut-media-search-input"
+              type="text"
+              placeholder={
+                requestedSubTab === 'templates'
+                  ? 'Search Templates'
+                  : mediaPill === 'library'
+                    ? 'Search 4K Library'
+                    : 'Search My Media'
+              }
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              aria-label="Search media clips"
+            />
+          </div>
 
-            {/* 3-Column Crisp Thumbnail Grid */}
-            <div className="nle-grid-pane">
-              {filteredUserAssets.length > 0 && (
-                <div className="vn-lib-section">
-                  <div className="vn-lib-section-label">
-                    <span>{mediaSection === 'uploads' ? 'Uploads & Stocks' : 'Project Media'}</span>
-                    <span className="mono">{filteredUserAssets.length}</span>
-                  </div>
-                  <div className="vn-media-grid-3">
-                    {filteredUserAssets.map((asset) => {
-                      const isFav = favoriteIds.includes(asset.id);
-                      return (
-                        <div
-                          key={asset.id}
-                          className="vn-media-tile"
-                          draggable
-                          onDragStart={(e) =>
-                            e.dataTransfer.setData('text/gleedwave-asset-id', asset.id)
-                          }
-                          onClick={() => {
-                            onPreviewSourceAsset?.(asset);
-                            onAddAssetToTimeline(asset);
-                          }}
-                          title={`${asset.name} — Click to insert or drag to timeline`}
-                        >
-                          <div className="vn-media-thumb">
-                            {asset.kind === 'audio' ? (
-                              <div className="vn-tile-wave">
-                                {(asset.waveform ?? []).slice(0, 14).map((pk, idx) => (
-                                  <span
-                                    key={idx}
-                                    style={{ height: `${Math.max(18, Math.round(pk * 100))}%` }}
-                                  />
-                                ))}
-                              </div>
-                            ) : (asset.thumbnails ?? [])[0] ? (
-                              <img
-                                src={(asset.thumbnails ?? [])[0]}
-                                alt={asset.name}
-                                draggable={false}
-                              />
-                            ) : (
-                              <Film size={14} color="#64748b" />
-                            )}
-                            <button
-                              type="button"
-                              className={`vn-tile-fav ${isFav ? 'active' : ''}`}
-                              title={isFav ? 'Remove from Favorites' : 'Add to Favorites'}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                toggleFavorite(asset.id);
-                              }}
-                            >
-                              <Star size={8} fill={isFav ? 'currentColor' : 'none'} />
-                            </button>
-                            <span className="vn-tile-dur mono">
-                              {fmtBadgeDuration(asset.duration)}
-                            </span>
-                            <span className="vn-tile-add-badge">
-                              <Plus size={9} />
-                            </span>
-                          </div>
-                          <div className="vn-tile-name">
-                            {asset.kind === 'image' ? (
-                              <ImageIcon size={8} color="#38bdf8" />
-                            ) : asset.kind === 'audio' ? (
-                              <Music size={8} color="#2dd4bf" />
-                            ) : null}
-                            <span>{asset.name}</span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {filteredStockClips.length > 0 && (
-                <div className="vn-lib-section">
-                  <div className="vn-lib-section-label">
-                    <span>4K Stock Library</span>
-                    <span className="mono">{filteredStockClips.length}</span>
-                  </div>
-                  <div className="vn-media-grid-3">
-                    {filteredStockClips.map((clip) => {
-                      const favKey = `stock:${clip.id}`;
-                      const isFav = favoriteIds.includes(favKey);
+          {/* Scrollable Content */}
+          <div className="cut-v2-lib-scroll">
+            {mediaPill === 'library' ? (
+              <>
+                {featuredClips.length > 0 && (
+                  <div className="cut-v2-thumb-grid-2">
+                    {featuredClips.map((clip) => {
                       const isBusy = loadingStockId === clip.id;
                       return (
                         <div
                           key={clip.id}
                           id={`cut-stock4k-${clip.id}`}
-                          className={`vn-media-tile stock ${isBusy ? 'busy' : ''}`}
+                          className={`cut-v2-square-card ${isBusy ? 'busy' : ''}`}
                           draggable
                           onDragStart={(e) =>
                             e.dataTransfer.setData('text/gleedwave-stock4k-id', clip.id)
@@ -579,9 +397,73 @@ export function VnMediaLibrary({
                           onClick={() => {
                             if (!loadingStockId) onAddStockClip?.(clip);
                           }}
-                          title={`${clip.title} · ${clip.width}×${clip.height} · ${clip.license} — ${clip.attribution} (Click to insert onto V1)`}
+                          title={`${clip.title} · ${clip.width}×${clip.height} · ${clip.license} (Click or drag to timeline)`}
                         >
-                          <div className="vn-media-thumb">
+                          <img
+                            src={clip.posterUrl}
+                            alt={clip.title}
+                            loading="lazy"
+                            crossOrigin="anonymous"
+                            draggable={false}
+                          />
+                          {isBusy && (
+                            <div className="vn-stock-center-icon busy-bg">
+                              <Loader2 size={14} className="spin" color="#ffffff" />
+                            </div>
+                          )}
+                          <span className="cut-v2-card-badge">{stock4kBadge(clip)}</span>
+                          <span className="cut-v2-card-dur mono">
+                            {fmtBadgeDuration(clip.duration)}
+                          </span>
+                          <span className="cut-v2-card-title">{clip.title}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {landscapeClips.length > 0 && (
+                  <div className="cut-v2-lib-section">
+                    <div className="cut-v2-lib-section-head">
+                      <span>Landscape Video</span>
+                      <div className="cut-v2-lib-quick-links">
+                        <button
+                          type="button"
+                          className="cut-v2-lib-chip"
+                          onClick={() => onChangeTab('audio')}
+                          title="Browse Audio & SFX"
+                        >
+                          <Music size={10} /> Audio
+                        </button>
+                        {onOpenStockPhotos && (
+                          <button
+                            type="button"
+                            className="cut-v2-lib-chip"
+                            onClick={() => onChangeTab('photos')}
+                            title="Browse Stock Photos"
+                          >
+                            <ImageIcon size={10} /> Photos
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="cut-v2-landscape-list">
+                      {landscapeClips.map((clip) => {
+                        const isBusy = loadingStockId === clip.id;
+                        return (
+                          <div
+                            key={clip.id}
+                            id={`cut-stock4k-${clip.id}`}
+                            className={`cut-v2-landscape-card ${isBusy ? 'busy' : ''}`}
+                            draggable
+                            onDragStart={(e) =>
+                              e.dataTransfer.setData('text/gleedwave-stock4k-id', clip.id)
+                            }
+                            onClick={() => {
+                              if (!loadingStockId) onAddStockClip?.(clip);
+                            }}
+                            title={`${clip.title} · ${clip.width}×${clip.height} · ${clip.license} (Click or drag to timeline)`}
+                          >
                             <img
                               src={clip.posterUrl}
                               alt={clip.title}
@@ -591,67 +473,103 @@ export function VnMediaLibrary({
                             />
                             {isBusy && (
                               <div className="vn-stock-center-icon busy-bg">
-                                <Loader2 size={14} className="spin" color="#ffffff" />
+                                <Loader2 size={15} className="spin" color="#ffffff" />
                               </div>
                             )}
-                            <span className="vn-tile-4k-badge">{stock4kBadge(clip)}</span>
-                            <button
-                              type="button"
-                              className={`vn-tile-fav ${isFav ? 'active' : ''}`}
-                              title={isFav ? 'Remove from Favorites' : 'Add to Favorites'}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                toggleFavorite(favKey);
-                              }}
-                            >
-                              <Star size={8} fill={isFav ? 'currentColor' : 'none'} />
-                            </button>
-                            <span className="vn-tile-dur mono">
+                            <span className="cut-v2-card-badge">{stock4kBadge(clip)}</span>
+                            <span className="cut-v2-card-dur mono">
                               {fmtBadgeDuration(clip.duration)}
                             </span>
-                            <span className="vn-tile-add-badge">
-                              <Plus size={9} />
-                            </span>
+                            <span className="cut-v2-landscape-label">{clip.title}</span>
                           </div>
-                          <div className="vn-tile-name">
-                            <span>{clip.title}</span>
-                          </div>
-                        </div>
-                      );
-                    })}
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
-              )}
+                )}
 
-              {filteredUserAssets.length === 0 && filteredStockClips.length === 0 && (
-                <div className="nle-empty-bin">
-                  <FolderOpen size={20} />
-                  <span>
-                    {mediaSection === 'uploads'
-                      ? 'No local uploads or imported stocks yet.'
-                      : 'No matching clips found.'}
-                  </span>
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
-                    <button
-                      type="button"
-                      className="vn-import-btn compact"
-                      onClick={onTriggerImport}
-                    >
-                      <Plus size={11} /> Import Media
-                    </button>
-                    {onOpenStockPhotos && (
-                      <button
-                        type="button"
-                        className="vn-record-btn compact"
-                        onClick={() => onChangeTab('photos')}
-                      >
-                        <ImageIcon size={11} /> Browse Photos
-                      </button>
-                    )}
+                {filteredStockClips.length === 0 && (
+                  <div className="nle-empty-bin">
+                    <FolderOpen size={20} />
+                    <span>No matching 4K clips found.</span>
                   </div>
+                )}
+              </>
+            ) : (
+              <>
+                <div className="cut-v2-media-actions">
+                  <button
+                    id="cut-import-btn"
+                    type="button"
+                    className="cut-v2-import-primary"
+                    onClick={onTriggerImport}
+                    disabled={importingMedia}
+                    title="Import local video, audio, or still images"
+                  >
+                    {importingMedia ? <Loader2 size={13} className="spin" /> : <Plus size={13} />}
+                    <span>Import Media</span>
+                  </button>
+                  <button
+                    id="cut-record-btn"
+                    type="button"
+                    className="cut-v2-import-secondary"
+                    onClick={onOpenRecorder}
+                    title="Record Screen or Webcam"
+                  >
+                    <Video size={13} />
+                    <span>Record</span>
+                  </button>
                 </div>
-              )}
-            </div>
+
+                {filteredUserAssets.length > 0 ? (
+                  <div className="cut-v2-thumb-grid-2">
+                    {filteredUserAssets.map((asset) => (
+                      <div
+                        key={asset.id}
+                        className="cut-v2-square-card"
+                        draggable
+                        onDragStart={(e) =>
+                          e.dataTransfer.setData('text/gleedwave-asset-id', asset.id)
+                        }
+                        onClick={() => {
+                          onPreviewSourceAsset?.(asset);
+                          onAddAssetToTimeline(asset);
+                        }}
+                        title={`${asset.name} — Click to insert or drag to timeline`}
+                      >
+                        {asset.kind === 'audio' ? (
+                          <div className="vn-tile-wave">
+                            {(asset.waveform ?? []).slice(0, 14).map((pk, idx) => (
+                              <span
+                                key={idx}
+                                style={{ height: `${Math.max(18, Math.round(pk * 100))}%` }}
+                              />
+                            ))}
+                          </div>
+                        ) : (asset.thumbnails ?? [])[0] ? (
+                          <img
+                            src={(asset.thumbnails ?? [])[0]}
+                            alt={asset.name}
+                            draggable={false}
+                          />
+                        ) : (
+                          <Film size={18} color="#64748b" />
+                        )}
+                        <span className="cut-v2-card-dur mono">
+                          {fmtBadgeDuration(asset.duration)}
+                        </span>
+                        <span className="cut-v2-card-title">{asset.name}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="nle-empty-bin">
+                    <FolderOpen size={20} />
+                    <span>Import videos, images, or audio files to build your project.</span>
+                  </div>
+                )}
+              </>
+            )}
           </div>
         </div>
       )}

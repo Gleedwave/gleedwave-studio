@@ -19,19 +19,16 @@ import {
   VolumeX,
   Scissors,
   Sliders,
-  Rocket,
+  Download,
   Moon,
   Sun,
   HelpCircle,
   X,
   CloudUpload,
-  Check,
   Loader2,
   ChevronDown,
   Image as ImageIcon,
   LayoutTemplate,
-  Undo2,
-  Redo2,
   Play,
   Pause,
   SkipBack,
@@ -107,7 +104,6 @@ import {
   clipKey,
   computeFadeMultiplier,
   dbToGain,
-  fmtMonitorTime,
   fmtShortTime,
   makeId,
   normalizeCutPersistedState,
@@ -453,7 +449,6 @@ export default function CutPage() {
     setProjectName,
     data: persisted,
     setData: setPersisted,
-    saveStatus,
   } = useStudioProject<CutPersistedState>({
     toolId: 'cut',
     defaultName: 'Cinema Edit 01',
@@ -466,10 +461,10 @@ export default function CutPage() {
     },
   });
 
-  const CUT_LAYOUT_STORAGE_KEY = 'gleedwave-cut-layout-v2';
-  const DEFAULT_LEFT_WIDTH = 316;
-  const DEFAULT_RIGHT_WIDTH = 232;
-  const DEFAULT_TIMELINE_HEIGHT = 266;
+  const CUT_LAYOUT_STORAGE_KEY = 'gleedwave-cut-layout-v3';
+  const DEFAULT_LEFT_WIDTH = 264;
+  const DEFAULT_RIGHT_WIDTH = 256;
+  const DEFAULT_TIMELINE_HEIGHT = 270;
 
   const readStoredLayout = () => {
     try {
@@ -4077,13 +4072,13 @@ export default function CutPage() {
     setLeftCollapsed(false);
     if (id === 'media') {
       setLibraryTab('media');
-      setLibrarySubTab('default');
+      setLibrarySubTab('library');
     } else if (id === 'content') {
       setLibraryTab('elements');
       setLibrarySubTab('overlays');
     } else if (id === 'template') {
-      setLibraryTab('elements');
-      setLibrarySubTab('filters');
+      setLibraryTab('media');
+      setLibrarySubTab('templates');
     } else if (id === 'text') {
       setLibraryTab('text');
       setLibrarySubTab('all');
@@ -4129,6 +4124,18 @@ export default function CutPage() {
           </button>
         );
       })}
+      <div className="cut-v2-rail-bottom">
+        <button
+          id="cut-dark-mode-toggle"
+          type="button"
+          className="cut-v2-rail-theme-btn"
+          title={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+          aria-label="Toggle Dark or Light mode"
+          onClick={() => patchPersisted({ darkMode: !darkMode })}
+        >
+          {darkMode ? <Sun size={14} /> : <Moon size={14} />}
+        </button>
+      </div>
     </nav>
   );
 
@@ -4159,7 +4166,7 @@ export default function CutPage() {
 
       {/* 1. Clean 52px Obsidian Top Header Bar: Left (Cut dropdown) | Center (Project Title) | Right (Aspect, Share, Export Video) */}
       <header className="vn-top-bar resolve-pro-bar minimal-bar cut-v2-header" aria-label="Project Header">
-        {/* LEFT: Logo + Cut Dropdown (Back to Studio Home, New Project) + Undo/Redo */}
+        {/* LEFT: Logo + Cut Dropdown (Back to Studio Home, New Project) */}
         <div className="cut-v2-header-left">
           <div className="cut-v2-menu-anchor">
             <button
@@ -4171,8 +4178,8 @@ export default function CutPage() {
               onClick={() => setCutMenuOpen((v) => !v)}
             >
               <GleedwaveEmblem size={22} />
-              <strong>Cut</strong>
-              <ChevronDown size={13} style={{ opacity: 0.7 }} />
+              <strong>CUT</strong>
+              <ChevronDown size={12} style={{ opacity: 0.6 }} />
             </button>
             {cutMenuOpen && (
               <div
@@ -4206,6 +4213,18 @@ export default function CutPage() {
                 </button>
                 <div className="studio-handoff-sep" />
                 <button
+                  type="button"
+                  role="menuitem"
+                  className="cut-v2-dropdown-item"
+                  onClick={() => {
+                    setCutMenuOpen(false);
+                    patchPersisted({ darkMode: !darkMode });
+                  }}
+                >
+                  {darkMode ? <Sun size={14} /> : <Moon size={14} />}
+                  <span>{darkMode ? 'Light Mode' : 'Dark Mode'}</span>
+                </button>
+                <button
                   id="cut-audio-mixer-btn"
                   type="button"
                   role="menuitem"
@@ -4234,31 +4253,6 @@ export default function CutPage() {
               </div>
             )}
           </div>
-
-          <span className="cut-v2-header-undo" role="group" aria-label="History">
-            <button
-              type="button"
-              id="cut-header-undo-btn"
-              className="vn-top-icon-btn"
-              title="Undo (Cmd/Ctrl+Z)"
-              aria-label="Undo"
-              onClick={handleUndo}
-              disabled={past.length === 0}
-            >
-              <Undo2 size={14} />
-            </button>
-            <button
-              type="button"
-              id="cut-header-redo-btn"
-              className="vn-top-icon-btn"
-              title="Redo (Cmd/Ctrl+Shift+Z)"
-              aria-label="Redo"
-              onClick={handleRedo}
-              disabled={future.length === 0}
-            >
-              <Redo2 size={14} />
-            </button>
-          </span>
         </div>
 
         {/* CENTER: Editable Project Title Dropdown */}
@@ -4273,24 +4267,11 @@ export default function CutPage() {
               aria-label="Project Title"
               placeholder="Untitled Video Project"
             />
-            <ChevronDown size={12} style={{ opacity: 0.55, pointerEvents: 'none', marginLeft: -18 }} />
+            <ChevronDown size={13} className="cut-v2-title-chev" />
           </div>
-          <span
-            id="cut-r2-save-pill"
-            className="vn-save-pill"
-            title="Auto-saved locally & ready for R2 Drive"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.67rem', whiteSpace: 'nowrap' }}
-          >
-            {saveStatus === 'saving' ? (
-              <Loader2 size={10} className="spin" />
-            ) : (
-              <Check size={10} color="#22c55e" />
-            )}
-            <span>{saveStatus === 'saving' ? 'Saving…' : 'Saved'}</span>
-          </span>
         </div>
 
-        {/* RIGHT: 16:9 Aspect Selector | Dark/Light Toggle | Share | Purple Export Video Pill */}
+        {/* RIGHT: 16:9 Aspect Selector | Share | Purple Export Video Pill */}
         <div className="cut-v2-header-right">
           <select
             id="cut-aspect-ratio-select"
@@ -4307,17 +4288,6 @@ export default function CutPage() {
             ))}
           </select>
 
-          <button
-            id="cut-dark-mode-toggle"
-            type="button"
-            className="vn-top-btn"
-            title="Toggle Dark / Light Workspace"
-            aria-label="Toggle Dark or Light mode"
-            onClick={() => patchPersisted({ darkMode: !darkMode })}
-          >
-            {darkMode ? <Moon size={13} /> : <Sun size={13} />}
-          </button>
-
           <div className="studio-handoff-anchor">
             <button
               id="cut-handoff-menu-btn"
@@ -4327,7 +4297,7 @@ export default function CutPage() {
               aria-expanded={handoffMenuOpen}
               onClick={() => setHandoffMenuOpen((v) => !v)}
             >
-              <Share2 size={12} />
+              <Share2 size={13} />
               <span>Share</span>
             </button>
             {handoffMenuOpen && (
@@ -4392,7 +4362,7 @@ export default function CutPage() {
             onClick={() => setExportModalOpen(true)}
             title="Export Video (720p, 1080p, 4K · MP4 / WebM)"
           >
-            <Rocket size={12} />
+            <Download size={13} />
             <span>Export Video</span>
           </button>
         </div>
@@ -4512,279 +4482,103 @@ export default function CutPage() {
               </>
             )}
 
-            <div className="cut-v2-center-stage">
-              {renderProgramViewer({ allowSourceToggle: false, hideTransport: true })}
-              <div className="cut-v2-stage-transport" aria-label="Playback and Quick Edit Controls">
-                <button
-                  type="button"
-                  className="cut-v2-transport-btn"
-                  title="Split clip at playhead (Cmd/Ctrl+B)"
-                  onClick={() => handleSplitAtTime(playhead)}
-                >
-                  <Scissors size={14} />
-                </button>
-                <button
-                  id="cut-prev-cut-btn"
-                  type="button"
-                  className="cut-v2-transport-btn"
-                  title="Previous cut point (↑)"
-                  aria-label="Previous cut"
-                  onClick={handlePrevCut}
-                >
-                  <SkipBack size={13} />
-                </button>
-                <button
-                  id="cut-stage-play-btn"
-                  type="button"
-                  className={`cut-v2-transport-play ${shuttleRate !== 0 ? 'playing' : ''}`}
-                  title={shuttleRate !== 0 ? 'Pause (Space)' : 'Play (Space)'}
-                  onClick={handleTogglePlay}
-                >
-                  {shuttleRate !== 0 ? <Pause size={14} /> : <Play size={14} />}
-                </button>
-                <button
-                  id="cut-next-cut-btn"
-                  type="button"
-                  className="cut-v2-transport-btn"
-                  title="Next cut point (↓)"
-                  aria-label="Next cut"
-                  onClick={handleNextCut}
-                >
-                  <SkipForward size={13} />
-                </button>
-                <button
-                  type="button"
-                  className={`cut-v2-transport-btn ${loopPlayback ? 'active' : ''}`}
-                  title="Toggle Loop Playback"
-                  onClick={() => setLoopPlayback((v) => !v)}
-                >
-                  <Repeat size={14} />
-                </button>
-                <span className="cut-v2-transport-tc mono">
-                  {fmtMonitorTime(playhead)} / {fmtMonitorTime(totalDuration)}
-                </span>
-                <span className="cut-v2-transport-sep" />
-                <span className="cut-v2-volume" title="Preview volume">
-                  {masterVolume === 0 ? <VolumeX size={14} /> : <Volume2 size={14} />}
-                  <input
-                    id="cut-volume-slider"
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.01}
-                    value={masterVolume}
-                    aria-label="Preview volume"
-                    onChange={(e) => setMasterVolume(Number(e.target.value))}
-                  />
-                </span>
-                <select
-                  id="cut-stage-zoom-select"
-                  className="cut-v2-zoom-select mono"
-                  aria-label="Preview zoom"
-                  value={viewerZoom}
-                  onChange={(e) => setViewerZoom(e.target.value as ViewerZoomMode)}
-                >
-                  <option value="fit">Fit</option>
-                  <option value="50">50%</option>
-                  <option value="100">100%</option>
-                </select>
-                <button
-                  id="cut-stage-fullscreen-btn"
-                  type="button"
-                  className="cut-v2-transport-btn"
-                  title="Fullscreen preview"
-                  aria-label="Fullscreen preview"
-                  onClick={() => {
-                    const el = document.querySelector('.cut-v2-center-stage');
-                    if (document.fullscreenElement) void document.exitFullscreen();
-                    else void (el as HTMLElement | null)?.requestFullscreen?.();
-                  }}
-                >
-                  <Maximize2 size={14} />
-                </button>
+            <div className="cut-v2-center-column">
+              <div className="cut-v2-center-stage">
+                {renderProgramViewer({ allowSourceToggle: false, hideTransport: true })}
+                <div className="cut-v2-stage-transport-wrap">
+                  <div className="cut-v2-stage-transport" aria-label="Playback and Quick Edit Controls">
+                    <button
+                      type="button"
+                      className="cut-v2-transport-btn"
+                      title="Split clip at playhead (Cmd/Ctrl+B)"
+                      aria-label="Split clip at playhead"
+                      onClick={() => handleSplitAtTime(playhead)}
+                    >
+                      <Scissors size={14} />
+                    </button>
+                    <button
+                      id="cut-prev-cut-btn"
+                      type="button"
+                      className="cut-v2-transport-btn"
+                      title="Previous frame / cut (←)"
+                      aria-label="Previous frame"
+                      onClick={() => {
+                        setShuttleRate(0);
+                        setPlayhead((p) => Number(Math.max(0, p - 1 / 30).toFixed(3)));
+                      }}
+                    >
+                      <SkipBack size={14} />
+                    </button>
+                    <button
+                      id="cut-stage-play-btn"
+                      type="button"
+                      className={`cut-v2-transport-play ${shuttleRate !== 0 ? 'playing' : ''}`}
+                      title={shuttleRate !== 0 ? 'Pause (Space)' : 'Play (Space)'}
+                      aria-label={shuttleRate !== 0 ? 'Pause' : 'Play'}
+                      onClick={handleTogglePlay}
+                    >
+                      {shuttleRate !== 0 ? <Pause size={14} /> : <Play size={14} />}
+                    </button>
+                    <button
+                      id="cut-next-cut-btn"
+                      type="button"
+                      className="cut-v2-transport-btn"
+                      title="Next frame / cut (→)"
+                      aria-label="Next frame"
+                      onClick={() => {
+                        setShuttleRate(0);
+                        setPlayhead((p) => Number(Math.min(totalDuration, p + 1 / 30).toFixed(3)));
+                      }}
+                    >
+                      <SkipForward size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className={`cut-v2-transport-btn ${loopPlayback ? 'active' : ''}`}
+                      title="Toggle Loop Playback"
+                      aria-label="Toggle Loop Playback"
+                      onClick={() => setLoopPlayback((v) => !v)}
+                    >
+                      <Repeat size={14} />
+                    </button>
+                    <span className="cut-v2-transport-sep" aria-hidden="true" />
+                    <span className="cut-v2-volume" title="Preview volume">
+                      <button
+                        type="button"
+                        className="cut-v2-transport-btn"
+                        aria-label={masterVolume === 0 ? 'Unmute preview' : 'Mute preview'}
+                        onClick={() => setMasterVolume((v) => (v === 0 ? 1 : 0))}
+                      >
+                        {masterVolume === 0 ? <VolumeX size={14} /> : <Volume2 size={14} />}
+                      </button>
+                      <input
+                        id="cut-volume-slider"
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.01}
+                        value={masterVolume}
+                        aria-label="Preview volume"
+                        onChange={(e) => setMasterVolume(Number(e.target.value))}
+                      />
+                    </span>
+                    <button
+                      id="cut-stage-fullscreen-btn"
+                      type="button"
+                      className="cut-v2-transport-btn"
+                      title="Fullscreen preview"
+                      aria-label="Fullscreen preview"
+                      onClick={() => {
+                        const el = document.querySelector('.cut-v2-center-stage');
+                        if (document.fullscreenElement) void document.exitFullscreen();
+                        else void (el as HTMLElement | null)?.requestFullscreen?.();
+                      }}
+                    >
+                      <Maximize2 size={14} />
+                    </button>
+                  </div>
+                </div>
               </div>
-            </div>
-
-            {!rightCollapsed && (
-              <div
-                id="cut-splitter-right"
-                className="cut-splitter-v"
-                role="separator"
-                aria-orientation="vertical"
-                aria-label="Resize Preview and Inspector"
-                onPointerDown={(e) => startSplitterDrag(e, 'right')}
-                onDoubleClick={resetLayoutSizes}
-                title="Drag to resize Preview ↔ Inspector · Double-click to reset defaults"
-              />
-            )}
-
-            <VnInspectorPanel
-              width={rightWidth}
-              collapsed={rightCollapsed}
-              activeTab={inspectorTab}
-              onChangeTab={setInspectorTab}
-              onToggleCollapse={() => setRightCollapsed((v) => !v)}
-              playhead={playhead}
-              videoRef={videoRef}
-              imageRef={imageRef}
-              fallbackPosterUrl={fallbackFilterPoster}
-              selectedV1={selectedV1 ?? selectedV2}
-              targetV1={gradingTargetV1}
-              selectedAudio={selectedAudioPair}
-              selectedT1={selectedT1}
-              sharedColorPresets={sharedColorPresets}
-              activeBrandKit={activeBrandKit}
-              captionCues={captionCues}
-              captionStyle={captionStyle}
-              captionsVisible={captionsVisible}
-              onToggleCaptionsVisible={() =>
-                patchPersisted({ captionsVisible: !captionsVisible })
-              }
-              onReplaceCaptionCues={handleReplaceCaptionCues}
-              onAddCaptionCue={handleAddCaptionCue}
-              onUpdateCaptionCue={handleUpdateCaptionCue}
-              onDeleteCaptionCue={handleDeleteCaptionCue}
-              onUpdateCaptionStyle={handleUpdateCaptionStyle}
-              onSeekTo={(t) => {
-                setShuttleRate(0);
-                setPlayhead(t);
-              }}
-              onExportSrt={handleExportSrt}
-              onPatchV1={patchV1Clip}
-              onPatchV1Color={patchV1Color}
-              onPatchAudio={patchAudioClip}
-              onPatchT1={patchT1Clip}
-              onApplySharedColorPreset={handleApplySharedColorPreset}
-              onChangePresetIntensity={handleChangePresetIntensity}
-              onToggleEffect={handleToggleEffect}
-              onUpdateEffectIntensity={handleUpdateEffectIntensity}
-              onImportCubeFile={(file) => void handleImportCubeFile(file)}
-              onSaveCurrentColorPreset={handleSaveCurrentColorPreset}
-              onDeleteCustomColorPreset={handleDeleteCustomColorPreset}
-              onStatus={setStatusMessage}
-            />
-          </div>
-        )}
-
-        {/* 3. COLOR PAGE: Categorized Live LUT Gallery | Viewer | Serial Node Pipeline & Color FX | Clip Strip | Wheels + HSL Qualifier + Scopes */}
-        {activePage === 'color' && (
-          <div className="cut-page-with-rail">
-          {renderRail()}
-          <div className="cut-page-body">
-          <Suspense
-            fallback={
-              <div className="cut-lazy-loader">
-                <Loader2 size={18} className="spin" /> Loading Color Grading Suite…
-              </div>
-            }
-          >
-            <ColorGradingView
-              viewerNode={renderProgramViewer({ forColor: true, hideTransport: false })}
-              scopeCanvasRef={scopeCanvasRef}
-              videoRef={videoRef}
-              imageRef={imageRef}
-              scopeMode={scopeMode}
-              onChangeScopeMode={setScopeMode}
-              splitWipeEnabled={splitWipeEnabled}
-              splitWipePos={splitWipePos}
-              onToggleSplitWipe={() => setSplitWipeEnabled((v) => !v)}
-              onChangeSplitWipePos={setSplitWipePos}
-              gradingTargetV1={gradingTargetV1}
-              v1Clips={v1Clips}
-              mediaBin={mediaBin}
-              sharedColorPresets={sharedColorPresets}
-              onSelectClip={(clip) => {
-                setSelectedKeys([clipKey('V1', clip.id)]);
-                setShuttleRate(0);
-                setPlayhead(Number((clip.start + 0.05).toFixed(2)));
-                setScopeRedrawTick((n) => n + 1);
-              }}
-              onPatchColor={patchV1Color}
-              onPatchClip={patchV1Clip}
-              onResetAllGrade={(clipId) => {
-                pushHistory(currentSnapshot());
-                patchV1Color(clipId, structuredClone(DEFAULT_COLOR_GRADE));
-                patchV1Clip(clipId, { colorPresetId: null, effects: [] }, false);
-                showCutToast('Reset color grade and effects.');
-              }}
-              onApplyLutPreset={handleApplyLutPreset}
-              onApplySharedPreset={(presetId) => {
-                if (!presetId) {
-                  if (gradingTargetV1) {
-                    patchV1Clip(gradingTargetV1.id, { colorPresetId: null });
-                    patchV1Color(gradingTargetV1.id, structuredClone(DEFAULT_COLOR_GRADE));
-                  }
-                  return;
-                }
-                const found = sharedColorPresets.find((p) => p.id === presetId);
-                if (found) handleApplySharedColorPreset(found);
-              }}
-              onChangePresetIntensity={handleChangePresetIntensity}
-              onImportCubeFile={(file) => void handleImportCubeFile(file)}
-              onToggleEffect={handleToggleEffect}
-              onHoverGradePreview={handleHoverGradePreview}
-              onHoverEffectPreview={handleHoverEffectPreview}
-            />
-          </Suspense>
-          </div>
-          </div>
-        )}
-
-        {/* 4. DELIVER PAGE: Full DaVinci Resolve-Style Export Suite (Client-Side ffmpeg.wasm) */}
-        {activePage === 'deliver' && (
-          <div className="cut-page-with-rail">
-          {renderRail()}
-          <div className="cut-page-body">
-          <Suspense
-            fallback={
-              <div className="cut-lazy-loader">
-                <Loader2 size={18} className="spin" /> Loading Deliver Export Engine…
-              </div>
-            }
-          >
-            <DeliverView
-              projectName={projectName}
-              settings={deliver}
-              aspectRatio={aspectRatio}
-              reframeMode={reframeMode}
-              totalDuration={totalDuration}
-              inPoint={inPoint}
-              outPoint={outPoint}
-              v1Count={v1Clips.length}
-              a1Count={a1Clips.length}
-              a2Count={a2Clips.length}
-              t1Count={t1Clips.length}
-              captionCount={(captionCues ?? []).length}
-              isolated={isolated}
-              ffmpegStatus={ffmpegStatus}
-              progress={progress}
-              etaSeconds={renderEtaSeconds}
-              statusMessage={statusMessage}
-              lastLog={lastLog}
-              queue={queue}
-              onChangeSettings={(next) => patchPersisted({ deliver: next })}
-              onDownloadSrt={handleExportSrt}
-              onPreloadCore={() =>
-                void ensureFfmpegLoaded().catch((err) => {
-                  setFfmpegStatus('error');
-                  setStatusMessage(
-                    err instanceof Error ? err.message : 'FFmpeg load failed.',
-                  );
-                })
-              }
-              onAddToQueue={handleAddQueueJob}
-              onRemoveFromQueue={(id) =>
-                setQueue((prev) => prev.filter((q) => q.id !== id))
-              }
-              onRenderQueue={() => void handleRenderAllQueue()}
-              onRenderImmediate={() => void executeDeliverJob(deliver)}
-              onCancelRender={handleCancelRender}
-            />
-          </Suspense>
-          </div>
-          </div>
-        )}
-
         {/* Middle Action Toolbar + Multi-Track Timeline (on Media & Edit Pages) */}
         {showTimeline && (
           <>
@@ -5124,38 +4918,193 @@ export default function CutPage() {
             />
           </>
         )}
+            </div>
+
+            {!rightCollapsed && (
+              <div
+                id="cut-splitter-right"
+                className="cut-splitter-v"
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize Preview and Inspector"
+                onPointerDown={(e) => startSplitterDrag(e, 'right')}
+                onDoubleClick={resetLayoutSizes}
+                title="Drag to resize Preview ↔ Inspector · Double-click to reset defaults"
+              />
+            )}
+
+            <VnInspectorPanel
+              width={rightWidth}
+              collapsed={rightCollapsed}
+              activeTab={inspectorTab}
+              onChangeTab={setInspectorTab}
+              onToggleCollapse={() => setRightCollapsed((v) => !v)}
+              playhead={playhead}
+              videoRef={videoRef}
+              imageRef={imageRef}
+              fallbackPosterUrl={fallbackFilterPoster}
+              selectedV1={selectedV1 ?? selectedV2}
+              targetV1={gradingTargetV1}
+              selectedAudio={selectedAudioPair}
+              selectedT1={selectedT1}
+              sharedColorPresets={sharedColorPresets}
+              activeBrandKit={activeBrandKit}
+              captionCues={captionCues}
+              captionStyle={captionStyle}
+              captionsVisible={captionsVisible}
+              onToggleCaptionsVisible={() =>
+                patchPersisted({ captionsVisible: !captionsVisible })
+              }
+              onReplaceCaptionCues={handleReplaceCaptionCues}
+              onAddCaptionCue={handleAddCaptionCue}
+              onUpdateCaptionCue={handleUpdateCaptionCue}
+              onDeleteCaptionCue={handleDeleteCaptionCue}
+              onUpdateCaptionStyle={handleUpdateCaptionStyle}
+              onSeekTo={(t) => {
+                setShuttleRate(0);
+                setPlayhead(t);
+              }}
+              onExportSrt={handleExportSrt}
+              onPatchV1={patchV1Clip}
+              onPatchV1Color={patchV1Color}
+              onPatchAudio={patchAudioClip}
+              onPatchT1={patchT1Clip}
+              onApplySharedColorPreset={handleApplySharedColorPreset}
+              onChangePresetIntensity={handleChangePresetIntensity}
+              onToggleEffect={handleToggleEffect}
+              onUpdateEffectIntensity={handleUpdateEffectIntensity}
+              onImportCubeFile={(file) => void handleImportCubeFile(file)}
+              onSaveCurrentColorPreset={handleSaveCurrentColorPreset}
+              onDeleteCustomColorPreset={handleDeleteCustomColorPreset}
+              onStatus={setStatusMessage}
+            />
+          </div>
+        )}
+
+        {/* 3. COLOR PAGE: Categorized Live LUT Gallery | Viewer | Serial Node Pipeline & Color FX | Clip Strip | Wheels + HSL Qualifier + Scopes */}
+        {activePage === 'color' && (
+          <div className="cut-page-with-rail">
+          {renderRail()}
+          <div className="cut-page-body">
+          <Suspense
+            fallback={
+              <div className="cut-lazy-loader">
+                <Loader2 size={18} className="spin" /> Loading Color Grading Suite…
+              </div>
+            }
+          >
+            <ColorGradingView
+              viewerNode={renderProgramViewer({ forColor: true, hideTransport: false })}
+              scopeCanvasRef={scopeCanvasRef}
+              videoRef={videoRef}
+              imageRef={imageRef}
+              scopeMode={scopeMode}
+              onChangeScopeMode={setScopeMode}
+              splitWipeEnabled={splitWipeEnabled}
+              splitWipePos={splitWipePos}
+              onToggleSplitWipe={() => setSplitWipeEnabled((v) => !v)}
+              onChangeSplitWipePos={setSplitWipePos}
+              gradingTargetV1={gradingTargetV1}
+              v1Clips={v1Clips}
+              mediaBin={mediaBin}
+              sharedColorPresets={sharedColorPresets}
+              onSelectClip={(clip) => {
+                setSelectedKeys([clipKey('V1', clip.id)]);
+                setShuttleRate(0);
+                setPlayhead(Number((clip.start + 0.05).toFixed(2)));
+                setScopeRedrawTick((n) => n + 1);
+              }}
+              onPatchColor={patchV1Color}
+              onPatchClip={patchV1Clip}
+              onResetAllGrade={(clipId) => {
+                pushHistory(currentSnapshot());
+                patchV1Color(clipId, structuredClone(DEFAULT_COLOR_GRADE));
+                patchV1Clip(clipId, { colorPresetId: null, effects: [] }, false);
+                showCutToast('Reset color grade and effects.');
+              }}
+              onApplyLutPreset={handleApplyLutPreset}
+              onApplySharedPreset={(presetId) => {
+                if (!presetId) {
+                  if (gradingTargetV1) {
+                    patchV1Clip(gradingTargetV1.id, { colorPresetId: null });
+                    patchV1Color(gradingTargetV1.id, structuredClone(DEFAULT_COLOR_GRADE));
+                  }
+                  return;
+                }
+                const found = sharedColorPresets.find((p) => p.id === presetId);
+                if (found) handleApplySharedColorPreset(found);
+              }}
+              onChangePresetIntensity={handleChangePresetIntensity}
+              onImportCubeFile={(file) => void handleImportCubeFile(file)}
+              onToggleEffect={handleToggleEffect}
+              onHoverGradePreview={handleHoverGradePreview}
+              onHoverEffectPreview={handleHoverEffectPreview}
+            />
+          </Suspense>
+          </div>
+          </div>
+        )}
+
+        {/* 4. DELIVER PAGE: Full DaVinci Resolve-Style Export Suite (Client-Side ffmpeg.wasm) */}
+        {activePage === 'deliver' && (
+          <div className="cut-page-with-rail">
+          {renderRail()}
+          <div className="cut-page-body">
+          <Suspense
+            fallback={
+              <div className="cut-lazy-loader">
+                <Loader2 size={18} className="spin" /> Loading Deliver Export Engine…
+              </div>
+            }
+          >
+            <DeliverView
+              projectName={projectName}
+              settings={deliver}
+              aspectRatio={aspectRatio}
+              reframeMode={reframeMode}
+              totalDuration={totalDuration}
+              inPoint={inPoint}
+              outPoint={outPoint}
+              v1Count={v1Clips.length}
+              a1Count={a1Clips.length}
+              a2Count={a2Clips.length}
+              t1Count={t1Clips.length}
+              captionCount={(captionCues ?? []).length}
+              isolated={isolated}
+              ffmpegStatus={ffmpegStatus}
+              progress={progress}
+              etaSeconds={renderEtaSeconds}
+              statusMessage={statusMessage}
+              lastLog={lastLog}
+              queue={queue}
+              onChangeSettings={(next) => patchPersisted({ deliver: next })}
+              onDownloadSrt={handleExportSrt}
+              onPreloadCore={() =>
+                void ensureFfmpegLoaded().catch((err) => {
+                  setFfmpegStatus('error');
+                  setStatusMessage(
+                    err instanceof Error ? err.message : 'FFmpeg load failed.',
+                  );
+                })
+              }
+              onAddToQueue={handleAddQueueJob}
+              onRemoveFromQueue={(id) =>
+                setQueue((prev) => prev.filter((q) => q.id !== id))
+              }
+              onRenderQueue={() => void handleRenderAllQueue()}
+              onRenderImmediate={() => void executeDeliverJob(deliver)}
+              onCancelRender={handleCancelRender}
+            />
+          </Suspense>
+          </div>
+          </div>
+        )}
+
+
 
           </>
       </div>
 
-      <footer
-        id="cut-slim-status-bar"
-        aria-label="Cut Studio status bar"
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 12,
-          height: 24,
-          padding: '0 12px',
-          fontSize: '0.67rem',
-          borderTop: '1px solid rgba(148,163,184,0.16)',
-          background: darkMode ? '#090b10' : '#f1f5f9',
-          color: darkMode ? '#94a3b8' : '#475569',
-          flexShrink: 0,
-        }}
-      >
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-          <strong style={{ color: '#7C5CFF' }}>Gleedwave Cut · Native NLE</strong>
-          <span>·</span>
-          <span>T1 Titles · V2 B-Roll · V1 Main Video · A1 Dialogue · A2 Music</span>
-        </span>
-        <span className="mono" style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
-          <span>{aspectRatio}</span>
-          <span>{typeof window !== 'undefined' && window.crossOriginIsolated ? 'COOP/COEP Isolated' : 'Standard'}</span>
-          <span>FFmpeg.wasm Ready</span>
-        </span>
-      </footer>
 
       {/* Fairlight Audio Mixer Modal (opened from Header or Audio Inspector) */}
       {audioMixerOpen && (
