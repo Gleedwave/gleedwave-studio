@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Menu,
@@ -7,25 +7,21 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
-  Home,
+  Brain,
   Sparkles,
-  Bot,
-  FolderKanban,
-  Library,
-  Bell,
+  HelpCircle,
+  History,
   Settings,
+  ArrowUpRight,
   Search,
-  MoreHorizontal,
+  Trash2,
+  Clapperboard,
+  Palette,
+  Sliders,
   Sun,
   Moon,
-  HelpCircle,
-  PanelLeftClose,
-  PanelLeftOpen,
-  ShieldCheck,
-  ShieldAlert,
-  Brain,
 } from 'lucide-react';
-import { STUDIO_TOOLS } from '../data/studioTools';
+import { STUDIO_TOOLS, ECOSYSTEM_LINKS } from '../data/studioTools';
 import {
   mergeHomeProjects,
   readPinnedIds,
@@ -43,47 +39,33 @@ import {
 } from './StudioUtilityModals';
 import { StockPhotoAttributionToast } from './StockPhotoAttributionToast';
 import {
+  deleteProject,
   listRecentProjects,
   subscribeRecentProjects,
   type StudioProjectSummary,
 } from '../utils/projectStore';
 import { useStudioPrefs } from '../utils/studioTheme';
+import { useBrainStore } from '../utils/brainStore';
 import { getProjectRoute } from '../utils/studioRouter';
 
 const RECENT_COLLAPSED_COUNT = 4;
-
-const CREATIVE_SUITE_ITEMS: {
-  id: string;
-  label: string;
-  typeLabel: string;
-  path: string;
-}[] = [
-  { id: 'cut', label: 'Cut', typeLabel: 'Video', path: '/cut' },
-  { id: 'photo', label: 'Photo', typeLabel: 'Image', path: '/photo' },
-  { id: 'audio', label: 'Audio', typeLabel: 'Sound', path: '/audio' },
-  { id: 'board', label: 'Board', typeLabel: 'Whiteboard', path: '/board' },
-  { id: 'stage', label: 'Stage', typeLabel: '3D', path: '/stage' },
-  { id: 'code', label: 'Code', typeLabel: 'Sandbox', path: '/code' },
-];
 
 export function StudioLayout() {
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [brainOpen, setBrainOpen] = useState(false);
   const [utilityModal, setUtilityModal] = useState<UtilityModalKind>(null);
-  const [suiteExpanded, setSuiteExpanded] = useState(true);
   const [recentExpanded, setRecentExpanded] = useState(true);
   const [showMoreRecent, setShowMoreRecent] = useState(false);
-  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [recentProjects, setRecentProjects] = useState<StudioProjectSummary[]>(
     () => listRecentProjects(),
   );
   const [pinnedIds, setPinnedIds] = useState<Set<string>>(() => readPinnedIds());
 
-  const profileMenuRef = useRef<HTMLDivElement | null>(null);
   const location = useLocation();
   const navigate = useNavigate();
   const { prefs, toggleSidebarCollapsed, toggleTheme } = useStudioPrefs();
+  const { brain, activeKit } = useBrainStore();
 
   useEffect(() => {
     const unsubProjects = subscribeRecentProjects(() => {
@@ -99,34 +81,13 @@ export function StudioLayout() {
   }, []);
 
   useEffect(() => {
-    if (!profileMenuOpen) return;
-    const onOutsideClick = (event: MouseEvent) => {
-      if (
-        profileMenuRef.current &&
-        !profileMenuRef.current.contains(event.target as Node)
-      ) {
-        setProfileMenuOpen(false);
-      }
-    };
-    const onEsc = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setProfileMenuOpen(false);
-    };
-    window.addEventListener('mousedown', onOutsideClick);
-    window.addEventListener('keydown', onEsc);
-    return () => {
-      window.removeEventListener('mousedown', onOutsideClick);
-      window.removeEventListener('keydown', onEsc);
-    };
-  }, [profileMenuOpen]);
-
-  useEffect(() => {
     const activeTool = STUDIO_TOOLS.find((tool) => location.pathname.startsWith(tool.path));
     if (location.pathname === '/brain') {
-      document.title = 'Agents — Gleedwave Studio';
+      document.title = 'Brain — Gleedwave Studio';
     } else if (location.pathname === '/showcase') {
-      document.title = 'Library — Gleedwave Studio';
+      document.title = 'Showcase — Gleedwave Studio';
     } else if (location.pathname === '/brand-kit') {
-      document.title = 'Collections — Gleedwave Studio';
+      document.title = 'Brand Kit — Gleedwave Studio';
     } else if (location.pathname === '/utilities') {
       document.title = 'Utilities — Gleedwave Studio';
     } else if (activeTool) {
@@ -179,18 +140,10 @@ export function StudioLayout() {
   const collapsed = prefs.sidebarCollapsed;
   const displayProjects = mergeHomeProjects(recentProjects, pinnedIds);
   const visibleRecents = showMoreRecent
-    ? displayProjects.slice(0, 10)
+    ? displayProjects.slice(0, 12)
     : displayProjects.slice(0, RECENT_COLLAPSED_COUNT);
 
-  const isMac =
-    typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform);
-  const newProjectShortcut = isMac ? '⌘N' : 'Ctrl+N';
-
-  const displayName = prefs.displayName.trim() || 'Dingnoei';
-  const userInitial = displayName.charAt(0).toUpperCase();
-  const userHandle = `@${displayName.toLowerCase().replace(/[^a-z0-9]+/g, '') || 'creator'}`;
-  const isStudioHome = location.pathname === '/';
-  const isolated = typeof window !== 'undefined' && Boolean(window.crossOriginIsolated);
+  const isBrainRoute = location.pathname === '/brain';
 
   return (
     <div className={`studio-shell ${collapsed ? 'sidebar-collapsed' : ''}`}>
@@ -204,31 +157,17 @@ export function StudioLayout() {
 
       <aside
         id="studio-left-sidebar"
-        className={`studio-sidebar gw-left-sidebar ${mobileSidebarOpen ? 'open' : ''} ${
+        className={`studio-sidebar ${mobileSidebarOpen ? 'open' : ''} ${
           collapsed ? 'collapsed' : ''
         }`}
         aria-label="Studio navigation"
       >
-        {/* 1. Top Brand Header */}
-        <div className="gw-sb-header">
-          {!collapsed && (
-            <Link
-              id="nav-brand-home"
-              to="/"
-              className="gw-sb-brand"
-              onClick={() => setMobileSidebarOpen(false)}
-            >
-              <span className="gw-sb-brand-icon" aria-hidden="true">
-                <GleedwaveEmblem size={24} />
-              </span>
-              <span className="gw-sb-brand-name">Gleedwave Studio</span>
-            </Link>
-          )}
-
+        {/* 1. Top: Collapse toggle + Gleedwave Studio brand mark + Quick jump */}
+        <div className="sidebar-top-bar">
           <button
             id="sidebar-collapse-toggle"
             type="button"
-            className="gw-sb-icon-btn"
+            className="sidebar-menu-btn"
             onClick={() => {
               if (mobileSidebarOpen) {
                 setMobileSidebarOpen(false);
@@ -239,243 +178,210 @@ export function StudioLayout() {
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           >
-            {mobileSidebarOpen ? (
-              <X size={16} />
-            ) : collapsed ? (
-              <PanelLeftOpen size={16} />
-            ) : (
-              <PanelLeftClose size={16} />
-            )}
+            {mobileSidebarOpen ? <X size={18} /> : <Menu size={18} />}
           </button>
-        </div>
 
-        {/* 2. Primary "+ New project" button with shortcut hint */}
-        <div className="gw-sb-new-wrap">
-          <button
-            id="sidebar-new-project-btn"
-            type="button"
-            className="gw-sb-new-btn"
-            onClick={() => {
-              setMobileSidebarOpen(false);
-              setUtilityModal('new-project');
-            }}
-            title={`New project (${newProjectShortcut})`}
-          >
-            <span className="gw-sb-new-left">
-              <Plus size={16} strokeWidth={2.3} />
-              {!collapsed && <span>New project</span>}
-            </span>
-            {!collapsed && <kbd className="gw-sb-shortcut">{newProjectShortcut}</kbd>}
-          </button>
-        </div>
-
-        {/* 3. Scrollable Nav + CREATIVE SUITE + RECENT */}
-        <div className="gw-sb-scroll">
-          {/* Main Navigation */}
-          <nav className="gw-sb-main-nav" aria-label="Main navigation">
+          {!collapsed && (
             <Link
               id="nav-home"
               to="/"
-              className="gw-sb-nav-item"
+              className="sidebar-brand-link"
               onClick={() => setMobileSidebarOpen(false)}
-              title="Home"
             >
-              <span className="gw-sb-nav-icon">
-                <Home size={16} />
+              <span className="brand-mark brand-mark-emblem" aria-hidden="true">
+                <GleedwaveEmblem size={26} />
               </span>
-              {!collapsed && <span className="gw-sb-nav-label">Home</span>}
+              <span className="brand-title">Gleedwave Studio</span>
             </Link>
+          )}
 
-            <Link
-              id="nav-studio"
-              to="/"
-              className={`gw-sb-nav-item ${isStudioHome ? 'active-studio' : ''}`}
-              onClick={() => setMobileSidebarOpen(false)}
-              title="Studio"
-              aria-current={isStudioHome ? 'page' : undefined}
-            >
-              <span className="gw-sb-nav-icon">
-                <Sparkles size={16} />
-              </span>
-              {!collapsed && <span className="gw-sb-nav-label">Studio</span>}
-            </Link>
-
-            <NavLink
-              id="nav-agents"
-              to="/brain"
-              className={({ isActive }) =>
-                `gw-sb-nav-item ${isActive ? 'active-studio' : ''}`
-              }
-              onClick={() => setMobileSidebarOpen(false)}
-              title="Agents"
-            >
-              <span className="gw-sb-nav-icon">
-                <Bot size={16} />
-              </span>
-              {!collapsed && <span className="gw-sb-nav-label">Agents</span>}
-            </NavLink>
-
-            <NavLink
-              id="nav-collections"
-              to="/brand-kit"
-              className={({ isActive }) =>
-                `gw-sb-nav-item ${isActive ? 'active-studio' : ''}`
-              }
-              onClick={() => setMobileSidebarOpen(false)}
-              title="Collections"
-            >
-              <span className="gw-sb-nav-icon">
-                <FolderKanban size={16} />
-              </span>
-              {!collapsed && <span className="gw-sb-nav-label">Collections</span>}
-            </NavLink>
-
-            <NavLink
-              id="nav-library"
-              to="/showcase"
-              className={({ isActive }) =>
-                `gw-sb-nav-item ${isActive ? 'active-studio' : ''}`
-              }
-              onClick={() => setMobileSidebarOpen(false)}
-              title="Library"
-            >
-              <span className="gw-sb-nav-icon">
-                <Library size={16} />
-              </span>
-              {!collapsed && <span className="gw-sb-nav-label">Library</span>}
-            </NavLink>
-
+          {!collapsed && (
             <button
-              id="nav-notifications"
+              id="sidebar-command-trigger"
               type="button"
-              className={`gw-sb-nav-item ${utilityModal === 'activity' ? 'active-studio' : ''}`}
+              className="sidebar-menu-btn sidebar-search-icon"
               onClick={() => {
                 setMobileSidebarOpen(false);
-                setUtilityModal('activity');
+                setPaletteOpen(true);
               }}
-              title="Notifications"
+              aria-label="Quick jump (⌘K)"
+              title="Quick jump (⌘K)"
             >
-              <span className="gw-sb-nav-icon">
-                <Bell size={16} />
-              </span>
-              {!collapsed && <span className="gw-sb-nav-label">Notifications</span>}
+              <Search size={15} />
             </button>
+          )}
+        </div>
 
-            <button
-              id="nav-settings"
-              type="button"
-              className={`gw-sb-nav-item ${utilityModal === 'settings' ? 'active-studio' : ''}`}
-              onClick={() => {
-                setMobileSidebarOpen(false);
-                setUtilityModal('settings');
-              }}
-              title="Settings"
-            >
-              <span className="gw-sb-nav-icon">
-                <Settings size={16} />
-              </span>
-              {!collapsed && <span className="gw-sb-nav-label">Settings</span>}
-            </button>
-          </nav>
+        <button
+          id="sidebar-new-project-btn"
+          type="button"
+          className="sidebar-new-pill"
+          onClick={() => {
+            setMobileSidebarOpen(false);
+            setUtilityModal('new-project');
+          }}
+          title="New project"
+        >
+          <Plus size={17} strokeWidth={2.25} />
+          {!collapsed && <span>New project</span>}
+        </button>
 
-          {/* CREATIVE SUITE Collapsible Section */}
+        <div className="sidebar-scroll-region">
+          {/* 2. Creative Suite section */}
           <section
             id="sidebar-section-creative-suite"
-            className="gw-sb-section"
+            className="sidebar-group"
             aria-label="Creative Suite"
           >
-            {!collapsed && (
-              <button
-                id="sidebar-suite-toggle"
-                type="button"
-                className="gw-sb-section-toggle"
-                onClick={() => setSuiteExpanded((prev) => !prev)}
-                aria-expanded={suiteExpanded}
-              >
-                <span>CREATIVE SUITE</span>
-                {suiteExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-              </button>
-            )}
+            {!collapsed && <div className="sidebar-section-label">Creative Suite</div>}
+            <nav className="sidebar-nav" aria-label="Studio applications">
+              {STUDIO_TOOLS.map((tool) => (
+                <NavLink
+                  key={tool.id}
+                  id={`nav-${tool.id}`}
+                  to={tool.path}
+                  onClick={() => setMobileSidebarOpen(false)}
+                  title={`${tool.shortName} (${tool.category})`}
+                  className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+                >
+                  <span className="nav-item-icon">
+                    <ToolIcon toolId={tool.id} size={16} />
+                  </span>
+                  {!collapsed && (
+                    <>
+                      <span className="nav-item-label">{tool.shortName}</span>
+                      <span className="nav-item-meta">{tool.category}</span>
+                    </>
+                  )}
+                </NavLink>
+              ))}
 
-            {(suiteExpanded || collapsed) && (
-              <nav className="gw-sb-suite-list" aria-label="Creative Suite applications">
-                {CREATIVE_SUITE_ITEMS.map((tool) => (
-                  <NavLink
-                    key={tool.id}
-                    id={`nav-${tool.id}`}
-                    to={tool.path}
-                    onClick={() => setMobileSidebarOpen(false)}
-                    title={`${tool.label} (${tool.typeLabel})`}
-                    className={({ isActive }) =>
-                      `gw-sb-suite-item ${isActive ? 'active' : ''}`
-                    }
-                  >
-                    <span className="gw-sb-nav-icon">
-                      <ToolIcon toolId={tool.id} size={15} />
-                    </span>
-                    {!collapsed && (
-                      <>
-                        <span className="gw-sb-nav-label">{tool.label}</span>
-                        <span className="gw-sb-type-label">{tool.typeLabel}</span>
-                      </>
-                    )}
-                  </NavLink>
-                ))}
-              </nav>
-            )}
+              <NavLink
+                id="nav-showcase"
+                to="/showcase"
+                onClick={() => setMobileSidebarOpen(false)}
+                title="Showcase (Video Feed)"
+                className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+              >
+                <span className="nav-item-icon">
+                  <Clapperboard size={16} />
+                </span>
+                {!collapsed && (
+                  <>
+                    <span className="nav-item-label">Showcase</span>
+                    <span className="nav-item-meta">Feed</span>
+                  </>
+                )}
+              </NavLink>
+
+              <NavLink
+                id="nav-brand-kit"
+                to="/brand-kit"
+                onClick={() => setMobileSidebarOpen(false)}
+                title="Brand Kit (Shared Assets)"
+                className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+              >
+                <span className="nav-item-icon">
+                  <Palette size={16} />
+                </span>
+                {!collapsed && (
+                  <>
+                    <span className="nav-item-label">Brand Kit</span>
+                    <span className="nav-item-meta">Shared</span>
+                  </>
+                )}
+              </NavLink>
+
+              <NavLink
+                id="nav-utilities"
+                to="/utilities"
+                onClick={() => setMobileSidebarOpen(false)}
+                title="Utilities (Batch & Captions)"
+                className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+              >
+                <span className="nav-item-icon">
+                  <Sliders size={16} />
+                </span>
+                {!collapsed && (
+                  <>
+                    <span className="nav-item-label">Utilities</span>
+                    <span className="nav-item-meta">Batch</span>
+                  </>
+                )}
+              </NavLink>
+            </nav>
           </section>
 
-          {/* RECENT Collapsible Section — directly UNDERNEATH CREATIVE SUITE */}
+          {/* 3. Collapsible Recent section — directly UNDERNEATH Creative Suite */}
           {!collapsed && (
             <section
               id="sidebar-section-recent"
-              className="gw-sb-section"
+              className="sidebar-group sidebar-recent-section"
               aria-label="Recent projects"
             >
               <button
                 id="sidebar-recent-collapse"
                 type="button"
-                className="gw-sb-section-toggle"
+                className="sidebar-section-toggle"
                 onClick={() => setRecentExpanded((prev) => !prev)}
                 aria-expanded={recentExpanded}
               >
-                <span>RECENT</span>
+                <span>Recent</span>
                 {recentExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
               </button>
 
               {recentExpanded && (
                 <>
-                  <div className="gw-sb-recent-list">
-                    {visibleRecents.map((project) => {
-                      const href = project.routeOverride ?? getProjectRoute(project);
-                      return (
-                        <button
-                          key={project.id}
-                          type="button"
-                          className="gw-sb-recent-item"
-                          onClick={() => {
-                            setMobileSidebarOpen(false);
-                            navigate(href);
-                          }}
-                          title={project.name}
-                        >
-                          <span className="gw-sb-recent-icon">
-                            <ToolIcon toolId={project.toolId} size={14} />
-                          </span>
-                          <span className="gw-sb-recent-title">{project.name}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
+                  {displayProjects.length === 0 ? (
+                    <div className="sidebar-recent-empty">
+                      Projects you create auto-save here
+                    </div>
+                  ) : (
+                    <div className="sidebar-recent-list">
+                      {visibleRecents.map((project) => {
+                        const tool = STUDIO_TOOLS.find((t) => t.id === project.toolId);
+                        const href = project.routeOverride ?? getProjectRoute(project);
+                        return (
+                          <div key={project.id} className="sidebar-recent-row">
+                            <button
+                              type="button"
+                              className="sidebar-recent-item"
+                              onClick={() => {
+                                setMobileSidebarOpen(false);
+                                navigate(href);
+                              }}
+                              title={`${project.name} (${tool?.shortName ?? project.toolId})`}
+                            >
+                              <span className="sidebar-recent-icon">
+                                <ToolIcon toolId={project.toolId} size={14} />
+                              </span>
+                              <span className="sidebar-recent-name">{project.name}</span>
+                            </button>
+                            {!project.isSample && (
+                              <button
+                                type="button"
+                                className="sidebar-recent-del"
+                                aria-label={`Remove ${project.name}`}
+                                title="Remove from recent"
+                                onClick={() => void deleteProject(project.id)}
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
 
                   {displayProjects.length > RECENT_COLLAPSED_COUNT && (
                     <button
                       id="sidebar-recent-toggle"
                       type="button"
-                      className="gw-sb-show-more"
+                      className="sidebar-show-more"
                       onClick={() => setShowMoreRecent((prev) => !prev)}
                     >
-                      {showMoreRecent ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                      {showMoreRecent ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
                       <span>{showMoreRecent ? 'Show less' : 'Show more'}</span>
                     </button>
                   )}
@@ -485,101 +391,107 @@ export function StudioLayout() {
           )}
         </div>
 
-        {/* 4. Bottom Pinned User Profile Row */}
-        <div className="gw-sb-profile-wrap" ref={profileMenuRef}>
-          {profileMenuOpen && !collapsed && (
-            <div className="gw-sb-profile-popover" role="menu">
-              <button
-                type="button"
-                className="gw-sb-popover-item"
-                role="menuitem"
-                onClick={() => {
-                  toggleTheme();
-                  setProfileMenuOpen(false);
-                }}
-              >
-                {prefs.theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
-                <span>{prefs.theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
-              </button>
-              <button
-                type="button"
-                className="gw-sb-popover-item"
-                role="menuitem"
-                onClick={() => {
-                  setProfileMenuOpen(false);
-                  setBrainOpen(true);
-                }}
-              >
-                <Brain size={14} />
-                <span>Studio Brain</span>
-              </button>
-              <button
-                type="button"
-                className="gw-sb-popover-item"
-                role="menuitem"
-                onClick={() => {
-                  setProfileMenuOpen(false);
-                  setUtilityModal('help');
-                }}
-              >
-                <HelpCircle size={14} />
-                <span>Help &amp; shortcuts</span>
-              </button>
-              <button
-                type="button"
-                className="gw-sb-popover-item"
-                role="menuitem"
-                onClick={() => {
-                  setProfileMenuOpen(false);
-                  setUtilityModal('settings');
-                }}
-              >
-                <Settings size={14} />
-                <span>Workspace settings</span>
-              </button>
-              <div className="gw-sb-popover-status">
-                {isolated ? <ShieldCheck size={13} /> : <ShieldAlert size={13} />}
-                <span>{isolated ? 'COEP Isolated' : 'Standard Context'}</span>
-              </div>
-            </div>
-          )}
+        {/* 4. Prominent Brain Entry */}
+        <div className="sidebar-brain-slot">
+          <button
+            id="sidebar-brain-btn"
+            type="button"
+            className={`sidebar-brain-pill ${brainOpen || isBrainRoute ? 'active' : ''}`}
+            onClick={() => {
+              setMobileSidebarOpen(false);
+              setBrainOpen(true);
+            }}
+            title={
+              brain.enabled && activeKit
+                ? `Brain · Active: ${activeKit.name}`
+                : 'Brain · Brand kits, palettes & project context'
+            }
+          >
+            <span className="sidebar-brain-icon">
+              <Brain size={17} />
+            </span>
+            {!collapsed && (
+              <>
+                <span className="sidebar-brain-copy">
+                  <span className="sidebar-brain-label">Brain</span>
+                  <span className="sidebar-brain-sub">
+                    {brain.enabled && activeKit ? activeKit.name : 'Brand kits & context'}
+                  </span>
+                </span>
+                <span
+                  className={`sidebar-brain-spark ${brain.enabled ? 'on' : ''}`}
+                  aria-hidden="true"
+                >
+                  <Sparkles size={13} />
+                </span>
+              </>
+            )}
+          </button>
+        </div>
 
-          <div className="gw-sb-profile-row">
+        {/* 5. Bottom utility links + Cross-Origin Badge + Ecosystem */}
+        <div className="sidebar-footer">
+          <div className="sidebar-utility-list">
             <button
-              id="sidebar-profile-btn"
+              id="sidebar-help-btn"
               type="button"
-              className="gw-sb-profile-main"
+              className="sidebar-utility-btn"
+              onClick={() => {
+                setMobileSidebarOpen(false);
+                setUtilityModal('help');
+              }}
+              title="Help"
+            >
+              <HelpCircle size={15} />
+              {!collapsed && <span>Help</span>}
+            </button>
+            <button
+              id="sidebar-activity-btn"
+              type="button"
+              className="sidebar-utility-btn"
+              onClick={() => {
+                setMobileSidebarOpen(false);
+                setUtilityModal('activity');
+              }}
+              title="Activity"
+            >
+              <History size={15} />
+              {!collapsed && <span>Activity</span>}
+            </button>
+            <button
+              id="sidebar-settings-btn"
+              type="button"
+              className="sidebar-utility-btn"
               onClick={() => {
                 setMobileSidebarOpen(false);
                 setUtilityModal('settings');
               }}
-              title={`${displayName} (${userHandle})`}
+              title="Settings"
             >
-              <span className="gw-sb-avatar" aria-hidden="true">
-                {userInitial}
-              </span>
-              {!collapsed && (
-                <span className="gw-sb-profile-meta">
-                  <span className="gw-sb-profile-name">{displayName}</span>
-                  <span className="gw-sb-profile-handle">{userHandle}</span>
-                </span>
-              )}
+              <Settings size={15} />
+              {!collapsed && <span>Settings</span>}
             </button>
-
-            {!collapsed && (
-              <button
-                id="sidebar-profile-overflow"
-                type="button"
-                className="gw-sb-icon-btn"
-                onClick={() => setProfileMenuOpen((prev) => !prev)}
-                aria-label="Profile options"
-                aria-expanded={profileMenuOpen}
-                title="More options"
-              >
-                <MoreHorizontal size={16} />
-              </button>
-            )}
           </div>
+
+          {!collapsed && <CrossOriginBadge />}
+
+          {!collapsed && (
+            <div className="ecosystem-strip" aria-label="Gleedwave Ecosystem">
+              {ECOSYSTEM_LINKS.map((item) => (
+                <a
+                  key={item.href}
+                  href={item.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="eco-link-compact"
+                  title={item.domain}
+                >
+                  <span>{item.label}</span>
+                  <ArrowUpRight size={11} />
+                </a>
+              ))}
+            </div>
+          )}
         </div>
       </aside>
 
@@ -609,6 +521,15 @@ export function StudioLayout() {
               aria-label="Toggle theme"
             >
               {prefs.theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+            </button>
+            <button
+              id="mobile-brain-btn"
+              type="button"
+              className="studio-icon-btn"
+              onClick={() => setBrainOpen(true)}
+              aria-label="Open Brain"
+            >
+              <Brain size={16} />
             </button>
             <button
               id="mobile-command-btn"
