@@ -76,6 +76,7 @@ import { TopPropertyBar, type AlignEdge } from '../components/canvas/TopProperty
 import { ArtboardStage } from '../components/canvas/ArtboardStage';
 import { ExportModal } from '../components/canvas/ExportModal';
 import { preloadGoogleFonts } from '../lib/googleFonts';
+import type { TextStylePreset } from '../lib/textPresets';
 import '../components/canvas/canvas.css';
 
 const MAX_HISTORY = 50;
@@ -124,7 +125,25 @@ export default function CanvasPage() {
     },
   });
 
-  const [leftTab, setLeftTab] = useState<LeftRailTab | null>('design');
+  const initialRailTab = useMemo<LeftRailTab | null>(() => {
+    const raw = searchParams.get('tab');
+    if (
+      raw === 'design' ||
+      raw === 'brand' ||
+      raw === 'elements' ||
+      raw === 'photos' ||
+      raw === 'mockups' ||
+      raw === 'text' ||
+      raw === 'uploads' ||
+      raw === 'background' ||
+      raw === 'layers'
+    ) {
+      return raw;
+    }
+    return null;
+  }, [searchParams]);
+
+  const [leftTab, setLeftTab] = useState<LeftRailTab | null>(initialRailTab);
   const [darkSurround, setDarkSurround] = useState(false);
   const [showCheckerboard, setShowCheckerboard] = useState(false);
   const [showGuides, setShowGuides] = useState(false);
@@ -507,6 +526,73 @@ export default function CanvasPage() {
 
   const handleAddFontPairing = (preset: FontPairingPreset) => {
     const created = preset.buildLayers(activePage.width, activePage.height);
+    updateActivePage((p) => ({ ...p, layers: [...p.layers, ...created] }));
+    setSelectedIds(created.map((l) => l.id));
+  };
+
+  const handleAddStyledTextPreset = (preset: TextStylePreset) => {
+    const titleId = createId('txt');
+    const scale = Math.min(1.4, Math.max(0.7, activePage.width / 1080));
+    const titleSize = Math.round(preset.fontSize * scale * 1.15);
+    const titleW = Math.min(Math.round(activePage.width * 0.78), 760);
+    const titleH = Math.max(76, Math.round(titleSize * 1.55));
+    const cx = Math.round((activePage.width - titleW) / 2);
+    const cy = Math.round((activePage.height - titleH) / 2) - (preset.subtitle ? 26 : 0);
+
+    const created: CanvasLayer[] = [
+      {
+        id: titleId,
+        kind: 'text',
+        name: preset.name,
+        x: cx,
+        y: cy,
+        w: titleW,
+        h: titleH,
+        rotation: preset.rotation ?? 0,
+        opacity: 1,
+        visible: true,
+        locked: false,
+        text: preset.textTransform === 'uppercase' ? preset.title.toUpperCase() : preset.title,
+        fontFamily: preset.fontFamily,
+        fontSize: titleSize,
+        fontWeight: preset.fontWeight,
+        fontStyle: preset.italic ? 'italic' : 'normal',
+        textDecoration: 'none',
+        textAlign: 'center',
+        lineHeight: 1.12,
+        letterSpacing: preset.letterSpacing,
+        color: preset.color,
+      },
+    ];
+
+    if (preset.subtitle) {
+      const subId = createId('txt');
+      const subSize = Math.max(18, Math.round(titleSize * 0.42));
+      created.push({
+        id: subId,
+        kind: 'text',
+        name: `${preset.name} Subtitle`,
+        x: cx,
+        y: cy + titleH + 6,
+        w: titleW,
+        h: Math.max(44, Math.round(subSize * 1.6)),
+        rotation: preset.rotation ?? 0,
+        opacity: 0.94,
+        visible: true,
+        locked: false,
+        text: preset.subtitle,
+        fontFamily: preset.subtitleFontFamily || preset.fontFamily,
+        fontSize: subSize,
+        fontWeight: 600,
+        fontStyle: 'normal',
+        textDecoration: 'none',
+        textAlign: 'center',
+        lineHeight: 1.25,
+        letterSpacing: Math.max(0.5, preset.letterSpacing * 0.8),
+        color: preset.subtitleColor || preset.accentColor,
+      });
+    }
+
     updateActivePage((p) => ({ ...p, layers: [...p.layers, ...created] }));
     setSelectedIds(created.map((l) => l.id));
   };
@@ -1709,6 +1795,7 @@ export default function CanvasPage() {
           }}
           onAddTextPreset={handleAddTextPreset}
           onAddFontPairing={handleAddFontPairing}
+          onAddStyledTextPreset={handleAddStyledTextPreset}
           onApplyBrandColor={handleApplyBrandColor}
           onApplyBrandFont={handleApplyBrandFont}
           onApplyBrandTypography={handleApplyBrandTypography}

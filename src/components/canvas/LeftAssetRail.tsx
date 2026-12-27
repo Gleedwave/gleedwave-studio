@@ -7,7 +7,6 @@ import {
   Palette,
   Layers,
   Search,
-  Plus,
   Trash2,
   ImagePlus,
   ChevronLeft,
@@ -58,6 +57,8 @@ import type {
 } from './types';
 import { useSharedBrandKit } from '../../utils/brandKitStore';
 import { LazyStockPhotoPicker } from '../LazyStockPhotoPicker';
+import { TextPresetsPanel } from '../TextPresetsPanel';
+import type { TextStylePreset } from '../../lib/textPresets';
 import type { StockPhoto } from '../../lib/stockPhotos';
 
 export type LeftRailTab =
@@ -86,6 +87,7 @@ interface LeftAssetRailProps {
   onCaptureCurrentCanvas?: () => Promise<HTMLCanvasElement | null>;
   onAddTextPreset: (variant: 'heading' | 'subheading' | 'body') => void;
   onAddFontPairing: (preset: FontPairingPreset) => void;
+  onAddStyledTextPreset?: (preset: TextStylePreset) => void;
   onApplyBrandColor?: (hex: string) => void;
   onApplyBrandFont?: (fontStack: string, role: 'heading' | 'body' | 'mono') => void;
   onApplyBrandTypography?: (
@@ -214,6 +216,7 @@ export function LeftAssetRail({
   onCaptureCurrentCanvas,
   onAddTextPreset,
   onAddFontPairing,
+  onAddStyledTextPreset,
   onApplyBrandColor,
   onApplyBrandFont,
   onApplyBrandTypography,
@@ -596,66 +599,21 @@ export function LeftAssetRail({
               </div>
             )}
 
-            {/* TEXT TAB */}
+            {/* TEXT TAB — Shared 100+ Styled Text Presets */}
             {activeTab === 'text' && (
-              <div className="cnv-drawer-stack">
-                <button
-                  id="canvas-add-heading-btn"
-                  type="button"
-                  className="cnv-text-starter cnv-text-starter-h1"
-                  onClick={() => onAddTextPreset('heading')}
-                >
-                  <span>Add a heading</span>
-                  <Plus size={14} />
-                </button>
-                <button
-                  id="canvas-add-subheading-btn"
-                  type="button"
-                  className="cnv-text-starter cnv-text-starter-h2"
-                  onClick={() => onAddTextPreset('subheading')}
-                >
-                  <span>Add a subheading</span>
-                  <Plus size={14} />
-                </button>
-                <button
-                  id="canvas-add-body-btn"
-                  type="button"
-                  className="cnv-text-starter cnv-text-starter-body"
-                  onClick={() => onAddTextPreset('body')}
-                >
-                  <span>Add a little bit of body text</span>
-                  <Plus size={14} />
-                </button>
-
-                <div className="cnv-section-label">Font Combinations</div>
-                <div className="cnv-pair-list">
-                  {FONT_PAIRING_CALLOUTS.map((pair) => (
-                    <button
-                      key={pair.id}
-                      id={`canvas-${pair.id}`}
-                      type="button"
-                      className="cnv-pair-card"
-                      style={{
-                        background: pair.previewBg,
-                        color: pair.previewInk,
-                      }}
-                      onClick={() => onAddFontPairing(pair)}
-                    >
-                      <span
-                        className="cnv-pair-title"
-                        style={{ color: pair.previewInk }}
-                      >
-                        {pair.title}
-                      </span>
-                      <span
-                        className="cnv-pair-sub"
-                        style={{ color: pair.accentColor }}
-                      >
-                        {pair.subtitle}
-                      </span>
-                    </button>
-                  ))}
-                </div>
+              <div className="cnv-drawer-stack" style={{ height: '100%' }}>
+                <TextPresetsPanel
+                  idPrefix="design"
+                  onAddTextBox={() => onAddTextPreset('heading')}
+                  onSelectPreset={(preset) => {
+                    if (onAddStyledTextPreset) {
+                      onAddStyledTextPreset(preset);
+                    } else {
+                      const fallback = FONT_PAIRING_CALLOUTS[0];
+                      if (fallback) onAddFontPairing(fallback);
+                    }
+                  }}
+                />
               </div>
             )}
 

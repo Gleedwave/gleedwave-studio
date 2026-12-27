@@ -17,11 +17,14 @@ import {
   Move,
   Redo2,
   RotateCw,
+  Type,
   Undo2,
   Upload,
 } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ToolIcon } from '../components/ToolIcon';
+import { TextPresetsPanel } from '../components/TextPresetsPanel';
+import type { TextStylePreset } from '../lib/textPresets';
 import { useStudioProject } from '../utils/projectStore';
 import { useBrainStore } from '../utils/brainStore';
 import {
@@ -172,7 +175,7 @@ export default function StagePage() {
   const [lastVideoBlob, setLastVideoBlob] = useState<Blob | null>(null);
   const [handoffBusy, setHandoffBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
-  const [leftTab, setLeftTab] = useState<'outliner' | 'library'>('outliner');
+  const [leftTab, setLeftTab] = useState<'outliner' | 'library' | 'text'>('outliner');
   const [libraryEverOpened, setLibraryEverOpened] = useState(false);
 
   const showToast = useCallback((msg: string) => {
@@ -293,6 +296,40 @@ export default function StagePage() {
       showToast(`Added ${newNode.name}`);
     },
     [activeKit.primaryColor, commitSceneChange, sceneState.nodes, showToast],
+  );
+
+  const handleAddStyledText3d = useCallback(
+    (preset: TextStylePreset) => {
+      const id = makeNodeId('text3d');
+      const offset = ((sceneState.nodes.length % 5) - 2) * 0.45;
+      const cleanTitle = preset.title.replace(/\n+/g, ' ').trim().slice(0, 24) || 'GLEED';
+      const newNode: StageNode = {
+        id,
+        name: preset.name,
+        kind: 'primitive',
+        primitive: 'text3d',
+        parentId: null,
+        visible: true,
+        locked: false,
+        position: [offset, 1.25, 0],
+        rotation: [0, 0, 0],
+        scale: [1, 1, 1],
+        material: createDefaultMaterial(preset.color || activeKit.primaryColor || '#2563eb'),
+        text3d: {
+          text: cleanTitle,
+          depth: 0.26,
+          bevelSize: 0.02,
+        },
+      };
+
+      commitSceneChange((prev) => ({
+        ...prev,
+        nodes: [...prev.nodes, newNode],
+      }));
+      setSelectedIds([id]);
+      showToast(`Added 3D text "${preset.name}"`);
+    },
+    [activeKit.primaryColor, commitSceneChange, sceneState.nodes.length, showToast],
   );
 
   const handleAddLight = useCallback(
@@ -1475,8 +1512,8 @@ export default function StagePage() {
       {/* ================= 3-COLUMN WORKBENCH ================= */}
       <div className="stage-workbench">
         <aside
-          className={`stage-left-dock ${leftTab === 'library' ? 'stage-left-dock-wide' : ''}`}
-          aria-label="Scene outliner and 3D library"
+          className={`stage-left-dock ${leftTab === 'library' || leftTab === 'text' ? 'stage-left-dock-wide' : ''}`}
+          aria-label="Scene outliner, 3D library, and text presets"
         >
           <div className="stage-left-tabs" role="tablist" aria-label="Left panel">
             <button
@@ -1504,6 +1541,18 @@ export default function StagePage() {
               }}
             >
               <Boxes size={13} /> 3D Library
+            </button>
+            <button
+              type="button"
+              role="tab"
+              id="stage-left-tab-text"
+              className={`stage-left-tab ${leftTab === 'text' ? 'active' : ''}`}
+              aria-selected={leftTab === 'text'}
+              aria-controls="stage-left-pane-text"
+              data-testid="stage-left-tab-text"
+              onClick={() => setLeftTab('text')}
+            >
+              <Type size={13} /> Text
             </button>
           </div>
           <div className="stage-left-pane" hidden={leftTab !== 'outliner'} role="tabpanel">
@@ -1551,6 +1600,22 @@ export default function StagePage() {
                 hdriBackground={!!sceneState.environment.hdriBackground}
                 activeLightingPreset={sceneState.environment.lightingPreset}
               />
+            </div>
+          )}
+          {leftTab === 'text' && (
+            <div
+              className="stage-left-pane"
+              id="stage-left-pane-text"
+              role="tabpanel"
+            >
+              <div className="stage-text-presets-wrap">
+                <TextPresetsPanel
+                  idPrefix="stage"
+                  addButtonLabel="Add a text box"
+                  onAddTextBox={() => handleAddPrimitive('text3d')}
+                  onSelectPreset={handleAddStyledText3d}
+                />
+              </div>
             </div>
           )}
         </aside>

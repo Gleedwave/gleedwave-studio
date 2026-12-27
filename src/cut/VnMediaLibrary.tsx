@@ -60,6 +60,8 @@ import { loadGoogleFontCoepSafe } from '../lib/googleFonts';
 import type { BrandKit } from '../utils/brainStore';
 import type { StockPhoto } from '../lib/stockPhotos';
 import { LazyStockPhotoPicker } from '../components/LazyStockPhotoPicker';
+import { TextPresetsPanel } from '../components/TextPresetsPanel';
+import type { TextStylePreset } from '../lib/textPresets';
 import { CaptionsPanel } from './CaptionsPanel';
 
 export type VnLibraryTab = 'media' | 'photos' | 'elements' | 'text' | 'audio';
@@ -1276,6 +1278,63 @@ export function VnMediaLibrary({
                         <Stamp size={10} /> Brand Logo
                       </button>
                     </div>
+                  </div>
+
+                  <div style={{ padding: '4px 0 8px' }}>
+                    <TextPresetsPanel
+                      idPrefix="cut"
+                      onAddTextBox={() =>
+                        onAddTitlePreset(
+                          {
+                            text: 'Add Title Text',
+                            duration: 3.2,
+                            color: '#ffffff',
+                            bgColor: 'rgba(15, 23, 42, 0.72)',
+                            pillBg: true,
+                            textShadow: true,
+                            fontSize: 28,
+                            position: 'center',
+                            posX: 50,
+                            posY: 78,
+                            opacity: 1,
+                            fadeIn: 0.15,
+                            fadeOut: 0.15,
+                            animation: 'fade',
+                          },
+                          'Text Box',
+                        )
+                      }
+                      onSelectPreset={(preset: TextStylePreset) => {
+                        onAddTitlePreset(
+                          {
+                            text:
+                              preset.textTransform === 'uppercase'
+                                ? preset.title.toUpperCase()
+                                : preset.title,
+                            subtitle: preset.subtitle,
+                            duration: 3.4,
+                            color: preset.color,
+                            bgColor: preset.pillBg
+                              ? preset.pillColor || 'rgba(15, 23, 42, 0.82)'
+                              : 'rgba(15, 23, 42, 0.45)',
+                            pillBg: Boolean(preset.pillBg),
+                            textShadow: Boolean(preset.shadowCss) || true,
+                            strokeColor: preset.strokeColor,
+                            strokeWidth: preset.strokeWidth,
+                            fontFamily: preset.fontFamily,
+                            fontSize: Math.max(20, Math.min(40, Math.round(preset.fontSize * 0.6))),
+                            position: 'center',
+                            posX: 50,
+                            posY: 74,
+                            opacity: 1,
+                            fadeIn: 0.15,
+                            fadeOut: 0.15,
+                            animation: 'pop',
+                          },
+                          preset.name,
+                        );
+                      }}
+                    />
                   </div>
 
                   <div className="resolve-title-cards-grid">

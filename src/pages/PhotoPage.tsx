@@ -31,6 +31,7 @@ import {
   useColorPresetsStore,
   type SharedColorPreset,
 } from '../lib/colorPresets';
+import type { TextStylePreset } from '../lib/textPresets';
 import {
   consumeStudioHandoff,
   handoffPayloadToFile,
@@ -493,6 +494,82 @@ export default function PhotoPage() {
       activeKit.fonts.body,
       commitDocChange,
     ],
+  );
+
+  const handleAddStyledTextPreset = useCallback(
+    (preset: TextStylePreset) => {
+      const scale = Math.min(1.4, Math.max(0.75, state.docWidth / 1080));
+      const titleSize = Math.round(preset.fontSize * scale * 1.15);
+      const boxW = Math.min(760, Math.round(state.docWidth * 0.78));
+      const titleH = Math.max(72, Math.round(titleSize * 1.45));
+      const x = Math.round((state.docWidth - boxW) / 2);
+      const y = Math.round((state.docHeight - titleH) / 2) - (preset.subtitle ? 26 : 0);
+
+      const created: TextLayer[] = [
+        {
+          id: createLayerId('text'),
+          name: preset.name,
+          kind: 'text',
+          visible: true,
+          locked: false,
+          opacity: 100,
+          blendMode: 'normal',
+          x,
+          y,
+          width: boxW,
+          height: titleH,
+          rotation: preset.rotation ?? 0,
+          flipX: false,
+          flipY: false,
+          text: preset.textTransform === 'uppercase' ? preset.title.toUpperCase() : preset.title,
+          fontFamily: preset.fontFamily,
+          fontSize: titleSize,
+          fontWeight: preset.fontWeight,
+          fontStyle: preset.italic ? 'italic' : 'normal',
+          color: preset.color,
+          align: 'center',
+          lineHeight: 1.12,
+          letterSpacing: preset.letterSpacing,
+        },
+      ];
+
+      if (preset.subtitle) {
+        const subSize = Math.max(18, Math.round(titleSize * 0.42));
+        created.push({
+          id: createLayerId('text'),
+          name: `${preset.name} Subtitle`,
+          kind: 'text',
+          visible: true,
+          locked: false,
+          opacity: 94,
+          blendMode: 'normal',
+          x,
+          y: y + titleH + 6,
+          width: boxW,
+          height: Math.max(40, Math.round(subSize * 1.6)),
+          rotation: preset.rotation ?? 0,
+          flipX: false,
+          flipY: false,
+          text: preset.subtitle,
+          fontFamily: preset.subtitleFontFamily || preset.fontFamily,
+          fontSize: subSize,
+          fontWeight: 600,
+          fontStyle: 'normal',
+          color: preset.subtitleColor || preset.accentColor,
+          align: 'center',
+          lineHeight: 1.25,
+          letterSpacing: Math.max(0.5, preset.letterSpacing * 0.8),
+        });
+      }
+
+      commitDocChange((prev) => ({
+        ...prev,
+        layers: [...prev.layers, ...created],
+        selectedLayerId: created[0].id,
+      }));
+      showToast(`Added "${preset.name}" text preset.`);
+    },
+    [state.docWidth, state.docHeight, commitDocChange, showToast],
   );
 
   // ============================================================
@@ -1137,6 +1214,7 @@ export default function PhotoPage() {
             }
           }}
           onAddTextPreset={handleAddTextPreset}
+          onAddStyledTextPreset={handleAddStyledTextPreset}
           targetImageLayer={targetImageLayer}
           colorPresets={colorPresets}
           showBefore={showBefore}

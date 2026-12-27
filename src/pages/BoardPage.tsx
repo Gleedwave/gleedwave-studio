@@ -19,11 +19,15 @@ import {
   Image as ImageIcon,
   Film,
   HardDrive,
+  Type,
   Upload,
+  X,
 } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { EditorToolbar } from '../components/EditorToolbar';
 import { LazyStockPhotoPicker } from '../components/LazyStockPhotoPicker';
+import { TextPresetsPanel } from '../components/TextPresetsPanel';
+import type { TextStylePreset } from '../lib/textPresets';
 import { fetchStockPhotoAsDataUrl, type StockPhoto } from '../lib/stockPhotos';
 import { FontPicker, type FontSelectionMeta } from '../components/FontPicker';
 import { FONT_SCRIPT_FILTERS } from '../lib/multilingualFonts';
@@ -390,6 +394,7 @@ export default function BoardPage() {
   const [handoffMenuOpen, setHandoffMenuOpen] = useState(false);
   const [handoffBusy, setHandoffBusy] = useState(false);
   const [stockPickerOpen, setStockPickerOpen] = useState(false);
+  const [textPresetsOpen, setTextPresetsOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const imageUploadInputRef = useRef<HTMLInputElement | null>(null);
   const [boardFont, setBoardFont] = useState<string>(
@@ -886,6 +891,81 @@ export default function BoardPage() {
     [boardFontMeta, excalidrawAPI, prefs.theme, setData, showToast],
   );
 
+  const handleInsertStyledTextPreset = useCallback(
+    (preset: TextStylePreset) => {
+      if (!excalidrawAPI) return;
+      const existing = excalidrawAPI.getSceneElements().filter((el) => !el.isDeleted);
+      const offset = (existing.length % 6) * 28;
+      const appState = excalidrawAPI.getAppState();
+      const baseX = Math.round(-(appState.scrollX ?? 0) + 220 + offset);
+      const baseY = Math.round(-(appState.scrollY ?? 0) + 160 + offset);
+      const isDark = prefs.theme === 'dark';
+      const titleColor =
+        preset.color.toLowerCase() === '#ffffff' && !isDark
+          ? '#0f172a'
+          : preset.color.toLowerCase() === '#0f172a' && isDark
+            ? '#f8fafc'
+            : preset.color;
+      const fontFamily =
+        preset.fontFamily.toLowerCase().includes('mono')
+          ? 3
+          : preset.fontFamily.toLowerCase().includes('caveat') ||
+              preset.fontFamily.toLowerCase().includes('pacifico') ||
+              preset.fontFamily.toLowerCase().includes('bangers') ||
+              preset.fontFamily.toLowerCase().includes('permanent') ||
+              preset.fontFamily.toLowerCase().includes('satisfy') ||
+              preset.fontFamily.toLowerCase().includes('fredoka')
+            ? 1
+            : 2;
+      const skeleton: Record<string, unknown>[] = [
+        {
+          type: 'text',
+          x: baseX,
+          y: baseY,
+          text:
+            preset.textTransform === 'uppercase'
+              ? preset.title.toUpperCase()
+              : preset.textTransform === 'lowercase'
+                ? preset.title.toLowerCase()
+                : preset.title,
+          fontSize: Math.max(24, Math.min(48, Math.round(preset.fontSize * 0.56))),
+          fontFamily,
+          textAlign: 'center',
+          strokeColor: titleColor,
+        },
+      ];
+      if (preset.subtitle) {
+        const subColor =
+          (preset.subtitleColor ?? titleColor).toLowerCase() === '#ffffff' && !isDark
+            ? '#475569'
+            : preset.subtitleColor ?? titleColor;
+        skeleton.push({
+          type: 'text',
+          x: baseX + 8,
+          y: baseY + 56,
+          text: preset.subtitle,
+          fontSize: 18,
+          fontFamily: 2,
+          textAlign: 'center',
+          strokeColor: subColor,
+        });
+      }
+      const converted = convertToExcalidrawElements(
+        skeleton as Parameters<typeof convertToExcalidrawElements>[0],
+      );
+      const next = [...existing, ...converted];
+      const bg = appState.viewBackgroundColor || '#ffffff';
+      excalidrawAPI.updateScene({ elements: next });
+      setElementCount(next.length);
+      setData({
+        elements: next as unknown as readonly Record<string, unknown>[],
+        viewBackgroundColor: bg,
+      });
+      showToast(`Added "${preset.name}" text preset to board.`);
+    },
+    [excalidrawAPI, prefs.theme, setData, showToast],
+  );
+
   return (
     <div className="workspace-page">
       <EditorToolbar
@@ -1095,7 +1175,19 @@ export default function BoardPage() {
             if (f) void handleUploadLocalImage(f);
           }}
         />
-        <aside className="board-left-photo-rail" aria-label="Board image tools">
+        <aside className="board-left-photo-rail" aria-label="Board insert tools">
+          <button
+            id="board-rail-text-btn"
+            type="button"
+            className={`board-rail-tool-btn ${textPresetsOpen ? 'active' : ''}`}
+            disabled={!excalidrawAPI}
+            onClick={() => setTextPresetsOpen((open) => !open)}
+            title="Open 100+ styled Text Presets"
+            aria-expanded={textPresetsOpen}
+          >
+            <Type size={16} />
+            <span>Text</span>
+          </button>
           <button
             id="board-insert-photo-btn"
             type="button"
@@ -1119,6 +1211,34 @@ export default function BoardPage() {
             <span>Upload Image</span>
           </button>
         </aside>
+
+        {textPresetsOpen && (
+          <aside
+            id="board-text-presets-drawer"
+            className="board-text-presets-drawer"
+            aria-label="Styled Text Presets"
+          >
+            <div className="board-text-presets-drawer-head">
+              <span className="board-text-presets-drawer-title">
+                <Type size={14} /> Text Presets
+              </span>
+              <button
+                id="board-text-presets-close"
+                type="button"
+                className="board-text-presets-drawer-close"
+                onClick={() => setTextPresetsOpen(false)}
+                aria-label="Close text presets"
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <TextPresetsPanel
+              idPrefix="board"
+              onAddTextBox={() => handleInsertBoardText()}
+              onSelectPreset={handleInsertStyledTextPreset}
+            />
+          </aside>
+        )}
 
         <Excalidraw
           excalidrawAPI={setExcalidrawAPI}
