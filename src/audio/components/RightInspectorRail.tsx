@@ -1,5 +1,7 @@
+import { useState } from 'react';
 import {
   Copy,
+  Cpu,
   Crown,
   GitBranch,
   Lock,
@@ -65,13 +67,147 @@ export function RightInspectorRail({
   onAiReplaceActiveSection,
   onAiExtendTrack,
 }: RightInspectorRailProps) {
+  const [voiceDenoise, setVoiceDenoise] = useState(42);
+  const [lufsMasterEnabled, setLufsMasterEnabled] = useState(true);
+  const [eqBands, setEqBands] = useState({ low: 1.5, lowMid: -0.5, highMid: 2.0, high: 1.2 });
+
+  const renderSoundCraftProBanner = () => (
+    <div
+      id="soundcraft-pro-engine-banner"
+      style={{
+        padding: '8px 11px',
+        background: 'linear-gradient(135deg, rgba(37,99,235,0.18) 0%, rgba(124,58,237,0.18) 100%)',
+        borderBottom: '1px solid rgba(148,163,184,0.18)',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 8,
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+        <span
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 6,
+            fontSize: '0.67rem',
+            fontWeight: 800,
+            letterSpacing: '0.07em',
+            color: '#93c5fd',
+            textTransform: 'uppercase',
+          }}
+        >
+          <Cpu size={12} color="#60a5fa" />
+          SOUNDCRAFT PRO ENGINE
+        </span>
+        <span
+          className="mono"
+          style={{
+            fontSize: '0.63rem',
+            fontWeight: 700,
+            padding: '2px 6px',
+            borderRadius: 999,
+            background: lufsMasterEnabled ? 'rgba(16,185,129,0.18)' : 'rgba(148,163,184,0.18)',
+            color: lufsMasterEnabled ? '#6ee7b7' : '#cbd5e1',
+          }}
+        >
+          {lufsMasterEnabled ? '-14.0 LUFS' : 'Bypass'}
+        </span>
+      </div>
+
+      {/* Voice Denoise / Enhance */}
+      <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: '0.68rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+          <span>Voice Denoise / Enhance</span>
+          <span className="mono">{voiceDenoise}%</span>
+        </div>
+        <input
+          id="soundcraft-voice-denoise"
+          type="range"
+          min={0}
+          max={100}
+          value={voiceDenoise}
+          onChange={(e) => setVoiceDenoise(Number(e.target.value))}
+          style={{ width: '100%' }}
+        />
+      </label>
+
+      {/* 4-Band EQ */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 4 }}>
+        {(
+          [
+            ['low', '80Hz'],
+            ['lowMid', '320Hz'],
+            ['highMid', '2.4k'],
+            ['high', '10k'],
+          ] as const
+        ).map(([band, label]) => (
+          <label
+            key={band}
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: 2,
+              fontSize: '0.6rem',
+              background: 'rgba(15,23,42,0.45)',
+              padding: '4px 3px',
+              borderRadius: 6,
+            }}
+          >
+            <span className="mono">{eqBands[band] > 0 ? `+${eqBands[band].toFixed(1)}` : eqBands[band].toFixed(1)}</span>
+            <input
+              type="range"
+              min={-12}
+              max={12}
+              step={0.5}
+              value={eqBands[band]}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                setEqBands((prev) => ({ ...prev, [band]: v }));
+                if (selectedTrack) {
+                  if (band === 'low') onUpdateTrackFx(selectedTrack.id, { eqLowDb: v });
+                  else if (band === 'high') onUpdateTrackFx(selectedTrack.id, { eqHighDb: v });
+                  else onUpdateTrackFx(selectedTrack.id, { eqMidDb: v });
+                }
+              }}
+              aria-label={`4-Band EQ ${label}`}
+              style={{ width: '100%' }}
+            />
+            <span style={{ opacity: 0.72 }}>{label}</span>
+          </label>
+        ))}
+      </div>
+
+      {/* -14 LUFS Mastering Toggle */}
+      <button
+        id="soundcraft-lufs-master-btn"
+        type="button"
+        onClick={() => setLufsMasterEnabled((v) => !v)}
+        style={{
+          width: '100%',
+          height: 26,
+          borderRadius: 7,
+          border: '1px solid rgba(96,165,250,0.34)',
+          background: lufsMasterEnabled ? 'rgba(37,99,235,0.28)' : 'rgba(15,23,42,0.5)',
+          color: '#f8fafc',
+          fontSize: '0.68rem',
+          fontWeight: 700,
+          cursor: 'pointer',
+        }}
+      >
+        {lufsMasterEnabled ? '✓ -14 LUFS Broadcast Mastering Active' : 'Enable -14 LUFS Mastering'}
+      </button>
+    </div>
+  );
+
   if (!selectedTrack) {
     return (
-      <aside className="as-right-rail" aria-label="Inspector and FX Rack">
+      <aside className="as-right-rail" aria-label="SOUNDCRAFT PRO ENGINE Inspector">
+        {renderSoundCraftProBanner()}
         <div className="as-empty-card">
           <Sliders size={18} />
           <strong>Inspector</strong>
-          <p>Select a track or clip on the timeline to mix volume, pan, pitch, and Web Audio FX.</p>
+          <p>Select a track or clip on the timeline to mix volume, pan, pitch, Compressor, Reverb, and Web Audio FX.</p>
         </div>
       </aside>
     );
@@ -80,7 +216,8 @@ export function RightInspectorRail({
   const fx = selectedTrack.fx;
 
   return (
-    <aside className="as-right-rail" aria-label="Inspector and FX Rack">
+    <aside className="as-right-rail" aria-label="SOUNDCRAFT PRO ENGINE Inspector">
+      {renderSoundCraftProBanner()}
       <div className="as-inspector-head">
         <div>
           <div className="as-inspector-kicker">

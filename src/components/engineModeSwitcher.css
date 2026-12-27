@@ -1,0 +1,114 @@
+/* Identical high-contrast segmented Engine Mode Switcher for /cut and /audio */
+
+.ems-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 4px 14px -6px rgba(0, 0, 0, 0.45);
+  flex-shrink: 0;
+}
+
+.ems-divider {
+  width: 1px;
+  height: 14px;
+  background: rgba(148, 163, 184, 0.28);
+  flex-shrink: 0;
+}
+
+.ems-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: #cbd5e1;
+  font-size: 0.71rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.ems-btn:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.ems-btn.ems-fast.active {
+  background: linear-gradient(135deg, #059669 0%, #10b981 100%);
+  color: #ffffff;
+  box-shadow: 0 0 14px -2px rgba(16, 185, 129, 0.72);
+}
+
+.ems-btn.ems-pro.active {
+  background: linear-gradient(135deg, #2563eb 0%, #7c3aed 100%);
+  color: #ffffff;
+  box-shadow: 0 0 16px -2px rgba(99, 102, 241, 0.78);
+}
+
+.ems-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.5);
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.ems-dot.on {
+  background: #bbf7d0;
+  box-shadow: 0 0 8px #4ade80;
+}
+
+.ems-dot.pro.on {
+  background: #e0e7ff;
+  box-shadow: 0 0 9px #60a5fa;
+}
+
+.ems-dot.pulse {
+  animation: ems-pulse 1s ease-in-out infinite;
+}
+
+@keyframes ems-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* Light workspace override */
+[data-theme='light'] .ems-pill,
+.cut-light .ems-pill {
+  background: rgba(241, 245, 249, 0.96);
+  border-color: rgba(15, 23, 42, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 2px 10px -4px rgba(15, 23, 42, 0.14);
+}
+
+[data-theme='light'] .ems-btn,
+.cut-light .ems-btn {
+  color: #334155;
+}
+
+[data-theme='light'] .ems-btn:hover,
+.cut-light .ems-btn:hover {
+  color: #0f172a;
+  background: rgba(15, 23, 42, 0.06);
+}
+
+[data-theme='light'] .ems-btn.active,
+.cut-light .ems-btn.active {
+  color: #ffffff;
+}

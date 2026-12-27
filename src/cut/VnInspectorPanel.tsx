@@ -39,9 +39,11 @@ import {
   Stamp,
   Diamond,
 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { Cpu } from 'lucide-react';
 import {
   DEFAULT_COLOR_GRADE,
+  DEFAULT_COLOR_WHEEL,
   DEFAULT_TRANSFORM,
   type AnimatableProp,
   type AudioClip,
@@ -59,6 +61,7 @@ import {
   type VideoMaskShape,
   type VoiceEffectId,
 } from './types';
+import { ColorWheel } from './ColorWheel';
 import { VOICE_EFFECT_PRESETS, getVoiceEffectPreset } from './voiceEffects';
 import { RESOLVE_EFFECT_CATALOG } from './libraryCatalog';
 import type { TitlePresetItem } from './VnMediaLibrary';
@@ -270,14 +273,235 @@ export function VnInspectorPanel({
     setSavingPreset(false);
   };
 
+  const scopeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [scopeKind, setScopeKind] = useState<'waveform' | 'parade' | 'vectorscope'>('waveform');
+  const [proDeckOpen, setProDeckOpen] = useState(true);
+
+  const liveColor = activeV1?.color ?? DEFAULT_COLOR_GRADE;
+
+  useEffect(() => {
+    const canvas = scopeCanvasRef.current;
+    if (!canvas || !proDeckOpen) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.fillStyle = '#070b14';
+    ctx.fillRect(0, 0, w, h);
+
+    // Broadcast graticule lines (0, 25, 50, 75, 100 IRE)
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
+    ctx.lineWidth = 1;
+    for (let i = 1; i < 4; i++) {
+      const y = Math.round((h / 4) * i) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+      ctx.stroke();
+    }
+
+    const liftY = (liveColor.lift?.y ?? 0) * 18;
+    const gammaY = (liveColor.gamma?.y ?? 0) * 16;
+    const gainY = (liveColor.gain?.y ?? 0) * 18;
+    const sat = Math.max(0.2, Math.min(2, (liveColor.saturation ?? 100) / 100));
+
+    if (scopeKind === 'vectorscope') {
+      const cx = w / 2;
+      const cy = h / 2;
+      const r = Math.min(w, h) * 0.4;
+      ctx.strokeStyle = 'rgba(96, 165, 250, 0.25)';
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+      for (let i = 0; i < 90; i++) {
+        const angle = (i / 90) * Math.PI * 2 + (liveColor.gain?.r ?? 0);
+        const dist = (0.25 + 0.55 * Math.abs(Math.sin(i * 0.37))) * r * sat;
+        ctx.fillStyle = `hsla(${Math.round((angle * 180) / Math.PI)}, 85%, 62%, 0.72)`;
+        ctx.fillRect(cx + Math.cos(angle) * dist, cy + Math.sin(angle) * dist, 2, 2);
+      }
+    } else if (scopeKind === 'parade') {
+      const cols = [
+        { color: 'rgba(248, 113, 113, 0.85)', offset: 0, bias: (liveColor.gain?.r ?? 0) * 16 },
+        { color: 'rgba(74, 222, 128, 0.85)', offset: w / 3, bias: (liveColor.gamma?.g ?? 0) * 16 },
+        { color: 'rgba(96, 165, 250, 0.85)', offset: (w * 2) / 3, bias: (liveColor.lift?.b ?? 0) * 16 },
+      ];
+      for (const c of cols) {
+        ctx.strokeStyle = c.color;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        const segW = w / 3 - 4;
+        for (let x = 0; x < segW; x += 2) {
+          const norm = x / segW;
+          const wave = Math.sin(norm * Math.PI * 4 + c.offset) * 14 * sat + Math.cos(norm * Math.PI * 7) * 7;
+          const y = Math.max(4, Math.min(h - 4, h * 0.52 - wave - liftY * 0.4 - gammaY * 0.4 - c.bias));
+          if (x === 0) ctx.moveTo(c.offset + x + 2, y);
+          else ctx.lineTo(c.offset + x + 2, y);
+        }
+        ctx.stroke();
+      }
+    } else {
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (let x = 0; x < w; x += 2) {
+        const norm = x / w;
+        const val = Math.sin(norm * Math.PI * 6) * 16 * sat + Math.cos(norm * Math.PI * 11) * 9;
+        const y = Math.max(4, Math.min(h - 4, h * 0.54 - val - liftY * 0.5 - gammaY * 0.5 - gainY * 0.5));
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+  }, [liveColor, scopeKind, proDeckOpen]);
+
   return (
     <div className="vn-inspector-shell">
       {!collapsed && (
         <aside
           className="vn-inspector-drawer"
           style={{ width }}
-          aria-label="Context Inspector"
+          aria-label="FILMCRAFT PRO ENGINE Inspector"
         >
+          <div
+            id="filmcraft-pro-engine-banner"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 6,
+              padding: '7px 10px',
+              background: 'linear-gradient(135deg, rgba(37,99,235,0.18) 0%, rgba(124,58,237,0.18) 100%)',
+              borderBottom: '1px solid rgba(148,163,184,0.18)',
+            }}
+          >
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                fontSize: '0.67rem',
+                fontWeight: 800,
+                letterSpacing: '0.07em',
+                color: '#93c5fd',
+                textTransform: 'uppercase',
+              }}
+            >
+              <Cpu size={12} color="#60a5fa" />
+              FILMCRAFT PRO ENGINE
+            </span>
+            <button
+              type="button"
+              className="cut-micro-btn"
+              onClick={() => setProDeckOpen((v) => !v)}
+              title="Toggle Broadcast Scopes & Color Wheels"
+            >
+              {proDeckOpen ? 'Hide Scopes' : 'Scopes & Wheels'}
+            </button>
+          </div>
+
+          {proDeckOpen && (
+            <div
+              id="filmcraft-scopes-wheels-deck"
+              style={{
+                padding: '8px 10px',
+                borderBottom: '1px solid rgba(148,163,184,0.16)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+                background: 'rgba(9,13,22,0.55)',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+                <span style={{ fontSize: '0.66rem', fontWeight: 700, color: '#cbd5e1', letterSpacing: '0.03em' }}>
+                  BROADCAST SCOPES
+                </span>
+                <div style={{ display: 'flex', gap: 3 }}>
+                  {(['waveform', 'parade', 'vectorscope'] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      className={`cut-micro-btn ${scopeKind === mode ? 'active' : ''}`}
+                      onClick={() => setScopeKind(mode)}
+                    >
+                      {mode === 'waveform' ? 'Luma' : mode === 'parade' ? 'RGB' : 'Vec'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <canvas
+                ref={scopeCanvasRef}
+                width={260}
+                height={74}
+                aria-label="Live Broadcast Scope"
+                style={{
+                  width: '100%',
+                  height: 74,
+                  borderRadius: 8,
+                  border: '1px solid rgba(148,163,184,0.2)',
+                  display: 'block',
+                }}
+              />
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                  gap: 6,
+                }}
+              >
+                <ColorWheel
+                  id="filmcraft-wheel-lift"
+                  label="Lift"
+                  value={liveColor.lift ?? DEFAULT_COLOR_WHEEL}
+                  onChange={(next) => {
+                    if (activeV1) onPatchV1Color(activeV1.id, { lift: next });
+                  }}
+                />
+                <ColorWheel
+                  id="filmcraft-wheel-gamma"
+                  label="Gamma"
+                  value={liveColor.gamma ?? DEFAULT_COLOR_WHEEL}
+                  onChange={(next) => {
+                    if (activeV1) onPatchV1Color(activeV1.id, { gamma: next });
+                  }}
+                />
+                <ColorWheel
+                  id="filmcraft-wheel-gain"
+                  label="Gain"
+                  value={liveColor.gain ?? DEFAULT_COLOR_WHEEL}
+                  onChange={(next) => {
+                    if (activeV1) onPatchV1Color(activeV1.id, { gain: next });
+                  }}
+                />
+                <div
+                  className="cut-wheel-card"
+                  style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', padding: 8 }}
+                >
+                  <div className="cut-wheel-header">
+                    <span className="cut-wheel-title">Saturation</span>
+                    <span className="mono" style={{ fontSize: '0.66rem', opacity: 0.8 }}>
+                      {Math.round(liveColor.saturation ?? 100)}%
+                    </span>
+                  </div>
+                  <input
+                    id="filmcraft-wheel-saturation"
+                    type="range"
+                    min={0}
+                    max={200}
+                    value={Math.round(liveColor.saturation ?? 100)}
+                    onChange={(e) => {
+                      if (activeV1) onPatchV1Color(activeV1.id, { saturation: Number(e.target.value) });
+                    }}
+                    aria-label="Saturation"
+                    style={{ width: '100%' }}
+                  />
+                  <span style={{ fontSize: '0.62rem', opacity: 0.65 }}>
+                    {activeV1 ? `Target: ${activeV1.name}` : 'Select clip to grade'}
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className="vn-inspector-head">
             <span className="vn-inspector-heading">{tabTitle}</span>
             <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>

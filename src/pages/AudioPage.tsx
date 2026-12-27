@@ -82,6 +82,8 @@ import { TimelineWorkspace } from '../audio/components/TimelineWorkspace';
 import { TopHeaderBar } from '../audio/components/TopHeaderBar';
 import { TransportBar } from '../audio/components/TransportBar';
 import { LazyStockPhotoPicker } from '../components/LazyStockPhotoPicker';
+import { type EngineMode } from '../components/EngineModeSwitcher';
+import { ProWasmEngineFrame } from '../components/ProWasmEngineFrame';
 import { fetchStockPhotoAsDataUrl, type StockPhoto } from '../lib/stockPhotos';
 import '../audio/audioStudio.css';
 
@@ -208,6 +210,8 @@ export default function AudioPage() {
 
   // Playback & Engine State
   const engineRef = useRef<AudioDawEngine | null>(null);
+  const [engineMode, setEngineMode] = useState<EngineMode>('fast');
+  const [proEngineReady, setProEngineReady] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [currentTimeSec, setCurrentTimeSec] = useState(0);
@@ -1433,9 +1437,36 @@ export default function AudioPage() {
         coverArtUrl={coverArt?.dataUrl ?? null}
         coverArtTitle={coverArt?.title ?? null}
         onOpenCoverArtPicker={() => setCoverArtPickerOpen(true)}
+        engineMode={engineMode}
+        onEngineModeChange={(nextMode) => {
+          setEngineMode(nextMode);
+          showToast(
+            nextMode === 'pro'
+              ? 'Switching to Pro Mode (SoundCraft WASM via R2) — tracks preserved.'
+              : 'Switched to Fast Mode — instant Web Audio DAW.',
+          );
+        }}
+        proLoading={engineMode === 'pro' && !proEngineReady}
       />
 
-      {/* 2. Main 3-Column Studio Workspace */}
+      {/* 2. Main 3-Column Studio Workspace (or Full SoundCraft Pro WASM Engine) */}
+      {engineMode === 'pro' ? (
+        <ProWasmEngineFrame
+          engine="audio-full"
+          title="SoundCraft Pro Engine"
+          projectName={projectName}
+          sharedPayload={{
+            bpm: state.bpm,
+            musicalKey: state.musicalKey,
+            timeSignature: state.timeSignature,
+            trackCount: state.tracks.length,
+            clipCount: state.clips.length,
+            tracks: state.tracks.map((t) => ({ id: t.id, name: t.name, kind: t.kind })),
+          }}
+          onSwitchFastMode={() => setEngineMode('fast')}
+          onReadyChange={setProEngineReady}
+        />
+      ) : (
       <div className="as-main-grid">
         {/* Left Panel — Composer & Library Rail */}
         <LeftComposerRail
@@ -1673,8 +1704,10 @@ export default function AudioPage() {
           }}
         />
       </div>
+      )}
 
       {/* 3. Bottom Transport & Live Play Dock */}
+      {engineMode === 'fast' && (
       <TransportBar
         isPlaying={isPlaying}
         isRecording={isRecording}
@@ -1703,6 +1736,38 @@ export default function AudioPage() {
         }
         onToggleDock={() => setDockOpen((o) => !o)}
       />
+      )}
+
+      <footer
+        id="audio-slim-status-bar"
+        aria-label="Audio Studio status bar"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 12,
+          height: 24,
+          padding: '0 12px',
+          fontSize: '0.67rem',
+          borderTop: '1px solid rgba(148,163,184,0.16)',
+          background: 'var(--bg-surface, #090d16)',
+          color: 'var(--text-muted, #94a3b8)',
+          flexShrink: 0,
+        }}
+      >
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+          <strong style={{ color: engineMode === 'pro' ? '#60a5fa' : '#10b981' }}>
+            {engineMode === 'pro' ? 'Pro Mode (SoundCraft WASM)' : 'Fast Mode (Web Audio DAW)'}
+          </strong>
+          <span>·</span>
+          <span>A1 Vocals/Dialogue · A2 Music · A3 SFX · -14 LUFS Master</span>
+        </span>
+        <span className="mono" style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+          <span>{state.bpm} BPM · {state.musicalKey}</span>
+          <span>{typeof window !== 'undefined' && window.crossOriginIsolated ? 'COOP/COEP Isolated' : 'Standard'}</span>
+          <span>R2 Drive Ready</span>
+        </span>
+      </footer>
 
       {/* Lazy-Loaded Export & Handoff Modal */}
       {exportOpen && (

@@ -37,7 +37,14 @@ import {
   LayoutTemplate,
   Undo2,
   Redo2,
+  Sparkles,
+  Play,
+  Pause,
+  HardDrive,
 } from 'lucide-react';
+import { GleedwaveEmblem } from '../components/GleedwaveBrand';
+import { EngineModeSwitcher, type EngineMode } from '../components/EngineModeSwitcher';
+import { ProWasmEngineFrame } from '../components/ProWasmEngineFrame';
 import { useStudioProject } from '../utils/projectStore';
 import { SubtitleStylerPanel } from '../components/cut/SubtitleStylerModal';
 import { getActiveBrandKit, useBrainStore } from '../utils/brainStore';
@@ -484,6 +491,8 @@ export default function CutPage() {
   const [showSubtitleModal, setShowSubtitleModal] = useState(false);
   const [audioMixerOpen, setAudioMixerOpen] = useState(false);
   const [activePage, setActivePage] = useState<CutPageTab>('edit');
+  const [engineMode, setEngineMode] = useState<EngineMode>('fast');
+  const [proEngineReady, setProEngineReady] = useState(false);
   const [libraryTab, setLibraryTab] = useState<VnLibraryTab>('media');
   const [librarySubTab, setLibrarySubTab] = useState<string | null>(null);
   const [inspectorTab, setInspectorTab] = useState<InspectorTabId>('filters');
@@ -3884,9 +3893,9 @@ export default function CutPage() {
       <audio ref={audioA1Ref} style={{ display: 'none' }} />
       <audio ref={audioA2Ref} style={{ display: 'none' }} />
 
-      {/* 1. Minimal Top Header Bar (Workspace tabs moved to Resolve-style bottom switcher) */}
+      {/* 1. Pro Top Header Bar */}
       <header className="vn-top-bar resolve-pro-bar minimal-bar" aria-label="Project Header">
-        <div className="vn-top-left">
+        <div className="vn-top-left" style={{ gap: 8 }}>
           <button
             id="vn-back-home-btn"
             type="button"
@@ -3896,6 +3905,9 @@ export default function CutPage() {
           >
             <ArrowLeft size={14} />
           </button>
+          <span style={{ display: 'inline-flex', alignItems: 'center', flexShrink: 0 }} aria-hidden="true">
+            <GleedwaveEmblem size={22} />
+          </span>
           <input
             id="cut-project-name-input"
             type="text"
@@ -3905,6 +3917,19 @@ export default function CutPage() {
             aria-label="Project Title"
             placeholder="Untitled Project"
           />
+          <span
+            id="cut-r2-save-pill"
+            className="vn-save-pill"
+            title="Auto-saved to R2 Drive & local IndexedDB"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.67rem', whiteSpace: 'nowrap' }}
+          >
+            {saveStatus === 'saving' ? (
+              <Loader2 size={10} className="spin" />
+            ) : (
+              <Check size={10} color="#22c55e" />
+            )}
+            <span>{saveStatus === 'saving' ? 'Saving…' : 'Saved to R2 Drive'}</span>
+          </span>
           <div className="cut-header-undoredo">
             <button
               id="cut-header-undo-btn"
@@ -3929,28 +3954,70 @@ export default function CutPage() {
               <Redo2 size={12} />
             </button>
           </div>
-          <span className="vn-save-pill" title="Auto-saved locally to IndexedDB">
-            {saveStatus === 'saving' ? (
-              <Loader2 size={10} className="spin" />
-            ) : (
-              <Check size={10} color="#22c55e" />
-            )}
-          </span>
-          <span className="cut-top-stats-pill mono" title="Sequence duration & clip count">
-            {aspectRatio} · {fmtMonitorTime(totalDuration)} · {v1Clips.length + v2Clips.length}V/{a1Clips.length + a2Clips.length}A
+          <button
+            id="cut-header-transport-btn"
+            type="button"
+            className={`vn-top-btn ${shuttleRate !== 0 ? 'active' : ''}`}
+            title={shuttleRate !== 0 ? 'Pause (Space)' : 'Play (Space)'}
+            aria-label={shuttleRate !== 0 ? 'Pause' : 'Play'}
+            onClick={handleTogglePlay}
+          >
+            {shuttleRate !== 0 ? <Pause size={12} /> : <Play size={12} />}
+          </button>
+          <span className="cut-top-stats-pill mono" title="Playhead timecode & sequence duration">
+            {fmtMonitorTime(playhead)} / {fmtMonitorTime(totalDuration)}
           </span>
         </div>
+
+        {/* Prominent Identical Mode Switcher */}
+        <EngineModeSwitcher
+          mode={engineMode}
+          onChange={(nextMode) => {
+            setEngineMode(nextMode);
+            showCutToast(
+              nextMode === 'pro'
+                ? 'Switching to Pro Mode (FilmCraft WASM via R2) — clips preserved.'
+                : 'Switched to Fast Mode — instant browser editing.',
+            );
+          }}
+          proLabel="FilmCraft"
+          idPrefix="cut"
+          proLoading={engineMode === 'pro' && !proEngineReady}
+        />
 
         <div className="vn-top-right">
           <button
             id="cut-proxy-toggle-btn"
             type="button"
             className={`vn-top-btn mono ${proxyQuality !== 'full' ? 'active' : ''}`}
-            style={{ width: 'auto', padding: '0 7px', fontSize: '0.66rem', fontWeight: 700 }}
-            title={`Proxy Quality: ${proxyQuality.toUpperCase()} — click to cycle Full / Half / Quarter`}
+            style={{ width: 'auto', padding: '0 6px', fontSize: '0.65rem', fontWeight: 700 }}
+            title={`Proxy Quality: ${proxyQuality.toUpperCase()} — click to cycle`}
             onClick={cycleProxyQuality}
           >
             {proxyQuality === 'full' ? 'Full' : proxyQuality === 'half' ? '½x' : '¼x'}
+          </button>
+          <button
+            id="cut-ai-generate-btn"
+            type="button"
+            className="vn-top-btn labeled"
+            style={{ width: 'auto', padding: '0 8px', gap: 4, fontSize: '0.69rem' }}
+            title="AI Generate B-Roll, Titles or Brand Context"
+            onClick={() => window.dispatchEvent(new CustomEvent('gleedwave:open-brain'))}
+          >
+            <Sparkles size={12} color="#60a5fa" />
+            <span>AI Generate</span>
+          </button>
+
+          <button
+            id="cut-connect-drive-btn"
+            type="button"
+            className="vn-top-btn labeled"
+            style={{ width: 'auto', padding: '0 8px', gap: 4, fontSize: '0.69rem' }}
+            title="Connect & Sync with Gleedwave R2 Drive"
+            onClick={() => void handleSaveFrameToDrive()}
+          >
+            <HardDrive size={12} />
+            <span>Connect Drive</span>
           </button>
 
           <button
@@ -3973,7 +4040,7 @@ export default function CutPage() {
             <Subtitles size={13} />
           </button>
 
-          {activePage === 'edit' && (
+          {activePage === 'edit' && engineMode === 'fast' && (
             <>
               <button
                 id="cut-toolbar-toggle-left"
@@ -4085,17 +4152,41 @@ export default function CutPage() {
             type="button"
             className={`vn-export-btn ${activePage === 'deliver' ? 'active' : ''}`}
             disabled={isBusy}
-            onClick={() => handleSwitchPage('deliver')}
-            title="Open Deliver Workspace (MP4, WebM, GIF, Audio)"
+            onClick={() => {
+              setEngineMode('fast');
+              handleSwitchPage('deliver');
+            }}
+            title="Open Deliver & Export Workspace (MP4, WebM, GIF, Audio)"
           >
             <Rocket size={12} />
-            <span>Export</span>
+            <span>Deliver &amp; Export</span>
           </button>
         </div>
       </header>
 
-      {/* Main Active Resolve 4-Page Workspace */}
+      {/* Main Active Workspace (Fast Mode or Full FilmCraft Pro WASM Engine) */}
       <div className="cut-nle-root">
+        {engineMode === 'pro' ? (
+          <ProWasmEngineFrame
+            engine="cut-full"
+            title="FilmCraft Pro Engine"
+            projectName={projectName}
+            sharedPayload={{
+              aspectRatio,
+              playhead,
+              totalDuration,
+              mediaCount: mediaBin.length,
+              v1Count: v1Clips.length,
+              v2Count: v2Clips.length,
+              a1Count: a1Clips.length,
+              a2Count: a2Clips.length,
+              t1Count: t1Clips.length,
+            }}
+            onSwitchFastMode={() => setEngineMode('fast')}
+            onReadyChange={setProEngineReady}
+          />
+        ) : (
+          <>
         {/* 1. MEDIA PAGE: Compact Media Pool + Program Viewer + Dual Timeline Overview Strip */}
         {activePage === 'media' && (
           <MediaPoolView
@@ -4728,7 +4819,40 @@ export default function CutPage() {
             </button>
           ))}
         </nav>
+          </>
+        )}
       </div>
+
+      <footer
+        id="cut-slim-status-bar"
+        aria-label="Cut Studio status bar"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 12,
+          height: 24,
+          padding: '0 12px',
+          fontSize: '0.67rem',
+          borderTop: '1px solid rgba(148,163,184,0.16)',
+          background: darkMode ? '#090d16' : '#f1f5f9',
+          color: darkMode ? '#94a3b8' : '#475569',
+          flexShrink: 0,
+        }}
+      >
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+          <strong style={{ color: engineMode === 'pro' ? '#60a5fa' : '#10b981' }}>
+            {engineMode === 'pro' ? 'Pro Mode (FilmCraft WASM)' : 'Fast Mode (Browser NLE)'}
+          </strong>
+          <span>·</span>
+          <span>T1 Titles · V2 B-Roll · V1 Main Video · A1 Dialogue · A2 Music</span>
+        </span>
+        <span className="mono" style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+          <span>{aspectRatio}</span>
+          <span>{typeof window !== 'undefined' && window.crossOriginIsolated ? 'COOP/COEP Isolated' : 'Standard'}</span>
+          <span>R2 Drive Ready</span>
+        </span>
+      </footer>
 
       {/* Fairlight Audio Mixer Modal (opened from Header or Audio Inspector) */}
       {audioMixerOpen && (

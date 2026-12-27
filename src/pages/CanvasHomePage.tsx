@@ -31,6 +31,12 @@ import {
   Loader2,
   Plus,
   ArrowUpDown,
+  Home,
+  Shapes,
+  Palette,
+  Type,
+  Wrench,
+  Star,
 } from 'lucide-react';
 import {
   createProjectId,
@@ -161,6 +167,238 @@ const AI_SUGGESTIONS = [
   'Seed investor pitch deck cover',
 ];
 
+type DesignRailId =
+  | 'home'
+  | 'templates'
+  | 'elements'
+  | 'brand'
+  | 'uploads'
+  | 'text'
+  | 'tools'
+  | 'projects';
+
+const DESIGN_RAIL_ITEMS: { id: DesignRailId; label: string; icon: typeof Home }[] = [
+  { id: 'home', label: 'Home', icon: Home },
+  { id: 'templates', label: 'Templates', icon: LayoutTemplate },
+  { id: 'elements', label: 'Elements', icon: Shapes },
+  { id: 'brand', label: 'Brand', icon: Palette },
+  { id: 'uploads', label: 'Uploads', icon: Upload },
+  { id: 'text', label: 'Text', icon: Type },
+  { id: 'tools', label: 'Tools', icon: Wrench },
+  { id: 'projects', label: 'Projects', icon: FolderOpen },
+];
+
+interface ArcCategoryDef {
+  id: string;
+  domId: string;
+  label: string;
+  tooltip: string;
+  color: string;
+  icon: typeof Presentation;
+  xPct: number;
+  yPx: number;
+  driftX: number;
+  bobY: number;
+  durSec: number;
+  delaySec: number;
+  kind: 'preset' | 'route' | 'external' | 'custom' | 'upload' | 'more';
+  preset?: { label: string; width: number; height: number };
+  to?: string;
+  href?: string;
+}
+
+const ARC_CATEGORIES: ArcCategoryDef[] = [
+  {
+    id: 'presentation',
+    domId: 'canvas-quick-presentation',
+    label: 'Presentation',
+    tooltip: '16:9 widescreen pitch deck (1920×1080)',
+    color: '#f97316',
+    icon: Presentation,
+    xPct: 5.5,
+    yPx: 176,
+    driftX: 4,
+    bobY: -6,
+    durSec: 6.4,
+    delaySec: 0,
+    kind: 'preset',
+    preset: { label: 'Presentation (16:9)', width: 1920, height: 1080 },
+  },
+  {
+    id: 'social',
+    domId: 'canvas-quick-social',
+    label: 'Social media',
+    tooltip: 'Square Instagram & social post (1080×1080)',
+    color: '#ec4899',
+    icon: Heart,
+    xPct: 12.2,
+    yPx: 118,
+    driftX: 5,
+    bobY: -7,
+    durSec: 6.9,
+    delaySec: -0.9,
+    kind: 'preset',
+    preset: { label: 'Instagram Post', width: 1080, height: 1080 },
+  },
+  {
+    id: 'printables',
+    domId: 'canvas-quick-printables',
+    label: 'Printables',
+    tooltip: 'Print-ready A4 poster & flyer (1240×1754)',
+    color: '#10b981',
+    icon: Printer,
+    xPct: 20.0,
+    yPx: 72,
+    driftX: 5,
+    bobY: -6,
+    durSec: 7.2,
+    delaySec: -1.8,
+    kind: 'preset',
+    preset: { label: 'A4 Poster', width: 1240, height: 1754 },
+  },
+  {
+    id: 'thumbnail',
+    domId: 'canvas-quick-thumbnail',
+    label: 'Thumbnail',
+    tooltip: 'High-contrast YouTube thumbnail (1280×720)',
+    color: '#ef4444',
+    icon: Play,
+    xPct: 28.6,
+    yPx: 38,
+    driftX: 4,
+    bobY: -8,
+    durSec: 6.6,
+    delaySec: -2.4,
+    kind: 'preset',
+    preset: { label: 'YouTube Thumbnail', width: 1280, height: 720 },
+  },
+  {
+    id: 'whiteboard',
+    domId: 'canvas-quick-whiteboard',
+    label: 'Whiteboard',
+    tooltip: 'Infinite collaborative diagramming canvas',
+    color: '#14b8a6',
+    icon: PenTool,
+    xPct: 37.8,
+    yPx: 18,
+    driftX: 4,
+    bobY: -7,
+    durSec: 7.0,
+    delaySec: -3.1,
+    kind: 'route',
+    to: '/board',
+  },
+  {
+    id: 'photo',
+    domId: 'canvas-quick-photo',
+    label: 'Photo editor',
+    tooltip: 'Layered WebGL photo retouching & color grading',
+    color: '#2563eb',
+    icon: ImageIcon,
+    xPct: 47.4,
+    yPx: 8,
+    driftX: 3,
+    bobY: -8,
+    durSec: 6.2,
+    delaySec: -0.5,
+    kind: 'route',
+    to: '/photo',
+  },
+  {
+    id: 'video',
+    domId: 'canvas-quick-video',
+    label: 'Video',
+    tooltip: 'Multi-track timeline & FilmCraft Pro engine',
+    color: '#8b5cf6',
+    icon: Film,
+    xPct: 57.0,
+    yPx: 14,
+    driftX: -3,
+    bobY: -7,
+    durSec: 6.8,
+    delaySec: -1.4,
+    kind: 'route',
+    to: '/cut',
+  },
+  {
+    id: 'sheet',
+    domId: 'canvas-quick-sheet',
+    label: 'Sheet',
+    tooltip: 'Open Gleedwave Sheets in Drive',
+    color: '#16a34a',
+    icon: Table2,
+    xPct: 66.2,
+    yPx: 32,
+    driftX: -4,
+    bobY: -6,
+    durSec: 7.3,
+    delaySec: -2.1,
+    kind: 'external',
+    href: 'https://drive.gleedwave.ai',
+  },
+  {
+    id: 'doc',
+    domId: 'canvas-quick-doc',
+    label: 'Doc',
+    tooltip: 'Open Gleedwave Docs in Drive',
+    color: '#3b82f6',
+    icon: FileText,
+    xPct: 74.8,
+    yPx: 62,
+    driftX: -5,
+    bobY: -7,
+    durSec: 6.7,
+    delaySec: -2.9,
+    kind: 'external',
+    href: 'https://drive.gleedwave.ai',
+  },
+  {
+    id: 'custom',
+    domId: 'canvas-quick-custom',
+    label: 'Custom size',
+    tooltip: 'Start with exact pixel dimensions',
+    color: '#6366f1',
+    icon: Maximize2,
+    xPct: 82.6,
+    yPx: 104,
+    driftX: -5,
+    bobY: -6,
+    durSec: 7.1,
+    delaySec: -3.7,
+    kind: 'custom',
+  },
+  {
+    id: 'upload',
+    domId: 'canvas-quick-upload',
+    label: 'Upload',
+    tooltip: 'Import an image, SVG, or video onto a new canvas',
+    color: '#06b6d4',
+    icon: Upload,
+    xPct: 89.2,
+    yPx: 150,
+    driftX: -4,
+    bobY: -7,
+    durSec: 6.5,
+    delaySec: -1.1,
+    kind: 'upload',
+  },
+  {
+    id: 'more',
+    domId: 'canvas-quick-more',
+    label: 'More',
+    tooltip: 'Browse all print, web & social size presets',
+    color: '#475569',
+    icon: MoreHorizontal,
+    xPct: 94.6,
+    yPx: 198,
+    driftX: -4,
+    bobY: -6,
+    durSec: 7.4,
+    delaySec: -2.6,
+    kind: 'more',
+  },
+];
+
 function summarizeDoc(doc: CanvasDocument): string {
   const p = doc.pages[0];
   if (!p) return 'Design';
@@ -184,6 +422,8 @@ export default function CanvasHomePage() {
   const legacyProjectId = searchParams.get('project');
   const handoff = (location.state as StudioHandoffState | null) ?? null;
 
+  // Collapsed by default — never auto-pop out any panel on page load
+  const [activeRailPanel, setActiveRailPanel] = useState<DesignRailId | null>(null);
   const [heroMode, setHeroMode] = useState<HeroMode>('ai');
   const [promptText, setPromptText] = useState(() =>
     handoff?.studioStarter === 'social-post' ? 'Design a social post' : handoff?.studioPrompt ?? '',
@@ -222,6 +462,7 @@ export default function CanvasHomePage() {
   const [customW, setCustomW] = useState(1080);
   const [customH, setCustomH] = useState(1080);
 
+  const scrollWrapRef = useRef<HTMLDivElement>(null);
   const promptInputRef = useRef<HTMLInputElement>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
   const recentsSectionRef = useRef<HTMLElement>(null);
@@ -500,104 +741,470 @@ export default function CanvasHomePage() {
     return { count: matches.length, samples };
   };
 
+  const handleRailClick = (id: DesignRailId) => {
+    if (id === 'home') {
+      setActiveRailPanel(null);
+      scrollWrapRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    if (id === 'uploads') {
+      uploadInputRef.current?.click();
+      return;
+    }
+    if (id === 'text') {
+      // Open Design editor directly on the Text tool — never show Text Presets on /design home
+      const doc = createBlankCanvasDocument(1080, 1080, 'Typography Design');
+      const projectId = createProjectId('canvas');
+      void saveProject<CanvasDocument>({
+        id: projectId,
+        toolId: 'canvas',
+        name: 'Typography Design',
+        updatedAt: Date.now(),
+        schemaVersion: 2,
+        summary: summarizeDoc(doc),
+        data: doc,
+      }).then(() => {
+        navigate(`/design/edit/${encodeURIComponent(projectId)}?tab=text`);
+      });
+      return;
+    }
+    setActiveRailPanel((prev) => (prev === id ? null : id));
+  };
+
+  const renderArcNode = (item: ArcCategoryDef) => {
+    const Icon = item.icon;
+    const nodeStyle = {
+      '--arc-x': `${item.xPct}%`,
+      '--arc-y': `${item.yPx}px`,
+      '--arc-color': item.color,
+      '--arc-drift-x': `${item.driftX}px`,
+      '--arc-bob-y': `${item.bobY}px`,
+      '--arc-dur': `${item.durSec}s`,
+      '--arc-delay': `${item.delaySec}s`,
+    } as React.CSSProperties;
+
+    const inner = (
+      <>
+        <span className="cnvh-arc-badge" aria-hidden="true">
+          <Icon size={20} strokeWidth={2.1} />
+        </span>
+        <span className="cnvh-arc-label">{item.label}</span>
+        <span className="cnvh-arc-tooltip" role="tooltip">
+          {item.tooltip}
+        </span>
+      </>
+    );
+
+    if (item.kind === 'route' && item.to) {
+      return (
+        <Link
+          key={item.id}
+          id={item.domId}
+          to={item.to}
+          className="cnvh-arc-node"
+          style={nodeStyle}
+          title={item.tooltip}
+          aria-label={`${item.label} — ${item.tooltip}`}
+        >
+          {inner}
+        </Link>
+      );
+    }
+
+    if (item.kind === 'external' && item.href) {
+      return (
+        <a
+          key={item.id}
+          id={item.domId}
+          href={item.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="cnvh-arc-node"
+          style={nodeStyle}
+          title={item.tooltip}
+          aria-label={`${item.label} — ${item.tooltip}`}
+        >
+          {inner}
+        </a>
+      );
+    }
+
+    return (
+      <button
+        key={item.id}
+        id={item.domId}
+        type="button"
+        className="cnvh-arc-node"
+        style={nodeStyle}
+        title={item.tooltip}
+        aria-label={`${item.label} — ${item.tooltip}`}
+        onClick={() => {
+          if (item.kind === 'preset' && item.preset) {
+            void handleLaunchPreset(item.preset.label, item.preset.width, item.preset.height);
+          } else if (item.kind === 'custom') {
+            setCustomModalOpen(true);
+          } else if (item.kind === 'upload') {
+            uploadInputRef.current?.click();
+          } else if (item.kind === 'more') {
+            setMorePresetsOpen(true);
+          }
+        }}
+      >
+        {inner}
+      </button>
+    );
+  };
+
   return (
-    <div className="cnvh-scroll-wrap">
-      <div className="cnvh-page">
-        {/* 1. Soft Pastel Gradient Hero Banner */}
-        <section className="cnvh-hero" aria-label="Design home hero">
-          <div className="cnvh-hero-top">
-            <span className="cnvh-hero-kicker">
-              <Sparkles size={14} color="#2563eb" />
-              Gleedwave Design
+    <div className="cnvh-shell">
+      <input
+        ref={uploadInputRef}
+        id="canvas-home-upload-input"
+        type="file"
+        accept="image/*,video/*,.svg"
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) {
+            void handleUploadLaunch(file);
+            e.target.value = '';
+          }
+        }}
+      />
+
+      {/* Narrow Vertical Icon Rail — Collapsed by default, no auto-popup */}
+      <aside className="cnvh-rail" aria-label="Design tools rail">
+        <nav className="cnvh-rail-list">
+          {DESIGN_RAIL_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const isActive =
+              item.id === 'home' ? activeRailPanel === null : activeRailPanel === item.id;
+            return (
+              <button
+                key={item.id}
+                id={`design-rail-${item.id}`}
+                type="button"
+                className={`cnvh-rail-btn ${isActive ? 'active' : ''}`}
+                onClick={() => handleRailClick(item.id)}
+                title={item.label}
+                aria-label={item.label}
+                aria-expanded={item.id !== 'home' && item.id !== 'uploads' && item.id !== 'text' ? activeRailPanel === item.id : undefined}
+              >
+                <span className="cnvh-rail-icon">
+                  <Icon size={18} strokeWidth={2} />
+                </span>
+                <span className="cnvh-rail-label">{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      </aside>
+
+      {/* Optional Slide-Out Panel — ONLY renders when user explicitly clicks a rail icon */}
+      {activeRailPanel && (
+        <aside
+          id="design-rail-drawer"
+          className="cnvh-rail-drawer"
+          aria-label={`${activeRailPanel} panel`}
+        >
+          <div className="cnvh-rail-drawer-head">
+            <span className="cnvh-rail-drawer-title">
+              {DESIGN_RAIL_ITEMS.find((i) => i.id === activeRailPanel)?.label}
             </span>
-            <Link
-              id="canvas-home-upgrade-btn"
-              to="/pricing"
-              className="cnvh-upgrade-pill"
-            >
-              <Crown size={13} color="#d97706" />
-              <span>Upgrade plan</span>
-            </Link>
-          </div>
-
-          <h1 className="cnvh-hero-title">What will you design today?</h1>
-
-          <div className="cnvh-mode-pills" role="tablist" aria-label="Design mode">
             <button
-              id="canvas-home-mode-designs"
               type="button"
-              role="tab"
-              aria-selected={heroMode === 'designs'}
-              className={`cnvh-mode-pill ${heroMode === 'designs' ? 'active' : ''}`}
-              onClick={() => handleSelectMode('designs')}
+              className="cnvh-rail-drawer-close"
+              onClick={() => setActiveRailPanel(null)}
+              aria-label="Close panel"
             >
-              <FolderOpen size={14} />
-              <span>Your designs</span>
-            </button>
-            <button
-              id="canvas-home-mode-templates"
-              type="button"
-              role="tab"
-              aria-selected={heroMode === 'templates'}
-              className={`cnvh-mode-pill ${heroMode === 'templates' ? 'active' : ''}`}
-              onClick={() => handleSelectMode('templates')}
-            >
-              <LayoutTemplate size={14} />
-              <span>Templates</span>
-            </button>
-            <button
-              id="canvas-home-mode-ai"
-              type="button"
-              role="tab"
-              aria-selected={heroMode === 'ai'}
-              className={`cnvh-mode-pill ${heroMode === 'ai' ? 'active' : ''}`}
-              onClick={() => handleSelectMode('ai')}
-            >
-              <Sparkles size={14} />
-              <span>Gleedwave AI</span>
+              <X size={15} />
             </button>
           </div>
 
-          <form
-            className={`cnvh-prompt-form ${heroMode === 'ai' ? 'ai-highlighted' : ''}`}
-            onSubmit={(e) => {
-              void handlePromptSubmit(e);
-            }}
-          >
-            <Sparkles size={17} className="cnvh-prompt-icon" />
-            <input
-              ref={promptInputRef}
-              id="canvas-home-prompt-input"
-              type="text"
-              className="cnvh-prompt-input"
-              placeholder={
-                heroMode === 'templates'
-                  ? 'Search templates by style, format, or topic...'
-                  : "Describe your idea, and I'll bring it to life"
-              }
-              value={promptText}
-              onChange={(e) => {
-                setPromptText(e.target.value);
-                if (heroMode === 'templates') {
-                  setGalleryOpen(true);
-                  setGallerySearch(e.target.value);
-                  setGalleryPage(1);
-                }
+          <div className="cnvh-rail-drawer-body">
+            {activeRailPanel === 'templates' && (
+              <div className="cnvh-rail-stack">
+                <p className="cnvh-rail-desc">Jump straight to a curated template collection.</p>
+                {FEATURED_COLLECTIONS.map((col) => (
+                  <button
+                    key={col.id}
+                    type="button"
+                    className="cnvh-rail-item-card"
+                    onClick={() => {
+                      setActiveRailPanel(null);
+                      handleOpenCollection(col);
+                    }}
+                  >
+                    <strong>{col.title}</strong>
+                    <span>{col.subtitle}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {activeRailPanel === 'elements' && (
+              <div className="cnvh-rail-stack">
+                <p className="cnvh-rail-desc">Start a fresh canvas and open the Elements library.</p>
+                <button
+                  type="button"
+                  className="cnvh-rail-item-card"
+                  onClick={() => {
+                    const doc = createBlankCanvasDocument(1080, 1080, 'Elements Canvas');
+                    const projectId = createProjectId('canvas');
+                    void saveProject<CanvasDocument>({
+                      id: projectId,
+                      toolId: 'canvas',
+                      name: 'Elements Canvas',
+                      updatedAt: Date.now(),
+                      schemaVersion: 2,
+                      summary: summarizeDoc(doc),
+                      data: doc,
+                    }).then(() => navigate(`/design/edit/${encodeURIComponent(projectId)}?tab=elements`));
+                  }}
+                >
+                  <strong>Shapes, Stickers &amp; Icons</strong>
+                  <span>Open editor on the Elements tab</span>
+                </button>
+                <button
+                  type="button"
+                  className="cnvh-rail-item-card"
+                  onClick={() => setMorePresetsOpen(true)}
+                >
+                  <strong>Canvas Size Presets</strong>
+                  <span>Pick exact print or social dimensions</span>
+                </button>
+              </div>
+            )}
+
+            {activeRailPanel === 'brand' && (
+              <div className="cnvh-rail-stack">
+                <p className="cnvh-rail-desc">Manage logos, brand palettes, and font systems shared across Studio.</p>
+                <Link to="/brand-kit" className="cnvh-rail-item-card">
+                  <strong>Open Brand Kit</strong>
+                  <span>Edit colors, logos &amp; typography</span>
+                </Link>
+                <Link to="/brain" className="cnvh-rail-item-card">
+                  <strong>Open Studio Brain</strong>
+                  <span>Attach brand context to AI prompts</span>
+                </Link>
+              </div>
+            )}
+
+            {activeRailPanel === 'tools' && (
+              <div className="cnvh-rail-stack">
+                <p className="cnvh-rail-desc">Launch companion Gleedwave Studio apps.</p>
+                <Link to="/photo" className="cnvh-rail-item-card">
+                  <strong>Photo Editor</strong>
+                  <span>Layers, retouching &amp; color grading</span>
+                </Link>
+                <Link to="/cut" className="cnvh-rail-item-card">
+                  <strong>Cut Video</strong>
+                  <span>Multi-track NLE &amp; FilmCraft Pro</span>
+                </Link>
+                <Link to="/audio" className="cnvh-rail-item-card">
+                  <strong>Audio Studio</strong>
+                  <span>Multi-track DAW &amp; SoundCraft Pro</span>
+                </Link>
+                <Link to="/board" className="cnvh-rail-item-card">
+                  <strong>Whiteboard</strong>
+                  <span>Infinite diagrams &amp; brainstorming</span>
+                </Link>
+                <Link to="/stage" className="cnvh-rail-item-card">
+                  <strong>Stage 3D</strong>
+                  <span>3D scenes, lighting &amp; PBR paint</span>
+                </Link>
+                <Link to="/utilities" className="cnvh-rail-item-card">
+                  <strong>Studio Utilities</strong>
+                  <span>Batch resize, ZIP &amp; captions</span>
+                </Link>
+              </div>
+            )}
+
+            {activeRailPanel === 'projects' && (
+              <div className="cnvh-rail-stack">
+                <p className="cnvh-rail-desc">
+                  {recents.length > 0
+                    ? `${recents.length} saved design${recents.length === 1 ? '' : 's'} on this device.`
+                    : 'No saved designs yet.'}
+                </p>
+                {recents.slice(0, 8).map((proj) => (
+                  <button
+                    key={proj.id}
+                    type="button"
+                    className="cnvh-rail-item-card"
+                    onClick={() => navigate(`/design/edit/${encodeURIComponent(proj.id)}`)}
+                  >
+                    <strong>{proj.name}</strong>
+                    <span>{formatRelativeTime(proj.updatedAt)}</span>
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className="cnvh-link-btn"
+                  onClick={() => {
+                    setActiveRailPanel(null);
+                    recentsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }}
+                >
+                  Jump to all recents
+                </button>
+              </div>
+            )}
+          </div>
+        </aside>
+      )}
+
+      <div ref={scrollWrapRef} className="cnvh-scroll-wrap">
+        <div className="cnvh-page">
+          {/* 1. Curved Floating Icon Arc Hero Banner */}
+          <section className="cnvh-hero" aria-label="Design home hero">
+            <div className="cnvh-hero-top">
+              <span className="cnvh-hero-kicker">
+                <Sparkles size={14} className="cnvh-kicker-spark" />
+                Gleedwave Design
+              </span>
+              <Link
+                id="canvas-home-upgrade-btn"
+                to="/pricing"
+                className="cnvh-upgrade-pill"
+              >
+                <Crown size={13} color="#d97706" />
+                <span>Upgrade plan</span>
+              </Link>
+            </div>
+
+            {/* Wide, smooth upward-curving arc of 12 floating category icons */}
+            <div className="cnvh-arc-stage" aria-label="Design categories">
+              {/* Faint curved orbital motion lines + tiny sparkle particles */}
+              <svg
+                className="cnvh-arc-backdrop"
+                viewBox="0 0 1000 300"
+                preserveAspectRatio="none"
+                aria-hidden="true"
+              >
+                <defs>
+                  <linearGradient id="cnvhArcLineGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                    <stop offset="0%" stopColor="currentColor" stopOpacity="0" />
+                    <stop offset="20%" stopColor="currentColor" stopOpacity="0.22" />
+                    <stop offset="50%" stopColor="currentColor" stopOpacity="0.34" />
+                    <stop offset="80%" stopColor="currentColor" stopOpacity="0.22" />
+                    <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
+                  </linearGradient>
+                </defs>
+                <path
+                  d="M 28 242 Q 500 -42 972 242"
+                  fill="none"
+                  stroke="url(#cnvhArcLineGrad)"
+                  strokeWidth="1.5"
+                  strokeDasharray="6 8"
+                  className="cnvh-arc-orbit-line"
+                />
+                <path
+                  d="M 78 268 Q 500 10 922 268"
+                  fill="none"
+                  stroke="url(#cnvhArcLineGrad)"
+                  strokeWidth="1"
+                  opacity="0.65"
+                />
+                <g className="cnvh-arc-sparkles">
+                  <path d="M 162 56 l 3 7 7 3 -7 3 -3 7 -3 -7 -7 -3 7 -3 z" className="cnvh-spark s1" />
+                  <path d="M 332 16 l 2.5 5.5 5.5 2.5 -5.5 2.5 -2.5 5.5 -2.5 -5.5 -5.5 -2.5 5.5 -2.5 z" className="cnvh-spark s2" />
+                  <path d="M 636 14 l 3 6.5 6.5 3 -6.5 3 -3 6.5 -3 -6.5 -6.5 -3 6.5 -3 z" className="cnvh-spark s3" />
+                  <path d="M 838 66 l 2.5 5.5 5.5 2.5 -5.5 2.5 -2.5 5.5 -2.5 -5.5 -5.5 -2.5 5.5 -2.5 z" className="cnvh-spark s4" />
+                  <circle cx="244" cy="120" r="2.2" className="cnvh-spark-dot s2" />
+                  <circle cx="518" cy="68" r="2.4" className="cnvh-spark-dot s1" />
+                  <circle cx="766" cy="134" r="2.2" className="cnvh-spark-dot s3" />
+                  <circle cx="424" cy="86" r="1.8" className="cnvh-spark-dot s4" />
+                </g>
+              </svg>
+
+              <div className="cnvh-arc-nodes">
+                {ARC_CATEGORIES.map((item) => renderArcNode(item))}
+              </div>
+
+              <div className="cnvh-hero-center">
+                <h1 className="cnvh-hero-title">What will you design today?</h1>
+              </div>
+            </div>
+
+            {/* Directly underneath the headline: Segmented tab switcher */}
+            <div className="cnvh-segmented-tabs" role="tablist" aria-label="Design mode">
+              <button
+                id="canvas-home-mode-designs"
+                type="button"
+                role="tab"
+                aria-selected={heroMode === 'designs'}
+                className={`cnvh-seg-tab ${heroMode === 'designs' ? 'active' : ''}`}
+                onClick={() => handleSelectMode('designs')}
+              >
+                <FolderOpen size={14} />
+                <span>Your designs</span>
+              </button>
+              <button
+                id="canvas-home-mode-templates"
+                type="button"
+                role="tab"
+                aria-selected={heroMode === 'templates'}
+                className={`cnvh-seg-tab ${heroMode === 'templates' ? 'active' : ''}`}
+                onClick={() => handleSelectMode('templates')}
+              >
+                <LayoutTemplate size={14} />
+                <span>Templates</span>
+              </button>
+              <button
+                id="canvas-home-mode-ai"
+                type="button"
+                role="tab"
+                aria-selected={heroMode === 'ai'}
+                className={`cnvh-seg-tab ${heroMode === 'ai' ? 'active' : ''}`}
+                onClick={() => handleSelectMode('ai')}
+              >
+                <Star size={13} fill="currentColor" />
+                <span>Gleedwave AI</span>
+              </button>
+            </div>
+
+            {/* Wide rounded search/prompt bar with soft blue glow */}
+            <form
+              className={`cnvh-prompt-form ${heroMode === 'ai' ? 'ai-highlighted' : ''}`}
+              onSubmit={(e) => {
+                void handlePromptSubmit(e);
               }}
-            />
-            <button
-              id="canvas-home-prompt-submit"
-              type="submit"
-              className="cnvh-prompt-submit"
-              title="Create design"
-              aria-label="Bring idea to life"
             >
-              <ArrowRight size={17} />
-            </button>
-          </form>
+              <Sparkles size={17} className="cnvh-prompt-icon" />
+              <input
+                ref={promptInputRef}
+                id="canvas-home-prompt-input"
+                type="text"
+                className="cnvh-prompt-input"
+                placeholder={
+                  heroMode === 'templates'
+                    ? 'Search templates by style, format, or topic...'
+                    : "Describe your idea, and I'll bring it to life"
+                }
+                value={promptText}
+                onChange={(e) => {
+                  setPromptText(e.target.value);
+                  if (heroMode === 'templates') {
+                    setGalleryOpen(true);
+                    setGallerySearch(e.target.value);
+                    setGalleryPage(1);
+                  }
+                }}
+              />
+              <button
+                id="canvas-home-prompt-submit"
+                type="submit"
+                className="cnvh-prompt-submit"
+                title="Create design"
+                aria-label="Bring idea to life"
+              >
+                <ArrowRight size={17} />
+              </button>
+            </form>
 
-          {heroMode === 'ai' && (
-            <div className="cnvh-ai-chips">
+            {/* Quick suggestion chips */}
+            <div className="cnvh-ai-chips" aria-label="Quick design ideas">
               {AI_SUGGESTIONS.map((idea) => (
                 <button
                   key={idea}
@@ -612,171 +1219,7 @@ export default function CanvasHomePage() {
                 </button>
               ))}
             </div>
-          )}
-        </section>
-
-        {/* 2. Horizontal Quick-Create Icon Row */}
-        <section className="cnvh-quick-section" aria-label="Quick create">
-          <input
-            ref={uploadInputRef}
-            id="canvas-home-upload-input"
-            type="file"
-            accept="image/*,video/*,.svg"
-            style={{ display: 'none' }}
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) {
-                void handleUploadLaunch(file);
-                e.target.value = '';
-              }
-            }}
-          />
-
-          <div className="cnvh-quick-row">
-            <button
-              id="canvas-quick-presentation"
-              type="button"
-              className="cnvh-quick-tile"
-              onClick={() => void handleLaunchPreset('Presentation (16:9)', 1920, 1080)}
-            >
-              <span className="cnvh-quick-circle" style={{ background: '#f97316' }}>
-                <Presentation size={20} />
-              </span>
-              <span className="cnvh-quick-label">Presentation</span>
-            </button>
-
-            <button
-              id="canvas-quick-social"
-              type="button"
-              className="cnvh-quick-tile"
-              onClick={() => void handleLaunchPreset('Instagram Post', 1080, 1080)}
-            >
-              <span className="cnvh-quick-circle" style={{ background: '#ec4899' }}>
-                <Heart size={20} />
-              </span>
-              <span className="cnvh-quick-label">Social media</span>
-            </button>
-
-            <button
-              id="canvas-quick-printables"
-              type="button"
-              className="cnvh-quick-tile"
-              onClick={() => void handleLaunchPreset('A4 Poster', 1240, 1754)}
-            >
-              <span className="cnvh-quick-circle" style={{ background: '#10b981' }}>
-                <Printer size={20} />
-              </span>
-              <span className="cnvh-quick-label">Printables</span>
-            </button>
-
-            <button
-              id="canvas-quick-thumbnail"
-              type="button"
-              className="cnvh-quick-tile"
-              onClick={() => void handleLaunchPreset('YouTube Thumbnail', 1280, 720)}
-            >
-              <span className="cnvh-quick-circle" style={{ background: '#ef4444' }}>
-                <Play size={20} />
-              </span>
-              <span className="cnvh-quick-label">Thumbnail</span>
-            </button>
-
-            <Link
-              id="canvas-quick-whiteboard"
-              to="/board"
-              className="cnvh-quick-tile"
-            >
-              <span className="cnvh-quick-circle" style={{ background: '#0d9488' }}>
-                <PenTool size={20} />
-              </span>
-              <span className="cnvh-quick-label">Whiteboard</span>
-            </Link>
-
-            <Link
-              id="canvas-quick-photo"
-              to="/photo"
-              className="cnvh-quick-tile"
-            >
-              <span className="cnvh-quick-circle" style={{ background: '#0284c7' }}>
-                <ImageIcon size={20} />
-              </span>
-              <span className="cnvh-quick-label">Photo editor</span>
-            </Link>
-
-            <Link
-              id="canvas-quick-video"
-              to="/cut"
-              className="cnvh-quick-tile"
-            >
-              <span className="cnvh-quick-circle" style={{ background: '#4f46e5' }}>
-                <Film size={20} />
-              </span>
-              <span className="cnvh-quick-label">Video</span>
-            </Link>
-
-            <a
-              id="canvas-quick-sheet"
-              href="https://drive.gleedwave.ai"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="cnvh-quick-tile"
-            >
-              <span className="cnvh-quick-circle" style={{ background: '#16a34a' }}>
-                <Table2 size={20} />
-              </span>
-              <span className="cnvh-quick-label">Sheet</span>
-            </a>
-
-            <a
-              id="canvas-quick-doc"
-              href="https://drive.gleedwave.ai"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="cnvh-quick-tile"
-            >
-              <span className="cnvh-quick-circle" style={{ background: '#2563eb' }}>
-                <FileText size={20} />
-              </span>
-              <span className="cnvh-quick-label">Doc</span>
-            </a>
-
-            <button
-              id="canvas-quick-custom"
-              type="button"
-              className="cnvh-quick-tile"
-              onClick={() => setCustomModalOpen(true)}
-            >
-              <span className="cnvh-quick-circle" style={{ background: '#334155' }}>
-                <Maximize2 size={19} />
-              </span>
-              <span className="cnvh-quick-label">Custom size</span>
-            </button>
-
-            <button
-              id="canvas-quick-upload"
-              type="button"
-              className="cnvh-quick-tile"
-              onClick={() => uploadInputRef.current?.click()}
-            >
-              <span className="cnvh-quick-circle" style={{ background: '#0891b2' }}>
-                <Upload size={19} />
-              </span>
-              <span className="cnvh-quick-label">Upload</span>
-            </button>
-
-            <button
-              id="canvas-quick-more"
-              type="button"
-              className="cnvh-quick-tile"
-              onClick={() => setMorePresetsOpen(true)}
-            >
-              <span className="cnvh-quick-circle" style={{ background: '#64748b' }}>
-                <MoreHorizontal size={20} />
-              </span>
-              <span className="cnvh-quick-label">More</span>
-            </button>
-          </div>
-        </section>
+          </section>
 
         {/* 3. "See what's new" Featured Template Collections + Searchable Gallery */}
         <section className="cnvh-section" aria-label="Featured template collections">
@@ -1412,6 +1855,7 @@ export default function CanvasHomePage() {
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }

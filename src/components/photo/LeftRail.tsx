@@ -27,6 +27,8 @@ import {
   Upload,
 } from 'lucide-react';
 import { FontPicker } from '../FontPicker';
+import { TextPresetsPanel } from '../TextPresetsPanel';
+import type { TextPreset } from '../../lib/textPresets';
 import type { SharedColorPreset } from '../../lib/colorPresets';
 import {
   type ColorAdjustments,
@@ -62,6 +64,7 @@ interface LeftRailProps {
   selectedLayer: PhotoLayer | null;
   onDefaultFontChange: (cssFont: string) => void;
   onAddTextPreset: (preset: 'heading' | 'subheading' | 'body' | 'tag' | 'quote') => void;
+  onAddStyledTextPreset?: (preset: TextPreset) => void;
   // Adjustments (non-destructive per-image-layer WebGL2 engine)
   targetImageLayer: ImageLayer | null;
   colorPresets: SharedColorPreset[];
@@ -138,6 +141,7 @@ export function LeftRail({
   selectedLayer,
   onDefaultFontChange,
   onAddTextPreset,
+  onAddStyledTextPreset,
   targetImageLayer,
   colorPresets,
   showBefore,
@@ -401,55 +405,19 @@ export function LeftRail({
                   />
                 </div>
 
-                <div className="photo-drawer-section">
-                  <div className="photo-section-label">Add Text Layer</div>
-                  <div className="photo-text-presets">
-                    <button
-                      id="photo-add-text-heading"
-                      type="button"
-                      className="photo-text-preset-btn heading"
-                      onClick={() => onAddTextPreset('heading')}
-                    >
-                      <span>Add a Heading</span>
-                      <small>72px · Bold</small>
-                    </button>
-                    <button
-                      id="photo-add-text-subheading"
-                      type="button"
-                      className="photo-text-preset-btn subheading"
-                      onClick={() => onAddTextPreset('subheading')}
-                    >
-                      <span>Add a Subheading</span>
-                      <small>38px · Semibold</small>
-                    </button>
-                    <button
-                      id="photo-add-text-body"
-                      type="button"
-                      className="photo-text-preset-btn body"
-                      onClick={() => onAddTextPreset('body')}
-                    >
-                      <span>Add body copy text</span>
-                      <small>22px · Regular</small>
-                    </button>
-                    <button
-                      id="photo-add-text-tag"
-                      type="button"
-                      className="photo-text-preset-btn tag"
-                      onClick={() => onAddTextPreset('tag')}
-                    >
-                      <span>MONOSPACE BADGE</span>
-                      <small>15px · Tracked</small>
-                    </button>
-                    <button
-                      id="photo-add-text-quote"
-                      type="button"
-                      className="photo-text-preset-btn quote"
-                      onClick={() => onAddTextPreset('quote')}
-                    >
-                      <span>“Editorial Pull Quote”</span>
-                      <small>44px · Italic Serif</small>
-                    </button>
-                  </div>
+                <div className="photo-drawer-section" style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+                  <TextPresetsPanel
+                    onAddTextBox={() => onAddTextPreset('heading')}
+                    onSelectPreset={(preset) => {
+                      if (onAddStyledTextPreset) {
+                        onAddStyledTextPreset(preset);
+                      } else {
+                        onAddTextPreset('heading');
+                      }
+                    }}
+                    addButtonLabel="Add a text box"
+                    surface="auto"
+                  />
                 </div>
               </>
             )}

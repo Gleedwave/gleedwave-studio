@@ -63,6 +63,7 @@ import {
 import { KonvaStage, type KonvaStageHandle } from '../components/photo/KonvaStage';
 import { LeftRail } from '../components/photo/LeftRail';
 import { PropertiesPanel } from '../components/photo/PropertiesPanel';
+import type { TextPreset } from '../lib/textPresets';
 import '../components/photo/photoEditor.css';
 
 const MAX_HISTORY = 50;
@@ -493,6 +494,60 @@ export default function PhotoPage() {
       activeKit.fonts.body,
       commitDocChange,
     ],
+  );
+
+  const handleAddStyledTextPreset = useCallback(
+    (preset: TextPreset) => {
+      const scale = Math.max(0.75, Math.min(1.5, state.docWidth / 1080));
+      const totalH = preset.lines.reduce((acc, l) => acc + Math.round(l.fontSize * scale * 1.25), 0);
+      let cursorY = Math.round((state.docHeight - totalH) / 2);
+
+      const newLayers: TextLayer[] = preset.lines.map((line, idx) => {
+        const fontSize = Math.round(line.fontSize * scale);
+        const h = Math.max(44, Math.round(fontSize * 1.32));
+        const w = Math.min(
+          Math.round(state.docWidth * 0.84),
+          Math.max(260, Math.round(line.text.length * fontSize * 0.72 + 56)),
+        );
+        const layer: TextLayer = {
+          id: createLayerId('text'),
+          name: `${preset.name} ${idx + 1}`,
+          kind: 'text',
+          visible: true,
+          locked: false,
+          opacity: 100,
+          blendMode: 'normal',
+          x: Math.round((state.docWidth - w) / 2),
+          y: cursorY,
+          width: w,
+          height: h,
+          rotation: line.rotation ?? 0,
+          flipX: false,
+          flipY: false,
+          text: line.uppercase ? line.text.toUpperCase() : line.text,
+          fontFamily: line.fontFamily,
+          fontSize,
+          fontWeight: line.fontWeight,
+          fontStyle: line.italic ? 'italic' : 'normal',
+          color: line.color,
+          align: 'center',
+          lineHeight: 1.12,
+          letterSpacing: line.letterSpacing ?? 0,
+          strokeColor: line.strokeColor,
+          strokeWidth: line.strokeWidth,
+        };
+        cursorY += h + Math.round(4 * scale);
+        return layer;
+      });
+
+      commitDocChange((prev) => ({
+        ...prev,
+        layers: [...prev.layers, ...newLayers],
+        selectedLayerId: newLayers[newLayers.length - 1]?.id ?? prev.selectedLayerId,
+      }));
+      showToast(`Added "${preset.name}" text preset`);
+    },
+    [state.docWidth, state.docHeight, commitDocChange, showToast],
   );
 
   // ============================================================
@@ -1137,6 +1192,7 @@ export default function PhotoPage() {
             }
           }}
           onAddTextPreset={handleAddTextPreset}
+          onAddStyledTextPreset={handleAddStyledTextPreset}
           targetImageLayer={targetImageLayer}
           colorPresets={colorPresets}
           showBefore={showBefore}

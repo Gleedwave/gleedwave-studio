@@ -7,7 +7,6 @@ import {
   Palette,
   Layers,
   Search,
-  Plus,
   Trash2,
   ImagePlus,
   ChevronLeft,
@@ -59,6 +58,8 @@ import type {
 import { useSharedBrandKit } from '../../utils/brandKitStore';
 import { LazyStockPhotoPicker } from '../LazyStockPhotoPicker';
 import type { StockPhoto } from '../../lib/stockPhotos';
+import { TextPresetsPanel } from '../TextPresetsPanel';
+import type { TextPreset } from '../../lib/textPresets';
 
 export type LeftRailTab =
   | 'design'
@@ -86,6 +87,7 @@ interface LeftAssetRailProps {
   onCaptureCurrentCanvas?: () => Promise<HTMLCanvasElement | null>;
   onAddTextPreset: (variant: 'heading' | 'subheading' | 'body') => void;
   onAddFontPairing: (preset: FontPairingPreset) => void;
+  onAddStyledTextPreset?: (preset: TextPreset) => void;
   onApplyBrandColor?: (hex: string) => void;
   onApplyBrandFont?: (fontStack: string, role: 'heading' | 'body' | 'mono') => void;
   onApplyBrandTypography?: (
@@ -214,6 +216,7 @@ export function LeftAssetRail({
   onCaptureCurrentCanvas,
   onAddTextPreset,
   onAddFontPairing,
+  onAddStyledTextPreset,
   onApplyBrandColor,
   onApplyBrandFont,
   onApplyBrandTypography,
@@ -598,64 +601,33 @@ export function LeftAssetRail({
 
             {/* TEXT TAB */}
             {activeTab === 'text' && (
-              <div className="cnv-drawer-stack">
-                <button
-                  id="canvas-add-heading-btn"
-                  type="button"
-                  className="cnv-text-starter cnv-text-starter-h1"
-                  onClick={() => onAddTextPreset('heading')}
-                >
-                  <span>Add a heading</span>
-                  <Plus size={14} />
-                </button>
-                <button
-                  id="canvas-add-subheading-btn"
-                  type="button"
-                  className="cnv-text-starter cnv-text-starter-h2"
-                  onClick={() => onAddTextPreset('subheading')}
-                >
-                  <span>Add a subheading</span>
-                  <Plus size={14} />
-                </button>
-                <button
-                  id="canvas-add-body-btn"
-                  type="button"
-                  className="cnv-text-starter cnv-text-starter-body"
-                  onClick={() => onAddTextPreset('body')}
-                >
-                  <span>Add a little bit of body text</span>
-                  <Plus size={14} />
-                </button>
-
-                <div className="cnv-section-label">Font Combinations</div>
-                <div className="cnv-pair-list">
-                  {FONT_PAIRING_CALLOUTS.map((pair) => (
-                    <button
-                      key={pair.id}
-                      id={`canvas-${pair.id}`}
-                      type="button"
-                      className="cnv-pair-card"
-                      style={{
-                        background: pair.previewBg,
-                        color: pair.previewInk,
-                      }}
-                      onClick={() => onAddFontPairing(pair)}
-                    >
-                      <span
-                        className="cnv-pair-title"
-                        style={{ color: pair.previewInk }}
+              <div className="cnv-drawer-stack" style={{ height: '100%' }}>
+                <TextPresetsPanel
+                  onAddTextBox={() => onAddTextPreset('heading')}
+                  onSelectPreset={(preset) => {
+                    if (onAddStyledTextPreset) {
+                      onAddStyledTextPreset(preset);
+                    } else {
+                      onAddTextPreset('heading');
+                    }
+                  }}
+                  addButtonLabel="Add a text box"
+                  surface="auto"
+                />
+                {FONT_PAIRING_CALLOUTS.length > 0 && !onAddStyledTextPreset && (
+                  <div className="cnv-pair-list">
+                    {FONT_PAIRING_CALLOUTS.map((pair) => (
+                      <button
+                        key={pair.id}
+                        type="button"
+                        className="cnv-pair-card"
+                        onClick={() => onAddFontPairing(pair)}
                       >
-                        {pair.title}
-                      </span>
-                      <span
-                        className="cnv-pair-sub"
-                        style={{ color: pair.accentColor }}
-                      >
-                        {pair.subtitle}
-                      </span>
-                    </button>
-                  ))}
-                </div>
+                        <span>{pair.title}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 

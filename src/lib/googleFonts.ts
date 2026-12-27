@@ -209,11 +209,25 @@ function getOrCreateFontStyleEl(): HTMLStyleElement | null {
  * 100% compatible with `Cross-Origin-Embedder-Policy: require-corp` (`SharedArrayBuffer`).
  * Never throws or logs console errors when offline or in restricted environments.
  */
+const BUNDLED_LOCAL_FONTS = new Set([
+  'inter',
+  'space grotesk',
+  'playfair display',
+  'bebas neue',
+  'jetbrains mono',
+]);
+
 export async function loadGoogleFontCoepSafe(
   familyOrCss: string,
   weight = 400,
 ): Promise<boolean> {
   if (typeof window === 'undefined' || typeof fetch === 'undefined') return false;
+
+  // 0. Already bundled locally via @fontsource/* (0 network, 0 CORS)
+  const displayName = extractFontDisplayName(familyOrCss).toLowerCase();
+  if (BUNDLED_LOCAL_FONTS.has(displayName)) {
+    return true;
+  }
 
   // 1. Check user-uploaded IndexedDB custom fonts ("My Fonts")
   const customLoaded = await loadCustomFontByFamily(familyOrCss);
@@ -224,7 +238,6 @@ export async function loadGoogleFontCoepSafe(
   if (multiEntry) {
     const r2Loaded = await loadMultilingualFont(multiEntry.family, weight);
     if (r2Loaded) return true;
-    // If not yet uploaded to R2 (e.g. local preview), fall through to Google Fonts CSS2
   }
 
   const item = lookupGoogleFont(familyOrCss);
@@ -234,17 +247,28 @@ export async function loadGoogleFontCoepSafe(
   if (!family) return false;
   if (loadedFamilies.has(family)) return true;
 
+  // Avoid cross-origin fetch errors when no COEP-safe font proxy is configured on localhost
+  const proxyBase = (import.meta.env.VITE_FONTS_PROXY_URL as string | undefined)?.trim();
+  const isLocalDev =
+    window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+  if (isLocalDev && !proxyBase) {
+    loadedFamilies.add(family);
+    return false;
+  }
+
   const inflight = pendingFamilies.get(family);
   if (inflight) return inflight;
 
   const task = (async () => {
     try {
       const encoded = encodeURIComponent(family).replace(/%20/g, '+');
-      const cssUrl = `https://fonts.googleapis.com/css2?family=${encoded}:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap`;
+      const cssBase = proxyBase
+        ? `${proxyBase.replace(/\/+$/, '')}/css2`
+        : '/api/fonts/css2';
+      const cssUrl = `${cssBase}?family=${encoded}:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap`;
       let res = await fetch(cssUrl, { mode: 'cors', credentials: 'omit' });
       if (!res.ok) {
-        // Retry with base regular family for display/handwriting fonts that only expose 400
-        const fallbackUrl = `https://fonts.googleapis.com/css2?family=${encoded}&display=swap`;
+        const fallbackUrl = `${cssBase}?family=${encoded}&display=swap`;
         res = await fetch(fallbackUrl, { mode: 'cors', credentials: 'omit' });
         if (!res.ok) return false;
       }

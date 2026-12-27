@@ -17,6 +17,7 @@ import {
   FileText,
 } from 'lucide-react';
 import type { SaveStatus } from '../../utils/projectStore';
+import { EngineModeSwitcher, type EngineMode } from '../../components/EngineModeSwitcher';
 import type {
   AudioEntitlementConfig,
   AudioSubscriptionTier,
@@ -33,6 +34,9 @@ interface TopHeaderBarProps {
   projectName: string;
   onProjectNameChange: (name: string) => void;
   saveStatus: SaveStatus;
+  engineMode: EngineMode;
+  onEngineModeChange: (mode: EngineMode) => void;
+  proLoading?: boolean;
   bpm: number;
   onBpmChange: (bpm: number) => void;
   musicalKey: MusicalKey;
@@ -63,6 +67,9 @@ export function TopHeaderBar({
   projectName,
   onProjectNameChange,
   saveStatus,
+  engineMode,
+  onEngineModeChange,
+  proLoading = false,
   bpm,
   onBpmChange,
   musicalKey,
@@ -132,12 +139,12 @@ export function TopHeaderBar({
           aria-label="Project title"
           placeholder="Untitled Track"
         />
-        <span className="as-save-pill" aria-live="polite">
+        <span id="audio-r2-save-pill" className="as-save-pill" aria-live="polite">
           {saveStatus === 'saving' ? (
             'Saving…'
           ) : (
             <>
-              <Check size={11} /> Saved
+              <Check size={11} /> Saved to R2 Drive
             </>
           )}
         </span>
@@ -201,36 +208,45 @@ export function TopHeaderBar({
         </div>
       </div>
 
-      {/* Center: Workspace View Switcher */}
-      <nav className="as-view-switcher" aria-label="Workspace view">
-        <button
-          id="audio-view-create"
-          type="button"
-          className={`as-view-tab ${activeView === 'create' ? 'active' : ''}`}
-          onClick={() => onChangeView('create')}
-        >
-          <Sparkles size={13} />
-          <span>Create</span>
-        </button>
-        <button
-          id="audio-view-timeline"
-          type="button"
-          className={`as-view-tab ${activeView === 'timeline' ? 'active' : ''}`}
-          onClick={() => onChangeView('timeline')}
-        >
-          <Layers size={13} />
-          <span>Studio Timeline</span>
-        </button>
-        <button
-          id="audio-view-lyrics"
-          type="button"
-          className={`as-view-tab ${activeView === 'lyrics' ? 'active' : ''}`}
-          onClick={() => onChangeView('lyrics')}
-        >
-          <FileText size={13} />
-          <span>Lyrics &amp; Sync</span>
-        </button>
-      </nav>
+      {/* Center: Prominent Mode Switcher + Workspace View Switcher */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <EngineModeSwitcher
+          mode={engineMode}
+          onChange={onEngineModeChange}
+          proLabel="SoundCraft"
+          idPrefix="audio"
+          proLoading={proLoading}
+        />
+        <nav className="as-view-switcher" aria-label="Workspace view">
+          <button
+            id="audio-view-create"
+            type="button"
+            className={`as-view-tab ${activeView === 'create' ? 'active' : ''}`}
+            onClick={() => onChangeView('create')}
+          >
+            <Sparkles size={13} />
+            <span>Create</span>
+          </button>
+          <button
+            id="audio-view-timeline"
+            type="button"
+            className={`as-view-tab ${activeView === 'timeline' ? 'active' : ''}`}
+            onClick={() => onChangeView('timeline')}
+          >
+            <Layers size={13} />
+            <span>Studio Timeline</span>
+          </button>
+          <button
+            id="audio-view-lyrics"
+            type="button"
+            className={`as-view-tab ${activeView === 'lyrics' ? 'active' : ''}`}
+            onClick={() => onChangeView('lyrics')}
+          >
+            <FileText size={13} />
+            <span>Lyrics &amp; Sync</span>
+          </button>
+        </nav>
+      </div>
 
       {/* Right: Undo/Redo, Tier Badge, Handoffs, Export */}
       <div className="as-topbar-right">

@@ -59,6 +59,12 @@ import type { BrandKit } from '../utils/brainStore';
 import type { StockPhoto } from '../lib/stockPhotos';
 import { LazyStockPhotoPicker } from '../components/LazyStockPhotoPicker';
 import { CaptionsPanel } from './CaptionsPanel';
+import { TextPresetsPanel } from '../components/TextPresetsPanel';
+import {
+  getPresetPlainText,
+  getPresetPrimaryLine,
+  type TextPreset,
+} from '../lib/textPresets';
 
 export type VnLibraryTab = 'media' | 'photos' | 'elements' | 'text' | 'audio';
 
@@ -1107,47 +1113,63 @@ export function VnMediaLibrary({
                     </div>
                   </div>
 
-                  <div className="resolve-title-cards-grid">
-                    {filteredTitles.map((tpl) => (
-                      <button
-                        key={tpl.id}
-                        id={`vn-title-preset-${tpl.id}`}
-                        type="button"
-                        className="resolve-title-card"
-                        onClick={() => {
-                          void loadGoogleFontCoepSafe(tpl.fontFamily);
-                          onAddTitlePreset(tpl.clip, tpl.label);
-                        }}
-                        title={`${tpl.label} — Click to add to T1 at playhead (customize font in Inspector)`}
-                      >
-                        <div
-                          className="resolve-title-card-preview"
-                          style={{ background: tpl.previewBg }}
-                        >
-                          <span
-                            className="resolve-title-card-sample"
-                            style={{
-                              fontFamily: tpl.clip.fontFamily,
-                              color: tpl.clip.color,
-                              letterSpacing:
-                                tpl.clip.letterSpacing && tpl.clip.letterSpacing > 2
-                                  ? '0.12em'
-                                  : undefined,
-                            }}
-                          >
-                            {tpl.clip.text.length > 18
-                              ? `${tpl.clip.text.slice(0, 18)}…`
-                              : tpl.clip.text}
-                          </span>
-                          <span className="resolve-title-cat-pill">{tpl.category}</span>
-                        </div>
-                        <div className="resolve-title-card-meta">
-                          <span className="resolve-title-card-name">{tpl.label}</span>
-                          <span className="resolve-title-card-font mono">{tpl.category}</span>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
+                  <TextPresetsPanel
+                    surface="dark"
+                    addButtonLabel="Add a text box"
+                    onAddTextBox={() => {
+                      const fallback = filteredTitles[0];
+                      if (fallback) {
+                        onAddTitlePreset(fallback.clip, fallback.label);
+                      } else {
+                        onAddTitlePreset(
+                          {
+                            text: 'New Title',
+                            fontFamily: '"Space Grotesk", sans-serif',
+                            fontSize: 56,
+                            color: '#ffffff',
+                            bgColor: 'transparent',
+                            textShadow: true,
+                            position: 'center',
+                            posX: 50,
+                            posY: 50,
+                            opacity: 1,
+                            fadeIn: 0.2,
+                            fadeOut: 0.2,
+                            animation: 'fade',
+                            duration: 4,
+                          },
+                          'New Title',
+                        );
+                      }
+                    }}
+                    onSelectPreset={(preset: TextPreset) => {
+                      const primary = getPresetPrimaryLine(preset);
+                      void loadGoogleFontCoepSafe(primary.fontFamily);
+                      onAddTitlePreset(
+                        {
+                          text: getPresetPlainText(preset),
+                          fontFamily: primary.fontFamily,
+                          fontSize: Math.max(32, Math.min(84, primary.fontSize)),
+                          color: primary.color,
+                          bgColor: primary.backgroundColor ?? 'transparent',
+                          pillBg: Boolean(primary.backgroundColor),
+                          textShadow: Boolean(primary.shadowColor),
+                          strokeColor: primary.strokeColor,
+                          strokeWidth: primary.strokeWidth,
+                          letterSpacing: primary.letterSpacing,
+                          position: 'center',
+                          posX: 50,
+                          posY: 50,
+                          opacity: 1,
+                          fadeIn: 0.2,
+                          fadeOut: 0.2,
+                          animation: preset.effect === 'neon' ? 'pop' : 'fade',
+                          duration: 4,
+                        },
+                        preset.name,
+                      );
+                    }}
+                  />
                 </div>
               )}
             </div>

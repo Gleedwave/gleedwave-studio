@@ -20,10 +20,18 @@ import {
   Film,
   HardDrive,
   Upload,
+  Type,
+  X,
 } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { EditorToolbar } from '../components/EditorToolbar';
 import { LazyStockPhotoPicker } from '../components/LazyStockPhotoPicker';
+import { TextPresetsPanel } from '../components/TextPresetsPanel';
+import {
+  getPresetPlainText,
+  getPresetPrimaryLine,
+  type TextPreset,
+} from '../lib/textPresets';
 import { fetchStockPhotoAsDataUrl, type StockPhoto } from '../lib/stockPhotos';
 import { FontPicker, type FontSelectionMeta } from '../components/FontPicker';
 import { FONT_SCRIPT_FILTERS } from '../lib/multilingualFonts';
@@ -745,6 +753,64 @@ export default function BoardPage() {
     [insertImageDataUrlToBoard, showToast],
   );
 
+  const [textPanelOpen, setTextPanelOpen] = useState(false);
+
+  const handleInsertBoardTextPreset = useCallback(
+    (preset?: TextPreset) => {
+      if (!excalidrawAPI) return;
+      const appState = excalidrawAPI.getAppState();
+      const zoom = appState.zoom?.value || 1;
+      const cx = -appState.scrollX + (appState.width || 960) / (2 * zoom);
+      const cy = -appState.scrollY + (appState.height || 640) / (2 * zoom);
+
+      const primary = preset ? getPresetPrimaryLine(preset) : null;
+      const textContent = preset ? getPresetPlainText(preset) : 'Double-click to edit text';
+      const fontSize = primary ? Math.max(20, Math.min(52, Math.round(primary.fontSize * 0.7))) : 28;
+      const strokeColor = primary?.color || '#1e293b';
+
+      const skeleton = preset && primary?.backgroundColor
+        ? [
+            {
+              type: 'rectangle' as const,
+              x: Math.round(cx - 170),
+              y: Math.round(cy - 44),
+              width: 340,
+              height: 88,
+              strokeColor: primary.strokeColor || primary.backgroundColor,
+              backgroundColor: primary.backgroundColor,
+              fillStyle: 'solid' as const,
+              roundness: { type: 3 },
+              label: {
+                text: textContent,
+                fontSize: Math.min(34, fontSize),
+                strokeColor,
+              },
+            },
+          ]
+        : [
+            {
+              type: 'text' as const,
+              x: Math.round(cx - 140),
+              y: Math.round(cy - 24),
+              text: textContent,
+              fontSize,
+              strokeColor,
+              textAlign: 'center' as const,
+            },
+          ];
+
+      const created = convertToExcalidrawElements(
+        skeleton as Parameters<typeof convertToExcalidrawElements>[0],
+      );
+      const existing = excalidrawAPI.getSceneElements();
+      excalidrawAPI.updateScene({
+        elements: [...existing, ...created],
+      });
+      showToast(preset ? `Added "${preset.name}" text preset` : 'Added text box');
+    },
+    [excalidrawAPI, showToast],
+  );
+
   const handleHandoff = useCallback(
     async (target: 'canvas' | 'photo' | 'cut' | 'drive') => {
       setHandoffMenuOpen(false);
@@ -1118,7 +1184,64 @@ export default function BoardPage() {
             <Upload size={16} />
             <span>Upload Image</span>
           </button>
+          <button
+            id="board-text-presets-btn"
+            type="button"
+            className={`board-rail-tool-btn ${textPanelOpen ? 'active' : ''}`}
+            disabled={!excalidrawAPI}
+            onClick={() => setTextPanelOpen((v) => !v)}
+            title="Open 100+ styled Text Presets"
+            aria-expanded={textPanelOpen}
+          >
+            <Type size={16} />
+            <span>Text</span>
+          </button>
         </aside>
+
+        {textPanelOpen && (
+          <aside
+            id="board-text-presets-drawer"
+            aria-label="Board text presets"
+            style={{
+              width: 288,
+              flexShrink: 0,
+              borderRight: '1px solid var(--border-subtle, rgba(148,163,184,0.2))',
+              background: prefs.theme === 'dark' ? '#0f172a' : '#ffffff',
+              display: 'flex',
+              flexDirection: 'column',
+              padding: 12,
+              zIndex: 12,
+              overflow: 'hidden',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                marginBottom: 8,
+              }}
+            >
+              <span style={{ fontSize: '0.82rem', fontWeight: 750 }}>Text Presets</span>
+              <button
+                type="button"
+                className="studio-icon-btn"
+                onClick={() => setTextPanelOpen(false)}
+                aria-label="Close text presets"
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <div style={{ flex: 1, minHeight: 0 }}>
+              <TextPresetsPanel
+                surface={prefs.theme === 'dark' ? 'dark' : 'light'}
+                addButtonLabel="Add a text box"
+                onAddTextBox={() => handleInsertBoardTextPreset()}
+                onSelectPreset={(preset) => handleInsertBoardTextPreset(preset)}
+              />
+            </div>
+          </aside>
+        )}
 
         <Excalidraw
           excalidrawAPI={setExcalidrawAPI}
