@@ -1,0 +1,1716 @@
+/* ============================================================================
+   Gleedwave Studio Pro Workspace System — Shared by /cut and /audio
+   Clean, modern, high-contrast 3-panel pro design supporting Dark & Light themes.
+   ============================================================================ */
+
+.gw-pro-shell,
+.cut-pro-shell {
+  --gwp-bg: #0b0e14;
+  --gwp-panel: #111622;
+  --gwp-panel-elev: #171d2c;
+  --gwp-panel-alt: #0e131e;
+  --gwp-border: rgba(148, 163, 184, 0.16);
+  --gwp-border-strong: rgba(148, 163, 184, 0.28);
+  --gwp-ink: #f1f5f9;
+  --gwp-ink-sec: #cbd5e1;
+  --gwp-ink-muted: #8b9bb4;
+  --gwp-accent: #38bdf8;
+  --gwp-accent-strong: #2563eb;
+  --gwp-accent-soft: rgba(56, 189, 248, 0.14);
+  --gwp-pro-grad: linear-gradient(135deg, #2563eb 0%, #6366f1 55%, #06b6d4 100%);
+  --gwp-fast-accent: #10b981;
+  --gwp-pro-accent: #6366f1;
+  --gwp-card-bg: rgba(20, 26, 40, 0.9);
+  --gwp-input-bg: rgba(11, 15, 25, 0.85);
+  --gwp-pill-bg: rgba(15, 23, 42, 0.86);
+  --gwp-hover: rgba(148, 163, 184, 0.12);
+  --gwp-shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.6);
+  --gwp-stage-bg: #070a10;
+  --gwp-lane-bg: #0f1420;
+  --gwp-lane-alt: #131927;
+}
+
+:root[data-theme='light'] .gw-pro-shell,
+.cut-pro-shell.cut-light,
+.gw-pro-shell.gw-light {
+  --gwp-bg: #f1f5f9;
+  --gwp-panel: #ffffff;
+  --gwp-panel-elev: #f8fafc;
+  --gwp-panel-alt: #f4f7fb;
+  --gwp-border: rgba(15, 23, 42, 0.11);
+  --gwp-border-strong: rgba(15, 23, 42, 0.2);
+  --gwp-ink: #0f172a;
+  --gwp-ink-sec: #334155;
+  --gwp-ink-muted: #64748b;
+  --gwp-accent: #2563eb;
+  --gwp-accent-strong: #1d4ed8;
+  --gwp-accent-soft: rgba(37, 99, 235, 0.1);
+  --gwp-pro-grad: linear-gradient(135deg, #1d4ed8 0%, #4f46e5 55%, #0284c7 100%);
+  --gwp-fast-accent: #059669;
+  --gwp-pro-accent: #4f46e5;
+  --gwp-card-bg: #ffffff;
+  --gwp-input-bg: #f1f5f9;
+  --gwp-pill-bg: #e8eef7;
+  --gwp-hover: rgba(15, 23, 42, 0.06);
+  --gwp-shadow: 0 12px 30px -12px rgba(15, 23, 42, 0.18);
+  --gwp-stage-bg: #e9eff7;
+  --gwp-lane-bg: #ffffff;
+  --gwp-lane-alt: #f8fafc;
+}
+
+.gw-pro-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+  background: var(--gwp-bg);
+  color: var(--gwp-ink);
+  position: relative;
+}
+
+/* ============================================================================
+   1. Shared Pro Top Header Bar (/cut and /audio identical structure)
+   ============================================================================ */
+
+.gw-pro-topbar {
+  height: 52px;
+  min-height: 52px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 10px;
+  background: var(--gwp-panel);
+  border-bottom: 1px solid var(--gwp-border);
+  color: var(--gwp-ink);
+  z-index: 40;
+  position: relative;
+}
+
+.gw-topbar-left,
+.gw-topbar-center,
+.gw-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.gw-topbar-left {
+  flex: 1 1 auto;
+}
+
+.gw-topbar-center {
+  flex: 0 0 auto;
+  justify-content: center;
+}
+
+.gw-topbar-right {
+  flex: 1 1 auto;
+  justify-content: flex-end;
+}
+
+.gw-brand-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 8px 4px 5px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--gwp-ink);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.gw-brand-btn:hover {
+  background: var(--gwp-hover);
+  border-color: var(--gwp-border);
+}
+
+.gw-brand-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.05;
+}
+
+.gw-brand-name {
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--gwp-ink);
+  white-space: nowrap;
+}
+
+.gw-brand-sub {
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--gwp-accent);
+}
+
+.gw-topbar-sep {
+  width: 1px;
+  height: 20px;
+  background: var(--gwp-border);
+  flex-shrink: 0;
+}
+
+.gw-proj-group {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.gw-proj-input {
+  width: 126px;
+  min-width: 82px;
+  max-width: 158px;
+  height: 28px;
+  padding: 0 7px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--gwp-ink);
+  font-size: 0.8rem;
+  font-weight: 700;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.gw-proj-input:hover,
+.gw-proj-input:focus {
+  outline: none;
+  background: var(--gwp-input-bg);
+  border-color: var(--gwp-border-strong);
+}
+
+.gw-r2-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.28);
+  color: #10b981;
+  font-size: 0.64rem;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+:root[data-theme='light'] .gw-r2-badge,
+.cut-light .gw-r2-badge,
+.gw-light .gw-r2-badge {
+  color: #047857;
+  background: rgba(16, 185, 129, 0.11);
+  border-color: rgba(5, 150, 105, 0.28);
+}
+
+.gw-hdr-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--gwp-panel-alt);
+  border: 1px solid var(--gwp-border);
+  flex-shrink: 0;
+}
+
+.gw-hdr-icon-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--gwp-ink-sec);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 110ms ease, color 110ms ease, border-color 110ms ease;
+}
+
+.gw-hdr-icon-btn:hover:not(:disabled) {
+  background: var(--gwp-hover);
+  color: var(--gwp-ink);
+}
+
+.gw-hdr-icon-btn.active {
+  background: var(--gwp-accent-soft);
+  color: var(--gwp-accent);
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+.gw-hdr-icon-btn.play-active {
+  background: var(--gwp-accent-strong);
+  color: #ffffff;
+}
+
+.gw-hdr-icon-btn.rec-active {
+  background: #ef4444;
+  color: #ffffff;
+}
+
+.gw-hdr-icon-btn:disabled {
+  opacity: 0.36;
+  cursor: not-allowed;
+}
+
+.gw-timecode-pill {
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  background: var(--gwp-input-bg);
+  border: 1px solid var(--gwp-border);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--gwp-accent);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.gw-hdr-action-btn {
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--gwp-border-strong);
+  background: var(--gwp-panel-elev);
+  color: var(--gwp-ink);
+  font-size: 0.72rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 120ms ease, border-color 120ms ease, transform 120ms ease;
+}
+
+.gw-hdr-action-btn:hover:not(:disabled) {
+  background: var(--gwp-hover);
+  border-color: var(--gwp-accent);
+}
+
+.gw-hdr-action-btn.ai {
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.16), rgba(14, 165, 233, 0.16));
+  border-color: rgba(99, 102, 241, 0.38);
+  color: #a5b4fc;
+}
+
+:root[data-theme='light'] .gw-hdr-action-btn.ai,
+.cut-light .gw-hdr-action-btn.ai,
+.gw-light .gw-hdr-action-btn.ai {
+  color: #4338ca;
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.1), rgba(14, 165, 233, 0.1));
+}
+
+.gw-hdr-action-btn.primary {
+  background: var(--gwp-pro-grad);
+  border-color: transparent;
+  color: #ffffff;
+  box-shadow: 0 4px 14px -4px rgba(37, 99, 235, 0.65);
+}
+
+.gw-hdr-action-btn.primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+  transform: translateY(-0.5px);
+}
+
+.gw-hdr-action-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* ============================================================================
+   2. Prominent High-Contrast Mode Switcher: [ Fast Mode | Pro Mode (...) ]
+   ============================================================================ */
+
+.gw-mode-switch-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.gw-mode-pill-track {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--gwp-pill-bg);
+  border: 1.5px solid var(--gwp-border-strong);
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.28),
+    0 0 0 1px rgba(56, 189, 248, 0.08);
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.gw-mode-switch-wrap.is-pro .gw-mode-pill-track {
+  border-color: rgba(99, 102, 241, 0.62);
+  box-shadow:
+    0 0 18px -4px rgba(99, 102, 241, 0.55),
+    inset 0 1px 2px rgba(0, 0, 0, 0.22);
+}
+
+.gw-mode-switch-wrap.is-fast .gw-mode-pill-track {
+  border-color: rgba(16, 185, 129, 0.45);
+  box-shadow: 0 0 14px -6px rgba(16, 185, 129, 0.42);
+}
+
+.gw-mode-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--gwp-border);
+  flex-shrink: 0;
+}
+
+.gw-mode-pill-btn {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: var(--gwp-ink-muted);
+  font-size: 0.73rem;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 150ms ease, color 150ms ease, box-shadow 150ms ease;
+}
+
+.gw-mode-pill-btn:hover:not(.active) {
+  color: var(--gwp-ink);
+  background: var(--gwp-hover);
+}
+
+.gw-mode-pill-btn.fast.active {
+  background: linear-gradient(135deg, #059669 0%, #0d9488 100%);
+  color: #ffffff;
+  box-shadow: 0 2px 12px -2px rgba(16, 185, 129, 0.7);
+}
+
+.gw-mode-pill-btn.pro.active {
+  background: var(--gwp-pro-grad);
+  color: #ffffff;
+  box-shadow: 0 2px 14px -2px rgba(99, 102, 241, 0.78);
+}
+
+.gw-mode-engine-tag {
+  font-weight: 700;
+  opacity: 0.92;
+}
+
+.gw-mode-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--gwp-ink-muted);
+  opacity: 0.4;
+  transition: all 160ms ease;
+}
+
+.gw-mode-dot.fast.on {
+  opacity: 1;
+  background: #6ee7b7;
+  box-shadow: 0 0 8px #34d399;
+}
+
+.gw-mode-dot.pro.on {
+  opacity: 1;
+  background: #bae6fd;
+  box-shadow: 0 0 9px #38bdf8;
+}
+
+.gw-mode-tooltip {
+  position: absolute;
+  top: calc(100% + 9px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: 318px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  background: var(--gwp-panel-elev);
+  border: 1px solid var(--gwp-border-strong);
+  box-shadow: var(--gwp-shadow);
+  color: var(--gwp-ink);
+  font-size: 0.73rem;
+  line-height: 1.45;
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.gw-mode-tooltip-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.gw-mode-tooltip-row .gw-mode-dot {
+  margin-top: 5px;
+}
+
+.gw-mode-tooltip-foot {
+  padding-top: 7px;
+  border-top: 1px solid var(--gwp-border);
+  font-size: 0.68rem;
+  color: var(--gwp-ink-muted);
+}
+
+/* ============================================================================
+   3. Shared Left Vertical Tool Icon Rail (7 Tools)
+   ============================================================================ */
+
+.gw-pro-rail {
+  width: 58px;
+  min-width: 58px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 4px;
+  background: var(--gwp-panel-alt);
+  border-right: 1px solid var(--gwp-border);
+  overflow-y: auto;
+}
+
+.gw-rail-btn {
+  width: 50px;
+  min-height: 46px;
+  padding: 5px 2px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--gwp-ink-muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.gw-rail-btn:hover {
+  background: var(--gwp-hover);
+  color: var(--gwp-ink);
+}
+
+.gw-rail-btn.active {
+  background: var(--gwp-accent-soft);
+  border-color: rgba(56, 189, 248, 0.35);
+  color: var(--gwp-accent);
+}
+
+.gw-rail-btn span {
+  font-size: 0.6rem;
+  font-weight: 700;
+  line-height: 1.05;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 48px;
+}
+
+/* ============================================================================
+   4. Shared Right "PRO ENGINE" Panel (FilmCraft / SoundCraft)
+   ============================================================================ */
+
+.gw-pro-engine-panel {
+  width: 318px;
+  min-width: 268px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--gwp-panel);
+  border-left: 1px solid var(--gwp-border);
+  color: var(--gwp-ink);
+  overflow: hidden;
+}
+
+.gw-engine-head {
+  padding: 9px 11px;
+  border-bottom: 1px solid var(--gwp-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  background: var(--gwp-panel-alt);
+  flex-shrink: 0;
+}
+
+.gw-engine-title-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.gw-engine-kicker {
+  font-size: 0.67rem;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--gwp-ink);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.gw-wasm-accel-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.6rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.34);
+  color: #34d399;
+  white-space: nowrap;
+}
+
+:root[data-theme='light'] .gw-wasm-accel-badge,
+.cut-light .gw-wasm-accel-badge,
+.gw-light .gw-wasm-accel-badge {
+  color: #047857;
+  background: rgba(16, 185, 129, 0.12);
+}
+
+.gw-engine-tabs {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--gwp-input-bg);
+  border: 1px solid var(--gwp-border);
+}
+
+.gw-engine-tab-btn {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: none;
+  background: transparent;
+  color: var(--gwp-ink-muted);
+  font-size: 0.66rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.gw-engine-tab-btn.active {
+  background: var(--gwp-accent-strong);
+  color: #ffffff;
+}
+
+.gw-engine-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gw-engine-card {
+  border-radius: 11px;
+  border: 1px solid var(--gwp-border);
+  background: var(--gwp-card-bg);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gw-engine-card.enabled {
+  border-color: rgba(56, 189, 248, 0.38);
+}
+
+.gw-engine-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gw-engine-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: var(--gwp-ink);
+}
+
+.gw-engine-toggle {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--gwp-border-strong);
+  background: var(--gwp-input-bg);
+  color: var(--gwp-ink-muted);
+  font-size: 0.64rem;
+  font-weight: 800;
+  cursor: pointer;
+  transition: all 120ms ease;
+}
+
+.gw-engine-toggle.on {
+  background: rgba(16, 185, 129, 0.18);
+  border-color: rgba(16, 185, 129, 0.5);
+  color: #10b981;
+}
+
+/* Broadcast Scopes + Stereo Audio Master Meter in FilmCraft Pro Panel */
+.gw-scope-box {
+  position: relative;
+  border-radius: 9px;
+  overflow: hidden;
+  border: 1px solid var(--gwp-border);
+  background: #05080f;
+  height: 118px;
+}
+
+.gw-scope-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.gw-scope-pills {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.gw-scope-pill {
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid var(--gwp-border);
+  background: transparent;
+  color: var(--gwp-ink-muted);
+  font-size: 0.61rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.gw-scope-pill.active {
+  background: var(--gwp-accent-soft);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: var(--gwp-accent);
+}
+
+/* 4 Color Grading Wheels Grid (Lift, Gamma, Gain, Saturation) */
+.gw-wheels-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.gw-wheels-grid .cut-wheel-card {
+  padding: 7px;
+  border-radius: 9px;
+  background: var(--gwp-panel-alt);
+  border: 1px solid var(--gwp-border);
+}
+
+.gw-wheels-grid .cut-color-wheel {
+  width: 82px;
+  height: 82px;
+  margin: 2px auto;
+}
+
+.gw-sat-wheel-card {
+  padding: 7px;
+  border-radius: 9px;
+  background: var(--gwp-panel-alt);
+  border: 1px solid var(--gwp-border);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.gw-sat-ring-wrap {
+  width: 82px;
+  height: 82px;
+  margin: 2px auto;
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+
+.gw-sat-ring-value {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: var(--gwp-ink);
+}
+
+/* Stereo Meter Strip */
+.gw-stereo-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.gw-meter-row {
+  display: grid;
+  grid-template-columns: 16px 1fr 40px;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.63rem;
+  font-family: var(--font-mono);
+  color: var(--gwp-ink-muted);
+}
+
+.gw-meter-track {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--gwp-input-bg);
+  border: 1px solid var(--gwp-border);
+  overflow: hidden;
+}
+
+.gw-meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #10b981 0%, #38bdf8 55%, #f59e0b 82%, #ef4444 100%);
+  transition: width 75ms linear;
+}
+
+/* Visual Rotary Knobs for SoundCraft Pro Engine */
+.gw-knob-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.gw-knob-grid.cols-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.gw-knob-grid.cols-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.gw-knob-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 4px;
+  border-radius: 8px;
+  background: var(--gwp-panel-alt);
+  border: 1px solid var(--gwp-border);
+}
+
+.gw-knob-dial {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  cursor: ns-resize;
+  user-select: none;
+}
+
+.gw-knob-val {
+  font-family: var(--font-mono);
+  font-size: 0.61rem;
+  font-weight: 700;
+  color: var(--gwp-accent);
+}
+
+.gw-knob-label {
+  font-size: 0.62rem;
+  font-weight: 700;
+  color: var(--gwp-ink-sec);
+  text-align: center;
+  white-space: nowrap;
+}
+
+.gw-knob-slider {
+  width: 100%;
+  height: 4px;
+  accent-color: var(--gwp-accent);
+  cursor: pointer;
+}
+
+/* ============================================================================
+   5. /cut Collapsible Media Folders (Footage, B-Roll, Audio)
+   ============================================================================ */
+
+.gw-folder-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px;
+}
+
+.gw-folder-card {
+  border-radius: 9px;
+  border: 1px solid var(--gwp-border);
+  background: var(--gwp-panel-alt);
+  overflow: hidden;
+}
+
+.gw-folder-trigger {
+  width: 100%;
+  padding: 7px 9px;
+  border: none;
+  background: transparent;
+  color: var(--gwp-ink);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.gw-folder-trigger:hover {
+  background: var(--gwp-hover);
+}
+
+.gw-folder-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gw-folder-count {
+  font-family: var(--font-mono);
+  font-size: 0.63rem;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--gwp-input-bg);
+  color: var(--gwp-ink-muted);
+}
+
+.gw-folder-body {
+  padding: 6px 8px 8px;
+  border-top: 1px solid var(--gwp-border);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+/* ============================================================================
+   6. /audio 3-Panel Clean Workspace + Multi-Track Waveform Stage
+   ============================================================================ */
+
+.gw-audio-main {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.gw-audio-left-panel {
+  width: 268px;
+  min-width: 224px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--gwp-panel);
+  border-right: 1px solid var(--gwp-border);
+  overflow: hidden;
+}
+
+.gw-left-panel-head {
+  padding: 9px 11px;
+  border-bottom: 1px solid var(--gwp-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  background: var(--gwp-panel-alt);
+  font-size: 0.74rem;
+  font-weight: 800;
+}
+
+.gw-left-panel-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gw-audio-stage-col {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--gwp-stage-bg);
+  overflow: hidden;
+}
+
+.gw-stage-toolbar {
+  height: 38px;
+  flex-shrink: 0;
+  padding: 0 12px;
+  background: var(--gwp-panel);
+  border-bottom: 1px solid var(--gwp-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gw-stage-toolbar-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gw-stage-chip {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--gwp-border);
+  background: var(--gwp-panel-alt);
+  color: var(--gwp-ink-sec);
+  font-size: 0.68rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.gw-stage-chip:hover {
+  border-color: var(--gwp-accent);
+  color: var(--gwp-ink);
+}
+
+.gw-stage-chip.active {
+  background: var(--gwp-accent-soft);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: var(--gwp-accent);
+}
+
+.gw-wf-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.gw-wf-ruler-row {
+  display: flex;
+  height: 30px;
+  flex-shrink: 0;
+  background: var(--gwp-panel-alt);
+  border-bottom: 1px solid var(--gwp-border);
+}
+
+.gw-wf-header-spacer {
+  width: 236px;
+  min-width: 236px;
+  flex-shrink: 0;
+  padding: 0 12px 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-right: 1px solid var(--gwp-border);
+  font-size: 0.66rem;
+  font-weight: 800;
+  color: var(--gwp-ink-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.gw-wf-ruler-scroll {
+  flex: 1 1 auto;
+  overflow: hidden;
+  position: relative;
+  cursor: ew-resize;
+}
+
+.gw-wf-tracks-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.gw-wf-track-row {
+  display: flex;
+  min-height: 92px;
+  border-bottom: 1px solid var(--gwp-border);
+  background: var(--gwp-lane-bg);
+}
+
+.gw-wf-track-row:nth-child(even) {
+  background: var(--gwp-lane-alt);
+}
+
+.gw-wf-track-row.selected {
+  box-shadow: inset 3px 0 0 var(--gwp-accent);
+}
+
+.gw-wf-track-head {
+  width: 236px;
+  min-width: 236px;
+  flex-shrink: 0;
+  padding: 8px 14px 8px 10px;
+  background: var(--gwp-panel);
+  border-right: 1px solid var(--gwp-border);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.gw-wf-track-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.gw-wf-track-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.gw-wf-track-code {
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  font-weight: 800;
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+.gw-wf-track-name {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--gwp-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gw-wf-track-controls {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.gw-sm-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  border: 1px solid var(--gwp-border-strong);
+  background: var(--gwp-panel-alt);
+  color: var(--gwp-ink-muted);
+  font-size: 0.64rem;
+  font-weight: 800;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+
+.gw-sm-btn.solo.active {
+  background: #f59e0b;
+  border-color: #f59e0b;
+  color: #111827;
+}
+
+.gw-sm-btn.mute.active {
+  background: #ef4444;
+  border-color: #ef4444;
+  color: #ffffff;
+}
+
+.gw-wf-vol-slider {
+  flex: 1 1 auto;
+  height: 4px;
+  accent-color: var(--gwp-accent);
+  cursor: pointer;
+}
+
+.gw-wf-lane {
+  flex: 1 1 auto;
+  position: relative;
+  min-height: 92px;
+  background-image: linear-gradient(to right, var(--gwp-border) 1px, transparent 1px);
+  background-size: 88px 100%;
+}
+
+.gw-wf-clip {
+  position: absolute;
+  top: 9px;
+  bottom: 9px;
+  border-radius: 9px;
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
+  overflow: hidden;
+  cursor: grab;
+  display: flex;
+  flex-direction: column;
+  padding: 5px 8px;
+  box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.35);
+}
+
+.gw-wf-clip.selected {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px var(--gwp-accent), 0 8px 18px -6px rgba(0, 0, 0, 0.45);
+}
+
+.gw-wf-clip-title {
+  font-size: 0.68rem;
+  font-weight: 800;
+  color: #ffffff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  z-index: 2;
+}
+
+.gw-wf-bars {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-top: 3px;
+}
+
+.gw-wf-bar {
+  flex: 1 1 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.82);
+  min-height: 4px;
+}
+
+.gw-wf-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: #f43f5e;
+  pointer-events: none;
+  z-index: 15;
+  box-shadow: 0 0 10px rgba(244, 63, 94, 0.7);
+}
+
+.gw-wf-scrubber-bar {
+  padding: 8px 12px;
+  background: var(--gwp-panel);
+  border-top: 1px solid var(--gwp-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-shrink: 0;
+}
+
+.gw-scrubber-main {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.gw-big-scrubber {
+  flex: 1 1 auto;
+  height: 8px;
+  accent-color: #f43f5e;
+  cursor: pointer;
+}
+
+.gw-stage-meters-box {
+  width: 220px;
+  flex-shrink: 0;
+}
+
+/* ============================================================================
+   7. Slim Bottom Status Bar (Identical on /cut and /audio)
+   ============================================================================ */
+
+.gw-pro-statusbar {
+  height: 28px;
+  min-height: 28px;
+  flex-shrink: 0;
+  padding: 0 12px;
+  background: var(--gwp-panel-alt);
+  border-top: 1px solid var(--gwp-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.67rem;
+  color: var(--gwp-ink-muted);
+  z-index: 30;
+}
+
+.gw-sb-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.gw-sb-group.right {
+  justify-content: flex-end;
+}
+
+.gw-sb-center {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.gw-sb-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.gw-sb-item.ok {
+  color: #10b981;
+}
+
+:root[data-theme='light'] .gw-sb-item.ok,
+.cut-light .gw-sb-item.ok,
+.gw-light .gw-sb-item.ok {
+  color: #047857;
+}
+
+.gw-sb-item.loading {
+  color: #38bdf8;
+}
+
+.gw-sb-item.warn {
+  color: #f59e0b;
+}
+
+.gw-sb-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: currentColor;
+  box-shadow: 0 0 6px currentColor;
+}
+
+.gw-sb-sep {
+  width: 1px;
+  height: 12px;
+  background: var(--gwp-border);
+}
+
+.gw-sb-page-pill {
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--gwp-ink-muted);
+  font-size: 0.65rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.gw-sb-page-pill:hover {
+  background: var(--gwp-hover);
+  color: var(--gwp-ink);
+}
+
+.gw-sb-page-pill.active {
+  background: var(--gwp-accent-soft);
+  border-color: rgba(56, 189, 248, 0.35);
+  color: var(--gwp-accent);
+}
+
+/* ============================================================================
+   8. Pro Mode Embedded WASM Frame (FilmCraft / SoundCraft via R2)
+   ============================================================================ */
+
+.gw-pro-wasm-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--gwp-stage-bg);
+  overflow: hidden;
+}
+
+.gw-pro-wasm-bar {
+  height: 36px;
+  flex-shrink: 0;
+  padding: 0 12px;
+  background: var(--gwp-panel-alt);
+  border-bottom: 1px solid var(--gwp-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.gw-pro-wasm-bar-left,
+.gw-pro-wasm-bar-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.gw-pro-wasm-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--gwp-pro-grad);
+  color: #ffffff;
+  font-size: 0.66rem;
+  font-weight: 800;
+}
+
+.gw-pro-wasm-meta {
+  font-size: 0.66rem;
+  color: var(--gwp-ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gw-pro-wasm-sync-pill,
+.gw-pro-wasm-origin-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--gwp-border);
+  background: var(--gwp-panel);
+  font-size: 0.65rem;
+  font-weight: 700;
+  color: var(--gwp-ink-sec);
+  white-space: nowrap;
+}
+
+.gw-pro-wasm-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 0.66rem;
+  font-weight: 700;
+  color: var(--gwp-accent);
+}
+
+.gw-pro-wasm-action {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--gwp-border-strong);
+  background: var(--gwp-panel);
+  color: var(--gwp-ink);
+  font-size: 0.66rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.gw-pro-wasm-action.primary {
+  background: var(--gwp-accent-strong);
+  border-color: transparent;
+  color: #ffffff;
+}
+
+.gw-pro-wasm-viewport {
+  flex: 1 1 auto;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+}
+
+.gw-pro-wasm-iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+}
+
+.gw-pro-wasm-overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(9, 13, 22, 0.86);
+  backdrop-filter: blur(8px);
+  z-index: 10;
+}
+
+:root[data-theme='light'] .gw-pro-wasm-overlay,
+.cut-light .gw-pro-wasm-overlay,
+.gw-light .gw-pro-wasm-overlay {
+  background: rgba(241, 245, 249, 0.9);
+}
+
+.gw-pro-wasm-card {
+  width: min(420px, 90vw);
+  padding: 24px 22px;
+  border-radius: 16px;
+  background: var(--gwp-panel);
+  border: 1px solid var(--gwp-border-strong);
+  box-shadow: var(--gwp-shadow);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 11px;
+  text-align: center;
+}
+
+.gw-pro-wasm-card h3 {
+  margin: 0;
+  font-size: 0.96rem;
+  font-weight: 800;
+  color: var(--gwp-ink);
+}
+
+.gw-pro-wasm-progress-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--gwp-input-bg);
+  overflow: hidden;
+}
+
+.gw-pro-wasm-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--gwp-pro-grad);
+  transition: width 120ms ease;
+}
+
+.gw-pro-wasm-status-text {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--gwp-accent);
+}
+
+.gw-pro-wasm-sub {
+  margin: 0;
+  font-size: 0.7rem;
+  color: var(--gwp-ink-muted);
+  line-height: 1.4;
+}
+
+.gw-pro-wasm-err {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #f87171;
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.gw-pro-wasm-card-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* ============================================================================
+   9. Center Viewer HUD Badges (/cut 16:9 monitor overlay enhancements)
+   ============================================================================ */
+
+.gw-cut-viewer-col {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+.gw-cut-viewer-hud {
+  height: 30px;
+  flex-shrink: 0;
+  padding: 0 10px;
+  background: var(--gwp-panel-alt);
+  border-bottom: 1px solid var(--gwp-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.67rem;
+  color: var(--gwp-ink-muted);
+}
+
+.gw-cut-hud-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gw-hud-pill {
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--gwp-panel);
+  border: 1px solid var(--gwp-border);
+  font-family: var(--font-mono);
+  font-size: 0.63rem;
+  font-weight: 700;
+  color: var(--gwp-ink-sec);
+}
+
+.gw-hud-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: 120px;
+}
+
+.gw-hud-meter-bar {
+  flex: 1 1 auto;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--gwp-input-bg);
+  border: 1px solid var(--gwp-border);
+  overflow: hidden;
+}
+
+.gw-hud-meter-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #10b981 0%, #38bdf8 60%, #f59e0b 85%, #ef4444 100%);
+  transition: width 70ms linear;
+}
+
+/* Compact Library / Presets rows in /audio left panel */
+.gw-lib-item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--gwp-border);
+  background: var(--gwp-panel-elev);
+  font-size: 0.72rem;
+}
+
+.gw-lib-item-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.gw-lib-item-name {
+  font-weight: 700;
+  color: var(--gwp-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gw-lib-item-sub {
+  font-size: 0.63rem;
+  color: var(--gwp-ink-muted);
+  font-family: var(--font-mono);
+}
+
+.gw-lib-item-actions {
+  display: inline-flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.gw-mini-pill-btn {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--gwp-border-strong);
+  background: var(--gwp-panel);
+  color: var(--gwp-ink);
+  font-size: 0.64rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.gw-mini-pill-btn:hover {
+  border-color: var(--gwp-accent);
+  color: var(--gwp-accent);
+}
+
+.gw-mini-pill-btn.primary {
+  background: var(--gwp-accent-strong);
+  border-color: transparent;
+  color: #ffffff;
+}
+
+/* Responsive tightening so top bar never overflows on 1280px viewports */
+@media (max-width: 1360px) {
+  .gw-r2-badge {
+    display: none;
+  }
+  .gw-proj-input {
+    width: 102px;
+  }
+  .gw-brand-sub {
+    display: none;
+  }
+}
+
+@media (max-width: 1120px) {
+  .gw-hdr-action-btn .gw-hide-sm {
+    display: none;
+  }
+}

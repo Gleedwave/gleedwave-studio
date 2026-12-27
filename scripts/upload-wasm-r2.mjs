@@ -120,18 +120,46 @@ const ENGINE_SPECS = {
       path.join(ROOT, '_tmp_sources/filmcraft/target/web/dist'),
     ],
   },
+  'audio-full': {
+    id: 'audio-full',
+    gleedwaveName: 'Gleedwave Audio Full Desktop Mode',
+    route: '/audio',
+    mode: 'embedded-canvas',
+    upstreamRepo: 'storytold/soundcraft',
+    licenseDir: path.join(ROOT, 'THIRD_PARTY_LICENSES/artcraft-upstream/soundcraft'),
+    candidateSources: [
+      path.join(ROOT, 'wasm-engines/audio-full/dist'),
+      path.join(ROOT, '_tmp_sources/soundcraft/dist/web'),
+    ],
+  },
+  'cut-full': {
+    id: 'cut-full',
+    gleedwaveName: 'Gleedwave Cut Full Desktop Mode',
+    route: '/cut',
+    mode: 'embedded-canvas',
+    upstreamRepo: 'storytold/filmcraft',
+    licenseDir: path.join(ROOT, 'THIRD_PARTY_LICENSES/artcraft-upstream/filmcraft'),
+    candidateSources: [
+      path.join(ROOT, 'wasm-engines/cut-full/dist'),
+      path.join(ROOT, '_tmp_sources/filmcraft/target/web/dist'),
+    ],
+  },
 };
 
 function resolveSelectedEngines() {
   if (ENGINE_ARG === 'all') {
     if (SOURCE_OVERRIDE) {
-      throw new Error('--source can only be used with a single --engine (audio|stage|code|cut).');
+      throw new Error(
+        '--source can only be used with a single --engine (audio|stage|code|cut|audio-full|cut-full).',
+      );
     }
     return Object.values(ENGINE_SPECS);
   }
   const spec = ENGINE_SPECS[ENGINE_ARG];
   if (!spec) {
-    throw new Error(`Unknown --engine "${ENGINE_ARG}". Expected one of: audio, stage, code, cut, all.`);
+    throw new Error(
+      `Unknown --engine "${ENGINE_ARG}". Expected one of: audio, stage, code, cut, audio-full, cut-full, all.`,
+    );
   }
   return [spec];
 }

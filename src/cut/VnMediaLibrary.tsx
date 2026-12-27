@@ -27,6 +27,8 @@ import {
   HardDrive,
   Maximize2,
   Filter,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react';
 import {
   DEFAULT_COLOR_GRADE,
@@ -215,6 +217,17 @@ export function VnMediaLibrary({
     'stock:warm-sunset',
     'stock:dark-studio-grid',
   ]);
+  const [openFolders, setOpenFolders] = useState<{
+    footage: boolean;
+    broll: boolean;
+    audio: boolean;
+  }>({
+    footage: true,
+    broll: true,
+    audio: true,
+  });
+  const toggleFolder = (key: 'footage' | 'broll' | 'audio') =>
+    setOpenFolders((prev) => ({ ...prev, [key]: !prev[key] }));
 
   // Sync sub-section when parent requests a specific sub-tab (e.g. SRT captions or Transitions)
   useEffect(() => {
@@ -547,8 +560,166 @@ export function VnMediaLibrary({
               )}
             </nav>
 
-            {/* 3-Column Crisp Thumbnail Grid */}
+            {/* 3-Column Crisp Thumbnail Grid + Collapsible Project Folders */}
             <div className="nle-grid-pane">
+              {/* Collapsible Media Folders: Footage, B-Roll, Audio */}
+              <div className="gw-folder-list" id="cut-media-folders">
+                {/* Footage Folder */}
+                <div className="gw-folder-card">
+                  <button
+                    id="cut-folder-footage-btn"
+                    type="button"
+                    className="gw-folder-trigger"
+                    aria-expanded={openFolders.footage}
+                    onClick={() => toggleFolder('footage')}
+                  >
+                    <span className="gw-folder-left">
+                      {openFolders.footage ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                      <Film size={12} color="#3b82f6" />
+                      <span>Footage</span>
+                    </span>
+                    <span className="gw-folder-count">
+                      {mediaBin.filter((m) => m.kind === 'video').length + SAMPLE_CLIP_CATALOG.length}
+                    </span>
+                  </button>
+                  {openFolders.footage && (
+                    <div className="gw-folder-body">
+                      {mediaBin
+                        .filter((m) => m.kind === 'video')
+                        .slice(0, 4)
+                        .map((asset) => (
+                          <div key={asset.id} className="gw-lib-item-row">
+                            <span className="gw-lib-item-name">{asset.name}</span>
+                            <button
+                              type="button"
+                              className="gw-mini-pill-btn primary"
+                              onClick={() => onAddAssetToTimeline(asset, 'V1')}
+                            >
+                              + V1
+                            </button>
+                          </div>
+                        ))}
+                      {mediaBin.filter((m) => m.kind === 'video').length === 0 && (
+                        <div className="gw-lib-item-row">
+                          <span className="gw-lib-item-sub">Import footage or add a studio clip</span>
+                          <button
+                            type="button"
+                            className="gw-mini-pill-btn primary"
+                            onClick={() => onGenerateSample('warm-sunset', 'V1')}
+                          >
+                            + Clip
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* B-Roll Folder (with StockPhotoPicker shortcut) */}
+                <div className="gw-folder-card">
+                  <button
+                    id="cut-folder-broll-btn"
+                    type="button"
+                    className="gw-folder-trigger"
+                    aria-expanded={openFolders.broll}
+                    onClick={() => toggleFolder('broll')}
+                  >
+                    <span className="gw-folder-left">
+                      {openFolders.broll ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                      <Layers size={12} color="#8b5cf6" />
+                      <span>B-Roll</span>
+                    </span>
+                    <span className="gw-folder-count">
+                      {mediaBin.filter((m) => m.kind === 'image').length}
+                    </span>
+                  </button>
+                  {openFolders.broll && (
+                    <div className="gw-folder-body">
+                      {mediaBin
+                        .filter((m) => m.kind === 'image')
+                        .slice(0, 3)
+                        .map((asset) => (
+                          <div key={asset.id} className="gw-lib-item-row">
+                            <span className="gw-lib-item-name">{asset.name}</span>
+                            <button
+                              type="button"
+                              className="gw-mini-pill-btn primary"
+                              onClick={() => onAddAssetToTimeline(asset, 'V2')}
+                            >
+                              + V2
+                            </button>
+                          </div>
+                        ))}
+                      <div className="gw-lib-item-row">
+                        <span className="gw-lib-item-sub">Stock B-Roll &amp; Stills</span>
+                        <button
+                          id="cut-folder-stock-picker-btn"
+                          type="button"
+                          className="gw-mini-pill-btn"
+                          onClick={() =>
+                            onOpenStockPhotos ? onOpenStockPhotos() : onChangeTab('photos')
+                          }
+                        >
+                          <ImageIcon size={10} />
+                          <span>Stock Photos</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Audio Folder */}
+                <div className="gw-folder-card">
+                  <button
+                    id="cut-folder-audio-btn"
+                    type="button"
+                    className="gw-folder-trigger"
+                    aria-expanded={openFolders.audio}
+                    onClick={() => toggleFolder('audio')}
+                  >
+                    <span className="gw-folder-left">
+                      {openFolders.audio ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                      <Music size={12} color="#10b981" />
+                      <span>Audio</span>
+                    </span>
+                    <span className="gw-folder-count">
+                      {mediaBin.filter((m) => m.kind === 'audio').length + BUILTIN_SFX_PRESETS.length}
+                    </span>
+                  </button>
+                  {openFolders.audio && (
+                    <div className="gw-folder-body">
+                      {mediaBin
+                        .filter((m) => m.kind === 'audio')
+                        .slice(0, 3)
+                        .map((asset) => (
+                          <div key={asset.id} className="gw-lib-item-row">
+                            <span className="gw-lib-item-name">{asset.name}</span>
+                            <button
+                              type="button"
+                              className="gw-mini-pill-btn primary"
+                              onClick={() => onAddAssetToTimeline(asset, 'A1')}
+                            >
+                              + A1
+                            </button>
+                          </div>
+                        ))}
+                      {mediaBin.filter((m) => m.kind === 'audio').length === 0 && (
+                        <div className="gw-lib-item-row">
+                          <span className="gw-lib-item-sub">Dialogue, Music &amp; Built-in SFX</span>
+                          <button
+                            type="button"
+                            className="gw-mini-pill-btn"
+                            onClick={() => onChangeTab('audio')}
+                          >
+                            Browse SFX
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+
               {filteredUserAssets.length > 0 && (
                 <div className="vn-lib-section">
                   <div className="vn-lib-section-label">

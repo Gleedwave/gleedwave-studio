@@ -13,7 +13,6 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import type { StudioHandoffState } from '../utils/studioRouter';
 import type { FFmpeg } from '@ffmpeg/ffmpeg';
 import {
-  ArrowLeft,
   FolderOpen,
   Scissors,
   Palette,
@@ -30,15 +29,37 @@ import {
   CloudUpload,
   Check,
   Loader2,
-  Subtitles,
-  Send,
   ChevronDown,
   Image as ImageIcon,
   LayoutTemplate,
   Undo2,
   Redo2,
+  Play,
+  Pause,
+  SkipBack,
+  SkipForward,
+  Sparkles,
+  HardDrive,
+  Film,
+  Wand2,
+  Music,
+  Type,
+  SlidersHorizontal,
+  Volume2,
 } from 'lucide-react';
 import { useStudioProject } from '../utils/projectStore';
+import { useStudioPrefs } from '../utils/studioTheme';
+import { GleedwaveEmblem } from '../components/GleedwaveBrand';
+import {
+  StudioModeSwitch,
+  type WorkspaceEngineMode,
+} from '../components/studio/StudioModeSwitch';
+import {
+  ProWasmEngineFrame,
+  type ProEngineSharedState,
+} from '../components/studio/ProWasmEngineFrame';
+import { StudioStatusBar } from '../components/studio/StudioStatusBar';
+import '../components/studio/studioProWorkspace.css';
 import { SubtitleStylerPanel } from '../components/cut/SubtitleStylerModal';
 import { getActiveBrandKit, useBrainStore } from '../utils/brainStore';
 import {
@@ -101,6 +122,7 @@ import {
   dbToGain,
   fmtMonitorTime,
   fmtShortTime,
+  fmtTimecode,
   makeId,
   normalizeCutPersistedState,
 } from '../cut/types';
@@ -147,6 +169,7 @@ import {
   type VnLibraryTab,
 } from '../cut/VnMediaLibrary';
 import { VnInspectorPanel } from '../cut/VnInspectorPanel';
+import { FilmCraftProEnginePanel } from '../cut/FilmCraftProEnginePanel';
 
 const ColorGradingView = lazy(() => import('../cut/ColorGradingView'));
 const AudioMixerView = lazy(() => import('../cut/AudioMixerView'));
@@ -567,6 +590,18 @@ export default function CutPage() {
     return unsub;
   }, []);
 
+  const { prefs: studioPrefs, setTheme: setGlobalStudioTheme } = useStudioPrefs();
+  const [engineMode, setEngineMode] = useState<WorkspaceEngineMode>('fast');
+  const [proEngineStatus, setProEngineStatus] = useState<
+    'idle' | 'loading' | 'ready' | 'error'
+  >('idle');
+  const [rightPanelTab, setRightPanelTab] = useState<'filmcraft' | 'inspector'>(
+    'filmcraft',
+  );
+  const [leftRailTool, setLeftRailTool] = useState<
+    'media' | 'effects' | 'audio' | 'text' | 'color' | 'ai' | 'inspector'
+  >('media');
+
   const [meterLevels, setMeterLevels] = useState<
     Record<'V1' | 'A1' | 'A2' | 'MASTER', number>
   >({ V1: 0, A1: 0, A2: 0, MASTER: 0 });
@@ -596,7 +631,6 @@ export default function CutPage() {
   );
 
   const {
-    darkMode,
     zoom,
     trackHeight = 56,
     trackOrder = DEFAULT_TRACK_ORDER,
@@ -1285,7 +1319,11 @@ export default function CutPage() {
 
   // Live Color Scopes rendering loop (updates on clip grade, playhead, or live LUT hover)
   useEffect(() => {
-    if (activePage !== 'color') return;
+    const scopesVisible =
+      engineMode === 'fast' &&
+      (activePage === 'color' ||
+        (activePage === 'edit' && !rightCollapsed && rightPanelTab === 'filmcraft'));
+    if (!scopesVisible) return;
     let rafId = 0;
     let mountAttempts = 0;
     const grade = hoverPreviewGrade ?? gradingTargetV1?.color ?? DEFAULT_COLOR_GRADE;
@@ -1312,7 +1350,10 @@ export default function CutPage() {
       window.clearTimeout(settleTimer);
     };
   }, [
+    engineMode,
     activePage,
+    rightCollapsed,
+    rightPanelTab,
     scopeMode,
     gradingTargetV1,
     hoverPreviewGrade,
@@ -1322,9 +1363,9 @@ export default function CutPage() {
     scopeRedrawTick,
   ]);
 
-  // Fairlight Peak Meter polling loop (active when Fairlight Audio Mixer modal is open)
+  // Fairlight / FilmCraft Master Peak Meter polling loop
   useEffect(() => {
-    if (!audioMixerOpen) return;
+    if (!audioMixerOpen && shuttleRate === 0) return;
     const dataArr = new Uint8Array(128);
     const interval = window.setInterval(() => {
       const readAnalyser = (track: 'A1' | 'A2'): number => {
@@ -3865,11 +3906,108 @@ export default function CutPage() {
     );
   };
 
+  const effectiveDark = studioPrefs.theme === 'dark';
+  const toggleCutTheme = () => {
+    const nextDark = !effectiveDark;
+    setGlobalStudioTheme(nextDark ? 'dark' : 'light');
+    patchPersisted({ darkMode: nextDark });
+  };
+
+  const aspectDims = ASPECT_RATIO_DIMENSIONS[aspectRatio] ?? { width: 1920, height: 1080 };
+  const totalClipCount =
+    v1Clips.length + v2Clips.length + a1Clips.length + a2Clips.length + t1Clips.length;
+
+  const cutProSharedState: ProEngineSharedState = {
+    route: '/cut',
+    projectName,
+    theme: effectiveDark ? 'dark' : 'light',
+    playheadSec: playhead,
+    totalDurationSec: totalDuration,
+    mediaCount: mediaBin.length,
+    clips: [
+      ...v1Clips.map((c) => ({
+        id: c.id,
+        name: c.name,
+        track: 'V1 Main Video',
+        startSec: c.start,
+        durationSec: c.duration,
+        kind: c.kind,
+      })),
+      ...v2Clips.map((c) => ({
+        id: c.id,
+        name: c.name,
+        track: 'V2 B-Roll',
+        startSec: c.start,
+        durationSec: c.duration,
+        kind: c.kind,
+      })),
+      ...a1Clips.map((c) => ({
+        id: c.id,
+        name: c.name,
+        track: 'A1 Dialogue',
+        startSec: c.start,
+        durationSec: c.duration,
+        kind: 'audio',
+      })),
+      ...a2Clips.map((c) => ({
+        id: c.id,
+        name: c.name,
+        track: 'A2 Music',
+        startSec: c.start,
+        durationSec: c.duration,
+        kind: 'audio',
+      })),
+      ...t1Clips.map((c) => ({
+        id: c.id,
+        name: c.text,
+        track: 'T1 Titles',
+        startSec: c.start,
+        durationSec: c.duration,
+        kind: 'title',
+      })),
+    ],
+  };
+
+  const handleSelectLeftRailTool = (
+    tool: 'media' | 'effects' | 'audio' | 'text' | 'color' | 'ai' | 'inspector',
+  ) => {
+    setLeftRailTool(tool);
+    if (tool === 'media') {
+      setActivePage('edit');
+      setLibraryTab('media');
+      setLeftCollapsed(false);
+    } else if (tool === 'effects') {
+      setActivePage('edit');
+      setLibraryTab('elements');
+      setLibrarySubTab('effects');
+      setLeftCollapsed(false);
+    } else if (tool === 'audio') {
+      setActivePage('edit');
+      setLibraryTab('audio');
+      setLeftCollapsed(false);
+    } else if (tool === 'text') {
+      setActivePage('edit');
+      setLibraryTab('text');
+      setLeftCollapsed(false);
+    } else if (tool === 'color') {
+      setActivePage('edit');
+      setRightPanelTab('filmcraft');
+      setRightCollapsed(false);
+    } else if (tool === 'ai') {
+      setShowSubtitleModal(true);
+    } else if (tool === 'inspector') {
+      setActivePage('edit');
+      setRightPanelTab('inspector');
+      setRightCollapsed(false);
+    }
+  };
+
   return (
     <div
-      className={`workspace-page cut-pro-shell ${darkMode ? 'cut-dark' : 'cut-light'}`}
+      className={`workspace-page cut-pro-shell gw-pro-shell ${effectiveDark ? 'cut-dark gw-dark' : 'cut-light gw-light'}`}
       data-cut-wasm-engine={cutWasmState.engine}
       data-cut-wasm-source={cutWasmState.source}
+      data-engine-mode={engineMode}
     >
       {/* Hidden file input (supports video, audio, images & SVG overlays) & A1/A2 audio engines */}
       <input
@@ -3884,146 +4022,164 @@ export default function CutPage() {
       <audio ref={audioA1Ref} style={{ display: 'none' }} />
       <audio ref={audioA2Ref} style={{ display: 'none' }} />
 
-      {/* 1. Minimal Top Header Bar (Workspace tabs moved to Resolve-style bottom switcher) */}
-      <header className="vn-top-bar resolve-pro-bar minimal-bar" aria-label="Project Header">
-        <div className="vn-top-left">
+      {/* 1. Unified Pro Top Header Bar (Matches /audio identically) */}
+      <header className="gw-pro-topbar" aria-label="Gleedwave Cut Header">
+        <div className="gw-topbar-left">
           <button
             id="vn-back-home-btn"
             type="button"
-            className="vn-top-icon-btn"
-            title="Back to Studio Home"
+            className="gw-brand-btn"
+            title="Back to Gleedwave Studio Home"
             onClick={() => navigate('/')}
           >
-            <ArrowLeft size={14} />
+            <GleedwaveEmblem size={24} />
+            <span className="gw-brand-meta">
+              <span className="gw-brand-name">Gleedwave Studio</span>
+              <span className="gw-brand-sub">Cut NLE</span>
+            </span>
           </button>
-          <input
-            id="cut-project-name-input"
-            type="text"
-            className="vn-title-input compact"
-            value={projectName}
-            onChange={(e) => setProjectName(e.target.value)}
-            aria-label="Project Title"
-            placeholder="Untitled Project"
-          />
-          <div className="cut-header-undoredo">
+
+          <span className="gw-topbar-sep" aria-hidden="true" />
+
+          <div className="gw-proj-group">
+            <input
+              id="cut-project-name-input"
+              type="text"
+              className="gw-proj-input"
+              value={projectName}
+              onChange={(e) => setProjectName(e.target.value)}
+              aria-label="Project Title"
+              placeholder="Untitled Project"
+            />
+            <span
+              id="cut-r2-saved-badge"
+              className="gw-r2-badge"
+              title="Project synced locally & ready for R2 Drive"
+            >
+              {saveStatus === 'saving' ? (
+                <Loader2 size={10} className="spin" />
+              ) : (
+                <Check size={10} />
+              )}
+              <span>Saved to R2 Drive</span>
+            </span>
+          </div>
+
+          <div className="gw-hdr-cluster" role="group" aria-label="Undo and Redo">
             <button
               id="cut-header-undo-btn"
               type="button"
-              className="vn-top-btn"
+              className="gw-hdr-icon-btn"
               title="Undo (Cmd/Ctrl+Z)"
               aria-label="Undo"
               onClick={handleUndo}
               disabled={past.length === 0}
             >
-              <Undo2 size={12} />
+              <Undo2 size={13} />
             </button>
             <button
               id="cut-header-redo-btn"
               type="button"
-              className="vn-top-btn"
+              className="gw-hdr-icon-btn"
               title="Redo (Cmd/Ctrl+Shift+Z)"
               aria-label="Redo"
               onClick={handleRedo}
               disabled={future.length === 0}
             >
-              <Redo2 size={12} />
+              <Redo2 size={13} />
             </button>
           </div>
-          <span className="vn-save-pill" title="Auto-saved locally to IndexedDB">
-            {saveStatus === 'saving' ? (
-              <Loader2 size={10} className="spin" />
-            ) : (
-              <Check size={10} color="#22c55e" />
-            )}
+
+          <span
+            id="cut-live-timecode"
+            className="gw-timecode-pill"
+            title={`Playhead ${fmtTimecode(playhead)} / Total ${fmtMonitorTime(totalDuration)}`}
+          >
+            {fmtTimecode(playhead)}
           </span>
-          <span className="cut-top-stats-pill mono" title="Sequence duration & clip count">
-            {aspectRatio} · {fmtMonitorTime(totalDuration)} · {v1Clips.length + v2Clips.length}V/{a1Clips.length + a2Clips.length}A
-          </span>
+
+          <div className="gw-hdr-cluster" role="group" aria-label="Transport Controls">
+            <button
+              id="cut-hdr-skip-start"
+              type="button"
+              className="gw-hdr-icon-btn"
+              title="Jump to Start"
+              aria-label="Jump to Start"
+              onClick={() => {
+                setShuttleRate(0);
+                setPlayhead(0);
+              }}
+            >
+              <SkipBack size={12} />
+            </button>
+            <button
+              id="cut-hdr-play-btn"
+              type="button"
+              className={`gw-hdr-icon-btn ${shuttleRate !== 0 ? 'play-active' : ''}`}
+              title={shuttleRate !== 0 ? 'Pause (Space)' : 'Play (Space)'}
+              aria-label={shuttleRate !== 0 ? 'Pause' : 'Play'}
+              onClick={handleTogglePlay}
+            >
+              {shuttleRate !== 0 ? <Pause size={12} /> : <Play size={12} />}
+            </button>
+            <button
+              id="cut-hdr-skip-end"
+              type="button"
+              className="gw-hdr-icon-btn"
+              title="Jump to End"
+              aria-label="Jump to End"
+              onClick={() => {
+                setShuttleRate(0);
+                setPlayhead(totalDuration);
+              }}
+            >
+              <SkipForward size={12} />
+            </button>
+          </div>
         </div>
 
-        <div className="vn-top-right">
-          <button
-            id="cut-proxy-toggle-btn"
-            type="button"
-            className={`vn-top-btn mono ${proxyQuality !== 'full' ? 'active' : ''}`}
-            style={{ width: 'auto', padding: '0 7px', fontSize: '0.66rem', fontWeight: 700 }}
-            title={`Proxy Quality: ${proxyQuality.toUpperCase()} — click to cycle Full / Half / Quarter`}
-            onClick={cycleProxyQuality}
-          >
-            {proxyQuality === 'full' ? 'Full' : proxyQuality === 'half' ? '½x' : '¼x'}
-          </button>
+        {/* Center: Unmistakable Fast Mode / Pro Mode (FilmCraft) Segmented Pill Toggle */}
+        <div className="gw-topbar-center">
+          <StudioModeSwitch
+            idPrefix="cut"
+            mode={engineMode}
+            proEngineName="FilmCraft"
+            proStatus={proEngineStatus}
+            preservedMediaCount={totalClipCount}
+            onChange={(next) => {
+              setEngineMode(next);
+              showCutToast(
+                next === 'pro'
+                  ? `Switched to Pro Mode (FilmCraft WASM via R2) — ${totalClipCount} clips preserved.`
+                  : 'Switched to Fast Mode — instant browser timeline active.',
+              );
+            }}
+          />
+        </div>
 
+        <div className="gw-topbar-right">
           <button
-            id="cut-audio-mixer-btn"
+            id="cut-ai-generate-btn"
             type="button"
-            className={`vn-top-btn ${audioMixerOpen ? 'active' : ''}`}
-            title="Fairlight Audio Mixer, 3-Band EQ & Beat Detection"
-            onClick={() => setAudioMixerOpen((v) => !v)}
-          >
-            <Sliders size={13} />
-          </button>
-
-          <button
-            id="cut-captions-styler-btn"
-            type="button"
-            className="vn-top-btn"
-            title="Import & style .srt / .vtt captions"
+            className="gw-hdr-action-btn ai"
+            title="AI Captions, Smart Cut & Studio Brain Generator"
             onClick={() => setShowSubtitleModal(true)}
           >
-            <Subtitles size={13} />
+            <Sparkles size={13} />
+            <span className="gw-hide-sm">AI Generate</span>
           </button>
 
-          {activePage === 'edit' && (
-            <>
-              <button
-                id="cut-toolbar-toggle-left"
-                type="button"
-                className={`vn-top-btn ${!leftCollapsed ? 'active' : ''}`}
-                title={leftCollapsed ? 'Show Media Browser' : 'Hide Media Browser'}
-                onClick={() => setLeftCollapsed((v) => !v)}
-              >
-                {leftCollapsed ? <PanelLeftOpen size={13} /> : <PanelLeftClose size={13} />}
-              </button>
-              <button
-                id="cut-toolbar-toggle-right"
-                type="button"
-                className={`vn-top-btn ${!rightCollapsed ? 'active' : ''}`}
-                title={rightCollapsed ? 'Show Inspector' : 'Hide Inspector'}
-                onClick={() => setRightCollapsed((v) => !v)}
-              >
-                {rightCollapsed ? <PanelRightOpen size={13} /> : <PanelRightClose size={13} />}
-              </button>
-            </>
-          )}
-          <button
-            id="cut-dark-mode-toggle"
-            type="button"
-            className="vn-top-btn"
-            title="Toggle Dark / Light Workspace"
-            onClick={() => patchPersisted({ darkMode: !darkMode })}
-          >
-            {darkMode ? <Moon size={13} /> : <Sun size={13} />}
-          </button>
-          <button
-            id="cut-shortcuts-btn"
-            type="button"
-            className={`vn-top-btn ${showShortcutsModal ? 'active' : ''}`}
-            title="Keyboard Shortcuts (?)"
-            aria-label="Keyboard Shortcuts"
-            onClick={() => setShowShortcutsModal((v) => !v)}
-          >
-            <HelpCircle size={13} />
-          </button>
           <div className="studio-handoff-anchor">
             <button
-              id="cut-handoff-menu-btn"
+              id="cut-connect-drive-btn"
               type="button"
-              className={`vn-top-btn labeled ${handoffMenuOpen ? 'active' : ''}`}
-              title="Send current frame to Photo, Design, or Drive"
+              className={`gw-hdr-action-btn ${handoffMenuOpen ? 'active' : ''}`}
+              title="Connect Gleedwave R2 Drive & Cross-App Handoff"
               aria-expanded={handoffMenuOpen}
               onClick={() => setHandoffMenuOpen((v) => !v)}
             >
-              <Send size={11} />
+              <HardDrive size={13} />
+              <span className="gw-hide-sm">Connect Drive</span>
               <ChevronDown size={10} />
             </button>
             {handoffMenuOpen && (
@@ -4033,8 +4189,24 @@ export default function CutPage() {
                 onMouseLeave={() => setHandoffMenuOpen(false)}
               >
                 <div className="studio-handoff-menu-head">
-                  Cross-App Handoff (Zero Download)
+                  R2 Drive &amp; Cross-App Handoff
                 </div>
+                <button
+                  id="cut-handoff-drive-btn"
+                  type="button"
+                  role="menuitem"
+                  className="studio-handoff-item"
+                  onClick={() => void handleSaveFrameToDrive()}
+                >
+                  <CloudUpload size={14} />
+                  <span>
+                    <strong>Sync Frame to R2 Drive</strong>
+                    <small>
+                      {DRIVE_API_ENDPOINT ? 'Upload to drive.gleedwave.ai' : 'drive.gleedwave.ai hook'}
+                    </small>
+                  </span>
+                </button>
+                <div className="studio-handoff-sep" />
                 <button
                   id="cut-handoff-photo-btn"
                   type="button"
@@ -4061,41 +4233,54 @@ export default function CutPage() {
                     <small>Set playhead frame as thumbnail / cover</small>
                   </span>
                 </button>
-                <div className="studio-handoff-sep" />
-                <button
-                  id="cut-handoff-drive-btn"
-                  type="button"
-                  role="menuitem"
-                  className="studio-handoff-item"
-                  onClick={() => void handleSaveFrameToDrive()}
-                >
-                  <CloudUpload size={14} />
-                  <span>
-                    <strong>Save to Drive</strong>
-                    <small>
-                      {DRIVE_API_ENDPOINT ? 'Upload to drive.gleedwave.ai' : 'drive.gleedwave.ai hook'}
-                    </small>
-                  </span>
-                </button>
               </div>
             )}
           </div>
+
+          <button
+            id="cut-dark-mode-toggle"
+            type="button"
+            className="gw-hdr-icon-btn"
+            title={effectiveDark ? 'Switch to Light Theme' : 'Switch to Dark Theme'}
+            aria-label={effectiveDark ? 'Switch to Light Theme' : 'Switch to Dark Theme'}
+            onClick={toggleCutTheme}
+          >
+            {effectiveDark ? <Sun size={14} /> : <Moon size={14} />}
+          </button>
+
           <button
             id="cut-export-btn"
             type="button"
-            className={`vn-export-btn ${activePage === 'deliver' ? 'active' : ''}`}
+            className="gw-hdr-action-btn primary"
             disabled={isBusy}
-            onClick={() => handleSwitchPage('deliver')}
-            title="Open Deliver Workspace (MP4, WebM, GIF, Audio)"
+            onClick={() => {
+              setEngineMode('fast');
+              handleSwitchPage('deliver');
+            }}
+            title="Open Deliver & Export Suite (MP4, WebM, GIF, Audio)"
           >
-            <Rocket size={12} />
-            <span>Export</span>
+            <Rocket size={13} />
+            <span>Deliver &amp; Export</span>
           </button>
         </div>
       </header>
 
-      {/* Main Active Resolve 4-Page Workspace */}
-      <div className="cut-nle-root">
+      {/* Pro Mode: Full FilmCraft WASM Engine streamed from R2 (keeps Fast Mode mounted underneath) */}
+      {engineMode === 'pro' && (
+        <ProWasmEngineFrame
+          engineId="cut-full"
+          engineLabel="FilmCraft"
+          sharedState={cutProSharedState}
+          onStatusChange={setProEngineStatus}
+          onReturnFastMode={() => setEngineMode('fast')}
+        />
+      )}
+
+      {/* Main Active Fast Mode Pro NLE Workspace (kept mounted when in Pro Mode to preserve active clips & media) */}
+      <div
+        className="cut-nle-root"
+        style={{ display: engineMode === 'pro' ? 'none' : 'flex' }}
+      >
         {/* 1. MEDIA PAGE: Compact Media Pool + Program Viewer + Dual Timeline Overview Strip */}
         {activePage === 'media' && (
           <MediaPoolView
@@ -4141,9 +4326,40 @@ export default function CutPage() {
           />
         )}
 
-        {/* 2. EDIT PAGE: Left Media Browser | Compact Center Preview Monitor | Right Inspector with Vertical Icon Rail */}
+        {/* 2. EDIT PAGE: Left Icon Rail + Media Library | Center 16:9 Monitor | Right FILMCRAFT PRO ENGINE Panel */}
         {activePage === 'edit' && (
           <div className="cut-upper-flex">
+            {/* Left Vertical Tool Icon Rail (7 Tools) */}
+            <nav
+              id="cut-left-icon-rail"
+              className="gw-pro-rail"
+              aria-label="Cut Tool Rail"
+            >
+              {(
+                [
+                  ['media', 'Media', Film],
+                  ['effects', 'Effects', Wand2],
+                  ['audio', 'Audio', Music],
+                  ['text', 'Text', Type],
+                  ['color', 'Color', Palette],
+                  ['ai', 'AI', Sparkles],
+                  ['inspector', 'Inspector', SlidersHorizontal],
+                ] as const
+              ).map(([id, label, Icon]) => (
+                <button
+                  key={id}
+                  id={`cut-rail-${id}`}
+                  type="button"
+                  className={`gw-rail-btn ${leftRailTool === id ? 'active' : ''}`}
+                  title={label}
+                  onClick={() => handleSelectLeftRailTool(id)}
+                >
+                  <Icon size={17} />
+                  <span>{label}</span>
+                </button>
+              ))}
+            </nav>
+
             {!leftCollapsed && (
               <>
                 <VnMediaLibrary
@@ -4229,7 +4445,81 @@ export default function CutPage() {
               </>
             )}
 
-            {renderProgramViewer({ allowSourceToggle: true, hideTransport: true })}
+            {/* Center 16:9 Preview Monitor with FPS/Resolution Badge + Audio Level Meter */}
+            <div className="gw-cut-viewer-col">
+              <div className="gw-cut-viewer-hud" id="cut-viewer-hud">
+                <div className="gw-cut-hud-badges">
+                  <span className="gw-hud-pill" id="cut-viewer-res-badge">
+                    {aspectDims.width}×{aspectDims.height} · 30fps
+                  </span>
+                  <span className="gw-hud-pill">{aspectRatio}</span>
+                  <button
+                    id="cut-proxy-toggle-btn"
+                    type="button"
+                    className="gw-hud-pill"
+                    style={{ cursor: 'pointer' }}
+                    title={`Proxy Quality: ${proxyQuality.toUpperCase()} — click to cycle`}
+                    onClick={cycleProxyQuality}
+                  >
+                    Proxy: {proxyQuality === 'full' ? 'Full' : proxyQuality === 'half' ? '½x' : '¼x'}
+                  </button>
+                </div>
+
+                <div className="gw-cut-hud-badges">
+                  <div className="gw-hud-meter" title="Live Stereo Master Audio Level">
+                    <Volume2 size={11} color="#10b981" />
+                    <div className="gw-hud-meter-bar">
+                      <div
+                        className="gw-hud-meter-fill"
+                        style={{ width: `${Math.max(5, Math.round(meterLevels.MASTER * 100))}%` }}
+                      />
+                    </div>
+                  </div>
+                  <button
+                    id="cut-audio-mixer-btn"
+                    type="button"
+                    className="gw-hud-pill"
+                    style={{ cursor: 'pointer' }}
+                    title="Open Fairlight Audio Mixer"
+                    onClick={() => setAudioMixerOpen((v) => !v)}
+                  >
+                    Mixer
+                  </button>
+                  <button
+                    id="cut-toolbar-toggle-left"
+                    type="button"
+                    className="gw-hdr-icon-btn"
+                    style={{ width: 22, height: 22 }}
+                    title={leftCollapsed ? 'Show Library' : 'Hide Library'}
+                    onClick={() => setLeftCollapsed((v) => !v)}
+                  >
+                    {leftCollapsed ? <PanelLeftOpen size={12} /> : <PanelLeftClose size={12} />}
+                  </button>
+                  <button
+                    id="cut-toolbar-toggle-right"
+                    type="button"
+                    className="gw-hdr-icon-btn"
+                    style={{ width: 22, height: 22 }}
+                    title={rightCollapsed ? 'Show FilmCraft Panel' : 'Hide FilmCraft Panel'}
+                    onClick={() => setRightCollapsed((v) => !v)}
+                  >
+                    {rightCollapsed ? <PanelRightOpen size={12} /> : <PanelRightClose size={12} />}
+                  </button>
+                  <button
+                    id="cut-shortcuts-btn"
+                    type="button"
+                    className="gw-hdr-icon-btn"
+                    style={{ width: 22, height: 22 }}
+                    title="Keyboard Shortcuts (?)"
+                    onClick={() => setShowShortcutsModal((v) => !v)}
+                  >
+                    <HelpCircle size={12} />
+                  </button>
+                </div>
+              </div>
+
+              {renderProgramViewer({ allowSourceToggle: true, hideTransport: false })}
+            </div>
 
             {!rightCollapsed && (
               <div
@@ -4237,54 +4527,83 @@ export default function CutPage() {
                 className="cut-splitter-v"
                 role="separator"
                 aria-orientation="vertical"
-                aria-label="Resize Preview and Inspector"
+                aria-label="Resize Preview and FilmCraft Engine"
                 onPointerDown={(e) => startSplitterDrag(e, 'right')}
                 onDoubleClick={resetLayoutSizes}
-                title="Drag to resize Preview ↔ Inspector · Double-click to reset defaults"
+                title="Drag to resize Preview ↔ FilmCraft Engine · Double-click to reset defaults"
               />
             )}
 
-            <VnInspectorPanel
-              width={rightWidth}
-              collapsed={rightCollapsed}
-              activeTab={inspectorTab}
-              onChangeTab={setInspectorTab}
-              onToggleCollapse={() => setRightCollapsed((v) => !v)}
-              playhead={playhead}
-              selectedV1={selectedV1 ?? selectedV2}
-              targetV1={gradingTargetV1}
-              selectedAudio={selectedAudioPair}
-              targetVoiceAudio={targetVoiceAudio}
-              selectedT1={selectedT1}
-              selectedO1={selectedO1}
-              linkToggleState={linkToggleState}
-              transformMode={transformMode}
-              sharedColorPresets={sharedColorPresets}
-              activeBrandKit={activeBrandKit}
-              titlePresets={TITLE_PRESETS}
-              onToggleLinkSelected={handleToggleLinkSelected}
-              onToggleTransformMode={() => setTransformMode((v) => !v)}
-              onPatchV1={patchV1Clip}
-              onPatchV1Color={patchV1Color}
-              onPatchV1Transform={patchV1Transform}
-              onPatchAudio={patchAudioClip}
-              onPatchT1={patchT1Clip}
-              onPatchO1={patchO1Clip}
-              onApplyVoiceEffect={handleApplyVoiceEffect}
-              onApplySharedColorPreset={handleApplySharedColorPreset}
-              onChangePresetIntensity={handleChangePresetIntensity}
-              onToggleEffect={handleToggleEffect}
-              onUpdateEffectIntensity={handleUpdateEffectIntensity}
-              onImportCubeFile={(file) => void handleImportCubeFile(file)}
-              onSaveCurrentColorPreset={handleSaveCurrentColorPreset}
-              onDeleteCustomColorPreset={handleDeleteCustomColorPreset}
-              onDropBrandLogo={handleDropBrandLogo}
-              onAddBrandIntroCard={handleAddBrandIntroCard}
-              onFreezeFrame={() => void handleFreezeFrame()}
-              onOpenColorPage={() => handleSwitchPage('color')}
-              onOpenAudioMixer={() => setAudioMixerOpen(true)}
-              onStatus={setStatusMessage}
-            />
+            {!rightCollapsed && rightPanelTab === 'filmcraft' ? (
+              <FilmCraftProEnginePanel
+                width={rightWidth}
+                scopeCanvasRef={scopeCanvasRef}
+                scopeMode={scopeMode}
+                onChangeScopeMode={setScopeMode}
+                targetV1={gradingTargetV1}
+                cutWasmState={cutWasmState}
+                masterAudioLevel={meterLevels.MASTER}
+                rightPanelTab={rightPanelTab}
+                onChangeRightPanelTab={setRightPanelTab}
+                onToggleCollapse={() => setRightCollapsed((v) => !v)}
+                onPatchV1Color={patchV1Color}
+                onResetGrade={() => {
+                  if (!gradingTargetV1) return;
+                  pushHistory(currentSnapshot());
+                  patchV1Color(gradingTargetV1.id, structuredClone(DEFAULT_COLOR_GRADE));
+                  showCutToast('Reset Lift, Gamma, Gain & Saturation.');
+                }}
+                onOpenColorPage={() => handleSwitchPage('color')}
+              />
+            ) : (
+              <VnInspectorPanel
+                width={rightWidth}
+                collapsed={rightCollapsed}
+                activeTab={inspectorTab}
+                onChangeTab={setInspectorTab}
+                onToggleCollapse={() => {
+                  if (rightCollapsed) {
+                    setRightCollapsed(false);
+                  } else {
+                    setRightPanelTab('filmcraft');
+                  }
+                }}
+                playhead={playhead}
+                selectedV1={selectedV1 ?? selectedV2}
+                targetV1={gradingTargetV1}
+                selectedAudio={selectedAudioPair}
+                targetVoiceAudio={targetVoiceAudio}
+                selectedT1={selectedT1}
+                selectedO1={selectedO1}
+                linkToggleState={linkToggleState}
+                transformMode={transformMode}
+                sharedColorPresets={sharedColorPresets}
+                activeBrandKit={activeBrandKit}
+                titlePresets={TITLE_PRESETS}
+                onToggleLinkSelected={handleToggleLinkSelected}
+                onToggleTransformMode={() => setTransformMode((v) => !v)}
+                onPatchV1={patchV1Clip}
+                onPatchV1Color={patchV1Color}
+                onPatchV1Transform={patchV1Transform}
+                onPatchAudio={patchAudioClip}
+                onPatchT1={patchT1Clip}
+                onPatchO1={patchO1Clip}
+                onApplyVoiceEffect={handleApplyVoiceEffect}
+                onApplySharedColorPreset={handleApplySharedColorPreset}
+                onChangePresetIntensity={handleChangePresetIntensity}
+                onToggleEffect={handleToggleEffect}
+                onUpdateEffectIntensity={handleUpdateEffectIntensity}
+                onImportCubeFile={(file) => void handleImportCubeFile(file)}
+                onSaveCurrentColorPreset={handleSaveCurrentColorPreset}
+                onDeleteCustomColorPreset={handleDeleteCustomColorPreset}
+                onDropBrandLogo={handleDropBrandLogo}
+                onAddBrandIntroCard={handleAddBrandIntroCard}
+                onFreezeFrame={() => void handleFreezeFrame()}
+                onOpenColorPage={() => handleSwitchPage('color')}
+                onOpenAudioMixer={() => setAudioMixerOpen(true)}
+                onStatus={setStatusMessage}
+              />
+            )}
           </div>
         )}
 
@@ -4701,34 +5020,49 @@ export default function CutPage() {
           </>
         )}
 
-        {/* DaVinci Resolve–Style 4-Page Bottom Switcher (Media · Edit · Color · Deliver) */}
-        <nav
-          id="cut-bottom-page-switcher"
-          className="cut-resolve-switcher four-page"
-          aria-label="Workspace Pages"
-        >
-          {(
-            [
-              ['media', 'Media', FolderOpen],
-              ['edit', 'Edit', Scissors],
-              ['color', 'Color', Palette],
-              ['deliver', 'Deliver', Rocket],
-            ] as const
-          ).map(([id, label, Icon]) => (
-            <button
-              key={id}
-              id={`cut-page-tab-${id}`}
-              type="button"
-              aria-current={activePage === id ? 'page' : undefined}
-              className={`cut-resolve-tab ${activePage === id ? 'active' : ''}`}
-              onClick={() => handleSwitchPage(id)}
-            >
-              <Icon size={16} />
-              <span>{label}</span>
-            </button>
-          ))}
-        </nav>
       </div>
+
+      {/* Slim Bottom Status Bar (Identical layout to /audio) */}
+      <StudioStatusBar
+        idPrefix="cut"
+        engineLabel="FilmCraft"
+        wasmConnected={cutWasmState.engine === 'wasm' || proEngineStatus === 'ready'}
+        wasmLoading={cutWasmState.engine === 'loading' || proEngineStatus === 'loading'}
+        crossOriginIsolated={isolated}
+        r2SyncLabel="R2 Sync Active"
+        metricsText={`${(deliver.format ?? 'mp4').toUpperCase()} · ${(deliver.resolutionTier ?? '1080p').toUpperCase()} · ${deliver.fps}fps`}
+        driveLabel={DRIVE_API_ENDPOINT ? 'R2 Drive Connected' : 'Drive Ready'}
+        centerSlot={
+          engineMode === 'fast' ? (
+            <nav
+              id="cut-bottom-page-switcher"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}
+              aria-label="Workspace Pages"
+            >
+              {(
+                [
+                  ['media', 'Media', FolderOpen],
+                  ['edit', 'Edit', Scissors],
+                  ['color', 'Color', Palette],
+                  ['deliver', 'Deliver', Rocket],
+                ] as const
+              ).map(([id, label, Icon]) => (
+                <button
+                  key={id}
+                  id={`cut-page-tab-${id}`}
+                  type="button"
+                  aria-current={activePage === id ? 'page' : undefined}
+                  className={`gw-sb-page-pill ${activePage === id ? 'active' : ''}`}
+                  onClick={() => handleSwitchPage(id)}
+                >
+                  <Icon size={11} />
+                  <span>{label}</span>
+                </button>
+              ))}
+            </nav>
+          ) : undefined
+        }
+      />
 
       {/* Fairlight Audio Mixer Modal (opened from Header or Audio Inspector) */}
       {audioMixerOpen && (

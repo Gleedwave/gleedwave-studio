@@ -14,27 +14,20 @@ import {
 } from '../lib/studioHandoff';
 import { useBrainStore } from '../utils/brainStore';
 import {
-  listRecentProjects,
-  subscribeRecentProjects,
   useStudioProject,
-  type StudioProjectSummary,
 } from '../utils/projectStore';
 import type { StudioHandoffState } from '../utils/studioRouter';
 import {
-  requestAiAutoLyricSync,
-  requestAiSectionAction,
   requestAiSongGeneration,
-  requestAiTrackTransform,
   type AiActionResult,
 } from '../audio/aiAudioAdapter';
 import {
   decodeBlobToAudioBuffer,
   extractWaveformPeaks,
-  loadAudioAsset,
   saveAudioAsset,
 } from '../audio/audioAssetStore';
 import { useAudioEntitlements } from '../audio/audioEntitlements';
-import { lyricsToPlainText, serializeLyricsToSrt } from '../audio/lyricsUtils';
+import { serializeLyricsToSrt } from '../audio/lyricsUtils';
 import { encodeAudioBufferToWav } from '../lib/audioCleanup';
 import {
   FREE_SOUND_CATALOG,
@@ -45,7 +38,6 @@ import {
 } from '../audio/synthAndSounds';
 import {
   FX_PRESET_MAP,
-  SECTION_COLORS,
   createDefaultAudioProjectState,
   createId,
   normalizeAudioProjectState,
@@ -56,11 +48,6 @@ import {
   type DrumLaneId,
   type DrumPattern,
   type FxPresetId,
-  type LeftRailTab,
-  type LibraryTrackItem,
-  type LyricLine,
-  type SectionBlock,
-  type SectionType,
   type StyleConsistencyPreset,
   type SynthPresetId,
   type TrackFxConfig,
@@ -68,19 +55,48 @@ import {
 } from '../audio/types';
 import { AudioDawEngine, getProjectEndSeconds } from '../audio/webAudioEngine';
 import {
+  Check,
+  HardDrive,
+  Loader2,
+  Moon,
+  Pause,
+  Play,
+  Radio,
+  Redo2,
+  Rocket,
+  SkipBack,
+  Sparkles,
+  Sun,
+  Undo2,
+} from 'lucide-react';
+import {
   getAudioWasmDspStatus,
   loadAudioWasmBundle,
   subscribeAudioWasmDspStatus,
   type WasmDspStatus,
 } from '../audio/wasmDspBridge';
+import { useStudioPrefs } from '../utils/studioTheme';
+import { GleedwaveEmblem } from '../components/GleedwaveBrand';
+import {
+  StudioModeSwitch,
+  type WorkspaceEngineMode,
+} from '../components/studio/StudioModeSwitch';
+import {
+  ProWasmEngineFrame,
+  type ProEngineSharedState,
+} from '../components/studio/ProWasmEngineFrame';
+import { StudioStatusBar } from '../components/studio/StudioStatusBar';
+import '../components/studio/studioProWorkspace.css';
 import { BottomInstrumentDock } from '../audio/components/BottomInstrumentDock';
-import { CreateOverviewView } from '../audio/components/CreateOverviewView';
-import { LeftComposerRail } from '../audio/components/LeftComposerRail';
-import { LyricsSyncView } from '../audio/components/LyricsSyncView';
-import { RightInspectorRail } from '../audio/components/RightInspectorRail';
-import { TimelineWorkspace } from '../audio/components/TimelineWorkspace';
-import { TopHeaderBar } from '../audio/components/TopHeaderBar';
-import { TransportBar } from '../audio/components/TransportBar';
+import {
+  AudioLeftPanel,
+  type AudioRailToolId,
+} from '../audio/components/AudioLeftPanel';
+import { AudioWaveformStage } from '../audio/components/AudioWaveformStage';
+import {
+  SoundCraftProEnginePanel,
+  type LoudnessTargetId,
+} from '../audio/components/SoundCraftProEnginePanel';
 import { LazyStockPhotoPicker } from '../components/LazyStockPhotoPicker';
 import { fetchStockPhotoAsDataUrl, type StockPhoto } from '../lib/stockPhotos';
 import '../audio/audioStudio.css';
@@ -110,7 +126,7 @@ export default function AudioPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const { activeKit } = useBrainStore();
-  const { entitlements, setTierPreview } = useAudioEntitlements();
+  const { entitlements } = useAudioEntitlements();
 
   const {
     projectName,
@@ -178,12 +194,18 @@ export default function AudioPage() {
     });
   }, [setProjectData]);
 
-  // UI Selection & Dock State
-  const [leftTab, setLeftTab] = useState<LeftRailTab>('library');
-  const [selectedTrackId, setSelectedTrackId] = useState<string | null>('trk-chords');
+  // UI Selection, Theme & Pro Mode State
+  const { prefs: studioPrefs, toggleTheme } = useStudioPrefs();
+  const [engineMode, setEngineMode] = useState<WorkspaceEngineMode>('fast');
+  const [proEngineStatus, setProEngineStatus] = useState<
+    'idle' | 'loading' | 'ready' | 'error'
+  >('idle');
+  const [leftRailTool, setLeftRailTool] = useState<AudioRailToolId>('tracks');
+  const [loudnessTarget, setLoudnessTarget] = useState<LoudnessTargetId>(-14);
+  const [masterLevel, setMasterLevel] = useState(0);
+  const [selectedTrackId, setSelectedTrackId] = useState<string | null>('trk-lead');
   const [selectedClipId, setSelectedClipId] = useState<string | null>('clip-starter-chords');
-  const [selectedSectionId, setSelectedSectionId] = useState<string | null>('sec-intro');
-  const [dockOpen, setDockOpen] = useState(true);
+  const [dockOpen, setDockOpen] = useState(false);
   const [dockTab, setDockTab] = useState<BottomDockTab>('synth');
   const [synthPreset, setSynthPreset] = useState<SynthPresetId>('electric-piano');
   const [exportOpen, setExportOpen] = useState(false);
@@ -214,19 +236,19 @@ export default function AudioPage() {
   const [activeDrumStep, setActiveDrumStep] = useState(-1);
   const [handoffBusy, setHandoffBusy] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
-  const [lastAiResult, setLastAiResult] = useState<AiActionResult | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
-  const [savedAudioProjects, setSavedAudioProjects] = useState<StudioProjectSummary[]>(() =>
-    listRecentProjects().filter((p) => p.toolId === 'audio'),
-  );
-
   useEffect(() => {
-    return subscribeRecentProjects(() => {
-      setSavedAudioProjects(listRecentProjects().filter((p) => p.toolId === 'audio'));
-    });
-  }, []);
+    if (!isPlaying) {
+      setMasterLevel(0);
+      return;
+    }
+    const id = window.setInterval(() => {
+      setMasterLevel(engineRef.current?.getMasterLevel() ?? 0);
+    }, 65);
+    return () => window.clearInterval(id);
+  }, [isPlaying]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -852,7 +874,6 @@ export default function AudioPage() {
           bpm: stateRef.current.bpm,
           musicalKey: stateRef.current.musicalKey,
         });
-        setLastAiResult(res);
         showToast(res.message);
         return res;
       } finally {
@@ -862,72 +883,25 @@ export default function AudioPage() {
     [entitlements, showToast],
   );
 
-  const handleAiSectionAction = useCallback(
-    async (section: SectionBlock, action: 'replace' | 'extend') => {
-      setLeftTab('ai');
-      setAiBusy(true);
-      try {
-        const res = await requestAiSectionAction(entitlements, {
-          action,
-          sectionId: section.id,
-          sectionLabel: section.label,
-          startSec: section.startSec,
-          endSec: section.endSec,
-          prompt: `${action} ${section.label} matching ${stateRef.current.bpm} BPM ${stateRef.current.musicalKey}`,
-          bpm: stateRef.current.bpm,
-          musicalKey: stateRef.current.musicalKey,
-        });
-        setLastAiResult(res);
-        showToast(res.message);
-      } finally {
-        setAiBusy(false);
-      }
-    },
-    [entitlements, showToast],
-  );
-
-  const handleAiTrackTransform = useCallback(
-    async (
-      action: 'split-stems' | 'add-vocals' | 'add-instrumental' | 'audio-to-cover',
-    ) => {
-      const trk =
-        stateRef.current.tracks.find((t) => t.id === selectedTrackId) ??
-        stateRef.current.tracks[0];
-      if (!trk) return;
-      setLeftTab('ai');
-      setAiBusy(true);
-      try {
-        const res = await requestAiTrackTransform(entitlements, {
-          action,
-          trackId: trk.id,
-          trackName: trk.name,
-          clipId: selectedClipId ?? undefined,
-          stems: action === 'split-stems' ? ['vocals', 'drums', 'bass', 'other'] : undefined,
-        });
-        setLastAiResult(res);
-        showToast(res.message);
-      } finally {
-        setAiBusy(false);
-      }
-    },
-    [entitlements, selectedTrackId, selectedClipId, showToast],
-  );
-
-  const handleAiAutoLyricSync = useCallback(async () => {
-    setLeftTab('ai');
-    setAiBusy(true);
-    try {
-      const res = await requestAiAutoLyricSync(entitlements, {
-        trackName: projectName,
-        lyricsText: lyricsToPlainText(stateRef.current.lyrics),
-        durationSec: getProjectEndSeconds(stateRef.current),
+  const handleAiQuickPrompt = useCallback(
+    async (promptText: string) => {
+      setLeftRailTool('ai');
+      await handleAiSongGenerate({
+        mode: 'vibe',
+        prompt: promptText,
+        lyrics: '',
+        instrumentalOnly: true,
+        durationSec: 16,
+        stylePreset: {
+          id: 'studio-ai',
+          label: 'Studio AI Stem',
+          tags: promptText,
+          vocalStyle: 'Instrumental',
+        },
       });
-      setLastAiResult(res);
-      showToast(res.message);
-    } finally {
-      setAiBusy(false);
-    }
-  }, [entitlements, projectName, showToast]);
+    },
+    [handleAiSongGenerate],
+  );
 
   // Studio Handoffs (Lazy-loaded exporters)
   const handleSendToCut = useCallback(async () => {
@@ -963,35 +937,6 @@ export default function AudioPage() {
       setHandoffBusy(false);
     }
   }, [projectName, navigate, showToast]);
-
-  const handleSendLibraryItemToCut = useCallback(
-    async (item: LibraryTrackItem) => {
-      setHandoffBusy(true);
-      try {
-        const stored = await loadAudioAsset(item.assetId);
-        let blob = stored?.blob;
-        if (!blob && item.assetId.startsWith('proc-')) {
-          const rendered = await ensureProceduralSoundAsset(item.assetId, item.bpm);
-          blob = rendered.blob;
-        }
-        if (!blob) {
-          showToast('Audio asset buffer not found locally.');
-          return;
-        }
-        const id = await createStudioHandoff({
-          sourceTool: 'audio',
-          targetTool: 'cut',
-          mode: 'media',
-          name: `${item.name}.wav`,
-          blob,
-        });
-        navigate(`/cut?handoff=${encodeURIComponent(id)}`);
-      } finally {
-        setHandoffBusy(false);
-      }
-    },
-    [navigate, showToast],
-  );
 
   const handleDesignCoverArt = useCallback(async () => {
     setHandoffBusy(true);
@@ -1038,88 +983,9 @@ export default function AudioPage() {
     }
   }, [projectName, showToast]);
 
-  // Starter Templates from Create View
-  const handleStartTemplate = useCallback(
-    (templateId: 'lofi-beat' | 'vocal-session' | 'synthwave-jam') => {
-      if (templateId === 'lofi-beat') {
-        const fresh = createDefaultAudioProjectState();
-        commitState(() => ({ ...fresh, activeView: 'timeline' }));
-        setSelectedTrackId('trk-chords');
-        setSelectedClipId('clip-starter-chords');
-        setDockOpen(true);
-        setDockTab('synth');
-        showToast('Loaded Lo-Fi Beat & Rhodes starter session.');
-      } else if (templateId === 'vocal-session') {
-        commitState((prev) => ({
-          ...prev,
-          activeView: 'timeline',
-          bpm: 96,
-          tracks: prev.tracks.map((t) => ({
-            ...t,
-            recordArmed: t.kind === 'vocal',
-          })),
-        }));
-        setDockOpen(true);
-        setDockTab('mic');
-        showToast('Vocal & Podcast rig ready — mic recorder armed.');
-      } else {
-        commitState((prev) => ({
-          ...prev,
-          activeView: 'timeline',
-          bpm: 124,
-          musicalKey: 'A Minor',
-          clips: [
-            {
-              id: createId('clip'),
-              trackId: prev.tracks[0]?.id ?? 'trk-drums',
-              name: 'Deep House 4-on-Floor',
-              assetId: 'proc-drum-house',
-              startSec: 0,
-              durationSec: 8,
-              trimOffsetSec: 0,
-              sourceDurationSec: 8,
-              fadeInSec: 0.02,
-              fadeOutSec: 0.08,
-              gainDb: 0,
-              pitchSemitones: 0,
-              playbackRate: 1,
-              reversed: false,
-              color: '#f97316',
-              peaks: [0.95, 0.4, 0.65, 0.3, 0.95, 0.45, 0.7, 0.35, 0.95, 0.4, 0.65, 0.3, 0.95, 0.45, 0.7, 0.35],
-            },
-            {
-              id: createId('clip'),
-              trackId: prev.tracks[1]?.id ?? 'trk-chords',
-              name: 'Analog Synthwave Pad',
-              assetId: 'proc-chord-pad',
-              startSec: 0,
-              durationSec: 16,
-              trimOffsetSec: 0,
-              sourceDurationSec: 16,
-              fadeInSec: 0.4,
-              fadeOutSec: 0.6,
-              gainDb: -1,
-              pitchSemitones: 0,
-              playbackRate: 1,
-              reversed: false,
-              color: '#6366f1',
-              peaks: [0.5, 0.72, 0.8, 0.78, 0.68, 0.74, 0.82, 0.75, 0.6, 0.76, 0.84, 0.7, 0.62, 0.74, 0.68, 0.45],
-            },
-          ],
-        }));
-        setDockOpen(true);
-        setDockTab('synth');
-        setSynthPreset('saw-lead');
-        showToast('Loaded Synthwave Neon Jam at 124 BPM.');
-      }
-    },
-    [commitState, showToast],
-  );
-
-  // Track, Clip, Section Mutators
+  // Track & Clip Mutators
   const selectedTrack =
     state.tracks.find((t) => t.id === selectedTrackId) ?? state.tracks[0] ?? null;
-  const selectedClip = state.clips.find((c) => c.id === selectedClipId) ?? null;
   const armedTrack =
     state.tracks.find((t) => t.recordArmed) ?? selectedTrack ?? state.tracks[0];
 
@@ -1227,141 +1093,11 @@ export default function AudioPage() {
     [commitState, selectedTrackId],
   );
 
-  const handleAddSection = useCallback(
-    (type: SectionType) => {
-      const lastEnd = stateRef.current.sections.reduce(
-        (max, s) => Math.max(max, s.endSec),
-        0,
-      );
-      const id = createId('sec');
-      const label = type.charAt(0).toUpperCase() + type.slice(1).replace('-', ' ');
-      commitState((prev) => ({
-        ...prev,
-        sections: [
-          ...prev.sections,
-          {
-            id,
-            type,
-            label,
-            startSec: lastEnd,
-            endSec: lastEnd + 6,
-            color: SECTION_COLORS[type],
-          },
-        ],
-      }));
-      setSelectedSectionId(id);
-    },
-    [commitState],
-  );
-
-  const handleDuplicateSection = useCallback(
-    (sectionId: string) => {
-      const sec = stateRef.current.sections.find((s) => s.id === sectionId);
-      if (!sec) return;
-      const dur = Math.max(2, sec.endSec - sec.startSec);
-      const lastEnd = stateRef.current.sections.reduce((m, s) => Math.max(m, s.endSec), 0);
-      const nextId = createId('sec');
-      commitState((prev) => ({
-        ...prev,
-        sections: [
-          ...prev.sections,
-          {
-            ...sec,
-            id: nextId,
-            label: `${sec.label} (Copy)`,
-            startSec: lastEnd,
-            endSec: lastEnd + dur,
-          },
-        ],
-      }));
-      setSelectedSectionId(nextId);
-    },
-    [commitState],
-  );
-
-  const handleMoveSection = useCallback(
-    (sectionId: string, dir: -1 | 1) => {
-      commitState((prev) => {
-        const idx = prev.sections.findIndex((s) => s.id === sectionId);
-        const swapIdx = idx + dir;
-        if (idx < 0 || swapIdx < 0 || swapIdx >= prev.sections.length) return prev;
-        const copy = [...prev.sections];
-        const tmp = copy[idx];
-        copy[idx] = copy[swapIdx];
-        copy[swapIdx] = tmp;
-        // Re-pack start/end contiguously
-        let cursor = 0;
-        const packed = copy.map((s) => {
-          const dur = Math.max(2, s.endSec - s.startSec);
-          const next = { ...s, startSec: cursor, endSec: cursor + dur };
-          cursor += dur;
-          return next;
-        });
-        return { ...prev, sections: packed };
-      });
-    },
-    [commitState],
-  );
-
-  const handleResizeSection = useCallback(
-    (sectionId: string, deltaSec: number) => {
-      commitState((prev) => ({
-        ...prev,
-        sections: prev.sections.map((s) =>
-          s.id === sectionId
-            ? { ...s, endSec: Math.max(s.startSec + 2, s.endSec + deltaSec) }
-            : s,
-        ),
-      }));
-    },
-    [commitState],
-  );
-
-  const handleDeleteSection = useCallback(
-    (sectionId: string) => {
-      commitState((prev) => ({
-        ...prev,
-        sections: prev.sections.filter((s) => s.id !== sectionId),
-      }));
-    },
-    [commitState],
-  );
-
-  const handleLoopSection = useCallback(
-    (section: SectionBlock) => {
-      commitState((prev) => ({
-        ...prev,
-        loopEnabled: true,
-        loopStartSec: section.startSec,
-        loopEndSec: section.endSec,
-      }));
-      handleSeek(section.startSec);
-      showToast(`Looping "${section.label}" (${section.startSec}s–${section.endSec}s).`);
-    },
-    [commitState, handleSeek, showToast],
-  );
-
   const handleUpdateDrumPattern = useCallback(
     (next: DrumPattern) => {
       commitState((prev) => ({ ...prev, drumPattern: next }), false);
     },
     [commitState],
-  );
-
-  const handleUpdateLyrics = useCallback(
-    (next: LyricLine[]) => {
-      commitState((prev) => ({ ...prev, lyrics: next }), false);
-    },
-    [commitState],
-  );
-
-  const handleDownloadLyrics = useCallback(
-    async (format: 'lrc' | 'srt' | 'vtt') => {
-      const { downloadLyricsFormat } = await import('../audio/audioExporter');
-      downloadLyricsFormat(stateRef.current, projectName, format);
-      showToast(`Exported synced lyrics (.${format.toUpperCase()}).`);
-    },
-    [projectName, showToast],
   );
 
   const handleSelectCoverArtPhoto = useCallback(
@@ -1385,86 +1121,257 @@ export default function AudioPage() {
     [showToast],
   );
 
+  const formatSmpte = (sec: number): string => {
+    const safe = Math.max(0, Number.isFinite(sec) ? sec : 0);
+    const hrs = Math.floor(safe / 3600);
+    const mins = Math.floor((safe % 3600) / 60);
+    const secs = Math.floor(safe % 60);
+    const frames = Math.floor((safe % 1) * 30);
+    return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}:${String(frames).padStart(2, '0')}`;
+  };
+
+  const effectiveDark = studioPrefs.theme === 'dark';
+  const isolated = typeof window !== 'undefined' && Boolean(window.crossOriginIsolated);
+
+  const audioProSharedState: ProEngineSharedState = {
+    route: '/audio',
+    projectName,
+    theme: effectiveDark ? 'dark' : 'light',
+    playheadSec: currentTimeSec,
+    totalDurationSec,
+    bpm: state.bpm,
+    musicalKey: state.musicalKey,
+    mediaCount: state.libraryItems.length,
+    clips: state.clips.map((c) => {
+      const trk = state.tracks.find((t) => t.id === c.trackId);
+      return {
+        id: c.id,
+        name: c.name,
+        track: trk?.name ?? c.trackId,
+        startSec: c.startSec,
+        durationSec: c.durationSec,
+        kind: trk?.kind ?? 'audio',
+      };
+    }),
+  };
+
   return (
     <div
-      className="as-shell"
+      className={`as-shell gw-pro-shell ${effectiveDark ? 'gw-dark' : 'gw-light'}`}
       data-audio-tier={entitlements.tier}
       data-dsp-engine={dspStatus.mode}
       data-dsp-source={dspStatus.source ?? 'none'}
+      data-engine-mode={engineMode}
     >
-      {/* 1. Top Studio Header Bar */}
-      <TopHeaderBar
-        projectName={projectName}
-        onProjectNameChange={setProjectName}
-        saveStatus={saveStatus}
-        bpm={state.bpm}
-        onBpmChange={(bpm) => commitState((p) => ({ ...p, bpm }), false)}
-        musicalKey={state.musicalKey}
-        onKeyChange={(musicalKey) => commitState((p) => ({ ...p, musicalKey }), false)}
-        timeSignature={state.timeSignature}
-        onTimeSignatureChange={(timeSignature) =>
-          commitState((p) => ({ ...p, timeSignature }), false)
-        }
-        metronomeEnabled={state.metronomeEnabled}
-        onToggleMetronome={() =>
-          commitState((p) => ({ ...p, metronomeEnabled: !p.metronomeEnabled }), false)
-        }
-        activeView={state.activeView}
-        onChangeView={(activeView) => commitState((p) => ({ ...p, activeView }), false)}
-        canUndo={undoStack.length > 0}
-        canRedo={redoStack.length > 0}
-        onUndo={handleUndo}
-        onRedo={handleRedo}
-        entitlements={entitlements}
-        onSetTierPreview={(tier) => {
-          setTierPreview(tier);
-          setLastAiResult(null);
-          showToast(
-            tier === 'free'
-              ? 'Switched to Free Studio ($0 Client-Side DAW).'
-              : 'Switched to Paid Preview (Pro AI Unlocked).',
-          );
-        }}
-        onOpenExport={() => setExportOpen(true)}
-        onSendToCut={() => void handleSendToCut()}
-        onDesignCoverArt={() => void handleDesignCoverArt()}
-        onSaveToDrive={() => void handleSaveToDrive()}
-        handoffBusy={handoffBusy}
-        coverArtUrl={coverArt?.dataUrl ?? null}
-        coverArtTitle={coverArt?.title ?? null}
-        onOpenCoverArtPicker={() => setCoverArtPickerOpen(true)}
-      />
+      {/* 1. Unified Pro Top Header Bar (Identical structure to /cut) */}
+      <header className="gw-pro-topbar" aria-label="Gleedwave Audio Header">
+        <div className="gw-topbar-left">
+          <button
+            id="audio-back-home-btn"
+            type="button"
+            className="gw-brand-btn"
+            title="Back to Gleedwave Studio Home"
+            onClick={() => navigate('/')}
+          >
+            <GleedwaveEmblem size={24} />
+            <span className="gw-brand-meta">
+              <span className="gw-brand-name">Gleedwave Studio</span>
+              <span className="gw-brand-sub">Audio DAW</span>
+            </span>
+          </button>
 
-      {/* 2. Main 3-Column Studio Workspace */}
-      <div className="as-main-grid">
-        {/* Left Panel — Composer & Library Rail */}
-        <LeftComposerRail
-          activeTab={leftTab}
-          onTabChange={setLeftTab}
-          entitlements={entitlements}
-          onUnlockPreviewPaid={() => {
-            setTierPreview('pro');
-            showToast('Pro AI preview enabled — all AI Composer controls unlocked.');
-          }}
-          onStartFreeStudio={() => {
-            commitState((p) => ({ ...p, activeView: 'timeline' }), false);
-            setLeftTab('library');
-            setDockOpen(true);
-            setDockTab('synth');
-            showToast('Welcome to Free Studio — play keys A–K or drag loops onto tracks!');
-          }}
-          bpm={state.bpm}
-          musicalKey={state.musicalKey}
+          <span className="gw-topbar-sep" aria-hidden="true" />
+
+          <div className="gw-proj-group">
+            <input
+              id="audio-project-name-input"
+              type="text"
+              className="gw-proj-input"
+              value={projectName}
+              onChange={(e) => setProjectName(e.target.value)}
+              aria-label="Audio Project Title"
+              placeholder="Untitled Mix"
+            />
+            <span
+              id="audio-r2-saved-badge"
+              className="gw-r2-badge"
+              title="Project synced locally & ready for R2 Drive"
+            >
+              {saveStatus === 'saving' ? (
+                <Loader2 size={10} className="spin" />
+              ) : (
+                <Check size={10} />
+              )}
+              <span>Saved to R2 Drive</span>
+            </span>
+          </div>
+
+          <div className="gw-hdr-cluster" role="group" aria-label="Undo and Redo">
+            <button
+              id="audio-header-undo-btn"
+              type="button"
+              className="gw-hdr-icon-btn"
+              title="Undo (Cmd/Ctrl+Z)"
+              aria-label="Undo"
+              onClick={handleUndo}
+              disabled={undoStack.length === 0}
+            >
+              <Undo2 size={13} />
+            </button>
+            <button
+              id="audio-header-redo-btn"
+              type="button"
+              className="gw-hdr-icon-btn"
+              title="Redo (Cmd/Ctrl+Shift+Z)"
+              aria-label="Redo"
+              onClick={handleRedo}
+              disabled={redoStack.length === 0}
+            >
+              <Redo2 size={13} />
+            </button>
+          </div>
+
+          <span
+            id="audio-live-timecode"
+            className="gw-timecode-pill"
+            title={`${state.bpm} BPM · ${state.musicalKey}`}
+          >
+            {formatSmpte(currentTimeSec)}
+          </span>
+
+          <div className="gw-hdr-cluster" role="group" aria-label="Transport Controls">
+            <button
+              id="audio-hdr-skip-start"
+              type="button"
+              className="gw-hdr-icon-btn"
+              title="Jump to Start"
+              aria-label="Jump to Start"
+              onClick={handleSkipStart}
+            >
+              <SkipBack size={12} />
+            </button>
+            <button
+              id="audio-hdr-play-btn"
+              type="button"
+              className={`gw-hdr-icon-btn ${isPlaying ? 'play-active' : ''}`}
+              title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
+              aria-label={isPlaying ? 'Pause' : 'Play'}
+              onClick={() => void handleTogglePlay()}
+            >
+              {isPlaying ? <Pause size={12} /> : <Play size={12} />}
+            </button>
+            <button
+              id="audio-hdr-record-btn"
+              type="button"
+              className={`gw-hdr-icon-btn ${isRecording ? 'rec-active' : ''}`}
+              title="Record Voice / Mic onto A1"
+              aria-label="Record Mic"
+              onClick={() => {
+                setEngineMode('fast');
+                setDockOpen(true);
+                setDockTab('mic');
+              }}
+            >
+              <Radio size={12} />
+            </button>
+          </div>
+        </div>
+
+        {/* Center: Identical Fast Mode / Pro Mode (SoundCraft) Segmented Pill Toggle */}
+        <div className="gw-topbar-center">
+          <StudioModeSwitch
+            idPrefix="audio"
+            mode={engineMode}
+            proEngineName="SoundCraft"
+            proStatus={proEngineStatus}
+            preservedMediaCount={state.clips.length}
+            onChange={(next) => {
+              setEngineMode(next);
+              showToast(
+                next === 'pro'
+                  ? `Switched to Pro Mode (SoundCraft WASM via R2) — ${state.clips.length} clips preserved.`
+                  : 'Switched to Fast Mode — instant browser multi-track stage active.',
+              );
+            }}
+          />
+        </div>
+
+        <div className="gw-topbar-right">
+          <button
+            id="audio-ai-generate-btn"
+            type="button"
+            className="gw-hdr-action-btn ai"
+            title="AI Stem & Backing Track Generator"
+            onClick={() => {
+              setEngineMode('fast');
+              setLeftRailTool('ai');
+            }}
+          >
+            <Sparkles size={13} />
+            <span className="gw-hide-sm">AI Generate</span>
+          </button>
+
+          <button
+            id="audio-connect-drive-btn"
+            type="button"
+            className="gw-hdr-action-btn"
+            disabled={handoffBusy}
+            title="Save mix & stems to Gleedwave R2 Drive"
+            onClick={() => void handleSaveToDrive()}
+          >
+            <HardDrive size={13} />
+            <span className="gw-hide-sm">Connect Drive</span>
+          </button>
+
+          <button
+            id="audio-dark-mode-toggle"
+            type="button"
+            className="gw-hdr-icon-btn"
+            title={effectiveDark ? 'Switch to Light Theme' : 'Switch to Dark Theme'}
+            aria-label={effectiveDark ? 'Switch to Light Theme' : 'Switch to Dark Theme'}
+            onClick={toggleTheme}
+          >
+            {effectiveDark ? <Sun size={14} /> : <Moon size={14} />}
+          </button>
+
+          <button
+            id="audio-export-btn"
+            type="button"
+            className="gw-hdr-action-btn primary"
+            onClick={() => setExportOpen(true)}
+            title="Deliver & Export WAV, MP3, or send to Gleedwave Cut"
+          >
+            <Rocket size={13} />
+            <span>Deliver &amp; Export</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Pro Mode: Full SoundCraft WASM Engine streamed from R2 */}
+      {engineMode === 'pro' && (
+        <ProWasmEngineFrame
+          engineId="audio-full"
+          engineLabel="SoundCraft"
+          sharedState={audioProSharedState}
+          onStatusChange={setProEngineStatus}
+          onReturnFastMode={() => setEngineMode('fast')}
+        />
+      )}
+
+      {/* 2. Fast Mode Clean 3-Panel Pro Workspace (kept mounted when in Pro Mode to preserve active audio clips) */}
+      <div
+        className="gw-audio-main"
+        style={{ display: engineMode === 'pro' ? 'none' : 'flex' }}
+      >
+        {/* Left Vertical Icon Rail + Audio Library / Presets / Cover Art (<StockPhotoPicker />) */}
+        <AudioLeftPanel
+          activeTool={leftRailTool}
+          onChangeTool={setLeftRailTool}
           libraryItems={state.libraryItems}
-          savedAudioProjects={savedAudioProjects}
-          customStylePresets={state.customStylePresets}
-          onSaveStylePreset={(preset) => {
-            commitState((p) => ({
-              ...p,
-              customStylePresets: [...p.customStylePresets, preset],
-            }));
-            showToast(`Saved style chip "${preset.label}".`);
-          }}
+          coverArtUrl={coverArt?.dataUrl ?? null}
+          coverArtTitle={coverArt?.title ?? null}
+          loudnessTarget={loudnessTarget}
+          aiBusy={aiBusy}
           onUploadFiles={(files) => void ingestAudioFiles(files)}
           onAuditionSound={(assetId) => void getEngine().auditionAsset(assetId, state.bpm)}
           onAddProceduralToTimeline={(sound) => void handleAddProceduralSound(sound)}
@@ -1474,7 +1381,6 @@ export default function AudioPage() {
             const clipId = createId('clip');
             commitState((prev) => ({
               ...prev,
-              activeView: 'timeline',
               clips: [
                 ...prev.clips,
                 {
@@ -1500,108 +1406,63 @@ export default function AudioPage() {
             setSelectedClipId(clipId);
             showToast(`Added "${item.name}" to ${target.name}.`);
           }}
-          onToggleStarItem={(itemId) =>
-            commitState(
-              (prev) => ({
-                ...prev,
-                libraryItems: prev.libraryItems.map((i) =>
-                  i.id === itemId ? { ...i, starred: !i.starred } : i,
-                ),
-              }),
-              false,
-            )
-          }
-          onSendLibraryItemToCut={(item) => void handleSendLibraryItemToCut(item)}
-          onOpenProject={(projId) => navigate(`/audio?project=${encodeURIComponent(projId)}`)}
-          onGenerateAiSong={handleAiSongGenerate}
-          lastAiResult={lastAiResult}
-          aiBusy={aiBusy}
+          onAddTrack={handleAddTrack}
+          onApplyPresetToSelected={(preset) => {
+            const target = selectedTrack ?? state.tracks[0];
+            if (!target) return;
+            handleApplyFxPreset(target.id, preset);
+          }}
+          onChangeLoudnessTarget={(t) => {
+            setLoudnessTarget(t);
+            showToast(`Mastering target set to ${t} LUFS.`);
+          }}
+          onSelectCoverArtPhoto={handleSelectCoverArtPhoto}
+          onOpenCoverArtDrawer={() => setCoverArtPickerOpen(true)}
+          onGenerateAiPrompt={(prompt) => void handleAiQuickPrompt(prompt)}
+          onOpenExportModal={() => setExportOpen(true)}
+          onSendToCut={() => void handleSendToCut()}
+          onSaveToDrive={() => void handleSaveToDrive()}
         />
 
-        {/* Center Workspace — View Switcher Target + Collapsible Instrument Dock */}
-        <div className="as-center-column">
-          {state.activeView === 'create' && (
-            <CreateOverviewView
-              entitlements={entitlements}
-              onStartTemplate={handleStartTemplate}
-              onOpenTimeline={() => commitState((p) => ({ ...p, activeView: 'timeline' }), false)}
-              onOpenSynthDock={() => {
-                commitState((p) => ({ ...p, activeView: 'timeline' }), false);
-                setDockOpen(true);
-                setDockTab('synth');
-              }}
-              onOpenAiComposer={() => setLeftTab('ai')}
-              onPreviewPaidTier={() => {
-                setTierPreview('pro');
-                setLeftTab('ai');
-                showToast('Pro AI preview active — inspect AI Composer on the left rail.');
-              }}
-            />
-          )}
+        {/* Center Multi-Track Waveform Stage (+ optional collapsible Synth/Drums/Mic Drawer) */}
+        <div className="gw-audio-stage-col">
+          <AudioWaveformStage
+            tracks={state.tracks}
+            clips={state.clips}
+            bpm={state.bpm}
+            musicalKey={state.musicalKey}
+            isPlaying={isPlaying}
+            currentTimeSec={currentTimeSec}
+            totalDurationSec={totalDurationSec}
+            loopEnabled={state.loopEnabled}
+            snapEnabled={state.snapEnabled}
+            selectedTrackId={selectedTrack?.id ?? null}
+            selectedClipId={selectedClipId}
+            masterLevel={masterLevel}
+            dockOpen={dockOpen}
+            onTogglePlay={() => void handleTogglePlay()}
+            onSeek={handleSeek}
+            onSelectTrack={(id) => setSelectedTrackId(id)}
+            onSelectClip={(clipId, trackId) => {
+              setSelectedClipId(clipId);
+              if (trackId) setSelectedTrackId(trackId);
+            }}
+            onToggleSnap={() =>
+              commitState((p) => ({ ...p, snapEnabled: !p.snapEnabled }), false)
+            }
+            onToggleLoop={() =>
+              commitState((p) => ({ ...p, loopEnabled: !p.loopEnabled }), false)
+            }
+            onToggleDock={() => setDockOpen((o) => !o)}
+            onAddTrack={handleAddTrack}
+            onDeleteTrack={handleDeleteTrack}
+            onUpdateTrack={handleUpdateTrack}
+            onUpdateClip={handleUpdateClip}
+            onSplitClipAtPlayhead={handleSplitSelectedClip}
+            onDropSoundOnTrack={(tid, sid, sec) => void handleDropSoundOnTrack(tid, sid, sec)}
+            onDropFilesOnTrack={(tid, files, sec) => void ingestAudioFiles(files, tid, sec)}
+          />
 
-          {state.activeView === 'timeline' && (
-            <TimelineWorkspace
-              tracks={state.tracks}
-              clips={state.clips}
-              sections={state.sections}
-              bpm={state.bpm}
-              currentTimeSec={currentTimeSec}
-              totalDurationSec={totalDurationSec}
-              loopEnabled={state.loopEnabled}
-              loopStartSec={state.loopStartSec}
-              loopEndSec={state.loopEndSec}
-              snapEnabled={state.snapEnabled}
-              selectedTrackId={selectedTrack?.id ?? null}
-              selectedClipId={selectedClipId}
-              selectedSectionId={selectedSectionId}
-              entitlements={entitlements}
-              onSeek={handleSeek}
-              onSelectTrack={(id) => setSelectedTrackId(id)}
-              onSelectClip={(clipId, trackId) => {
-                setSelectedClipId(clipId);
-                if (trackId) setSelectedTrackId(trackId);
-              }}
-              onSelectSection={setSelectedSectionId}
-              onToggleSnap={() =>
-                commitState((p) => ({ ...p, snapEnabled: !p.snapEnabled }), false)
-              }
-              onToggleLoop={() =>
-                commitState((p) => ({ ...p, loopEnabled: !p.loopEnabled }), false)
-              }
-              onAddTrack={handleAddTrack}
-              onDeleteTrack={handleDeleteTrack}
-              onUpdateTrack={handleUpdateTrack}
-              onUpdateClip={handleUpdateClip}
-              onSplitClipAtPlayhead={handleSplitSelectedClip}
-              onDropSoundOnTrack={(tid, sid, sec) => void handleDropSoundOnTrack(tid, sid, sec)}
-              onDropFilesOnTrack={(tid, files, sec) => void ingestAudioFiles(files, tid, sec)}
-              onLoopSection={handleLoopSection}
-              onDuplicateSection={handleDuplicateSection}
-              onMoveSection={handleMoveSection}
-              onResizeSection={handleResizeSection}
-              onDeleteSection={handleDeleteSection}
-              onAddSection={handleAddSection}
-              onAiSectionAction={(sec, act) => void handleAiSectionAction(sec, act)}
-            />
-          )}
-
-          {state.activeView === 'lyrics' && (
-            <LyricsSyncView
-              lyrics={state.lyrics}
-              currentTimeSec={currentTimeSec}
-              isPlaying={isPlaying}
-              entitlements={entitlements}
-              aiBusy={aiBusy}
-              onUpdateLyrics={handleUpdateLyrics}
-              onTogglePlay={() => void handleTogglePlay()}
-              onSeek={handleSeek}
-              onDownloadFormat={(fmt) => void handleDownloadLyrics(fmt)}
-              onSendToCut={() => void handleSendToCut()}
-              onAiAutoSync={() => void handleAiAutoLyricSync()}
-            />
-          )}
-
-          {/* Collapsible Bottom Piano Roll / 16-Step Drum Machine / Mic Recorder */}
           <BottomInstrumentDock
             open={dockOpen}
             activeTab={dockTab}
@@ -1617,91 +1478,48 @@ export default function AudioPage() {
             onUpdateDrumPattern={handleUpdateDrumPattern}
             onAuditionDrum={(lane: DrumLaneId) => getEngine().playLiveDrumHit(lane)}
             onBounceDrumPattern={() => void handleBounceDrumPattern()}
-            armedTrackName={armedTrack?.name ?? 'Lead / Vocal'}
+            armedTrackName={armedTrack?.name ?? 'Vocals / Dialogue'}
             onRecordingComplete={(blob, name) => void handleMicRecordingComplete(blob, name)}
             onRecordingStateChange={setIsRecording}
           />
         </div>
 
-        {/* Right Panel — Inspector & FX Rack */}
-        <RightInspectorRail
+        {/* Right "SOUNDCRAFT PRO ENGINE" Panel */}
+        <SoundCraftProEnginePanel
           selectedTrack={selectedTrack}
-          selectedClip={selectedClip}
-          entitlements={entitlements}
-          aiBusy={aiBusy}
-          onUpdateTrack={handleUpdateTrack}
+          dspStatus={dspStatus}
+          masterVolumeDb={state.masterVolumeDb}
+          masterLevel={masterLevel}
+          loudnessTarget={loudnessTarget}
+          onChangeLoudnessTarget={(t) => {
+            setLoudnessTarget(t);
+            showToast(`Mastering target set to ${t} LUFS.`);
+          }}
+          onMasterVolumeChange={(masterVolumeDb) =>
+            commitState((p) => ({ ...p, masterVolumeDb }), false)
+          }
           onUpdateTrackFx={handleUpdateTrackFx}
           onApplyFxPreset={handleApplyFxPreset}
-          onUpdateClip={handleUpdateClip}
-          onSplitSelectedClip={handleSplitSelectedClip}
-          onDuplicateSelectedClip={() => {
-            if (!selectedClip) return;
-            const dupId = createId('clip');
-            commitState((prev) => ({
-              ...prev,
-              clips: [
-                ...prev.clips,
-                {
-                  ...selectedClip,
-                  id: dupId,
-                  name: `${selectedClip.name} (Copy)`,
-                  startSec: Number((selectedClip.startSec + selectedClip.durationSec).toFixed(2)),
-                },
-              ],
-            }));
-            setSelectedClipId(dupId);
-          }}
-          onDeleteSelectedClip={() => {
-            if (!selectedClip) return;
-            commitState((prev) => ({
-              ...prev,
-              clips: prev.clips.filter((c) => c.id !== selectedClip.id),
-            }));
-            setSelectedClipId(null);
-          }}
-          onAiTransform={(act) => void handleAiTrackTransform(act)}
-          onAiReplaceActiveSection={() => {
-            const sec =
-              state.sections.find((s) => s.id === selectedSectionId) ?? state.sections[0];
-            if (sec) void handleAiSectionAction(sec, 'replace');
-          }}
-          onAiExtendTrack={() => {
-            const sec =
-              state.sections.find((s) => s.id === selectedSectionId) ??
-              state.sections[state.sections.length - 1];
-            if (sec) void handleAiSectionAction(sec, 'extend');
-          }}
         />
       </div>
 
-      {/* 3. Bottom Transport & Live Play Dock */}
-      <TransportBar
-        isPlaying={isPlaying}
-        isRecording={isRecording}
-        currentTimeSec={currentTimeSec}
-        totalDurationSec={totalDurationSec}
-        bpm={state.bpm}
-        loopEnabled={state.loopEnabled}
-        metronomeEnabled={state.metronomeEnabled}
-        masterVolumeDb={state.masterVolumeDb}
-        dockOpen={dockOpen}
-        getMasterLevel={() => engineRef.current?.getMasterLevel() ?? 0}
-        onSkipStart={handleSkipStart}
-        onTogglePlay={() => void handleTogglePlay()}
-        onToggleRecord={() => {
-          setDockOpen(true);
-          setDockTab('mic');
-        }}
-        onToggleLoop={() =>
-          commitState((p) => ({ ...p, loopEnabled: !p.loopEnabled }), false)
+      {/* 3. Slim Bottom Status Bar (Identical layout to /cut) */}
+      <StudioStatusBar
+        idPrefix="audio"
+        engineLabel="SoundCraft"
+        wasmConnected={
+          dspStatus.mode === 'wasm-worklet' ||
+          dspStatus.wasmBytes > 0 ||
+          proEngineStatus === 'ready'
         }
-        onToggleMetronome={() =>
-          commitState((p) => ({ ...p, metronomeEnabled: !p.metronomeEnabled }), false)
+        wasmLoading={
+          (dspStatus.mode === 'loading' && dspStatus.wasmBytes === 0) ||
+          proEngineStatus === 'loading'
         }
-        onMasterVolumeChange={(masterVolumeDb) =>
-          commitState((p) => ({ ...p, masterVolumeDb }), false)
-        }
-        onToggleDock={() => setDockOpen((o) => !o)}
+        crossOriginIsolated={isolated}
+        r2SyncLabel="R2 Sync Active"
+        metricsText={`48kHz Stereo · ${loudnessTarget} LUFS`}
+        driveLabel="R2 Drive Ready"
       />
 
       {/* Lazy-Loaded Export & Handoff Modal */}
@@ -1719,7 +1537,7 @@ export default function AudioPage() {
         </Suspense>
       )}
 
-      {/* Cover Art Stock Photo Picker */}
+      {/* Cover Art Stock Photo Picker Drawer */}
       <LazyStockPhotoPicker
         variant="drawer"
         open={coverArtPickerOpen}
@@ -1737,3 +1555,4 @@ export default function AudioPage() {
     </div>
   );
 }
+

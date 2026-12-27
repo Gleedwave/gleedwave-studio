@@ -6,7 +6,13 @@
  * Worker routes `/api/r2/wasm/*` and `/wasm-embed/*`) instead of `dist/`.
  */
 
-export type WasmEngineId = 'audio' | 'stage' | 'code' | 'cut';
+export type WasmEngineId =
+  | 'audio'
+  | 'stage'
+  | 'code'
+  | 'cut'
+  | 'cut-full'
+  | 'audio-full';
 
 export interface WasmAssetEntry {
   path: string;
