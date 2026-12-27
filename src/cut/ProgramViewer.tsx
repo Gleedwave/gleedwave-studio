@@ -40,6 +40,7 @@ import {
   type OverlayClip,
   type ProxyQuality,
   type ReframeMode,
+  type SplitScreenLayoutState,
   type TextClip,
   type VideoClip,
   type VideoEffectId,
@@ -48,6 +49,11 @@ import {
   fmtMonitorTime,
   fmtTimecode,
 } from './types';
+import {
+  SPLIT_SCREEN_TEMPLATE_BY_ID,
+  polygonToCssClipPath,
+  polygonToSvgPoints,
+} from './splitScreenTemplates';
 import type { CompositeLayer } from './compositing';
 import { buildLiveGradeCss } from './colorUtils';
 import { drawTextClip, ensureClipFontLoaded, measureTextClip, textScaleForWidth } from './textEngine';
@@ -85,6 +91,9 @@ interface ProgramViewerProps {
   splitWipePos?: number;
   onToggleSplitWipe?: () => void;
   onChangeSplitWipePos?: (pct: number) => void;
+  splitScreenLayout?: SplitScreenLayoutState | null;
+  onDropMediaIntoSplitSlot?: (slotIndex: number, payload: { assetId?: string; stockId?: string }) => void;
+  onClickSplitSlot?: (slotIndex: number) => void;
   proxyQuality?: ProxyQuality;
   aspectRatio?: AspectRatioPreset;
   onChangeAspectRatio?: (ratio: AspectRatioPreset) => void;
@@ -116,6 +125,7 @@ interface ProgramViewerProps {
   onToggleSafeGuides: () => void;
   onDragTextOverlay: (clipId: string, posX: number, posY: number) => void;
   onResizeTextOverlay?: (clipId: string, fontSize: number) => void;
+  onResizeTextBoxWidth?: (clipId: string, maxWidthPct: number) => void;
   onRotateTextOverlay?: (clipId: string, rotation: number) => void;
   onEditTextOverlay?: (clipId: string, text: string) => void;
   onSelectTextOverlay: (clipId: string) => void;
@@ -124,7 +134,15 @@ interface ProgramViewerProps {
 }
 
 type CanvasInteraction =
-  | { kind: 'title-move'; clipId: string }
+  | {
+      kind: 'title-move';
+      clipId: string;
+      startClientX: number;
+      startClientY: number;
+      origPosX: number;
+      origPosY: number;
+      moved: boolean;
+    }
   | { kind: 'overlay-move'; clipId: string }
   | { kind: 'split-wipe' }
   | {
@@ -133,6 +151,19 @@ type CanvasInteraction =
       centerX: number;
       centerY: number;
       startDist: number;
+      origFontSize: number;
+    }
+  | {
+      kind: 'title-edge-w';
+      clipId: string;
+      centerX: number;
+      stageWidth: number;
+    }
+  | {
+      kind: 'title-edge-h';
+      clipId: string;
+      centerY: number;
+      startDy: number;
       origFontSize: number;
     }
   | { kind: 'title-rotate'; clipId: string; centerX: number; centerY: number }
@@ -188,6 +219,9 @@ export function ProgramViewer({
   splitWipePos = 50,
   onToggleSplitWipe,
   onChangeSplitWipePos,
+  splitScreenLayout = null,
+  onDropMediaIntoSplitSlot,
+  onClickSplitSlot,
   proxyQuality = 'full',
   aspectRatio = '16:9',
   onChangeAspectRatio,
@@ -219,6 +253,7 @@ export function ProgramViewer({
   onToggleSafeGuides,
   onDragTextOverlay,
   onResizeTextOverlay,
+  onResizeTextBoxWidth,
   onRotateTextOverlay,
   onEditTextOverlay,
   onSelectTextOverlay,
@@ -231,6 +266,11 @@ export function ProgramViewer({
 
   const [editingTitleId, setEditingTitleId] = useState<string | null>(null);
   const [editingDraft, setEditingDraft] = useState('');
+  const [snapGuides, setSnapGuides] = useState<{ x: number | null; y: number | null }>({
+    x: null,
+    y: null,
+  });
+  const [dragOverSlot, setDragOverSlot] = useState<number | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [reframePopoverOpen, setReframePopoverOpen] = useState(false);
 
@@ -302,6 +342,8 @@ export function ProgramViewer({
   let fxChromaticOpacity = 0;
   let fxRadialBlurOpacity = 0;
   let fxGlowOpacity = 0;
+  let fxHalftoneOpacity = 0;
+  let fxGlitchOpacity = 0;
   let fxLetterboxActive = false;
   let fxPixelateActive = false;
   let fxCameraShakeActive = false;
@@ -339,7 +381,7 @@ export function ProgramViewer({
       (e) => e.enabled && fxNodeEnabled,
     );
     if (hoverPreviewEffect && !combinedEffects.some((e) => e.id === hoverPreviewEffect)) {
-      combinedEffects.push({ id: hoverPreviewEffect, enabled: true, intensity: 60 });
+      combinedEffects.push({ id: hoverPreviewEffect, enabled: true, intensity: 60, speed: 1 });
     }
 
     const fxFilters: string[] = [];
@@ -349,6 +391,7 @@ export function ProgramViewer({
 
     for (const fx of combinedEffects) {
       const amt = Math.max(0, Math.min(1, fx.intensity / 100));
+      const spd = Math.max(0.25, Math.min(3, fx.speed ?? 1));
       switch (fx.id) {
         case 'gaussian-blur':
           fxFilters.push(`blur(${(amt * 12).toFixed(1)}px)`);
@@ -363,19 +406,42 @@ export function ProgramViewer({
           fxGlowOpacity = Math.max(fxGlowOpacity, amt);
           fxFilters.push(`brightness(${(1 + amt * 0.14).toFixed(2)})`);
           break;
+        case 'glitch':
+          fxGlitchOpacity = Math.max(fxGlitchOpacity, amt);
+          fxChromaticOpacity = Math.max(fxChromaticOpacity, amt * 0.85);
+          fxFilters.push(`contrast(${(1 + amt * 0.24).toFixed(2)}) saturate(${(1 + amt * 0.22).toFixed(2)})`);
+          break;
         case 'film-grain':
           grainOpacity = Math.max(grainOpacity, amt * 0.65);
           break;
         case 'chromatic-aberration':
           fxChromaticOpacity = Math.max(fxChromaticOpacity, amt);
           break;
+        case 'split-rgb':
+          fxChromaticOpacity = Math.max(fxChromaticOpacity, Math.min(1, amt * 1.25));
+          fxFilters.push(`saturate(${(1 + amt * 0.35).toFixed(2)})`);
+          break;
         case 'vhs-scanlines':
           fxVhsOpacity = Math.max(fxVhsOpacity, amt);
           fxFilters.push(`contrast(${(1 + amt * 0.16).toFixed(2)}) saturate(${(1 - amt * 0.12).toFixed(2)})`);
           break;
+        case 'zoom-pulse': {
+          const pulse = 0.5 + 0.5 * Math.sin(localTime * Math.PI * 2 * spd);
+          fxKenBurnsScale *= 1 + pulse * amt * 0.18;
+          break;
+        }
+        case 'halftone':
+          fxHalftoneOpacity = Math.max(fxHalftoneOpacity, amt);
+          fxFilters.push(`contrast(${(1 + amt * 0.38).toFixed(2)})`);
+          break;
         case 'pixelate-mosaic':
           fxPixelateActive = true;
           fxFilters.push(`contrast(${(1 + amt * 0.25).toFixed(2)})`);
+          break;
+        case 'old-movie':
+          grainOpacity = Math.max(grainOpacity, amt * 0.72);
+          vignetteOpacity = Math.max(vignetteOpacity, amt * 0.75);
+          fxFilters.push(`sepia(${(amt * 0.88).toFixed(2)}) contrast(${(1 + amt * 0.16).toFixed(2)}) brightness(${(1 - amt * 0.06).toFixed(2)})`);
           break;
         case 'sharpen':
           fxFilters.push(`contrast(${(1 + amt * 0.28).toFixed(2)}) saturate(${(1 + amt * 0.08).toFixed(2)})`);
@@ -389,7 +455,7 @@ export function ProgramViewer({
           break;
         case 'ken-burns': {
           const prog = Math.min(1, localTime / Math.max(0.2, activeV1Clip.duration));
-          fxKenBurnsScale *= 1 + prog * amt * 0.22;
+          fxKenBurnsScale *= 1 + prog * amt * 0.22 * spd;
           break;
         }
         case 'mirror-flip':
@@ -642,13 +708,36 @@ export function ProgramViewer({
     if (rect.width <= 0 || rect.height <= 0) return;
 
     if (inter.kind === 'title-move') {
-      const posX = Math.round(
-        Math.max(5, Math.min(95, ((e.clientX - rect.left) / rect.width) * 100)),
-      );
-      const posY = Math.round(
-        Math.max(6, Math.min(94, ((e.clientY - rect.top) / rect.height) * 100)),
-      );
-      onDragTextOverlay(inter.clipId, posX, posY);
+      const dxPx = e.clientX - inter.startClientX;
+      const dyPx = e.clientY - inter.startClientY;
+      if (!inter.moved && Math.hypot(dxPx, dyPx) < 3) return;
+      inter.moved = true;
+
+      let posX = inter.origPosX + (dxPx / rect.width) * 100;
+      let posY = inter.origPosY + (dyPx / rect.height) * 100;
+      posX = Math.max(5, Math.min(95, posX));
+      posY = Math.max(6, Math.min(94, posY));
+
+      // Magnetic center (50%) and safe-zone (10%, 90%) snapping guides
+      const snapTargets = [10, 50, 90];
+      let snapX: number | null = null;
+      let snapY: number | null = null;
+      for (const t of snapTargets) {
+        if (Math.abs(posX - t) <= 1.8) {
+          posX = t;
+          snapX = t;
+          break;
+        }
+      }
+      for (const t of snapTargets) {
+        if (Math.abs(posY - t) <= 1.8) {
+          posY = t;
+          snapY = t;
+          break;
+        }
+      }
+      setSnapGuides({ x: snapX, y: snapY });
+      onDragTextOverlay(inter.clipId, Math.round(posX), Math.round(posY));
       return;
     }
 
@@ -666,7 +755,25 @@ export function ProgramViewer({
     if (inter.kind === 'title-resize' && onResizeTextOverlay) {
       const dist = Math.hypot(e.clientX - inter.centerX, e.clientY - inter.centerY);
       const nextSize = Math.round(
-        Math.max(12, Math.min(72, inter.origFontSize * (dist / Math.max(12, inter.startDist)))),
+        Math.max(12, Math.min(96, inter.origFontSize * (dist / Math.max(12, inter.startDist)))),
+      );
+      onResizeTextOverlay(inter.clipId, nextSize);
+      return;
+    }
+
+    if (inter.kind === 'title-edge-w' && onResizeTextBoxWidth) {
+      const halfW = Math.abs(e.clientX - inter.centerX);
+      const nextWidthPct = Math.round(
+        Math.max(20, Math.min(92, ((halfW * 2) / Math.max(80, inter.stageWidth)) * 100)),
+      );
+      onResizeTextBoxWidth(inter.clipId, nextWidthPct);
+      return;
+    }
+
+    if (inter.kind === 'title-edge-h' && onResizeTextOverlay) {
+      const dy = Math.max(10, Math.abs(e.clientY - inter.centerY));
+      const nextSize = Math.round(
+        Math.max(12, Math.min(96, inter.origFontSize * (dy / Math.max(10, inter.startDy)))),
       );
       onResizeTextOverlay(inter.clipId, nextSize);
       return;
@@ -716,6 +823,7 @@ export function ProgramViewer({
 
   const handleStagePointerUp = () => {
     interactionRef.current = null;
+    setSnapGuides({ x: null, y: null });
   };
 
   const commitInlineEdit = () => {
@@ -986,6 +1094,125 @@ export function ProgramViewer({
               </>
             )}
 
+            {/* Active Split-Screen Multi-Slot Container (CSS polygon masks matching Canvas 2D export 1:1) */}
+            {splitScreenLayout && (() => {
+              const tpl = SPLIT_SCREEN_TEMPLATE_BY_ID[splitScreenLayout.templateId];
+              if (!tpl) return null;
+              return (
+                <div
+                  id="cut-split-screen-stage"
+                  className="cut-split-screen-stage"
+                  style={{ background: splitScreenLayout.borderColor || '#0f172a' }}
+                >
+                  {tpl.slots.map((slotDef) => {
+                    const slotMedia = splitScreenLayout.slots.find(
+                      (s) => s.slotIndex === slotDef.index,
+                    );
+                    const asset = slotMedia?.mediaId
+                      ? mediaBinById?.get(slotMedia.mediaId) ?? null
+                      : null;
+                    const clipPath = polygonToCssClipPath(slotDef.polygon);
+                    const isOver = dragOverSlot === slotDef.index;
+                    return (
+                      <div
+                        key={slotDef.index}
+                        id={`cut-split-canvas-slot-${slotDef.index}`}
+                        className={`cut-split-canvas-slot ${asset || slotMedia?.posterUrl ? 'filled' : 'empty'} ${isOver ? 'drag-over' : ''}`}
+                        style={{ clipPath }}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          if (dragOverSlot !== slotDef.index) setDragOverSlot(slotDef.index);
+                        }}
+                        onDragLeave={() => setDragOverSlot(null)}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setDragOverSlot(null);
+                          const assetId = e.dataTransfer.getData('text/gleedwave-asset-id');
+                          const stockId = e.dataTransfer.getData('text/gleedwave-stock4k-id');
+                          if ((assetId || stockId) && onDropMediaIntoSplitSlot) {
+                            onDropMediaIntoSplitSlot(slotDef.index, {
+                              assetId: assetId || undefined,
+                              stockId: stockId || undefined,
+                            });
+                          }
+                        }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onClickSplitSlot?.(slotDef.index);
+                        }}
+                        title={`Slot ${slotDef.index} — Drop video/photo or click to fill`}
+                      >
+                        <div
+                          className="cut-split-slot-content"
+                          style={{
+                            left: `${slotDef.bounds.x}%`,
+                            top: `${slotDef.bounds.y}%`,
+                            width: `${slotDef.bounds.w}%`,
+                            height: `${slotDef.bounds.h}%`,
+                          }}
+                        >
+                          {asset ? (
+                            asset.kind === 'image' ? (
+                              <img
+                                src={asset.url}
+                                alt={asset.name}
+                                className="cut-split-slot-media"
+                                draggable={false}
+                              />
+                            ) : (
+                              <video
+                                src={asset.url}
+                                className="cut-split-slot-media"
+                                muted
+                                loop
+                                playsInline
+                                autoPlay={isPlaying}
+                                preload="auto"
+                              />
+                            )
+                          ) : slotMedia?.posterUrl ? (
+                            <img
+                              src={slotMedia.posterUrl}
+                              alt={slotMedia.name || `Slot ${slotDef.index}`}
+                              className="cut-split-slot-media"
+                              crossOrigin="anonymous"
+                              draggable={false}
+                            />
+                          ) : (
+                            <div className="cut-split-slot-placeholder">
+                              <span className="cut-split-slot-badge mono">{slotDef.index}</span>
+                              <span>Drop Video / Photo {slotDef.index}</span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {/* Crisp SVG border lines matching borderWidth & borderColor */}
+                  {splitScreenLayout.borderWidth > 0 && (
+                    <svg
+                      viewBox="0 0 100 100"
+                      preserveAspectRatio="none"
+                      className="cut-split-border-svg"
+                      aria-hidden="true"
+                    >
+                      {tpl.slots.map((slotDef) => (
+                        <polygon
+                          key={slotDef.index}
+                          points={polygonToSvgPoints(slotDef.polygon, 100, 100)}
+                          fill="none"
+                          stroke={splitScreenLayout.borderColor || '#0f172a'}
+                          strokeWidth={(splitScreenLayout.borderWidth / 720) * 100 * 1.4}
+                          vectorEffect="non-scaling-stroke"
+                        />
+                      ))}
+                    </svg>
+                  )}
+                </div>
+              );
+            })()}
+
             {/* Multi-lane compositing: lanes below V1 (z 1) and above V1 (z 12), ordered by timeline track order */}
             {[true, false].map((below) => {
               const group = layers.filter((l) => l.belowV1 === below);
@@ -1133,6 +1360,24 @@ export function ProgramViewer({
                 aria-hidden="true"
                 className="cut-fx-vhs-layer"
                 style={{ opacity: fxVhsOpacity * 0.8 }}
+              />
+            )}
+
+            {/* Live Halftone Dot-Matrix Overlay */}
+            {fxHalftoneOpacity > 0.01 && (
+              <div
+                aria-hidden="true"
+                className="cut-fx-halftone-layer"
+                style={{ opacity: fxHalftoneOpacity * 0.65 }}
+              />
+            )}
+
+            {/* Live Glitch Tear Overlay */}
+            {fxGlitchOpacity > 0.01 && (
+              <div
+                aria-hidden="true"
+                className="cut-fx-glitch-layer"
+                style={{ opacity: fxGlitchOpacity * 0.72 }}
               />
             )}
 
@@ -1338,7 +1583,23 @@ export function ProgramViewer({
               </div>
             )}
 
-            {/* Live T1 titles: one Canvas 2D layer (shared textEngine) + transparent hit-boxes */}
+            {/* Magnetic Center / Safe-Zone Snapping Guides while dragging text */}
+            {snapGuides.x !== null && (
+              <div
+                className="cut-snap-guide-v"
+                style={{ left: `${snapGuides.x}%` }}
+                aria-hidden="true"
+              />
+            )}
+            {snapGuides.y !== null && (
+              <div
+                className="cut-snap-guide-h"
+                style={{ top: `${snapGuides.y}%` }}
+                aria-hidden="true"
+              />
+            )}
+
+            {/* Live T1 titles: one Canvas 2D layer (shared textEngine) + /design-style interactive hit-boxes */}
             {stageSize.w > 0 &&
               (activeT1Clips ?? []).map((tClip) => {
                 const isSelected = selectedT1Id === tClip.id;
@@ -1349,10 +1610,10 @@ export function ProgramViewer({
                   height: stageSize.h,
                   scale,
                 });
-                const pad = 4;
+                const pad = 6;
                 const startHandle = (
                   e: ReactPointerEvent<HTMLElement>,
-                  kind: 'resize' | 'rotate',
+                  kind: 'resize' | 'rotate' | 'edge-w' | 'edge-h',
                 ) => {
                   e.stopPropagation();
                   const rect = stageBoxRef.current?.getBoundingClientRect();
@@ -1360,40 +1621,70 @@ export function ProgramViewer({
                   e.currentTarget.setPointerCapture(e.pointerId);
                   const centerX = rect.left + m.cx;
                   const centerY = rect.top + m.cy;
-                  interactionRef.current =
-                    kind === 'resize'
-                      ? {
-                          kind: 'title-resize',
-                          clipId: tClip.id,
-                          centerX,
-                          centerY,
-                          startDist: Math.hypot(e.clientX - centerX, e.clientY - centerY),
-                          origFontSize: tClip.fontSize,
-                        }
-                      : { kind: 'title-rotate', clipId: tClip.id, centerX, centerY };
+                  if (kind === 'resize') {
+                    interactionRef.current = {
+                      kind: 'title-resize',
+                      clipId: tClip.id,
+                      centerX,
+                      centerY,
+                      startDist: Math.hypot(e.clientX - centerX, e.clientY - centerY),
+                      origFontSize: tClip.fontSize,
+                    };
+                  } else if (kind === 'edge-w') {
+                    interactionRef.current = {
+                      kind: 'title-edge-w',
+                      clipId: tClip.id,
+                      centerX,
+                      stageWidth: rect.width,
+                    };
+                  } else if (kind === 'edge-h') {
+                    interactionRef.current = {
+                      kind: 'title-edge-h',
+                      clipId: tClip.id,
+                      centerY,
+                      startDy: Math.max(10, Math.abs(e.clientY - centerY)),
+                      origFontSize: tClip.fontSize,
+                    };
+                  } else {
+                    interactionRef.current = {
+                      kind: 'title-rotate',
+                      clipId: tClip.id,
+                      centerX,
+                      centerY,
+                    };
+                  }
                 };
                 return (
                   <div
                     key={tClip.id}
                     id={`cut-viewer-title-${tClip.id}`}
-                    className={`cut-text-hitbox ${isSelected ? 'selected' : ''}`}
-                    title="Drag to move · Drag corners to scale · Double-click to edit text"
+                    className={`cut-text-hitbox ${isSelected ? 'selected' : ''} ${isEditing ? 'editing' : ''}`}
+                    title="Click to select · Drag to move · Drag corners/edges to resize · Double-click to edit"
                     style={{
                       left: m.cx - m.w / 2 - pad,
                       top: m.cy - m.h / 2 - pad,
-                      width: m.w + pad * 2,
-                      height: m.h + pad * 2,
+                      width: Math.max(48, m.w + pad * 2),
+                      height: Math.max(28, m.h + pad * 2),
                       transform: m.rotation ? `rotate(${m.rotation}deg)` : undefined,
                     }}
                     onPointerDown={(e) => {
                       if (isEditing) return;
                       e.stopPropagation();
                       onSelectTextOverlay(tClip.id);
-                      interactionRef.current = { kind: 'title-move', clipId: tClip.id };
+                      interactionRef.current = {
+                        kind: 'title-move',
+                        clipId: tClip.id,
+                        startClientX: e.clientX,
+                        startClientY: e.clientY,
+                        origPosX: tClip.posX,
+                        origPosY: tClip.posY,
+                        moved: false,
+                      };
                       e.currentTarget.setPointerCapture(e.pointerId);
                     }}
                     onDoubleClick={(e) => {
                       e.stopPropagation();
+                      interactionRef.current = null;
                       onSelectTextOverlay(tClip.id);
                       setEditingTitleId(tClip.id);
                       setEditingDraft(tClip.text);
@@ -1406,7 +1697,10 @@ export function ProgramViewer({
                         dir={tClip.textDirection ?? 'auto'}
                         autoFocus
                         value={editingDraft}
-                        onChange={(e) => setEditingDraft(e.target.value)}
+                        onChange={(e) => {
+                          setEditingDraft(e.target.value);
+                          onEditTextOverlay?.(tClip.id, e.target.value);
+                        }}
                         onBlur={commitInlineEdit}
                         onPointerDown={(e) => e.stopPropagation()}
                         onKeyDown={(e) => {
@@ -1420,22 +1714,27 @@ export function ProgramViewer({
                         }}
                         style={{
                           color: tClip.color,
-                          fontFamily: tClip.fontFamily || undefined,
+                          fontFamily:
+                            tClip.fontFamily
+                              ? `${tClip.fontFamily}, "Noto Sans Myanmar", sans-serif`
+                              : 'system-ui, "Noto Sans Myanmar", sans-serif',
                           fontWeight: tClip.fontWeight ?? 700,
                           fontStyle: tClip.italic ? 'italic' : undefined,
-                          fontSize: `${tClip.fontSize * scale}px`,
+                          fontSize: `${tClip.fontSize * scale * (tClip.scale ?? 1)}px`,
                           lineHeight: tClip.lineHeight ?? 1.2,
+                          letterSpacing: `${(tClip.letterSpacing ?? 0) * scale}px`,
                           textAlign: tClip.align ?? 'center',
                         }}
                       />
                     )}
                     {isSelected && !isEditing && (
                       <>
+                        {/* 4 Corner Resize Handles */}
                         {(['tl', 'tr', 'bl', 'br'] as const).map((corner) => (
                           <span
                             key={corner}
                             className={`cut-text-handle cut-text-handle-${corner}`}
-                            title="Drag to scale text"
+                            title="Drag corner to scale text"
                             onPointerDown={
                               onResizeTextOverlay
                                 ? (e) => startHandle(e, 'resize')
@@ -1443,12 +1742,38 @@ export function ProgramViewer({
                             }
                           />
                         ))}
+                        {/* 4 Edge Width / Height Handles */}
+                        {(['ml', 'mr'] as const).map((edge) => (
+                          <span
+                            key={edge}
+                            className={`cut-text-edge-handle cut-text-edge-${edge}`}
+                            title="Drag edge to adjust text box width"
+                            onPointerDown={
+                              onResizeTextBoxWidth
+                                ? (e) => startHandle(e, 'edge-w')
+                                : undefined
+                            }
+                          />
+                        ))}
+                        {(['mt', 'mb'] as const).map((edge) => (
+                          <span
+                            key={edge}
+                            className={`cut-text-edge-handle cut-text-edge-${edge}`}
+                            title="Drag edge to adjust text height"
+                            onPointerDown={
+                              onResizeTextOverlay
+                                ? (e) => startHandle(e, 'edge-h')
+                                : undefined
+                            }
+                          />
+                        ))}
+                        {/* Rotation Handle */}
                         {onRotateTextOverlay && (
                           <>
                             <span className="cut-text-rotate-stem" />
                             <span
                               className="cut-text-handle cut-text-rotate-handle"
-                              title="Drag to rotate"
+                              title={`Drag to rotate (${Math.round(tClip.rotation ?? 0)}°)`}
                               onPointerDown={(e) => startHandle(e, 'rotate')}
                             />
                           </>

@@ -177,9 +177,10 @@ function layoutClip(
   const subPx = Math.max(4, fontPx * 0.56);
   const lineH = fontPx * (clip.lineHeight ?? 1.2);
   const bg = resolveClipBackground(clip);
-  const padX = bg.enabled ? 28 * scale : 0;
-  const padY = bg.enabled ? 14 * scale : 0;
-  const maxW = Math.max(40, width * 0.9 - padX * 2);
+  const padX = bg.enabled ? (bg.padX ?? 28) * scale : 0;
+  const padY = bg.enabled ? (bg.padY ?? 14) * scale : 0;
+  const widthFrac = Math.max(0.2, Math.min(0.92, (clip.maxWidthPct ?? 90) / 100));
+  const maxW = Math.max(40, width * widthFrac - padX * 2);
   const baseText = applyTextCase(displayText, clip.textCase);
   const dir = resolveEffectiveTextDirection(
     clip.text,
@@ -220,7 +221,8 @@ function layoutClip(
   ctx.restore();
 
   const subGap = sub ? 2 * scale : 0;
-  const contentW = Math.max(1, ...lines.map((l) => l.width));
+  const measuredW = Math.max(1, ...lines.map((l) => l.width));
+  const contentW = clip.maxWidthPct ? Math.max(measuredW, maxW) : measuredW;
   const contentH =
     lines.reduce((acc, l) => acc + (l.isSub ? l.fontPx * (clip.lineHeight ?? 1.2) : lineH), 0) +
     subGap;
@@ -241,7 +243,7 @@ function layoutClip(
   };
 }
 
-/** Bounding box of the clip's text block (pre-rotation), used for hit-testing. */
+/** Bounding box of the clip's text block (pre-rotation, scaled), used for hit-testing. */
 export function measureTextClip(
   clip: TextClip,
   opts: Pick<TextRenderOptions, 'width' | 'height' | 'scale'>,
@@ -257,7 +259,14 @@ export function measureTextClip(
     };
   }
   const l = layoutClip(ctx, clip, opts, clip.text);
-  return { cx: l.cx, cy: l.cy, w: l.w, h: l.h, rotation: l.rotation };
+  const clipScale = clip.scale ?? 1;
+  return {
+    cx: l.cx,
+    cy: l.cy,
+    w: l.w * clipScale,
+    h: l.h * clipScale,
+    rotation: l.rotation,
+  };
 }
 
 /** Loads the clip's font (exact weight/style) and waits for all fonts to settle. */

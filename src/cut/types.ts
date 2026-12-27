@@ -106,8 +106,9 @@ export interface ColorCurvesState {
 export interface ChromaKeyState {
   enabled: boolean;
   color: string; // hex e.g. #00b140
-  threshold: number; // 0 .. 100
-  feather: number; // 0 .. 100
+  threshold: number; // 0 .. 100 (Similarity)
+  feather: number; // 0 .. 100 (Smoothness)
+  spill?: number; // 0 .. 100 (Spill suppression)
 }
 
 export const ASPECT_RATIO_DIMENSIONS: Record<
@@ -220,11 +221,16 @@ export type VideoEffectId =
   | 'directional-blur'
   | 'radial-zoom-blur'
   | 'glow-halation'
+  | 'glitch'
   | 'vignette'
   | 'film-grain'
   | 'chromatic-aberration'
+  | 'split-rgb'
   | 'vhs-scanlines'
+  | 'zoom-pulse'
+  | 'halftone'
   | 'pixelate-mosaic'
+  | 'old-movie'
   | 'sharpen'
   | 'camera-shake'
   | 'ken-burns'
@@ -237,6 +243,7 @@ export interface AppliedVideoEffect {
   id: VideoEffectId;
   enabled: boolean;
   intensity: number; // 0 .. 100
+  speed?: number; // 0.25 .. 3.0
 }
 
 export interface HslQualifierState {
@@ -426,6 +433,8 @@ export interface TextClip {
   rotation?: number; // deg
   shadow?: TextShadowSpec;
   background?: TextBackgroundSpec;
+  /** Optional custom text box width in % of stage width (20..92) adjusted via edge handles. */
+  maxWidthPct?: number;
   position: OverlayPosition;
   posX: number; // 5 .. 95 (%)
   posY: number; // 5 .. 95 (%)
@@ -447,6 +456,28 @@ export interface TextBackgroundSpec {
   color: string;
   opacity: number; // 0 .. 1
   radius: number; // px
+  padX?: number; // px at 720p ref (default 28)
+  padY?: number; // px at 720p ref (default 14)
+}
+
+export interface SplitScreenSlotMedia {
+  slotIndex: number; // 1-based
+  mediaId: string | null;
+  name?: string;
+  kind?: 'video' | 'image';
+  posterUrl?: string;
+  zoom?: number;
+  offsetX?: number;
+  offsetY?: number;
+}
+
+export interface SplitScreenLayoutState {
+  templateId: string;
+  borderWidth: number; // 0 .. 16 px
+  borderColor: string;
+  slots: SplitScreenSlotMedia[];
+  start: number;
+  duration: number;
 }
 
 export interface OverlayClip {
@@ -559,9 +590,11 @@ export interface CutPersistedState {
   inPoint?: number | null;
   outPoint?: number | null;
   aspectRatio: AspectRatioPreset;
+  autoReframe?: boolean;
   reframeMode: ReframeMode;
   reframeFocusX: number; // 0..100 (%)
   reframeFocusY: number; // 0..100 (%)
+  splitScreen?: SplitScreenLayoutState | null;
   v2Visible?: boolean;
   t1Visible: boolean;
   t1Clips: TextClip[];
@@ -612,6 +645,7 @@ export const DEFAULT_CHROMA_KEY: ChromaKeyState = {
   color: '#00b140',
   threshold: 38,
   feather: 18,
+  spill: 25,
 };
 
 export const DEFAULT_COLOR_GRADE: ClipColorGrade = {
@@ -1029,6 +1063,8 @@ function normalizeTextBackground(raw: unknown): TextBackgroundSpec | undefined {
     color: typeof r.color === 'string' && r.color ? r.color : '#0f172a',
     opacity: Math.max(0, Math.min(1, asFiniteNumber(r.opacity, 0.8))),
     radius: Math.max(0, Math.min(80, asFiniteNumber(r.radius, 12))),
+    padX: typeof r.padX === 'number' && Number.isFinite(r.padX) ? Math.max(0, Math.min(80, r.padX)) : undefined,
+    padY: typeof r.padY === 'number' && Number.isFinite(r.padY) ? Math.max(0, Math.min(60, r.padY)) : undefined,
   };
 }
 
@@ -1050,6 +1086,16 @@ function normalizeTextClip(raw: unknown, idx: number): TextClip | null {
     animRaw === 'glitch'
       ? animRaw
       : 'none';
+  const rawGrad = r.fillGradient as Record<string, unknown> | undefined;
+  const fillGradient =
+    rawGrad && typeof rawGrad === 'object'
+      ? {
+          enabled: asBoolean(rawGrad.enabled, false),
+          from: typeof rawGrad.from === 'string' && rawGrad.from ? rawGrad.from : '#7C5CFF',
+          to: typeof rawGrad.to === 'string' && rawGrad.to ? rawGrad.to : '#EC4899',
+          angle: asFiniteNumber(rawGrad.angle, 90),
+        }
+      : undefined;
   return {
     id: typeof r.id === 'string' && r.id ? r.id : `t1-migrated-${idx}`,
     track: 'T1',
@@ -1059,6 +1105,7 @@ function normalizeTextClip(raw: unknown, idx: number): TextClip | null {
     start: Math.max(0, asFiniteNumber(r.start, 0.4)),
     duration: Math.max(0.25, asFiniteNumber(r.duration, 2.8)),
     color: typeof r.color === 'string' && r.color ? r.color : '#ffffff',
+    fillGradient,
     bgColor:
       typeof r.bgColor === 'string' && r.bgColor
         ? r.bgColor
@@ -1071,7 +1118,11 @@ function normalizeTextClip(raw: unknown, idx: number): TextClip | null {
       r.textDirection === 'rtl' || r.textDirection === 'ltr'
         ? r.textDirection
         : 'auto',
-    fontSize: Math.max(12, Math.min(72, asFiniteNumber(r.fontSize, 26))),
+    fontSize: Math.max(12, Math.min(96, asFiniteNumber(r.fontSize, 26))),
+    scale:
+      typeof r.scale === 'number' && Number.isFinite(r.scale)
+        ? Math.max(0.25, Math.min(3, r.scale))
+        : undefined,
     strokeColor:
       typeof r.strokeColor === 'string' && r.strokeColor ? r.strokeColor : '#020617',
     strokeWidth: Math.max(0, Math.min(8, asFiniteNumber(r.strokeWidth, 0))),
@@ -1093,6 +1144,10 @@ function normalizeTextClip(raw: unknown, idx: number): TextClip | null {
     rotation: Math.max(-360, Math.min(360, asFiniteNumber(r.rotation, 0))),
     shadow: normalizeTextShadow(r.shadow),
     background: normalizeTextBackground(r.background),
+    maxWidthPct:
+      typeof r.maxWidthPct === 'number' && Number.isFinite(r.maxWidthPct)
+        ? Math.max(20, Math.min(92, r.maxWidthPct))
+        : undefined,
     position,
     posX: Math.max(5, Math.min(95, asFiniteNumber(r.posX, 50))),
     posY: Math.max(5, Math.min(95, asFiniteNumber(r.posY, defaultPosY))),
@@ -1387,6 +1442,7 @@ export function normalizeCutPersistedState(raw: unknown): CutPersistedState {
     inPoint: typeof r.inPoint === 'number' && Number.isFinite(r.inPoint) ? Math.max(0, r.inPoint) : null,
     outPoint: typeof r.outPoint === 'number' && Number.isFinite(r.outPoint) ? Math.max(0, r.outPoint) : null,
     aspectRatio,
+    autoReframe: asBoolean(r.autoReframe, true),
     reframeMode,
     reframeFocusX: Math.max(
       0,
@@ -1396,6 +1452,10 @@ export function normalizeCutPersistedState(raw: unknown): CutPersistedState {
       0,
       Math.min(100, asFiniteNumber(r.reframeFocusY, DEFAULT_CUT_PERSISTED_STATE.reframeFocusY)),
     ),
+    splitScreen:
+      r.splitScreen && typeof r.splitScreen === 'object'
+        ? (r.splitScreen as SplitScreenLayoutState)
+        : null,
     v2Visible: asBoolean(r.v2Visible, true),
     t1Visible: asBoolean(r.t1Visible, DEFAULT_CUT_PERSISTED_STATE.t1Visible),
     t1Clips,

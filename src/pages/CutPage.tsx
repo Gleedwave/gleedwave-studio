@@ -93,6 +93,7 @@ import {
   type OverlayClip,
   type ReframeMode,
   type ScopeMode,
+  type SplitScreenLayoutState,
   type TextClip,
   type TimelineMarker,
   type TimelineSnapshot,
@@ -113,13 +114,17 @@ import {
   normalizeCutPersistedState,
 } from '../cut/types';
 import {
+  createInitialSplitScreenState,
+  type SplitScreenTemplate,
+} from '../cut/splitScreenTemplates';
+import { computeSmartReframeFocus } from '../cut/smartReframe';
+import {
   buildLayers,
   resolveLanes,
   type LaneInfo,
 } from '../cut/compositing';
 import {
   RESOLVE_EFFECT_CATALOG,
-  type ResolveFilterPreset,
   type ResolveLutPreset,
 } from '../cut/libraryCatalog';
 import { downloadSrtFile, downloadVttFile, parseSrtOrVtt } from '../cut/srtUtils';
@@ -649,9 +654,11 @@ export default function CutPage() {
     inPoint = null,
     outPoint = null,
     aspectRatio,
+    autoReframe = true,
     reframeMode,
     reframeFocusX,
     reframeFocusY,
+    splitScreen = null,
     v2Visible = true,
     t1Visible,
     t1Clips,
@@ -1953,48 +1960,47 @@ export default function CutPage() {
     [gradingTargetV1],
   );
 
-  const handleApplyFilterPreset = useCallback(
-    (preset: ResolveFilterPreset) => {
+  const handleUpdateEffectSpeed = useCallback(
+    (effectId: VideoEffectId, speed: number) => {
       const target = gradingTargetV1;
-      if (!target) {
-        showCutToast('Add a video clip to V1 first to apply filters.');
-        return;
-      }
-      pushHistory(currentSnapshot());
-      const nextGrade: ClipColorGrade = {
-        ...structuredClone(DEFAULT_COLOR_GRADE),
-        ...preset.grade,
-        lift: { ...DEFAULT_COLOR_GRADE.lift, ...(preset.grade.lift ?? {}) },
-        gamma: { ...DEFAULT_COLOR_GRADE.gamma, ...(preset.grade.gamma ?? {}) },
-        gain: { ...DEFAULT_COLOR_GRADE.gain, ...(preset.grade.gain ?? {}) },
-        offset: {
-          ...(DEFAULT_COLOR_GRADE.offset ?? { r: 0, g: 0, b: 0, y: 0 }),
-          ...(preset.grade.offset ?? {}),
-        },
-      };
+      if (!target) return;
+      const nextFx = (target.effects ?? []).map((e) =>
+        e.id === effectId ? { ...e, speed } : e,
+      );
       if (target.track === 'V2') {
         setV2Clips((prev) =>
-          prev.map((c) =>
-            c.id === target.id
-              ? { ...c, color: nextGrade, colorPresetId: preset.id, colorPresetIntensity: 100 }
-              : c,
-          ),
+          prev.map((c) => (c.id === target.id ? { ...c, effects: nextFx } : c)),
         );
       } else {
         setV1Clips((prev) =>
-          prev.map((c) =>
-            c.id === target.id
-              ? { ...c, color: nextGrade, colorPresetId: preset.id, colorPresetIntensity: 100 }
-              : c,
-          ),
+          prev.map((c) => (c.id === target.id ? { ...c, effects: nextFx } : c)),
         );
       }
-      const msg = `Applied filter "${preset.label}" to ${target.name}.`;
-      setStatusMessage(msg);
-      showCutToast(msg);
+    },
+    [gradingTargetV1],
+  );
+
+  const handleApplyFilterToAllClips = useCallback(
+    (colorPatch: Partial<ClipColorGrade>, presetId: string | null, intensityPct: number) => {
+      pushHistory(currentSnapshot());
+      const applyToList = (list: VideoClip[]) =>
+        list.map((c) => ({
+          ...c,
+          color: {
+            ...DEFAULT_COLOR_GRADE,
+            ...colorPatch,
+            lift: { ...DEFAULT_COLOR_GRADE.lift, ...(colorPatch.lift ?? {}) },
+            gamma: { ...DEFAULT_COLOR_GRADE.gamma, ...(colorPatch.gamma ?? {}) },
+            gain: { ...DEFAULT_COLOR_GRADE.gain, ...(colorPatch.gain ?? {}) },
+          },
+          colorPresetId: presetId,
+          colorPresetIntensity: intensityPct,
+        }));
+      setV1Clips((prev) => applyToList(prev));
+      setV2Clips((prev) => applyToList(prev));
       setScopeRedrawTick((n) => n + 1);
     },
-    [gradingTargetV1, currentSnapshot, pushHistory, showCutToast],
+    [currentSnapshot, pushHistory],
   );
 
   const handleApplyLutPreset = useCallback(
@@ -3638,17 +3644,48 @@ export default function CutPage() {
   // Quick Middle Toolbar Actions: Freeze Frame, Voiceover/Mic, SRT Captions, Cut '+' Transition Cycle
   const handleFreezeFrame = useCallback(async () => {
     const vid = videoRef.current;
-    if (!vid || !activeV1Clip || vid.readyState < 2 || vid.videoWidth === 0) {
+    const img = imageRef.current;
+    const targetClip = activeV1Clip ?? gradingTargetV1;
+    if (!targetClip) {
       setStatusMessage('Move playhead onto a video clip to capture a Freeze Frame.');
       return;
     }
     try {
       const canvas = document.createElement('canvas');
-      canvas.width = vid.videoWidth;
-      canvas.height = vid.videoHeight;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-      ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
+      let drew = false;
+      if (vid && vid.readyState >= 2 && vid.videoWidth > 0) {
+        canvas.width = vid.videoWidth;
+        canvas.height = vid.videoHeight;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
+          drew = true;
+        }
+      } else if (img && img.complete && img.naturalWidth > 0) {
+        canvas.width = img.naturalWidth;
+        canvas.height = img.naturalHeight;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          drew = true;
+        }
+      }
+      if (!drew) {
+        canvas.width = 640;
+        canvas.height = 360;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          const grad = ctx.createLinearGradient(0, 0, 640, 360);
+          grad.addColorStop(0, '#1e293b');
+          grad.addColorStop(1, '#0f172a');
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, 0, 640, 360);
+          ctx.fillStyle = '#e2e8f0';
+          ctx.font = '600 22px system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(`Freeze Frame · ${targetClip.name}`, 320, 185);
+        }
+      }
       const blob = await new Promise<Blob | null>((resolve) =>
         canvas.toBlob(resolve, 'image/png'),
       );
@@ -3661,11 +3698,13 @@ export default function CutPage() {
       mediaBinMapRef.current.set(asset.id, asset);
       setMediaBin((prev) => [asset, ...prev]);
       addAssetToTimeline(asset, 'V1', playhead);
-      setStatusMessage(`Inserted 2.0s Freeze Frame at ${fmtShortTime(playhead)}.`);
+      const msg = `Inserted 2.0s Freeze Frame at ${fmtShortTime(playhead)}.`;
+      setStatusMessage(msg);
+      showCutToast(msg);
     } catch {
       setStatusMessage('Unable to capture freeze frame from current video.');
     }
-  }, [activeV1Clip, playhead, addAssetToTimeline]);
+  }, [activeV1Clip, gradingTargetV1, playhead, addAssetToTimeline, showCutToast]);
 
   const handleToggleVoiceover = useCallback(async () => {
     if (isRecordingVoiceover && recorderRef.current) {
@@ -3755,16 +3794,146 @@ export default function CutPage() {
               width: dims.width,
               height: dims.height,
             };
+      const focus = autoReframe
+        ? computeSmartReframeFocus(videoRef.current ?? imageRef.current)
+        : { x: reframeFocusX, y: reframeFocusY };
       patchPersisted({
         aspectRatio: nextRatio,
-        reframeMode: nextRatio === '16:9' ? 'fit' : 'fill',
+        reframeMode: autoReframe || nextRatio !== '16:9' ? 'fill' : 'fit',
+        reframeFocusX: focus.x,
+        reframeFocusY: focus.y,
         deliver: nextDeliver,
       });
-      setStatusMessage(
-        `Canvas reframed to ${dims.label} (${dims.width}×${dims.height}).`,
-      );
+      const msg = autoReframe
+        ? `Auto-Reframed to ${dims.label} (Subject Focus ${focus.x}%, ${focus.y}%).`
+        : `Canvas reframed to ${dims.label} (${dims.width}×${dims.height}).`;
+      setStatusMessage(msg);
+      showCutToast(msg);
     },
-    [deliver, patchPersisted],
+    [deliver, autoReframe, reframeFocusX, reframeFocusY, patchPersisted, showCutToast],
+  );
+
+  // Split-Screen & Multi-Clip Layout Template Handlers
+  const handleSelectSplitTemplate = useCallback(
+    (template: SplitScreenTemplate) => {
+      const seedAsset = activeV1Asset ?? mediaBin.find((m) => m.kind === 'video' || m.kind === 'image') ?? null;
+      const nextLayout = createInitialSplitScreenState(
+        template,
+        seedAsset
+          ? {
+              mediaId: seedAsset.id,
+              name: seedAsset.name,
+              kind: seedAsset.kind === 'image' ? 'image' : 'video',
+              posterUrl: seedAsset.thumbnails?.[0],
+            }
+          : null,
+        playhead,
+        Math.max(4, totalDuration || 8),
+      );
+      patchPersisted({ splitScreen: nextLayout });
+      const msg = `Applied ${template.name} (${template.slots.length} slots) to canvas.`;
+      setStatusMessage(msg);
+      showCutToast(msg);
+    },
+    [activeV1Asset, mediaBin, playhead, totalDuration, patchPersisted, showCutToast],
+  );
+
+  const handleUpdateSplitLayout = useCallback(
+    (patch: Partial<SplitScreenLayoutState>) => {
+      if (!splitScreen) return;
+      patchPersisted({ splitScreen: { ...splitScreen, ...patch } });
+    },
+    [splitScreen, patchPersisted],
+  );
+
+  const handleClearSplitLayout = useCallback(() => {
+    patchPersisted({ splitScreen: null });
+    setStatusMessage('Removed Split-Screen layout.');
+  }, [patchPersisted]);
+
+  const handleAssignSplitSlotAsset = useCallback(
+    (slotIndex: number, asset: MediaAsset) => {
+      if (!splitScreen) return;
+      const slots = splitScreen.slots.map((s) =>
+        s.slotIndex === slotIndex
+          ? {
+              ...s,
+              mediaId: asset.id,
+              name: asset.name,
+              kind: asset.kind === 'image' ? ('image' as const) : ('video' as const),
+              posterUrl: asset.thumbnails?.[0],
+            }
+          : s,
+      );
+      patchPersisted({ splitScreen: { ...splitScreen, slots } });
+      showCutToast(`Filled Slot ${slotIndex} with ${asset.name}.`);
+    },
+    [splitScreen, patchPersisted, showCutToast],
+  );
+
+  const handleAssignSplitSlotStock = useCallback(
+    (slotIndex: number, stock: Stock4kClip) => {
+      if (!splitScreen) return;
+      const slots = splitScreen.slots.map((s) =>
+        s.slotIndex === slotIndex
+          ? {
+              ...s,
+              mediaId: `stock:${stock.id}`,
+              name: stock.title,
+              kind: 'video' as const,
+              posterUrl: stock.posterUrl,
+            }
+          : s,
+      );
+      patchPersisted({ splitScreen: { ...splitScreen, slots } });
+      showCutToast(`Filled Slot ${slotIndex} with ${stock.title}.`);
+    },
+    [splitScreen, patchPersisted, showCutToast],
+  );
+
+  const handleClearSplitSlot = useCallback(
+    (slotIndex: number) => {
+      if (!splitScreen) return;
+      const slots = splitScreen.slots.map((s) =>
+        s.slotIndex === slotIndex
+          ? { ...s, mediaId: null, name: undefined, kind: undefined, posterUrl: undefined }
+          : s,
+      );
+      patchPersisted({ splitScreen: { ...splitScreen, slots } });
+    },
+    [splitScreen, patchPersisted],
+  );
+
+  const handleSwapSplitSlots = useCallback(
+    (slotA: number, slotB: number) => {
+      if (!splitScreen) return;
+      const a = splitScreen.slots.find((s) => s.slotIndex === slotA);
+      const b = splitScreen.slots.find((s) => s.slotIndex === slotB);
+      if (!a || !b) return;
+      const slots = splitScreen.slots.map((s) => {
+        if (s.slotIndex === slotA) return { ...b, slotIndex: slotA };
+        if (s.slotIndex === slotB) return { ...a, slotIndex: slotB };
+        return s;
+      });
+      patchPersisted({ splitScreen: { ...splitScreen, slots } });
+      showCutToast(`Swapped Slot ${slotA} ↔ Slot ${slotB}.`);
+    },
+    [splitScreen, patchPersisted, showCutToast],
+  );
+
+  const handleDropMediaIntoSplitSlot = useCallback(
+    (slotIndex: number, payload: { assetId?: string; stockId?: string }) => {
+      if (payload.assetId) {
+        const asset = mediaBinById.get(payload.assetId);
+        if (asset) handleAssignSplitSlotAsset(slotIndex, asset);
+        return;
+      }
+      if (payload.stockId) {
+        const stock = STOCK_4K_CLIPS.find((c) => c.id === payload.stockId);
+        if (stock) handleAssignSplitSlotStock(slotIndex, stock);
+      }
+    },
+    [mediaBinById, handleAssignSplitSlotAsset, handleAssignSplitSlotStock],
   );
 
   const handleAddCaptionCue = useCallback(() => {
@@ -4547,6 +4716,16 @@ export default function CutPage() {
         splitWipePos={splitWipePos}
         onToggleSplitWipe={() => setSplitWipeEnabled((v) => !v)}
         onChangeSplitWipePos={setSplitWipePos}
+        splitScreenLayout={splitScreen}
+        onDropMediaIntoSplitSlot={handleDropMediaIntoSplitSlot}
+        onClickSplitSlot={(slotIdx) => {
+          setLeftRailKey('template');
+          setLibraryTab('templates');
+          setLibrarySubTab(null);
+          setLeftCollapsed(false);
+          if (primarySelectedKey) setClipEditorDismissedKey(primarySelectedKey);
+          showCutToast(`Select media for Split-Screen Slot ${slotIdx} in the Template panel.`);
+        }}
         proxyQuality={proxyQuality}
         aspectRatio={aspectRatio}
         onChangeAspectRatio={handleChangeAspectRatio}
@@ -4590,9 +4769,12 @@ export default function CutPage() {
           setSelectedKeys([clipKey('T1', id)]);
           setClipEditorDismissedKey(null);
           setLeftCollapsed(false);
+          setInspectorTab('text');
+          setRightCollapsed(false);
         }}
         onDragTextOverlay={(id, posX, posY) => patchT1Clip(id, { posX, posY })}
         onResizeTextOverlay={(id, fontSize) => patchT1Clip(id, { fontSize })}
+        onResizeTextBoxWidth={(id, maxWidthPct) => patchT1Clip(id, { maxWidthPct })}
         onRotateTextOverlay={(id, rotation) => patchT1Clip(id, { rotation })}
         onEditTextOverlay={(id, text) => patchT1Clip(id, { text })}
         onSelectOverlayElement={(id) => {
@@ -4660,8 +4842,8 @@ export default function CutPage() {
       setLibraryTab('elements');
       setLibrarySubTab('overlays');
     } else if (id === 'template') {
-      setLibraryTab('media');
-      setLibrarySubTab('templates');
+      setLibraryTab('templates');
+      setLibrarySubTab(null);
     } else if (id === 'text') {
       setLibraryTab('text');
       setLibrarySubTab('all');
@@ -4938,6 +5120,33 @@ export default function CutPage() {
             ))}
           </select>
 
+          <button
+            id="cut-auto-reframe-btn"
+            type="button"
+            className={`cut-v2-proxy-btn ${autoReframe ? 'active' : ''}`}
+            title="Auto-Reframe: Smart subject-centered crop when switching aspect ratios"
+            aria-pressed={autoReframe}
+            onClick={() => {
+              const next = !autoReframe;
+              const focus = next
+                ? computeSmartReframeFocus(videoRef.current ?? imageRef.current)
+                : { x: 50, y: 50 };
+              patchPersisted({
+                autoReframe: next,
+                reframeMode: next ? 'fill' : 'fit',
+                reframeFocusX: focus.x,
+                reframeFocusY: focus.y,
+              });
+              showCutToast(
+                next
+                  ? `Auto-Reframe ON (Subject Focus ${focus.x}%, ${focus.y}%).`
+                  : 'Auto-Reframe OFF.',
+              );
+            }}
+          >
+            <span>Auto-Reframe</span>
+          </button>
+
           <div className="studio-handoff-anchor">
             <button
               id="cut-handoff-menu-btn"
@@ -5077,6 +5286,19 @@ export default function CutPage() {
                     activeTargetV1={gradingTargetV1}
                     activeBrandKit={activeBrandKit}
                     playhead={playhead}
+                    videoRef={videoRef}
+                    imageRef={imageRef}
+                    splitScreenLayout={splitScreen}
+                    onSelectSplitTemplate={handleSelectSplitTemplate}
+                    onUpdateSplitLayout={handleUpdateSplitLayout}
+                    onClearSplitLayout={handleClearSplitLayout}
+                    onAssignSplitSlotAsset={handleAssignSplitSlotAsset}
+                    onAssignSplitSlotStock={handleAssignSplitSlotStock}
+                    onClearSplitSlot={handleClearSplitSlot}
+                    onSwapSplitSlots={handleSwapSplitSlots}
+                    onOpenPhotosForSplitSlot={() => {
+                      setLibraryTab('photos');
+                    }}
                     captionCues={captionCues}
                     captionStyle={captionStyle}
                     captionsVisible={captionsVisible}
@@ -5109,8 +5331,6 @@ export default function CutPage() {
                     onAddOverlayPreset={handleAddOverlayPreset}
                     onAddTitlePreset={handleAddTitlePreset}
                     onToggleEffect={handleToggleEffect}
-                    onApplyFilterPreset={handleApplyFilterPreset}
-                    onHoverGradePreview={handleHoverGradePreview}
                     onHoverEffectPreview={handleHoverEffectPreview}
                     onDropBrandLogo={handleDropBrandLogo}
                     onAddBrandIntroCard={handleAddBrandIntroCard}
@@ -5618,6 +5838,7 @@ export default function CutPage() {
               targetV1={gradingTargetV1}
               selectedAudio={selectedAudioPair}
               selectedT1={selectedT1}
+              titlePresets={TITLE_PRESETS}
               sharedColorPresets={sharedColorPresets}
               activeBrandKit={activeBrandKit}
               captionCues={captionCues}
@@ -5640,12 +5861,15 @@ export default function CutPage() {
               onAutoGenerateCaptions={handleAutoGenerateCaptions}
               onPatchV1={patchV1Clip}
               onPatchV1Color={patchV1Color}
+              onApplyFilterToAllClips={handleApplyFilterToAllClips}
               onPatchAudio={patchAudioClip}
               onPatchT1={patchT1Clip}
               onApplySharedColorPreset={handleApplySharedColorPreset}
               onChangePresetIntensity={handleChangePresetIntensity}
               onToggleEffect={handleToggleEffect}
               onUpdateEffectIntensity={handleUpdateEffectIntensity}
+              onUpdateEffectSpeed={handleUpdateEffectSpeed}
+              onFreezeFrame={() => void handleFreezeFrame()}
               onImportCubeFile={(file) => void handleImportCubeFile(file)}
               onSaveCurrentColorPreset={handleSaveCurrentColorPreset}
               onDeleteCustomColorPreset={handleDeleteCustomColorPreset}

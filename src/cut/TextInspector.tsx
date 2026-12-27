@@ -46,6 +46,7 @@ const ANIMS: [TitleAnimationId, string][] = [
   ['slide', 'Slide'],
   ['pop', 'Pop'],
   ['typewriter', 'Typewriter'],
+  ['glitch', 'Glitch'],
 ];
 
 function Slider({
@@ -252,7 +253,7 @@ export function TextInspector({
           label="Font Size"
           value={clip.fontSize}
           min={12}
-          max={72}
+          max={96}
           step={1}
           unit="px"
           onChange={(v) => patch({ fontSize: v })}
@@ -293,6 +294,15 @@ export function TextInspector({
           step={1}
           unit="°"
           onChange={(v) => patch({ rotation: v })}
+        />
+        <Slider
+          label="Opacity"
+          value={Math.round((clip.opacity ?? 1) * 100)}
+          min={5}
+          max={100}
+          step={1}
+          unit="%"
+          onChange={(v) => patch({ opacity: v / 100 })}
         />
         <div className="te-btn-row" role="group" aria-label="Text alignment">
           {(
@@ -549,6 +559,24 @@ export function TextInspector({
           step={1}
           unit="px"
           onChange={(v) => setBg({ radius: v })}
+        />
+        <Slider
+          label="Padding X"
+          value={bg.padX ?? 28}
+          min={0}
+          max={64}
+          step={1}
+          unit="px"
+          onChange={(v) => setBg({ padX: v })}
+        />
+        <Slider
+          label="Padding Y"
+          value={bg.padY ?? 14}
+          min={0}
+          max={48}
+          step={1}
+          unit="px"
+          onChange={(v) => setBg({ padY: v })}
         />
       </div>
 

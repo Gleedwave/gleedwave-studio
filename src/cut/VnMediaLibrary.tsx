@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type RefObject } from 'react';
 import {
   FolderOpen,
   Shapes,
@@ -18,20 +18,18 @@ import {
   Stamp,
   Palette,
   Video,
-  SlidersHorizontal,
   Check,
   Layers,
   HardDrive,
   Maximize2,
 } from 'lucide-react';
 import {
-  DEFAULT_COLOR_GRADE,
   OVERLAY_ELEMENT_PRESETS,
   type CaptionCue,
   type CaptionStyle,
-  type ClipColorGrade,
   type MediaAsset,
   type OverlayClip,
+  type SplitScreenLayoutState,
   type TextClip,
   type TransitionKind,
   type VideoClip,
@@ -42,20 +40,31 @@ import { STOCK_4K_CLIPS, stock4kBadge, type Stock4kClip } from './stock4kCatalog
 import { BUILTIN_SFX_PRESETS, type BuiltinSfxId } from './sfxGenerator';
 import {
   RESOLVE_EFFECT_CATALOG,
-  RESOLVE_FILTER_PRESETS,
   RESOLVE_TRANSITION_CATALOG,
-  buildFilterCardCss,
-  type ResolveFilterPreset,
   type VideoEffectCategory,
 } from './libraryCatalog';
+import {
+  captureBaseFrameCanvas,
+  renderEffectThumbDataUrl,
+  renderTransitionThumbDataUrl,
+} from './liveEffectThumbs';
+import { SplitScreenTemplatesPanel } from './SplitScreenTemplatesPanel';
+import type { SplitScreenTemplate } from './splitScreenTemplates';
 import type { BrandKit } from '../utils/brainStore';
 import type { StockPhoto } from '../lib/stockPhotos';
 import { LazyStockPhotoPicker } from '../components/LazyStockPhotoPicker';
 import { TextPresetGallery } from './TextPresetGallery';
 
-export type VnLibraryTab = 'media' | 'photos' | 'elements' | 'text' | 'audio' | 'brand';
+export type VnLibraryTab =
+  | 'media'
+  | 'templates'
+  | 'photos'
+  | 'elements'
+  | 'text'
+  | 'audio'
+  | 'brand';
 
-type ElementsSidebarId = 'overlays' | 'effects' | 'filters' | 'transitions';
+type ElementsSidebarId = 'overlays' | 'effects' | 'transitions';
 type AudioSidebarId = 'all' | 'sfx' | 'uploads' | 'favorites';
 
 export interface TitlePresetItem {
@@ -85,6 +94,17 @@ interface VnMediaLibraryProps {
   activeTargetV1: VideoClip | null;
   activeBrandKit: BrandKit;
   playhead: number;
+  videoRef?: RefObject<HTMLVideoElement | null>;
+  imageRef?: RefObject<HTMLImageElement | null>;
+  splitScreenLayout?: SplitScreenLayoutState | null;
+  onSelectSplitTemplate?: (template: SplitScreenTemplate) => void;
+  onUpdateSplitLayout?: (patch: Partial<SplitScreenLayoutState>) => void;
+  onClearSplitLayout?: () => void;
+  onAssignSplitSlotAsset?: (slotIndex: number, asset: MediaAsset) => void;
+  onAssignSplitSlotStock?: (slotIndex: number, stock: Stock4kClip) => void;
+  onClearSplitSlot?: (slotIndex: number) => void;
+  onSwapSplitSlots?: (slotA: number, slotB: number) => void;
+  onOpenPhotosForSplitSlot?: (slotIndex: number) => void;
   captionCues: CaptionCue[];
   captionStyle: CaptionStyle;
   captionsVisible: boolean;
@@ -112,8 +132,6 @@ interface VnMediaLibraryProps {
   onAddOverlayPreset: (preset: (typeof OVERLAY_ELEMENT_PRESETS)[number]) => void;
   onAddTitlePreset: (preset: Omit<TextClip, 'id' | 'track' | 'start'>, label?: string) => void;
   onToggleEffect: (effectId: VideoEffectId) => void;
-  onApplyFilterPreset: (preset: ResolveFilterPreset) => void;
-  onHoverGradePreview: (grade: ClipColorGrade | null, label?: string | null) => void;
   onHoverEffectPreview: (effectId: VideoEffectId | null, label?: string | null) => void;
   onDropBrandLogo: () => void;
   onAddBrandIntroCard: () => void;
@@ -135,20 +153,6 @@ function OverlayGlyph({ kind, color }: { kind: OverlayClip['kind']; color: strin
   return <ArrowUpRight size={15} color={color} />;
 }
 
-function makeFullGrade(patch: Partial<ClipColorGrade>): ClipColorGrade {
-  return {
-    ...structuredClone(DEFAULT_COLOR_GRADE),
-    ...patch,
-    lift: { ...DEFAULT_COLOR_GRADE.lift, ...(patch.lift ?? {}) },
-    gamma: { ...DEFAULT_COLOR_GRADE.gamma, ...(patch.gamma ?? {}) },
-    gain: { ...DEFAULT_COLOR_GRADE.gain, ...(patch.gain ?? {}) },
-    offset: {
-      ...(DEFAULT_COLOR_GRADE.offset ?? { r: 0, g: 0, b: 0, y: 0 }),
-      ...(patch.offset ?? {}),
-    },
-  };
-}
-
 export function VnMediaLibrary({
   width,
   activeTab,
@@ -161,6 +165,18 @@ export function VnMediaLibrary({
   generatingSfxId = null,
   activeTargetV1,
   activeBrandKit,
+  playhead,
+  videoRef,
+  imageRef,
+  splitScreenLayout = null,
+  onSelectSplitTemplate,
+  onUpdateSplitLayout,
+  onClearSplitLayout,
+  onAssignSplitSlotAsset,
+  onAssignSplitSlotStock,
+  onClearSplitSlot,
+  onSwapSplitSlots,
+  onOpenPhotosForSplitSlot,
   stockPhotoTarget = 'V1',
   onChangeStockPhotoTarget,
   onSelectStockPhoto,
@@ -173,8 +189,6 @@ export function VnMediaLibrary({
   onAddOverlayPreset,
   onAddTitlePreset,
   onToggleEffect,
-  onApplyFilterPreset,
-  onHoverGradePreview,
   onHoverEffectPreview,
   onDropBrandLogo,
   onAddBrandIntroCard,
@@ -185,8 +199,10 @@ export function VnMediaLibrary({
   const [audioSection, setAudioSection] = useState<AudioSidebarId>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
+  const [liveTransThumbs, setLiveTransThumbs] = useState<Record<string, string>>({});
+  const [liveFxThumbs, setLiveFxThumbs] = useState<Record<string, string>>({});
 
-  // Sync sub-section when parent requests a specific sub-tab (e.g. Transitions / Templates)
+  // Sync sub-section when parent requests a specific sub-tab (e.g. Transitions)
   useEffect(() => {
     if (!requestedSubTab) return;
     if (activeTab === 'media') {
@@ -199,7 +215,6 @@ export function VnMediaLibrary({
       activeTab === 'elements' &&
       (requestedSubTab === 'overlays' ||
         requestedSubTab === 'effects' ||
-        requestedSubTab === 'filters' ||
         requestedSubTab === 'transitions')
     ) {
       setElementsSection(requestedSubTab);
@@ -213,6 +228,34 @@ export function VnMediaLibrary({
       setAudioSection(requestedSubTab);
     }
   }, [activeTab, requestedSubTab]);
+
+  // Render live miniature frame thumbnails for Transitions and Effects from the active video frame
+  useEffect(() => {
+    if (activeTab !== 'elements') return;
+    let alive = true;
+    const renderThumbs = () => {
+      if (!alive) return;
+      const base = captureBaseFrameCanvas(videoRef?.current, imageRef?.current, null);
+      if (elementsSection === 'transitions') {
+        const next: Record<string, string> = {};
+        for (const tr of RESOLVE_TRANSITION_CATALOG) {
+          next[tr.kind] = renderTransitionThumbDataUrl(base, tr.kind);
+        }
+        if (alive) setLiveTransThumbs(next);
+      } else if (elementsSection === 'effects') {
+        const next: Record<string, string> = {};
+        for (const fx of RESOLVE_EFFECT_CATALOG) {
+          next[fx.id] = renderEffectThumbDataUrl(base, fx.id);
+        }
+        if (alive) setLiveFxThumbs(next);
+      }
+    };
+    const timer = window.setTimeout(renderThumbs, 80);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [activeTab, elementsSection, playhead, activeTargetV1?.id, videoRef, imageRef]);
 
   const toggleFavorite = (id: string) => {
     setFavoriteIds((prev) =>
@@ -253,13 +296,6 @@ export function VnMediaLibrary({
         fx.label.toLowerCase().includes(q) ||
         fx.category.toLowerCase().includes(q) ||
         fx.desc.toLowerCase().includes(q),
-    );
-  }, [q]);
-
-  const filteredFilters = useMemo(() => {
-    if (!q) return RESOLVE_FILTER_PRESETS;
-    return RESOLVE_FILTER_PRESETS.filter(
-      (f) => f.label.toLowerCase().includes(q) || f.desc.toLowerCase().includes(q),
     );
   }, [q]);
 
@@ -308,13 +344,6 @@ export function VnMediaLibrary({
       ),
     [activeTargetV1?.effects],
   );
-
-  const filterPreviewSrc = useMemo(() => {
-    const firstV1Thumb = (mediaBin ?? []).find(
-      (m) => (m.thumbnails ?? []).length > 0,
-    )?.thumbnails?.[0];
-    return firstV1Thumb || STOCK_4K_CLIPS[0]?.posterUrl || '';
-  }, [mediaBin]);
 
   const featuredClips = useMemo(() => filteredStockClips.slice(0, 4), [filteredStockClips]);
   const landscapeClips = useMemo(
@@ -575,6 +604,24 @@ export function VnMediaLibrary({
       )}
 
       {/* ====================================================================
+          1b. TEMPLATES TAB — 30 Interactive Split-Screen & Multi-Clip Layouts
+          ==================================================================== */}
+      {activeTab === 'templates' && (
+        <SplitScreenTemplatesPanel
+          activeLayout={splitScreenLayout}
+          mediaBin={mediaBin}
+          onSelectTemplate={(tpl) => onSelectSplitTemplate?.(tpl)}
+          onUpdateLayout={(patch) => onUpdateSplitLayout?.(patch)}
+          onClearLayout={() => onClearSplitLayout?.()}
+          onAssignSlotAsset={(slotIdx, asset) => onAssignSplitSlotAsset?.(slotIdx, asset)}
+          onAssignSlotStock={(slotIdx, stock) => onAssignSplitSlotStock?.(slotIdx, stock)}
+          onClearSlot={(slotIdx) => onClearSplitSlot?.(slotIdx)}
+          onSwapSlots={(a, b) => onSwapSplitSlots?.(a, b)}
+          onOpenPhotosForSlot={onOpenPhotosForSplitSlot}
+        />
+      )}
+
+      {/* ====================================================================
           2. PHOTOS TAB — Embedded <StockPhotoPicker /> + Target Switcher
           ==================================================================== */}
       {activeTab === 'photos' && (
@@ -657,7 +704,6 @@ export function VnMediaLibrary({
                 [
                   ['overlays', 'Overlays', Shapes],
                   ['effects', 'Effects', Sparkles],
-                  ['filters', 'Filters', SlidersHorizontal],
                   ['transitions', 'Trans', Wand2],
                 ] as const
               ).map(([id, label, Icon]) => (
@@ -730,30 +776,34 @@ export function VnMediaLibrary({
                           <span>{group}</span>
                           <span className="mono">{items.length}</span>
                         </div>
-                        <div className="resolve-fx-grid">
+                        <div className="cut-live-thumb-grid-2">
                           {items.map((fx) => {
                             const applied = activeEffectsIds.has(fx.id);
+                            const thumb = liveFxThumbs[fx.id];
                             return (
                               <button
                                 key={fx.id}
                                 id={`edit-effect-${fx.id}`}
                                 type="button"
-                                className={`resolve-fx-card ${applied ? 'active' : ''}`}
+                                className={`cut-live-fx-card ${applied ? 'active' : ''}`}
                                 onMouseEnter={() => onHoverEffectPreview(fx.id, fx.label)}
                                 onMouseLeave={() => onHoverEffectPreview(null, null)}
                                 onClick={() => onToggleEffect(fx.id)}
                                 title={`${fx.label} — ${fx.desc}`}
                               >
-                                <span
-                                  className="resolve-fx-swatch"
-                                  style={{ background: fx.swatch }}
-                                >
-                                  {applied && <Check size={10} color="#ffffff" />}
+                                <span className="cut-live-fx-frame">
+                                  {thumb ? (
+                                    <img src={thumb} alt={fx.label} draggable={false} />
+                                  ) : (
+                                    <span style={{ background: fx.swatch, width: '100%', height: '100%', display: 'block' }} />
+                                  )}
+                                  {applied && (
+                                    <span className="cut-live-fx-check">
+                                      <Check size={9} />
+                                    </span>
+                                  )}
                                 </span>
-                                <span className="resolve-fx-info">
-                                  <span className="resolve-fx-name">{fx.label}</span>
-                                  <span className="resolve-fx-desc">{fx.desc}</span>
-                                </span>
+                                <span className="cut-live-fx-name">{fx.label}</span>
                               </button>
                             );
                           })}
@@ -764,90 +814,39 @@ export function VnMediaLibrary({
                 </div>
               )}
 
-              {elementsSection === 'filters' && (
-                <div
-                  className="vn-lib-section"
-                  id="edit-filters-browser"
-                  onMouseLeave={() => onHoverGradePreview(null, null)}
-                >
-                  <div className="vn-lib-section-label">
-                    <span>1-Click Visual Filters</span>
-                    <span className="mono">{filteredFilters.length}</span>
-                  </div>
-                  <div className="resolve-filter-grid">
-                    {filteredFilters.map((flt) => {
-                      const isActive = activeTargetV1?.colorPresetId === flt.id;
-                      const cssFilter = buildFilterCardCss(flt.grade);
-                      return (
-                        <button
-                          key={flt.id}
-                          id={`edit-filter-${flt.id}`}
-                          type="button"
-                          className={`resolve-filter-card ${isActive ? 'active' : ''}`}
-                          onMouseEnter={() =>
-                            onHoverGradePreview(makeFullGrade(flt.grade), flt.label)
-                          }
-                          onMouseLeave={() => onHoverGradePreview(null, null)}
-                          onClick={() => onApplyFilterPreset(flt)}
-                          title={`${flt.label} — ${flt.desc}`}
-                        >
-                          <div className="resolve-filter-thumb">
-                            {filterPreviewSrc ? (
-                              <img
-                                src={filterPreviewSrc}
-                                alt={flt.label}
-                                style={{ filter: cssFilter }}
-                                draggable={false}
-                              />
-                            ) : (
-                              <div
-                                style={{
-                                  width: '100%',
-                                  height: '100%',
-                                  background: `linear-gradient(135deg, ${flt.swatch[0]}, ${flt.swatch[1]}, ${flt.swatch[2]})`,
-                                }}
-                              />
-                            )}
-                            {isActive && (
-                              <span className="resolve-filter-check">
-                                <Check size={9} />
-                              </span>
-                            )}
-                          </div>
-                          <span className="resolve-filter-name">{flt.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
               {elementsSection === 'transitions' && (
                 <div className="vn-lib-section" id="edit-transitions-browser">
                   <div className="vn-lib-section-label">
-                    <span>Video Transitions</span>
+                    <span>Live Frame Transitions</span>
                     <span className="mono">{filteredTransitions.length}</span>
                   </div>
-                  <div className="resolve-trans-grid">
+                  <div className="cut-live-thumb-grid-2">
                     {filteredTransitions.map((tr) => {
                       const isActive = activeTargetV1?.transitionIn === tr.kind;
+                      const thumb = liveTransThumbs[tr.kind];
                       return (
                         <button
                           key={tr.kind}
                           id={`cut-trans-${tr.kind}`}
                           type="button"
-                          className={`resolve-trans-card ${isActive ? 'active' : ''}`}
+                          className={`cut-live-fx-card ${isActive ? 'active' : ''}`}
                           onClick={() => onApplyTransition(tr.kind, tr.duration, tr.label)}
                           title={`${tr.label} (${tr.duration}s) — ${tr.desc}`}
                         >
-                          <div className={`resolve-trans-anim-box ${tr.previewClass}`}>
-                            <span className="tr-frame-a">A</span>
-                            <span className="tr-frame-b">B</span>
-                          </div>
-                          <div className="resolve-trans-meta">
-                            <span className="resolve-trans-name">{tr.label}</span>
-                            <span className="resolve-trans-dur mono">{tr.duration}s</span>
-                          </div>
+                          <span className="cut-live-fx-frame">
+                            {thumb ? (
+                              <img src={thumb} alt={tr.label} draggable={false} />
+                            ) : (
+                              <span className={`resolve-trans-anim-box ${tr.previewClass}`} />
+                            )}
+                            <span className="cut-live-fx-dur mono">{tr.duration}s</span>
+                            {isActive && (
+                              <span className="cut-live-fx-check">
+                                <Check size={9} />
+                              </span>
+                            )}
+                          </span>
+                          <span className="cut-live-fx-name">{tr.label}</span>
                         </button>
                       );
                     })}
