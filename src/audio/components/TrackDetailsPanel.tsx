@@ -1,19 +1,24 @@
 import { useMemo } from 'react';
 import {
   Circle,
+  GitBranch,
   Plus,
   Sliders,
   Sparkles,
   Square,
   Star,
+  Wand2,
   X,
   Zap,
 } from 'lucide-react';
 import {
   TRACK_KIND_META,
   formatShortTime,
+  type AudioBus,
   type AudioClip,
   type DawTrack,
+  type FadeCurveType,
+  type MusicalKey,
   type TrackFxConfig,
 } from '../types';
 import { evaluateProEqResponseDb } from '../webAudioEngine';
@@ -21,13 +26,19 @@ import { TrackKindIcon } from './TimelineWorkspace';
 
 interface TrackDetailsPanelProps {
   track: DawTrack | null;
+  selectedClip: AudioClip | null;
   trackClips: AudioClip[];
+  buses: AudioBus[];
+  musicalKey: MusicalKey;
   currentTimeSec: number;
   open: boolean;
   onClose: () => void;
   onChangeVolume: (volumeDb: number) => void;
   onChangePan: (pan: number) => void;
   onChangeFx: (patch: Partial<TrackFxConfig>) => void;
+  onChangeSend: (busId: string, level: number) => void;
+  onChangeOutputBus: (busId: string) => void;
+  onUpdateClip: (clipId: string, patch: Partial<AudioClip>) => void;
   onOpenProEq: () => void;
 }
 
@@ -36,13 +47,19 @@ const MINI_EQ_LABELS = ['32', '64', '125', '250', '500', '1k', '2k', '4k'];
 
 export function TrackDetailsPanel({
   track,
+  selectedClip,
   trackClips,
+  buses,
+  musicalKey,
   currentTimeSec,
   open,
   onClose,
   onChangeVolume,
   onChangePan,
   onChangeFx,
+  onChangeSend,
+  onChangeOutputBus,
+  onUpdateClip,
   onOpenProEq,
 }: TrackDetailsPanelProps) {
   const miniEqCurve = useMemo(() => {
@@ -87,6 +104,9 @@ export function TrackDetailsPanel({
   const panPct = Math.round(track.pan * 100);
   const panReadout =
     panPct === 0 ? '0%' : panPct < 0 ? `${Math.abs(panPct)}% L` : `${panPct}% R`;
+
+  const activeClip =
+    selectedClip && selectedClip.trackId === track.id ? selectedClip : trackClips[0] ?? null;
 
   return (
     <aside id="audio-track-details" className="audio-details-panel" aria-label="Track Details">
@@ -156,6 +176,109 @@ export function TrackDetailsPanel({
           </div>
         </div>
 
+        {/* Clip Warp, Pitch Shift, Auto-Tune & Fades */}
+        {activeClip && (
+          <div id="audio-clip-inspector" className="audio-detail-section">
+            <div className="audio-detail-section-row">
+              <span className="audio-detail-section-title">
+                <Wand2 size={13} /> Clip Warp &amp; Pitch
+              </span>
+              <button
+                id="audio-clip-warp-toggle"
+                type="button"
+                className={`audio-mini-pill ${activeClip.warpEnabled ? 'active' : ''}`}
+                onClick={() =>
+                  onUpdateClip(activeClip.id, { warpEnabled: !activeClip.warpEnabled })
+                }
+              >
+                {activeClip.warpEnabled ? 'Warp ON' : 'Warp OFF'}
+              </button>
+            </div>
+
+            <div className="audio-slider-row">
+              <div className="audio-slider-head">
+                <span>Time Stretch</span>
+                <span className="mono">{(activeClip.stretchRatio || 1).toFixed(2)}x</span>
+              </div>
+              <input
+                id="audio-clip-stretch-slider"
+                type="range"
+                min={0.5}
+                max={2.0}
+                step={0.05}
+                value={activeClip.stretchRatio || 1}
+                onChange={(e) => {
+                  const ratio = Number(e.target.value);
+                  onUpdateClip(activeClip.id, {
+                    stretchRatio: ratio,
+                    durationSec: Number(
+                      Math.max(0.5, activeClip.sourceDurationSec * ratio).toFixed(2),
+                    ),
+                  });
+                }}
+                className="audio-range compact"
+                aria-label="Clip time stretch ratio"
+              />
+            </div>
+
+            <div className="audio-slider-row">
+              <div className="audio-slider-head">
+                <span>Pitch Shift</span>
+                <span className="mono">
+                  {activeClip.pitchSemitones > 0
+                    ? `+${activeClip.pitchSemitones}`
+                    : activeClip.pitchSemitones}{' '}
+                  st
+                </span>
+              </div>
+              <input
+                id="audio-clip-pitch-slider"
+                type="range"
+                min={-12}
+                max={12}
+                step={1}
+                value={activeClip.pitchSemitones || 0}
+                onChange={(e) =>
+                  onUpdateClip(activeClip.id, { pitchSemitones: Number(e.target.value) })
+                }
+                className="audio-range compact"
+                aria-label="Clip pitch shift semitones"
+              />
+            </div>
+
+            <div className="audio-detail-section-row">
+              <span className="audio-spec-label">Auto-Tune ({musicalKey})</span>
+              <button
+                id="audio-clip-autotune-toggle"
+                type="button"
+                className={`audio-mini-pill ${activeClip.autoTuneEnabled ? 'active' : ''}`}
+                onClick={() =>
+                  onUpdateClip(activeClip.id, { autoTuneEnabled: !activeClip.autoTuneEnabled })
+                }
+              >
+                {activeClip.autoTuneEnabled ? 'Key Snap ON' : 'OFF'}
+              </button>
+            </div>
+
+            <div className="audio-detail-section-row">
+              <span className="audio-spec-label">Fade Curve</span>
+              <div className="audio-seg-tabs compact">
+                {(['linear', 'equal-power'] as FadeCurveType[]).map((fc) => (
+                  <button
+                    key={fc}
+                    id={`audio-clip-fade-curve-${fc}`}
+                    type="button"
+                    className={`audio-seg-tab ${activeClip.fadeCurve === fc ? 'active' : ''}`}
+                    onClick={() => onUpdateClip(activeClip.id, { fadeCurve: fc })}
+                  >
+                    {fc === 'linear' ? 'Linear' : 'Eq-Power'}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Volume & Pan */}
         <div className="audio-detail-section">
           <div className="audio-detail-section-title">Volume &amp; Pan</div>
@@ -195,17 +318,61 @@ export function TrackDetailsPanel({
           </div>
         </div>
 
-        {/* Equalizer Mini-Curve Preview (Click opens full Pro EQ Editor) */}
+        {/* Sends & Bus Routing */}
+        <div className="audio-detail-section">
+          <div className="audio-detail-section-row">
+            <span className="audio-detail-section-title">
+              <GitBranch size={13} /> Sends &amp; Routing
+            </span>
+            <select
+              id="audio-track-output-bus"
+              className="audio-sub-select"
+              value={track.outputBusId || 'master'}
+              onChange={(e) => onChangeOutputBus(e.target.value)}
+              aria-label="Track output bus"
+            >
+              <option value="master">Out: Master</option>
+              {buses
+                .filter((b) => b.kind === 'submix')
+                .map((b) => (
+                  <option key={b.id} value={b.id}>
+                    Out: {b.name}
+                  </option>
+                ))}
+            </select>
+          </div>
+
+          {buses.map((bus) => {
+            const val = Math.round((track.sends?.[bus.id] ?? 0) * 100);
+            return (
+              <div key={bus.id} className="audio-fx-quick-row">
+                <span className="audio-fx-quick-label">
+                  <span className="audio-color-dot" style={{ backgroundColor: bus.color }} />
+                  {bus.name.replace(' Bus', '')}
+                </span>
+                <input
+                  id={`audio-send-slider-${bus.id}`}
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={val}
+                  onChange={(e) => onChangeSend(bus.id, Number(e.target.value) / 100)}
+                  className="audio-range compact"
+                  aria-label={`Send to ${bus.name}`}
+                />
+                <span className="mono audio-fx-pct">{val}%</span>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Equalizer Mini-Curve Preview */}
         <div className="audio-detail-section">
           <div className="audio-detail-section-row">
             <span className="audio-detail-section-title">
               <Zap size={13} /> Equalizer
             </span>
-            <button
-              type="button"
-              className="audio-link-btn"
-              onClick={onOpenProEq}
-            >
+            <button type="button" className="audio-link-btn" onClick={onOpenProEq}>
               Open Pro EQ
             </button>
           </div>

@@ -2,14 +2,27 @@ import {
   decodeAudioAsset,
   getCachedAudioBuffer,
 } from './audioAssetStore';
+import {
+  createPresetImpulseResponse,
+  createTubeSaturationCurve,
+  ensureBuiltinWorklets,
+  getCustomIrBuffer,
+  processWarpAndPitchBuffer,
+} from './dspProcessors';
+import { estimateLiveLufsFromSamples } from './lufsAnalyzer';
+import { fetchAndDecodeR2SoundClip } from './soundLibraryClient';
 import { ensureProceduralSoundAsset } from './synthAndSounds';
 import {
   dbToLinear,
+  type AudioBus,
   type AudioClip,
   type AudioStudioProjectState,
+  type AutomationParam,
+  type AutomationPoint,
   type DawTrack,
   type EqBand,
   type EqFilterType,
+  type FadeCurveType,
   type ProEqConfig,
   type TrackFxConfig,
 } from './types';
@@ -131,26 +144,147 @@ function computeGainMatchDb(eq: ProEqConfig): number {
   return Math.max(-9, Math.min(9, -(sum / count) * 0.65));
 }
 
-const impulseCache = new WeakMap<BaseAudioContext, AudioBuffer>();
+const presetIrCache = new WeakMap<BaseAudioContext, Map<string, AudioBuffer>>();
 
-function getReverbImpulse(ctx: BaseAudioContext): AudioBuffer {
-  const existing = impulseCache.get(ctx);
+function getImpulseBuffer(
+  ctx: BaseAudioContext,
+  preset: 'studio-hall' | 'warm-plate' | 'tight-room' | 'custom',
+  customIrId?: string | null,
+): AudioBuffer {
+  if (preset === 'custom' && customIrId) {
+    const custom = getCustomIrBuffer(customIrId);
+    if (custom) return custom.buffer;
+  }
+  const key = preset === 'custom' ? 'studio-hall' : preset;
+  let map = presetIrCache.get(ctx);
+  if (!map) {
+    map = new Map();
+    presetIrCache.set(ctx, map);
+  }
+  const existing = map.get(key);
   if (existing) return existing;
-  const duration = 0.85;
-  const length = Math.floor(ctx.sampleRate * duration);
-  const impulse = ctx.createBuffer(2, length, ctx.sampleRate);
-  let seed = 424242;
-  for (let ch = 0; ch < 2; ch += 1) {
-    const data = impulse.getChannelData(ch);
-    for (let i = 0; i < length; i += 1) {
-      seed = (seed * 16807) % 2147483647;
-      const noise = seed / 1073741823.5 - 1;
-      const decay = Math.pow(1 - i / length, 2.5);
-      data[i] = noise * decay * 0.55;
+  const ir = createPresetImpulseResponse(ctx, key);
+  map.set(key, ir);
+  return ir;
+}
+
+/**
+ * Evaluates an automation lane curve at song time `timeSec`.
+ */
+export function evaluateAutomationAt(
+  points: AutomationPoint[] | undefined,
+  timeSec: number,
+  fallbackValue: number,
+): number {
+  if (!points || points.length === 0) return fallbackValue;
+  const sorted = [...points].sort((a, b) => a.timeSec - b.timeSec);
+  if (timeSec <= sorted[0].timeSec) return sorted[0].value;
+  if (timeSec >= sorted[sorted.length - 1].timeSec) return sorted[sorted.length - 1].value;
+  for (let i = 0; i < sorted.length - 1; i += 1) {
+    const a = sorted[i];
+    const b = sorted[i + 1];
+    if (timeSec >= a.timeSec && timeSec <= b.timeSec) {
+      const span = Math.max(1e-4, b.timeSec - a.timeSec);
+      const t = (timeSec - a.timeSec) / span;
+      if (b.curve === 'bezier') {
+        // Smoothstep S-curve interpolation
+        const s = t * t * (3 - 2 * t);
+        return a.value + (b.value - a.value) * s;
+      }
+      return a.value + (b.value - a.value) * t;
     }
   }
-  impulseCache.set(ctx, impulse);
-  return impulse;
+  return fallbackValue;
+}
+
+function scheduleAutomationParam(
+  param: AudioParam,
+  points: AutomationPoint[] | undefined,
+  fromSongSec: number,
+  startCtxTime: number,
+  endSongSec: number,
+  transform: (val: number) => number,
+): void {
+  if (!points || points.length === 0) return;
+  const sorted = [...points].sort((a, b) => a.timeSec - b.timeSec);
+  const startVal = transform(evaluateAutomationAt(sorted, fromSongSec, sorted[0].value));
+  param.cancelScheduledValues(startCtxTime);
+  param.setValueAtTime(startVal, startCtxTime);
+
+  for (let i = 0; i < sorted.length; i += 1) {
+    const pt = sorted[i];
+    if (pt.timeSec <= fromSongSec || pt.timeSec > endSongSec) continue;
+    const when = startCtxTime + (pt.timeSec - fromSongSec);
+    const val = transform(pt.value);
+    if (pt.curve === 'bezier' && i > 0) {
+      const prev = sorted[i - 1];
+      const segStart = Math.max(fromSongSec, prev.timeSec);
+      const segDur = pt.timeSec - segStart;
+      if (segDur > 0.04) {
+        const steps = 16;
+        const curve = new Float32Array(steps);
+        for (let k = 0; k < steps; k += 1) {
+          const sampleT = segStart + (k / (steps - 1)) * segDur;
+          curve[k] = transform(evaluateAutomationAt(sorted, sampleT, pt.value));
+        }
+        try {
+          param.setValueCurveAtTime(curve, startCtxTime + (segStart - fromSongSec), segDur);
+          continue;
+        } catch {
+          // fall back to linear ramp
+        }
+      }
+    }
+    param.linearRampToValueAtTime(val, when);
+  }
+}
+
+function buildFadeCurve(
+  direction: 'in' | 'out',
+  curveType: FadeCurveType,
+  baseGain: number,
+  steps = 32,
+): Float32Array<ArrayBuffer> {
+  const arr = new Float32Array(new ArrayBuffer(steps * 4));
+  for (let i = 0; i < steps; i += 1) {
+    const u = i / (steps - 1);
+    const norm =
+      curveType === 'equal-power'
+        ? direction === 'in'
+          ? Math.sin(u * Math.PI * 0.5)
+          : Math.cos(u * Math.PI * 0.5)
+        : direction === 'in'
+          ? u
+          : 1 - u;
+    arr[i] = Math.max(0.0001, norm * baseGain);
+  }
+  return arr;
+}
+
+/**
+ * Computes automatic overlap crossfades between clips on the same track.
+ */
+export function computeTrackCrossfades(
+  trackClips: AudioClip[],
+): Map<string, { autoFadeInSec: number; autoFadeOutSec: number }> {
+  const sorted = [...trackClips].sort((a, b) => a.startSec - b.startSec);
+  const result = new Map<string, { autoFadeInSec: number; autoFadeOutSec: number }>();
+  for (const c of sorted) {
+    result.set(c.id, { autoFadeInSec: 0, autoFadeOutSec: 0 });
+  }
+  for (let i = 0; i < sorted.length - 1; i += 1) {
+    const a = sorted[i];
+    const b = sorted[i + 1];
+    const aEnd = a.startSec + a.durationSec;
+    if (aEnd > b.startSec + 0.02) {
+      const overlap = Math.min(aEnd - b.startSec, a.durationSec * 0.5, b.durationSec * 0.5);
+      const entryA = result.get(a.id)!;
+      const entryB = result.get(b.id)!;
+      entryA.autoFadeOutSec = Math.max(entryA.autoFadeOutSec, overlap);
+      entryB.autoFadeInSec = Math.max(entryB.autoFadeInSec, overlap);
+    }
+  }
+  return result;
 }
 
 interface LiveEqNodes {
@@ -206,15 +340,25 @@ function createLiveEqChain(ctx: BaseAudioContext, eq: ProEqConfig): LiveEqNodes 
     gainMatchNode.gain.setTargetAtTime(dbToLinear(compDb), now, 0.02);
 
     if (cfg.enabled && (cfg.dynamicsEnabled || cfg.bassCompEnabled || cfg.hfCompEnabled)) {
-      const extraComp = (cfg.bassCompEnabled ? cfg.bassCompAmount * 0.08 : 0) + (cfg.hfCompEnabled ? cfg.hfCompAmount * 0.06 : 0);
+      const extraComp =
+        (cfg.bassCompEnabled ? cfg.bassCompAmount * 0.08 : 0) +
+        (cfg.hfCompEnabled ? cfg.hfCompAmount * 0.06 : 0);
       dynamicsComp.threshold.setTargetAtTime(
         Math.max(-48, Math.min(0, cfg.dynamicsThreshold - extraComp)),
         now,
         0.02,
       );
       dynamicsComp.ratio.setTargetAtTime(Math.max(1, Math.min(20, cfg.dynamicsRatio)), now, 0.02);
-      dynamicsComp.attack.setTargetAtTime(Math.max(0.001, Math.min(0.2, cfg.dynamicsAttack)), now, 0.02);
-      dynamicsComp.release.setTargetAtTime(Math.max(0.02, Math.min(1.0, cfg.dynamicsRelease)), now, 0.02);
+      dynamicsComp.attack.setTargetAtTime(
+        Math.max(0.001, Math.min(0.2, cfg.dynamicsAttack)),
+        now,
+        0.02,
+      );
+      dynamicsComp.release.setTargetAtTime(
+        Math.max(0.02, Math.min(1.0, cfg.dynamicsRelease)),
+        now,
+        0.02,
+      );
     } else {
       dynamicsComp.threshold.setTargetAtTime(0, now, 0.02);
       dynamicsComp.ratio.setTargetAtTime(1, now, 0.02);
@@ -251,11 +395,111 @@ function createLiveEqChain(ctx: BaseAudioContext, eq: ProEqConfig): LiveEqNodes 
   };
 }
 
+interface LiveBusStrip {
+  busId: string;
+  input: GainNode;
+  output: GainNode;
+  update: (bus: AudioBus, now: number) => void;
+  dispose: () => void;
+}
+
+function createLiveBusStrip(ctx: BaseAudioContext, bus: AudioBus): LiveBusStrip {
+  const input = ctx.createGain();
+  const output = ctx.createGain();
+  const panner = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
+
+  let convolver: ConvolverNode | null = null;
+  let delay: DelayNode | null = null;
+  let delayFb: GainNode | null = null;
+  let comp: DynamicsCompressorNode | null = null;
+  let tail: AudioNode = input;
+
+  if (bus.kind === 'reverb') {
+    if (typeof OfflineAudioContext !== 'undefined' && ctx instanceof OfflineAudioContext) {
+      const revDelay = ctx.createDelay(0.12);
+      revDelay.delayTime.value = 0.04;
+      const revFb = ctx.createGain();
+      revFb.gain.value = 0.44;
+      const revDamp = ctx.createBiquadFilter();
+      revDamp.type = 'lowpass';
+      revDamp.frequency.value = 3400;
+      tail.connect(revDelay);
+      revDelay.connect(revDamp);
+      revDamp.connect(revFb);
+      revFb.connect(revDelay);
+      tail = revDamp;
+    } else {
+      convolver = ctx.createConvolver();
+      convolver.buffer = getImpulseBuffer(ctx, bus.reverbIr);
+      tail.connect(convolver);
+      tail = convolver;
+    }
+  } else if (bus.kind === 'delay') {
+    delay = ctx.createDelay(1.2);
+    delay.delayTime.value = bus.delayTime;
+    delayFb = ctx.createGain();
+    delayFb.gain.value = bus.delayFeedback;
+    tail.connect(delay);
+    delay.connect(delayFb);
+    delayFb.connect(delay);
+    tail = delay;
+  } else {
+    comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -14;
+    comp.ratio.value = 1 + bus.compAmount * 5;
+    tail.connect(comp);
+    tail = comp;
+  }
+
+  if (panner) {
+    tail.connect(panner);
+    panner.connect(output);
+  } else {
+    tail.connect(output);
+  }
+
+  const update = (next: AudioBus, now: number) => {
+    output.gain.setTargetAtTime(next.muted ? 0 : dbToLinear(next.volumeDb), now, 0.015);
+    if (panner) panner.pan.setTargetAtTime(Math.max(-1, Math.min(1, next.pan)), now, 0.015);
+    if (delay) delay.delayTime.setTargetAtTime(Math.max(0.05, Math.min(1.0, next.delayTime)), now, 0.02);
+    if (delayFb) delayFb.gain.setTargetAtTime(Math.max(0, Math.min(0.85, next.delayFeedback)), now, 0.02);
+    if (comp) comp.ratio.setTargetAtTime(1 + next.compAmount * 6, now, 0.02);
+  };
+  update(bus, ctx.currentTime);
+
+  return {
+    busId: bus.id,
+    input,
+    output,
+    update,
+    dispose: () => {
+      try {
+        output.disconnect();
+      } catch {
+        // ignore
+      }
+    },
+  };
+}
+
 interface LiveTrackStrip {
+  trackId: string;
   input: AudioNode;
   output: AudioNode;
   analyser: AnalyserNode;
+  trackGain: GainNode;
+  panner: StereoPannerNode | null;
+  sidechainGain: GainNode;
+  eqFilters: BiquadFilterNode[];
+  sendGains: Map<string, GainNode>;
   update: (track: DawTrack, audible: boolean, now: number) => void;
+  applyAutomation: (
+    track: DawTrack,
+    audible: boolean,
+    fromSongSec: number,
+    startCtxTime: number,
+    endSongSec: number,
+  ) => void;
   dispose: () => void;
 }
 
@@ -263,17 +507,61 @@ function createLiveTrackStrip(
   ctx: BaseAudioContext,
   track: DawTrack,
   audible: boolean,
+  buses: Map<string, LiveBusStrip>,
+  workletsReady: boolean,
 ): LiveTrackStrip {
   const eqChain = createLiveEqChain(ctx, track.eq);
 
+  // Noise Gate (AudioWorklet when available, else GainNode fallback)
+  let gateNode: AudioNode | null = null;
+  if (workletsReady && typeof AudioWorkletNode !== 'undefined') {
+    try {
+      gateNode = new AudioWorkletNode(ctx, 'gleedwave-noise-gate');
+    } catch {
+      gateNode = null;
+    }
+  }
+
+  // De-Esser (high-frequency peaking cut)
+  const deEsserFilter = ctx.createBiquadFilter();
+  deEsserFilter.type = 'peaking';
+  deEsserFilter.Q.value = 3.2;
+
+  // Compressor + Sidechain Ducking Gain
   const comp = ctx.createDynamicsCompressor();
+  const sidechainGain = ctx.createGain();
+  sidechainGain.gain.value = 1;
+
+  // Tube Saturation
+  const satShaper = ctx.createWaveShaper();
+  satShaper.oversample = '2x';
+  const satWet = ctx.createGain();
+  const satDry = ctx.createGain();
+  const satSum = ctx.createGain();
+
+  // Stereo Widener (Mid-Side matrix using channel splitter/merger)
+  const widenerIn = ctx.createGain();
+  const widenerOut = ctx.createGain();
+  const splitter = ctx.createChannelSplitter(2);
+  const merger = ctx.createChannelMerger(2);
+  const sideBoostL = ctx.createGain();
+  const sideBoostR = ctx.createGain();
+  widenerIn.connect(widenerOut);
+  widenerIn.connect(splitter);
+  splitter.connect(sideBoostL, 0);
+  splitter.connect(sideBoostR, 1);
+  sideBoostL.connect(merger, 0, 1);
+  sideBoostR.connect(merger, 0, 0);
+  merger.connect(widenerOut);
+
   const limiter = ctx.createDynamicsCompressor();
   const busSum = ctx.createGain();
   busSum.gain.value = 1;
 
-  // Wet/dry parallel effects
+  // Parallel Reverb (Convolution IR), Delay, Chorus
   const reverbConvolver = ctx.createConvolver();
-  reverbConvolver.buffer = getReverbImpulse(ctx);
+  reverbConvolver.buffer = getImpulseBuffer(ctx, track.fx.reverbIr, track.fx.customIrId);
+  let lastIrKey = `${track.fx.reverbIr}:${track.fx.customIrId ?? ''}`;
   const reverbWet = ctx.createGain();
 
   const delayNode = ctx.createDelay(1.0);
@@ -298,24 +586,40 @@ function createLiveTrackStrip(
   analyser.fftSize = 2048;
   analyser.smoothingTimeConstant = 0.78;
 
-  // Signal flow
-  eqChain.output.connect(comp);
-  comp.connect(busSum);
+  // Wire serial chain: EQ -> [Gate] -> DeEsser -> Comp -> SidechainGain -> Saturation -> Widener -> Parallel FX -> Limiter -> Pan -> Gain -> Analyser
+  let tail: AudioNode = eqChain.output;
+  if (gateNode) {
+    tail.connect(gateNode);
+    tail = gateNode;
+  }
+  tail.connect(deEsserFilter);
+  deEsserFilter.connect(comp);
+  comp.connect(sidechainGain);
+
+  // Saturation parallel dry/wet
+  sidechainGain.connect(satDry);
+  sidechainGain.connect(satShaper);
+  satShaper.connect(satWet);
+  satDry.connect(satSum);
+  satWet.connect(satSum);
+
+  satSum.connect(widenerIn);
+  widenerOut.connect(busSum);
 
   // Parallel Reverb
-  comp.connect(reverbConvolver);
+  widenerOut.connect(reverbConvolver);
   reverbConvolver.connect(reverbWet);
   reverbWet.connect(busSum);
 
   // Parallel Delay
-  comp.connect(delayNode);
+  widenerOut.connect(delayNode);
   delayNode.connect(delayFb);
   delayFb.connect(delayNode);
   delayNode.connect(delayWet);
   delayWet.connect(busSum);
 
   // Parallel Chorus
-  comp.connect(chorusDelay);
+  widenerOut.connect(chorusDelay);
   chorusDelay.connect(chorusWet);
   chorusWet.connect(busSum);
 
@@ -328,15 +632,72 @@ function createLiveTrackStrip(
   }
   trackGain.connect(analyser);
 
-  const applyFx = (fx: TrackFxConfig, now: number) => {
-    const activeComp = fx.compAmount > 0.01;
-    const effThreshold = activeComp ? -6 - fx.compAmount * 30 : 0;
-    const effRatio = activeComp ? 1 + fx.compAmount * 9 : 1;
-    comp.threshold.setTargetAtTime(effThreshold, now, 0.02);
-    comp.ratio.setTargetAtTime(effRatio, now, 0.02);
-    comp.attack.setTargetAtTime(0.008, now, 0.02);
-    comp.release.setTargetAtTime(0.16, now, 0.02);
+  // Per-track Sends to Buses
+  const sendGains = new Map<string, GainNode>();
+  for (const [busId, busStrip] of buses.entries()) {
+    const sg = ctx.createGain();
+    sg.gain.value = 0;
+    trackGain.connect(sg);
+    sg.connect(busStrip.input);
+    sendGains.set(busId, sg);
+  }
 
+  const applyFx = (fx: TrackFxConfig, now: number) => {
+    if (gateNode && 'parameters' in gateNode) {
+      const params = (gateNode as AudioWorkletNode).parameters;
+      params.get('enabled')?.setTargetAtTime(fx.noiseGateEnabled ? 1 : 0, now, 0.01);
+      params.get('thresholdDb')?.setTargetAtTime(fx.noiseGateThreshold, now, 0.01);
+    }
+
+    // De-Esser
+    deEsserFilter.frequency.setTargetAtTime(
+      Math.max(4000, Math.min(10000, fx.deEsserFreq)),
+      now,
+      0.015,
+    );
+    deEsserFilter.gain.setTargetAtTime(
+      fx.deEsserEnabled ? -Math.max(0, Math.min(1, fx.deEsserAmount)) * 10 : 0,
+      now,
+      0.015,
+    );
+
+    // Compressor
+    const activeComp = fx.compAmount > 0.01;
+    const effThreshold = activeComp
+      ? Math.min(fx.compThreshold, -6 - fx.compAmount * 30)
+      : 0;
+    const effRatio = activeComp ? Math.max(fx.compRatio, 1 + fx.compAmount * 9) : 1;
+    comp.threshold.setTargetAtTime(Math.max(-48, Math.min(0, effThreshold)), now, 0.02);
+    comp.ratio.setTargetAtTime(Math.max(1, Math.min(20, effRatio)), now, 0.02);
+    comp.attack.setTargetAtTime(Math.max(0.001, Math.min(0.2, fx.compAttack)), now, 0.02);
+    comp.release.setTargetAtTime(Math.max(0.02, Math.min(1.0, fx.compRelease)), now, 0.02);
+
+    // Saturation
+    if (fx.saturationEnabled && fx.saturationDrive > 0.01) {
+      satShaper.curve = createTubeSaturationCurve(fx.saturationDrive);
+      satWet.gain.setTargetAtTime(Math.min(0.85, fx.saturationDrive), now, 0.02);
+      satDry.gain.setTargetAtTime(1 - Math.min(0.5, fx.saturationDrive * 0.5), now, 0.02);
+    } else {
+      satWet.gain.setTargetAtTime(0, now, 0.02);
+      satDry.gain.setTargetAtTime(1, now, 0.02);
+    }
+
+    // Stereo Widener (100% = neutral, <100% = mono blend, >100% = wider)
+    const widthDelta = (Math.max(0, Math.min(200, fx.stereoWidth)) - 100) / 100;
+    const cross = -widthDelta * 0.25;
+    sideBoostL.gain.setTargetAtTime(cross, now, 0.02);
+    sideBoostR.gain.setTargetAtTime(cross, now, 0.02);
+
+    // Convolution Reverb IR swap if changed
+    const nextIrKey = `${fx.reverbIr}:${fx.customIrId ?? ''}`;
+    if (nextIrKey !== lastIrKey) {
+      lastIrKey = nextIrKey;
+      try {
+        reverbConvolver.buffer = getImpulseBuffer(ctx, fx.reverbIr, fx.customIrId);
+      } catch {
+        // ignore
+      }
+    }
     reverbWet.gain.setTargetAtTime(Math.max(0, Math.min(1, fx.reverbMix)) * 0.75, now, 0.02);
     delayNode.delayTime.setTargetAtTime(Math.max(0.05, Math.min(0.85, fx.delayTime)), now, 0.02);
     delayWet.gain.setTargetAtTime(Math.max(0, Math.min(1, fx.delayMix)) * 0.65, now, 0.02);
@@ -356,27 +717,101 @@ function createLiveTrackStrip(
   const update = (nextTrack: DawTrack, isAudible: boolean, now: number) => {
     eqChain.update(nextTrack.eq, now);
     applyFx(nextTrack.fx, now);
-    const gateFactor = nextTrack.fx.noiseGateEnabled && nextTrack.fx.noiseGateThreshold > -25 ? 0.65 : 1;
-    const gainVal = isAudible ? dbToLinear(nextTrack.volumeDb) * gateFactor : 0;
+    const gainVal = isAudible ? dbToLinear(nextTrack.volumeDb) : 0;
     trackGain.gain.setTargetAtTime(gainVal, now, 0.015);
     if (panner) {
       panner.pan.setTargetAtTime(Math.max(-1, Math.min(1, nextTrack.pan)), now, 0.015);
+    }
+    for (const [busId, sg] of sendGains.entries()) {
+      const sendLevel = isAudible ? Math.max(0, Math.min(1, nextTrack.sends?.[busId] ?? 0)) : 0;
+      sg.gain.setTargetAtTime(sendLevel * 0.8, now, 0.02);
+    }
+  };
+
+  const applyAutomation = (
+    nextTrack: DawTrack,
+    isAudible: boolean,
+    fromSongSec: number,
+    startCtxTime: number,
+    endSongSec: number,
+  ) => {
+    if (!isAudible) return;
+    const auto = nextTrack.automation;
+    if (!auto) return;
+    if (auto.volume && auto.volume.length > 0) {
+      scheduleAutomationParam(trackGain.gain, auto.volume, fromSongSec, startCtxTime, endSongSec, (db) =>
+        dbToLinear(db),
+      );
+    }
+    if (auto.mute && auto.mute.length > 0) {
+      scheduleAutomationParam(trackGain.gain, auto.mute, fromSongSec, startCtxTime, endSongSec, (m) =>
+        m >= 0.5 ? 0 : dbToLinear(nextTrack.volumeDb),
+      );
+    }
+    if (panner && auto.pan && auto.pan.length > 0) {
+      scheduleAutomationParam(panner.pan, auto.pan, fromSongSec, startCtxTime, endSongSec, (p) =>
+        Math.max(-1, Math.min(1, p)),
+      );
+    }
+    if (auto.eq1Gain && auto.eq1Gain.length > 0 && eqChain.filters[0]) {
+      scheduleAutomationParam(eqChain.filters[0].gain, auto.eq1Gain, fromSongSec, startCtxTime, endSongSec, (g) =>
+        Math.max(-12, Math.min(12, g)),
+      );
+    }
+    if (auto.eq1Freq && auto.eq1Freq.length > 0 && eqChain.filters[0]) {
+      scheduleAutomationParam(
+        eqChain.filters[0].frequency,
+        auto.eq1Freq,
+        fromSongSec,
+        startCtxTime,
+        endSongSec,
+        (f) => Math.max(20, Math.min(20000, f)),
+      );
+    }
+    if (auto.eq4Gain && auto.eq4Gain.length > 0 && eqChain.filters[3]) {
+      scheduleAutomationParam(eqChain.filters[3].gain, auto.eq4Gain, fromSongSec, startCtxTime, endSongSec, (g) =>
+        Math.max(-12, Math.min(12, g)),
+      );
+    }
+    if (auto.eq4Freq && auto.eq4Freq.length > 0 && eqChain.filters[3]) {
+      scheduleAutomationParam(
+        eqChain.filters[3].frequency,
+        auto.eq4Freq,
+        fromSongSec,
+        startCtxTime,
+        endSongSec,
+        (f) => Math.max(20, Math.min(20000, f)),
+      );
     }
   };
 
   update(track, audible, ctx.currentTime);
 
   return {
+    trackId: track.id,
     input: eqChain.input,
     output: analyser,
     analyser,
+    trackGain,
+    panner,
+    sidechainGain,
+    eqFilters: eqChain.filters,
+    sendGains,
     update,
+    applyAutomation,
     dispose: () => {
       try {
         chorusLfo.stop();
         chorusLfo.disconnect();
       } catch {
         // ignore
+      }
+      for (const sg of sendGains.values()) {
+        try {
+          sg.disconnect();
+        } catch {
+          // ignore
+        }
       }
       eqChain.dispose();
       try {
@@ -404,13 +839,32 @@ export function getProjectEndSeconds(state: AudioStudioProjectState): number {
   return Math.max(16, Math.ceil(maxSec + 2));
 }
 
+async function resolveAssetAudioBuffer(
+  assetId: string,
+  ctx: BaseAudioContext,
+  bpm: number,
+): Promise<AudioBuffer | null> {
+  const cached = getCachedAudioBuffer(assetId);
+  if (cached) return cached;
+  if (assetId.startsWith('proc-')) {
+    const res = await ensureProceduralSoundAsset(assetId, bpm);
+    return res.buffer;
+  }
+  if (assetId.startsWith('r2-')) {
+    return fetchAndDecodeR2SoundClip(assetId, ctx);
+  }
+  return decodeAudioAsset(assetId, ctx);
+}
+
 function scheduleClip(
   ctx: BaseAudioContext,
   trackInput: AudioNode,
   clip: AudioClip,
-  buffer: AudioBuffer,
+  rawBuffer: AudioBuffer,
+  state: AudioStudioProjectState,
   playbackOffsetSec: number,
   contextStartTime: number,
+  crossfade: { autoFadeInSec: number; autoFadeOutSec: number },
   endLimitSec?: number,
 ): AudioBufferSourceNode | null {
   const clipStart = clip.startSec;
@@ -418,9 +872,28 @@ function scheduleClip(
   if (clipEnd <= playbackOffsetSec) return null;
   if (endLimitSec !== undefined && clipStart >= endLimitSec) return null;
 
+  // Apply Warp / Tempo-Sync, Time-Stretch, Pitch Shift, or Auto-Tune when active
+  let effectiveStretch = clip.stretchRatio || 1;
+  if (clip.warpEnabled && clip.sourceBpm && clip.sourceBpm > 0) {
+    effectiveStretch *= clip.sourceBpm / Math.max(40, state.bpm);
+  }
+  const needsDsp =
+    Math.abs(effectiveStretch - 1) > 0.01 ||
+    Math.abs(clip.pitchSemitones || 0) > 0.05 ||
+    clip.autoTuneEnabled;
+
+  const buffer = needsDsp
+    ? processWarpAndPitchBuffer(ctx, rawBuffer, {
+        stretchRatio: effectiveStretch,
+        pitchSemitones: clip.pitchSemitones || 0,
+        autoTuneEnabled: clip.autoTuneEnabled,
+        autoTuneStrength: clip.autoTuneStrength ?? 0.7,
+        musicalKey: state.musicalKey,
+      })
+    : rawBuffer;
+
   const src = ctx.createBufferSource();
   src.buffer = buffer;
-  // Loop procedural clip cleanly when clip duration exceeds underlying loop duration
   if (clip.durationSec > buffer.duration + 0.1) {
     src.loop = true;
     src.loopStart = 0;
@@ -428,7 +901,8 @@ function scheduleClip(
   }
 
   const clipGain = ctx.createGain();
-  clipGain.gain.value = dbToLinear(clip.gainDb || 0);
+  const baseGain = dbToLinear(clip.gainDb || 0);
+  clipGain.gain.value = baseGain;
 
   const whenStart =
     clipStart >= playbackOffsetSec
@@ -439,8 +913,56 @@ function scheduleClip(
   const remainingClipDur = Math.max(0.02, clip.durationSec - elapsedIntoClip);
   const clampedDur =
     endLimitSec !== undefined
-      ? Math.min(remainingClipDur, Math.max(0.02, endLimitSec - Math.max(clipStart, playbackOffsetSec)))
+      ? Math.min(
+          remainingClipDur,
+          Math.max(0.02, endLimitSec - Math.max(clipStart, playbackOffsetSec)),
+        )
       : remainingClipDur;
+
+  // Non-destructive fade-in / fade-out + automatic overlap crossfade
+  const effFadeIn = Math.min(
+    clip.durationSec * 0.48,
+    Math.max(clip.fadeInSec || 0, crossfade.autoFadeInSec),
+  );
+  const effFadeOut = Math.min(
+    clip.durationSec * 0.48,
+    Math.max(clip.fadeOutSec || 0, crossfade.autoFadeOutSec),
+  );
+  const curveType: FadeCurveType = clip.fadeCurve === 'linear' ? 'linear' : 'equal-power';
+
+  if (effFadeIn > 0.02 && elapsedIntoClip < effFadeIn) {
+    const remFadeIn = Math.min(clampedDur, effFadeIn - elapsedIntoClip);
+    if (remFadeIn > 0.01) {
+      const curve = buildFadeCurve('in', curveType, baseGain, 24);
+      try {
+        clipGain.gain.setValueCurveAtTime(curve, whenStart, remFadeIn);
+      } catch {
+        clipGain.gain.setValueAtTime(0.0001, whenStart);
+        clipGain.gain.linearRampToValueAtTime(baseGain, whenStart + remFadeIn);
+      }
+    }
+  }
+
+  if (effFadeOut > 0.02) {
+    const fadeOutSongStart = clipEnd - effFadeOut;
+    const fadeOutCtxStart =
+      fadeOutSongStart >= playbackOffsetSec
+        ? contextStartTime + (fadeOutSongStart - playbackOffsetSec)
+        : whenStart;
+    const fadeOutDur = Math.min(
+      effFadeOut,
+      Math.max(0.01, whenStart + clampedDur - fadeOutCtxStart),
+    );
+    if (fadeOutDur > 0.01 && fadeOutCtxStart < whenStart + clampedDur) {
+      const curve = buildFadeCurve('out', curveType, baseGain, 24);
+      try {
+        clipGain.gain.setValueCurveAtTime(curve, fadeOutCtxStart, fadeOutDur);
+      } catch {
+        clipGain.gain.setValueAtTime(baseGain, fadeOutCtxStart);
+        clipGain.gain.linearRampToValueAtTime(0.0001, fadeOutCtxStart + fadeOutDur);
+      }
+    }
+  }
 
   const sourceOffset = ((clip.trimOffsetSec || 0) + elapsedIntoClip) % Math.max(0.1, buffer.duration);
 
@@ -462,12 +984,17 @@ export class AudioDawEngine {
   private masterAnalyser: AnalyserNode | null = null;
   private activeSources: AudioBufferSourceNode[] = [];
   private activeStrips = new Map<string, LiveTrackStrip>();
+  private activeBuses = new Map<string, LiveBusStrip>();
+  private auditionSource: AudioBufferSourceNode | null = null;
+  private auditionAssetId: string | null = null;
   private metroIntervalId: number | null = null;
+  private sidechainIntervalId: number | null = null;
   private isPlayingState = false;
   private playOriginCtxTime = 0;
   private playOriginSongSec = 0;
   private lastScheduledBeat = -1;
-  private meterBuf = new Float32Array(256);
+  private meterBuf = new Float32Array(512);
+  private lastState: AudioStudioProjectState | null = null;
 
   ensureContext(initialMasterEq?: ProEqConfig): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -524,10 +1051,15 @@ export class AudioDawEngine {
   }
 
   syncLiveState(state: AudioStudioProjectState): void {
+    this.lastState = state;
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
     this.setMasterVolumeDb(state.masterVolumeDb);
     this.masterEq?.update(state.masterEq, now);
+    for (const bus of state.buses) {
+      const bStrip = this.activeBuses.get(bus.id);
+      if (bStrip) bStrip.update(bus, now);
+    }
     for (const track of state.tracks) {
       const strip = this.activeStrips.get(track.id);
       if (strip) {
@@ -536,26 +1068,51 @@ export class AudioDawEngine {
     }
   }
 
-  async auditionAsset(assetId: string, bpm = 120): Promise<void> {
-    const ctx = this.ensureContext();
-    if (!ctx || !this.masterGain) return;
-    let buf = getCachedAudioBuffer(assetId);
-    if (!buf) {
-      if (assetId.startsWith('proc-')) {
-        const res = await ensureProceduralSoundAsset(assetId, bpm);
-        buf = res.buffer;
-      } else {
-        buf = (await decodeAudioAsset(assetId, ctx)) ?? undefined;
+  stopAudition(): void {
+    if (this.auditionSource) {
+      try {
+        this.auditionSource.stop();
+        this.auditionSource.disconnect();
+      } catch {
+        // ignore
       }
+      this.auditionSource = null;
     }
-    if (!buf) return;
+    this.auditionAssetId = null;
+  }
+
+  async auditionAsset(
+    assetId: string,
+    bpm = 120,
+    onEnded?: () => void,
+  ): Promise<boolean> {
+    if (this.auditionAssetId === assetId && this.auditionSource) {
+      this.stopAudition();
+      onEnded?.();
+      return false;
+    }
+    this.stopAudition();
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return false;
+    const buf = await resolveAssetAudioBuffer(assetId, ctx, bpm);
+    if (!buf) return false;
     const src = ctx.createBufferSource();
     src.buffer = buf;
     const g = ctx.createGain();
-    g.gain.value = 0.75;
+    g.gain.value = 0.78;
     src.connect(g);
     g.connect(this.masterGain);
-    src.start(ctx.currentTime + 0.01, 0, Math.min(buf.duration, 4.0));
+    this.auditionSource = src;
+    this.auditionAssetId = assetId;
+    src.onended = () => {
+      if (this.auditionSource === src) {
+        this.auditionSource = null;
+        this.auditionAssetId = null;
+        onEnded?.();
+      }
+    };
+    src.start(ctx.currentTime + 0.01, 0, Math.min(buf.duration, 8.0));
+    return true;
   }
 
   stop(): void {
@@ -563,6 +1120,10 @@ export class AudioDawEngine {
     if (this.metroIntervalId !== null) {
       window.clearInterval(this.metroIntervalId);
       this.metroIntervalId = null;
+    }
+    if (this.sidechainIntervalId !== null) {
+      window.clearInterval(this.sidechainIntervalId);
+      this.sidechainIntervalId = null;
     }
     for (const src of this.activeSources) {
       try {
@@ -577,6 +1138,10 @@ export class AudioDawEngine {
       strip.dispose();
     }
     this.activeStrips.clear();
+    for (const b of this.activeBuses.values()) {
+      b.dispose();
+    }
+    this.activeBuses.clear();
   }
 
   isPlaying(): boolean {
@@ -603,6 +1168,14 @@ export class AudioDawEngine {
     return this.readPeakFromAnalyser(this.masterAnalyser);
   }
 
+  getMasterLoudness(): { lufs: number; truePeakDb: number } {
+    if (!this.masterAnalyser || !this.isPlayingState) {
+      return { lufs: -60, truePeakDb: -60 };
+    }
+    this.masterAnalyser.getFloatTimeDomainData(this.meterBuf);
+    return estimateLiveLufsFromSamples(this.meterBuf);
+  }
+
   getTrackLevels(): Record<string, number> {
     const out: Record<string, number> = {};
     for (const [id, strip] of this.activeStrips.entries()) {
@@ -626,8 +1199,11 @@ export class AudioDawEngine {
 
   async startPlayback(state: AudioStudioProjectState, fromSec: number): Promise<void> {
     this.stop();
+    this.lastState = state;
     const ctx = this.ensureContext(state.masterEq);
     if (!ctx || !this.masterGain) return;
+
+    const workletsReady = await ensureBuiltinWorklets(ctx);
 
     this.setMasterVolumeDb(state.masterVolumeDb);
     this.masterEq?.update(state.masterEq, ctx.currentTime);
@@ -635,14 +1211,7 @@ export class AudioDawEngine {
     // Pre-decode/generate all needed clip buffers in parallel
     const neededAssetIds = new Set(state.clips.map((c) => c.assetId));
     await Promise.all(
-      [...neededAssetIds].map(async (assetId) => {
-        if (getCachedAudioBuffer(assetId)) return;
-        if (assetId.startsWith('proc-')) {
-          await ensureProceduralSoundAsset(assetId, state.bpm);
-        } else {
-          await decodeAudioAsset(assetId, ctx);
-        }
-      }),
+      [...neededAssetIds].map((assetId) => resolveAssetAudioBuffer(assetId, ctx, state.bpm)),
     );
 
     const startCtxTime = ctx.currentTime + 0.03;
@@ -651,30 +1220,68 @@ export class AudioDawEngine {
     this.isPlayingState = true;
 
     const endLimit = state.loopEnabled ? state.loopEndSec : undefined;
+    const endSongSec = endLimit ?? getProjectEndSeconds(state);
+
+    // Create Bus/Return strips
+    for (const bus of state.buses) {
+      const busStrip = createLiveBusStrip(ctx, bus);
+      busStrip.output.connect(this.masterGain);
+      this.activeBuses.set(bus.id, busStrip);
+    }
 
     for (const track of state.tracks) {
       const trackClips = state.clips.filter((c) => c.trackId === track.id);
       if (trackClips.length === 0) continue;
 
-      const strip = createLiveTrackStrip(ctx, track, isTrackAudible(track, state.tracks));
-      strip.output.connect(this.masterGain);
+      const audible = isTrackAudible(track, state.tracks);
+      const strip = createLiveTrackStrip(ctx, track, audible, this.activeBuses, workletsReady);
+      const outBus =
+        track.outputBusId && track.outputBusId !== 'master'
+          ? this.activeBuses.get(track.outputBusId)
+          : undefined;
+      strip.output.connect(outBus ? outBus.input : this.masterGain);
+      strip.applyAutomation(track, audible, fromSec, startCtxTime, endSongSec);
       this.activeStrips.set(track.id, strip);
 
+      const crossfades = computeTrackCrossfades(trackClips);
       for (const clip of trackClips) {
         const buf = getCachedAudioBuffer(clip.assetId);
         if (!buf) continue;
-        const node = scheduleClip(ctx, strip.input, clip, buf, fromSec, startCtxTime, endLimit);
+        const cf = crossfades.get(clip.id) ?? { autoFadeInSec: 0, autoFadeOutSec: 0 };
+        const node = scheduleClip(ctx, strip.input, clip, buf, state, fromSec, startCtxTime, cf, endLimit);
         if (node) {
           this.activeSources.push(node);
         }
       }
     }
 
+    // Real-time Sidechain Compressor envelope ducking loop (40 Hz)
+    this.sidechainIntervalId = window.setInterval(() => {
+      if (!this.isPlayingState || !this.ctx || !this.lastState) return;
+      const now = this.ctx.currentTime;
+      for (const track of this.lastState.tracks) {
+        const scSrcId = track.fx.sidechainSourceTrackId;
+        if (!scSrcId || scSrcId === track.id) continue;
+        const targetStrip = this.activeStrips.get(track.id);
+        const keyStrip = this.activeStrips.get(scSrcId);
+        if (!targetStrip || !keyStrip) continue;
+        const keyLevel = this.readPeakFromAnalyser(keyStrip.analyser);
+        const keyDb = 20 * Math.log10(Math.max(1e-4, keyLevel));
+        const overDb = Math.max(0, keyDb - track.fx.compThreshold);
+        const reductionDb = overDb * (1 - 1 / Math.max(1, track.fx.compRatio));
+        const duckGain = Math.max(0.12, dbToLinear(-reductionDb));
+        const tc = reductionDb > 0.2 ? Math.max(0.005, track.fx.compAttack) : Math.max(0.03, track.fx.compRelease);
+        targetStrip.sidechainGain.gain.setTargetAtTime(duckGain, now, tc);
+      }
+    }, 25);
+
     // Metronome lookahead
     const beatSec = 60 / Math.max(40, state.bpm);
     this.lastScheduledBeat = Math.floor(fromSec / beatSec) - 1;
     this.metroIntervalId = window.setInterval(() => {
-      if (!this.isPlayingState || !this.ctx || !this.masterGain || !state.metronomeEnabled) return;
+      if (!this.isPlayingState || !this.ctx || !this.masterGain || !this.lastState?.metronomeEnabled) {
+        return;
+      }
       const nowSong = this.getCurrentTimeSec();
       const targetBeat = Math.floor((nowSong + 0.1) / beatSec);
       for (let b = this.lastScheduledBeat + 1; b <= targetBeat; b += 1) {
@@ -700,6 +1307,7 @@ export class AudioDawEngine {
   }
 
   dispose(): void {
+    this.stopAudition();
     this.stop();
     if (this.ctx) {
       void this.ctx.close().catch(() => {});
@@ -714,21 +1322,28 @@ export class AudioDawEngine {
 function buildOfflineTrackStrip(
   offline: OfflineAudioContext,
   track: DawTrack,
+  totalSec: number,
+  busInputs: Map<string, GainNode>,
 ): { input: AudioNode; output: AudioNode } {
   const entry = offline.createGain();
   entry.gain.value = 1;
   let tail: AudioNode = entry;
 
-  // Active 6-band Pro EQ filters only
+  // Active 6-band Pro EQ filters
+  const eqFilters: BiquadFilterNode[] = [];
   if (track.eq.enabled) {
     for (const band of track.eq.bands) {
-      if (!band.enabled) continue;
-      if (band.type === 'bell' && Math.abs(band.gainDb) < 0.05) continue;
       const f = offline.createBiquadFilter();
-      f.type = mapFilterType(band.type);
-      f.frequency.value = Math.max(20, Math.min(offline.sampleRate * 0.45, band.freq));
-      f.Q.value = Math.max(0.2, Math.min(12, band.q));
-      f.gain.value = Math.max(-12, Math.min(12, band.gainDb));
+      eqFilters.push(f);
+      if (!band.enabled) {
+        f.type = 'peaking';
+        f.gain.value = 0;
+      } else {
+        f.type = mapFilterType(band.type);
+        f.frequency.value = Math.max(20, Math.min(offline.sampleRate * 0.45, band.freq));
+        f.Q.value = Math.max(0.2, Math.min(12, band.q));
+        f.gain.value = Math.max(-12, Math.min(12, band.gainDb));
+      }
       tail.connect(f);
       tail = f;
     }
@@ -741,22 +1356,41 @@ function buildOfflineTrackStrip(
     }
   }
 
-  // Compressor only when active
+  // De-Esser
+  if (track.fx.deEsserEnabled && track.fx.deEsserAmount > 0.01) {
+    const deEss = offline.createBiquadFilter();
+    deEss.type = 'peaking';
+    deEss.frequency.value = Math.max(4000, Math.min(10000, track.fx.deEsserFreq));
+    deEss.Q.value = 3.2;
+    deEss.gain.value = -track.fx.deEsserAmount * 10;
+    tail.connect(deEss);
+    tail = deEss;
+  }
+
+  // Compressor
   if (track.fx.compAmount > 0.01) {
     const comp = offline.createDynamicsCompressor();
-    comp.threshold.value = -6 - track.fx.compAmount * 30;
-    comp.ratio.value = 1 + track.fx.compAmount * 9;
-    comp.attack.value = 0.008;
-    comp.release.value = 0.16;
+    comp.threshold.value = Math.min(track.fx.compThreshold, -6 - track.fx.compAmount * 30);
+    comp.ratio.value = Math.max(track.fx.compRatio, 1 + track.fx.compAmount * 9);
+    comp.attack.value = Math.max(0.001, Math.min(0.2, track.fx.compAttack));
+    comp.release.value = Math.max(0.02, Math.min(1.0, track.fx.compRelease));
     tail.connect(comp);
     tail = comp;
+  }
+
+  // Tube Saturation
+  if (track.fx.saturationEnabled && track.fx.saturationDrive > 0.01) {
+    const shaper = offline.createWaveShaper();
+    shaper.curve = createTubeSaturationCurve(track.fx.saturationDrive);
+    tail.connect(shaper);
+    tail = shaper;
   }
 
   const busSum = offline.createGain();
   busSum.gain.value = 1;
   tail.connect(busSum);
 
-  // Delay only when mix > 1%
+  // Delay
   if (track.fx.delayMix > 0.01) {
     const delayNode = offline.createDelay(1.0);
     delayNode.delayTime.value = Math.max(0.05, Math.min(0.85, track.fx.delayTime));
@@ -771,30 +1405,42 @@ function buildOfflineTrackStrip(
     wet.connect(busSum);
   }
 
-  // Lightweight stereo reverb only when mix > 1%
+  // Reverb (use ConvolverNode for custom IR, fast damped feedback reverb for built-in presets offline)
   if (track.fx.reverbMix > 0.01) {
-    const revDelay = offline.createDelay(0.12);
-    revDelay.delayTime.value = 0.032;
-    const revFb = offline.createGain();
-    revFb.gain.value = 0.38;
-    const revDamp = offline.createBiquadFilter();
-    revDamp.type = 'lowpass';
-    revDamp.frequency.value = 3400;
-    const revWet = offline.createGain();
-    revWet.gain.value = track.fx.reverbMix * 0.52;
-    tail.connect(revDelay);
-    revDelay.connect(revDamp);
-    revDamp.connect(revFb);
-    revFb.connect(revDelay);
-    revDamp.connect(revWet);
-    revWet.connect(busSum);
+    if (track.fx.reverbIr === 'custom' && track.fx.customIrId) {
+      const rev = offline.createConvolver();
+      rev.buffer = getImpulseBuffer(offline, track.fx.reverbIr, track.fx.customIrId);
+      const revWet = offline.createGain();
+      revWet.gain.value = track.fx.reverbMix * 0.65;
+      tail.connect(rev);
+      rev.connect(revWet);
+      revWet.connect(busSum);
+    } else {
+      const revDelay = offline.createDelay(0.12);
+      revDelay.delayTime.value =
+        track.fx.reverbIr === 'studio-hall' ? 0.042 : track.fx.reverbIr === 'warm-plate' ? 0.032 : 0.022;
+      const revFb = offline.createGain();
+      revFb.gain.value = 0.42;
+      const revDamp = offline.createBiquadFilter();
+      revDamp.type = 'lowpass';
+      revDamp.frequency.value = 3600;
+      const revWet = offline.createGain();
+      revWet.gain.value = track.fx.reverbMix * 0.55;
+      tail.connect(revDelay);
+      revDelay.connect(revDamp);
+      revDamp.connect(revFb);
+      revFb.connect(revDelay);
+      revDamp.connect(revWet);
+      revWet.connect(busSum);
+    }
   }
 
   const trackGain = offline.createGain();
   trackGain.gain.value = dbToLinear(track.volumeDb);
 
+  let panner: StereoPannerNode | null = null;
   if (typeof offline.createStereoPanner === 'function') {
-    const panner = offline.createStereoPanner();
+    panner = offline.createStereoPanner();
     panner.pan.value = Math.max(-1, Math.min(1, track.pan));
     busSum.connect(panner);
     panner.connect(trackGain);
@@ -802,75 +1448,125 @@ function buildOfflineTrackStrip(
     busSum.connect(trackGain);
   }
 
+  // Apply Automation curves offline
+  const auto = track.automation;
+  if (auto) {
+    if (auto.volume?.length) {
+      scheduleAutomationParam(trackGain.gain, auto.volume, 0, 0, totalSec, (db) => dbToLinear(db));
+    }
+    if (auto.mute?.length) {
+      scheduleAutomationParam(trackGain.gain, auto.mute, 0, 0, totalSec, (m) =>
+        m >= 0.5 ? 0 : dbToLinear(track.volumeDb),
+      );
+    }
+    if (panner && auto.pan?.length) {
+      scheduleAutomationParam(panner.pan, auto.pan, 0, 0, totalSec, (p) => Math.max(-1, Math.min(1, p)));
+    }
+    if (auto.eq1Gain?.length && eqFilters[0]) {
+      scheduleAutomationParam(eqFilters[0].gain, auto.eq1Gain, 0, 0, totalSec, (g) =>
+        Math.max(-12, Math.min(12, g)),
+      );
+    }
+    if (auto.eq1Freq?.length && eqFilters[0]) {
+      scheduleAutomationParam(eqFilters[0].frequency, auto.eq1Freq, 0, 0, totalSec, (f) =>
+        Math.max(20, Math.min(20000, f)),
+      );
+    }
+    if (auto.eq4Gain?.length && eqFilters[3]) {
+      scheduleAutomationParam(eqFilters[3].gain, auto.eq4Gain, 0, 0, totalSec, (g) =>
+        Math.max(-12, Math.min(12, g)),
+      );
+    }
+    if (auto.eq4Freq?.length && eqFilters[3]) {
+      scheduleAutomationParam(eqFilters[3].frequency, auto.eq4Freq, 0, 0, totalSec, (f) =>
+        Math.max(20, Math.min(20000, f)),
+      );
+    }
+  }
+
+  // Sends to offline buses
+  for (const [busId, busIn] of busInputs.entries()) {
+    const lvl = Math.max(0, Math.min(1, track.sends?.[busId] ?? 0));
+    if (lvl > 0.01) {
+      const sg = offline.createGain();
+      sg.gain.value = lvl * 0.8;
+      trackGain.connect(sg);
+      sg.connect(busIn);
+    }
+  }
+
   return { input: entry, output: trackGain };
 }
 
+/**
+ * Renders the full multi-track session (including automation, fades/crossfades,
+ * warp/pitch, sends/buses, and master EQ) into an OfflineAudioContext AudioBuffer.
+ */
 export async function renderMixdownAudioBuffer(
   state: AudioStudioProjectState,
-  sampleRate: 44100 | 48000 = 48000,
+  sampleRate = 48000,
+  options?: { onlyTrackId?: string; includeMasterFx?: boolean },
 ): Promise<AudioBuffer> {
-  const totalSec = Math.min(180, getProjectEndSeconds(state));
-  const offline = new OfflineAudioContext(2, Math.ceil(totalSec * sampleRate), sampleRate);
+  const totalSec = getProjectEndSeconds(state);
+  const frameCount = Math.max(sampleRate, Math.ceil(totalSec * sampleRate));
+  const offline = new OfflineAudioContext(2, frameCount, sampleRate);
 
   const masterGain = offline.createGain();
-  masterGain.gain.value = dbToLinear(state.masterVolumeDb);
+  masterGain.gain.value = options?.includeMasterFx === false ? 1 : dbToLinear(state.masterVolumeDb);
 
   let masterTail: AudioNode = masterGain;
-  if (state.masterEq.enabled) {
-    for (const band of state.masterEq.bands) {
-      if (!band.enabled) continue;
-      if (band.type === 'bell' && Math.abs(band.gainDb) < 0.05) continue;
-      const f = offline.createBiquadFilter();
-      f.type = mapFilterType(band.type);
-      f.frequency.value = Math.max(20, Math.min(sampleRate * 0.45, band.freq));
-      f.Q.value = Math.max(0.2, Math.min(12, band.q));
-      f.gain.value = Math.max(-12, Math.min(12, band.gainDb));
-      masterTail.connect(f);
-      masterTail = f;
-    }
-    if (state.masterEq.limiterEnabled) {
-      const lim = offline.createDynamicsCompressor();
-      lim.threshold.value = -1.2;
-      lim.ratio.value = 14;
-      lim.attack.value = 0.002;
-      lim.release.value = 0.07;
-      masterTail.connect(lim);
-      masterTail = lim;
-    }
+  if (options?.includeMasterFx !== false) {
+    const masterEq = createLiveEqChain(offline, state.masterEq);
+    masterTail.connect(masterEq.input);
+    masterTail = masterEq.output;
   }
   masterTail.connect(offline.destination);
 
-  const audibleTracks = state.tracks.filter((t) => isTrackAudible(t, state.tracks));
-  const neededAssets = new Set<string>();
-  for (const t of audibleTracks) {
-    for (const c of state.clips) {
-      if (c.trackId === t.id) neededAssets.add(c.assetId);
+  // Offline Buses
+  const busInputs = new Map<string, GainNode>();
+  if (options?.includeMasterFx !== false) {
+    for (const bus of state.buses) {
+      if (bus.muted) continue;
+      const bStrip = createLiveBusStrip(offline, bus);
+      bStrip.output.connect(masterGain);
+      busInputs.set(bus.id, bStrip.input);
     }
   }
 
-  await Promise.all(
-    [...neededAssets].map(async (assetId) => {
-      if (getCachedAudioBuffer(assetId)) return;
-      if (assetId.startsWith('proc-')) {
-        await ensureProceduralSoundAsset(assetId, state.bpm);
-      } else {
-        await decodeAudioAsset(assetId, offline);
-      }
-    }),
+  const targetTracks = options?.onlyTrackId
+    ? state.tracks.filter((t) => t.id === options.onlyTrackId)
+    : state.tracks.filter((t) => isTrackAudible(t, state.tracks));
+
+  const targetTrackIds = new Set(targetTracks.map((t) => t.id));
+  const neededAssetIds = new Set(
+    state.clips.filter((c) => targetTrackIds.has(c.trackId)).map((c) => c.assetId),
   );
 
-  for (const track of audibleTracks) {
+  await Promise.all(
+    [...neededAssetIds].map((assetId) => resolveAssetAudioBuffer(assetId, offline, state.bpm)),
+  );
+
+  for (const track of targetTracks) {
     const trackClips = state.clips.filter((c) => c.trackId === track.id);
     if (trackClips.length === 0) continue;
-    const strip = buildOfflineTrackStrip(offline, track);
-    strip.output.connect(masterGain);
 
+    const strip = buildOfflineTrackStrip(offline, track, totalSec, busInputs);
+    const outBus =
+      options?.includeMasterFx !== false && track.outputBusId && track.outputBusId !== 'master'
+        ? busInputs.get(track.outputBusId)
+        : undefined;
+    strip.output.connect(outBus ?? masterGain);
+
+    const crossfades = computeTrackCrossfades(trackClips);
     for (const clip of trackClips) {
       const buf = getCachedAudioBuffer(clip.assetId);
       if (!buf) continue;
-      scheduleClip(offline, strip.input, clip, buf, 0, 0, totalSec);
+      const cf = crossfades.get(clip.id) ?? { autoFadeInSec: 0, autoFadeOutSec: 0 };
+      scheduleClip(offline, strip.input, clip, buf, state, 0, 0, cf);
     }
   }
 
   return offline.startRendering();
 }
+
+export type { AutomationParam };

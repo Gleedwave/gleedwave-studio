@@ -2,8 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import {
   AudioWaveform,
   ChevronDown,
+  CloudUpload,
   Download,
   FilePlus2,
+  FolderOpen,
   Home,
   Moon,
   Redo2,
@@ -17,6 +19,8 @@ interface AudioTopBarProps {
   onChangeSessionTitle: (title: string) => void;
   onBackToStudioHome: () => void;
   onNewSession: () => void;
+  onSaveProjectBundle: () => void;
+  onOpenProjectBundle: (file: File) => void;
   canUndo: boolean;
   canRedo: boolean;
   onUndo: () => void;
@@ -33,6 +37,8 @@ export function AudioTopBar({
   onChangeSessionTitle,
   onBackToStudioHome,
   onNewSession,
+  onSaveProjectBundle,
+  onOpenProjectBundle,
   canUndo,
   canRedo,
   onUndo,
@@ -45,6 +51,7 @@ export function AudioTopBar({
 }: AudioTopBarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const openFileRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -59,6 +66,21 @@ export function AudioTopBar({
 
   return (
     <header className="audio-topbar" aria-label="Audio Editor Toolbar">
+      <input
+        id="audio-open-project-input"
+        ref={openFileRef}
+        type="file"
+        accept=".json,.gleedwave-audio.json,application/json"
+        hidden
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) {
+            onOpenProjectBundle(f);
+            e.target.value = '';
+          }
+        }}
+      />
+
       {/* Left: Audio Logo Dropdown + Editable Session Title */}
       <div className="audio-topbar-left">
         <div className="audio-logo-menu-wrap" ref={menuRef}>
@@ -104,6 +126,32 @@ export function AudioTopBar({
               >
                 <FilePlus2 size={14} />
                 <span>New Session</span>
+              </button>
+              <button
+                id="audio-menu-save-project"
+                type="button"
+                role="menuitem"
+                className="audio-dropdown-item"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onSaveProjectBundle();
+                }}
+              >
+                <CloudUpload size={14} />
+                <span>Save Project (.gleedwave-audio.json)</span>
+              </button>
+              <button
+                id="audio-menu-open-project"
+                type="button"
+                role="menuitem"
+                className="audio-dropdown-item"
+                onClick={() => {
+                  setMenuOpen(false);
+                  openFileRef.current?.click();
+                }}
+              >
+                <FolderOpen size={14} />
+                <span>Open Project (.gleedwave-audio.json)</span>
               </button>
             </div>
           )}
@@ -165,7 +213,7 @@ export function AudioTopBar({
           type="button"
           className="audio-top-btn"
           onClick={onSave}
-          title="Save session"
+          title="Save session to IndexedDB"
         >
           <Save size={14} />
           <span className="audio-btn-label">{saveLabel}</span>

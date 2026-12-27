@@ -94,19 +94,59 @@ export interface ProEqConfig {
   limiterEnabled: boolean;
 }
 
+export type FxInsertId =
+  | 'noiseGate'
+  | 'deEsser'
+  | 'compressor'
+  | 'saturation'
+  | 'stereoWidener'
+  | 'convolutionReverb'
+  | 'delay'
+  | 'chorus'
+  | 'limiter';
+
+export const DEFAULT_FX_INSERT_ORDER: FxInsertId[] = [
+  'noiseGate',
+  'deEsser',
+  'compressor',
+  'saturation',
+  'stereoWidener',
+  'convolutionReverb',
+  'delay',
+  'chorus',
+  'limiter',
+];
+
+export type ReverbIrPresetId = 'studio-hall' | 'warm-plate' | 'tight-room' | 'custom';
+
 export interface TrackFxConfig {
+  insertOrder: FxInsertId[];
   reverbMix: number; // 0..1
+  reverbIr: ReverbIrPresetId;
+  customIrId: string | null;
   delayMix: number; // 0..1
   delayTime: number; // 0.05..0.85 s
   compAmount: number; // 0..1
-  compThreshold: number; // -42..0 dB
-  compRatio: number; // 1..12
+  compThreshold: number; // -48..0 dB
+  compRatio: number; // 1..20
+  compAttack: number; // 0.001..0.2 s
+  compRelease: number; // 0.02..1.0 s
+  sidechainSourceTrackId: string | null;
   chorusMix: number; // 0..1
+  deEsserEnabled: boolean;
+  deEsserFreq: number; // 4000..10000 Hz
+  deEsserAmount: number; // 0..1
+  saturationEnabled: boolean;
+  saturationDrive: number; // 0..1
+  stereoWidth: number; // 0..200 %
   limiterEnabled: boolean;
   limiterCeiling: number; // -12..0 dB
   noiseGateEnabled: boolean;
   noiseGateThreshold: number; // -80..-10 dB
+  customWorkletName: string | null;
 }
+
+export type FadeCurveType = 'linear' | 'equal-power';
 
 export interface AudioClip {
   id: string;
@@ -120,6 +160,76 @@ export interface AudioClip {
   gainDb: number;
   color: string;
   peaks: number[];
+  fadeInSec: number;
+  fadeOutSec: number;
+  fadeCurve: FadeCurveType;
+  warpEnabled: boolean;
+  sourceBpm?: number;
+  stretchRatio: number; // 0.5..2.0
+  pitchSemitones: number; // -12..+12
+  autoTuneEnabled: boolean;
+  autoTuneStrength: number; // 0..1
+}
+
+export interface TrackTake {
+  id: string;
+  name: string;
+  assetId: string;
+  startSec: number;
+  durationSec: number;
+  peaks: number[];
+  color: string;
+}
+
+export interface CompSection {
+  id: string;
+  takeId: string;
+  startSec: number;
+  endSec: number;
+}
+
+export type AutomationParam =
+  | 'volume'
+  | 'pan'
+  | 'mute'
+  | 'eq1Gain'
+  | 'eq1Freq'
+  | 'eq4Gain'
+  | 'eq4Freq';
+
+export interface AutomationPoint {
+  id: string;
+  timeSec: number;
+  value: number;
+  curve: 'linear' | 'bezier';
+}
+
+export const AUTOMATION_PARAM_META: Record<
+  AutomationParam,
+  { label: string; min: number; max: number; defaultValue: number; unit: string; color: string }
+> = {
+  volume: { label: 'Volume', min: -48, max: 6, defaultValue: -3, unit: 'dB', color: '#22d3ee' },
+  pan: { label: 'Pan', min: -1, max: 1, defaultValue: 0, unit: '', color: '#a855f7' },
+  mute: { label: 'Mute', min: 0, max: 1, defaultValue: 0, unit: '', color: '#ef4444' },
+  eq1Gain: { label: 'EQ Band 1 Gain', min: -12, max: 12, defaultValue: 0, unit: 'dB', color: '#10b981' },
+  eq1Freq: { label: 'EQ Band 1 Freq', min: 20, max: 400, defaultValue: 72, unit: 'Hz', color: '#14b8a6' },
+  eq4Gain: { label: 'EQ Band 4 Gain', min: -12, max: 12, defaultValue: 0, unit: 'dB', color: '#f59e0b' },
+  eq4Freq: { label: 'EQ Band 4 Freq', min: 500, max: 8000, defaultValue: 1850, unit: 'Hz', color: '#eab308' },
+};
+
+export interface AudioBus {
+  id: string;
+  name: string;
+  kind: 'reverb' | 'delay' | 'submix';
+  color: string;
+  volumeDb: number;
+  pan: number;
+  muted: boolean;
+  solo: boolean;
+  reverbIr: ReverbIrPresetId;
+  delayTime: number;
+  delayFeedback: number;
+  compAmount: number;
 }
 
 export interface DawTrack {
@@ -136,6 +246,14 @@ export interface DawTrack {
   bitDepth: string;
   fx: TrackFxConfig;
   eq: ProEqConfig;
+  sends: Record<string, number>; // busId -> 0..1
+  outputBusId: string; // 'master' | busId
+  takes: TrackTake[];
+  compSections: CompSection[];
+  takesExpanded: boolean;
+  automationVisible: boolean;
+  activeAutomationParam: AutomationParam;
+  automation: Partial<Record<AutomationParam, AutomationPoint[]>>;
 }
 
 export interface LibraryAssetItem {
@@ -151,7 +269,7 @@ export interface LibraryAssetItem {
 }
 
 export interface AudioStudioProjectState {
-  schemaVersion: 3;
+  schemaVersion: 4;
   bpm: number;
   musicalKey: MusicalKey;
   zoomPxPerSec: number; // 10..120
@@ -159,9 +277,13 @@ export interface AudioStudioProjectState {
   loopEnabled: boolean;
   loopStartSec: number;
   loopEndSec: number;
+  punchInEnabled: boolean;
+  punchInSec: number;
+  punchOutSec: number;
   metronomeEnabled: boolean;
   masterVolumeDb: number;
   masterEq: ProEqConfig;
+  buses: AudioBus[];
   tracks: DawTrack[];
   clips: AudioClip[];
   library: LibraryAssetItem[];
@@ -176,6 +298,53 @@ export const EQ_PRESET_LABELS: Record<EqPresetId, string> = {
   'low-cut-cleanup': 'Low-Cut Cleanup',
   reset: 'Reset (Flat)',
 };
+
+export function createDefaultBuses(): AudioBus[] {
+  return [
+    {
+      id: 'bus-reverb',
+      name: 'Reverb Bus',
+      kind: 'reverb',
+      color: '#38bdf8',
+      volumeDb: -3.0,
+      pan: 0,
+      muted: false,
+      solo: false,
+      reverbIr: 'studio-hall',
+      delayTime: 0.25,
+      delayFeedback: 0.3,
+      compAmount: 0,
+    },
+    {
+      id: 'bus-delay',
+      name: 'Delay Bus',
+      kind: 'delay',
+      color: '#f472b6',
+      volumeDb: -4.5,
+      pan: 0,
+      muted: false,
+      solo: false,
+      reverbIr: 'tight-room',
+      delayTime: 0.375,
+      delayFeedback: 0.38,
+      compAmount: 0,
+    },
+    {
+      id: 'bus-submix',
+      name: 'Submix',
+      kind: 'submix',
+      color: '#fbbf24',
+      volumeDb: 0.0,
+      pan: 0,
+      muted: false,
+      solo: false,
+      reverbIr: 'warm-plate',
+      delayTime: 0.25,
+      delayFeedback: 0.2,
+      compAmount: 0.25,
+    },
+  ];
+}
 
 export function createDefaultEqBands(): EqBand[] {
   return [
@@ -280,17 +449,30 @@ export function applyEqPreset(eq: ProEqConfig, preset: EqPresetId): ProEqConfig 
 
 export function createDefaultFx(overrides?: Partial<TrackFxConfig>): TrackFxConfig {
   return {
+    insertOrder: [...DEFAULT_FX_INSERT_ORDER],
     reverbMix: 0,
+    reverbIr: 'studio-hall',
+    customIrId: null,
     delayMix: 0,
     delayTime: 0.25,
     compAmount: 0,
     compThreshold: -18,
     compRatio: 3.5,
+    compAttack: 0.008,
+    compRelease: 0.16,
+    sidechainSourceTrackId: null,
     chorusMix: 0,
+    deEsserEnabled: false,
+    deEsserFreq: 6800,
+    deEsserAmount: 0.35,
+    saturationEnabled: false,
+    saturationDrive: 0.28,
+    stereoWidth: 100,
     limiterEnabled: false,
     limiterCeiling: -1.0,
     noiseGateEnabled: false,
     noiseGateThreshold: -48,
+    customWorkletName: null,
     ...overrides,
   };
 }
@@ -323,7 +505,11 @@ export function formatShortTime(sec: number): string {
   return `${mins}:${String(wholeSecs).padStart(2, '0')}`;
 }
 
-export function generateSeededPeaks(seed: number, count = 96, style: 'vocal' | 'steady' | 'drums' | 'bass' | 'pad' | 'keys' = 'steady'): number[] {
+export function generateSeededPeaks(
+  seed: number,
+  count = 96,
+  style: 'vocal' | 'steady' | 'drums' | 'bass' | 'pad' | 'keys' = 'steady',
+): number[] {
   const out: number[] = [];
   let s = seed % 2147483647;
   if (s <= 0) s += 2147483646;
@@ -358,6 +544,25 @@ export function generateSeededPeaks(seed: number, count = 96, style: 'vocal' | '
 }
 
 export function createDefaultAudioProjectState(): AudioStudioProjectState {
+  const vocalTake1: TrackTake = {
+    id: 'take-vocal-1',
+    name: 'Take 1 (Warm)',
+    assetId: 'proc-melody-pluck',
+    startSec: 0,
+    durationSec: 28,
+    peaks: generateSeededPeaks(101, 96, 'vocal'),
+    color: '#7c6ff7',
+  };
+  const vocalTake2: TrackTake = {
+    id: 'take-vocal-2',
+    name: 'Take 2 (Bright)',
+    assetId: 'proc-melody-pluck',
+    startSec: 0,
+    durationSec: 28,
+    peaks: generateSeededPeaks(155, 96, 'vocal'),
+    color: '#a78bfa',
+  };
+
   const tracks: DawTrack[] = [
     {
       id: 'trk-vocal',
@@ -368,11 +573,28 @@ export function createDefaultAudioProjectState(): AudioStudioProjectState {
       pan: 0,
       muted: false,
       solo: false,
-      armed: false,
+      armed: true,
       sampleRate: 48000,
       bitDepth: '32-bit float',
-      fx: createDefaultFx({ reverbMix: 0.2, delayMix: 0, compAmount: 0.35, chorusMix: 0 }),
+      fx: createDefaultFx({ reverbMix: 0.2, delayMix: 0, compAmount: 0.35, deEsserEnabled: true }),
       eq: createDefaultProEq('vocal-clarity'),
+      sends: { 'bus-reverb': 0.28, 'bus-delay': 0.14, 'bus-submix': 0 },
+      outputBusId: 'master',
+      takes: [vocalTake1, vocalTake2],
+      compSections: [
+        { id: 'comp-1', takeId: 'take-vocal-1', startSec: 0, endSec: 14 },
+        { id: 'comp-2', takeId: 'take-vocal-2', startSec: 14, endSec: 28 },
+      ],
+      takesExpanded: false,
+      automationVisible: false,
+      activeAutomationParam: 'volume',
+      automation: {
+        volume: [
+          { id: 'pt-v1', timeSec: 0, value: -4.5, curve: 'linear' },
+          { id: 'pt-v2', timeSec: 12, value: -1.8, curve: 'bezier' },
+          { id: 'pt-v3', timeSec: 36, value: -2.4, curve: 'linear' },
+        ],
+      },
     },
     {
       id: 'trk-guitar',
@@ -388,6 +610,14 @@ export function createDefaultAudioProjectState(): AudioStudioProjectState {
       bitDepth: '32-bit float',
       fx: createDefaultFx({ reverbMix: 0.16, delayMix: 0.14, compAmount: 0.2, chorusMix: 0.12 }),
       eq: createDefaultProEq('default'),
+      sends: { 'bus-reverb': 0.22, 'bus-delay': 0.18, 'bus-submix': 0.2 },
+      outputBusId: 'master',
+      takes: [],
+      compSections: [],
+      takesExpanded: false,
+      automationVisible: false,
+      activeAutomationParam: 'volume',
+      automation: {},
     },
     {
       id: 'trk-drums',
@@ -401,8 +631,16 @@ export function createDefaultAudioProjectState(): AudioStudioProjectState {
       armed: false,
       sampleRate: 48000,
       bitDepth: '32-bit float',
-      fx: createDefaultFx({ reverbMix: 0.08, delayMix: 0, compAmount: 0.45, chorusMix: 0 }),
+      fx: createDefaultFx({ reverbMix: 0.08, delayMix: 0, compAmount: 0.45, saturationEnabled: true, saturationDrive: 0.22 }),
       eq: createDefaultProEq('default'),
+      sends: { 'bus-reverb': 0.12, 'bus-delay': 0, 'bus-submix': 0.35 },
+      outputBusId: 'master',
+      takes: [],
+      compSections: [],
+      takesExpanded: false,
+      automationVisible: false,
+      activeAutomationParam: 'volume',
+      automation: {},
     },
     {
       id: 'trk-bass',
@@ -416,8 +654,23 @@ export function createDefaultAudioProjectState(): AudioStudioProjectState {
       armed: false,
       sampleRate: 48000,
       bitDepth: '32-bit float',
-      fx: createDefaultFx({ reverbMix: 0, delayMix: 0, compAmount: 0.4, chorusMix: 0 }),
+      fx: createDefaultFx({
+        reverbMix: 0,
+        delayMix: 0,
+        compAmount: 0.45,
+        compThreshold: -22,
+        compRatio: 5,
+        sidechainSourceTrackId: 'trk-drums',
+      }),
       eq: createDefaultProEq('warm-bass'),
+      sends: { 'bus-reverb': 0, 'bus-delay': 0, 'bus-submix': 0.2 },
+      outputBusId: 'master',
+      takes: [],
+      compSections: [],
+      takesExpanded: false,
+      automationVisible: false,
+      activeAutomationParam: 'volume',
+      automation: {},
     },
     {
       id: 'trk-synth',
@@ -431,8 +684,16 @@ export function createDefaultAudioProjectState(): AudioStudioProjectState {
       armed: false,
       sampleRate: 48000,
       bitDepth: '32-bit float',
-      fx: createDefaultFx({ reverbMix: 0.28, delayMix: 0.2, compAmount: 0.15, chorusMix: 0.25 }),
+      fx: createDefaultFx({ reverbMix: 0.28, delayMix: 0.2, compAmount: 0.15, chorusMix: 0.25, stereoWidth: 130 }),
       eq: createDefaultProEq('bright-air'),
+      sends: { 'bus-reverb': 0.34, 'bus-delay': 0.24, 'bus-submix': 0.15 },
+      outputBusId: 'master',
+      takes: [],
+      compSections: [],
+      takesExpanded: false,
+      automationVisible: false,
+      activeAutomationParam: 'volume',
+      automation: {},
     },
     {
       id: 'trk-keys',
@@ -448,6 +709,14 @@ export function createDefaultAudioProjectState(): AudioStudioProjectState {
       bitDepth: '32-bit float',
       fx: createDefaultFx({ reverbMix: 0.22, delayMix: 0.08, compAmount: 0.2, chorusMix: 0.15 }),
       eq: createDefaultProEq('default'),
+      sends: { 'bus-reverb': 0.25, 'bus-delay': 0.1, 'bus-submix': 0.15 },
+      outputBusId: 'master',
+      takes: [],
+      compSections: [],
+      takesExpanded: false,
+      automationVisible: false,
+      activeAutomationParam: 'volume',
+      automation: {},
     },
   ];
 
@@ -464,6 +733,15 @@ export function createDefaultAudioProjectState(): AudioStudioProjectState {
       gainDb: 0,
       color: '#7c6ff7',
       peaks: generateSeededPeaks(101, 96, 'vocal'),
+      fadeInSec: 0.8,
+      fadeOutSec: 1.2,
+      fadeCurve: 'equal-power',
+      warpEnabled: false,
+      sourceBpm: 120,
+      stretchRatio: 1,
+      pitchSemitones: 0,
+      autoTuneEnabled: false,
+      autoTuneStrength: 0.7,
     },
     {
       id: 'clip-vocal-2',
@@ -477,6 +755,15 @@ export function createDefaultAudioProjectState(): AudioStudioProjectState {
       gainDb: 0,
       color: '#7c6ff7',
       peaks: generateSeededPeaks(202, 88, 'vocal'),
+      fadeInSec: 0.6,
+      fadeOutSec: 1.4,
+      fadeCurve: 'equal-power',
+      warpEnabled: false,
+      sourceBpm: 120,
+      stretchRatio: 1,
+      pitchSemitones: 0,
+      autoTuneEnabled: false,
+      autoTuneStrength: 0.7,
     },
     {
       id: 'clip-guitar-1',
@@ -490,6 +777,15 @@ export function createDefaultAudioProjectState(): AudioStudioProjectState {
       gainDb: 0,
       color: '#22d3ee',
       peaks: generateSeededPeaks(303, 120, 'steady'),
+      fadeInSec: 0.5,
+      fadeOutSec: 1.5,
+      fadeCurve: 'equal-power',
+      warpEnabled: false,
+      sourceBpm: 120,
+      stretchRatio: 1,
+      pitchSemitones: 0,
+      autoTuneEnabled: false,
+      autoTuneStrength: 0.7,
     },
     {
       id: 'clip-drums-1',
@@ -503,6 +799,15 @@ export function createDefaultAudioProjectState(): AudioStudioProjectState {
       gainDb: 0,
       color: '#a855f7',
       peaks: generateSeededPeaks(404, 120, 'drums'),
+      fadeInSec: 0,
+      fadeOutSec: 0.5,
+      fadeCurve: 'linear',
+      warpEnabled: true,
+      sourceBpm: 120,
+      stretchRatio: 1,
+      pitchSemitones: 0,
+      autoTuneEnabled: false,
+      autoTuneStrength: 0.7,
     },
     {
       id: 'clip-bass-1',
@@ -516,6 +821,15 @@ export function createDefaultAudioProjectState(): AudioStudioProjectState {
       gainDb: 0,
       color: '#3b82f6',
       peaks: generateSeededPeaks(505, 110, 'bass'),
+      fadeInSec: 0.3,
+      fadeOutSec: 0.8,
+      fadeCurve: 'equal-power',
+      warpEnabled: true,
+      sourceBpm: 120,
+      stretchRatio: 1,
+      pitchSemitones: 0,
+      autoTuneEnabled: false,
+      autoTuneStrength: 0.7,
     },
     {
       id: 'clip-synth-1',
@@ -529,6 +843,15 @@ export function createDefaultAudioProjectState(): AudioStudioProjectState {
       gainDb: 0,
       color: '#eab308',
       peaks: generateSeededPeaks(606, 120, 'pad'),
+      fadeInSec: 1.5,
+      fadeOutSec: 2.0,
+      fadeCurve: 'equal-power',
+      warpEnabled: false,
+      sourceBpm: 120,
+      stretchRatio: 1,
+      pitchSemitones: 0,
+      autoTuneEnabled: false,
+      autoTuneStrength: 0.7,
     },
     {
       id: 'clip-keys-1',
@@ -542,11 +865,20 @@ export function createDefaultAudioProjectState(): AudioStudioProjectState {
       gainDb: 0,
       color: '#10b981',
       peaks: generateSeededPeaks(707, 120, 'keys'),
+      fadeInSec: 0.5,
+      fadeOutSec: 1.2,
+      fadeCurve: 'equal-power',
+      warpEnabled: false,
+      sourceBpm: 120,
+      stretchRatio: 1,
+      pitchSemitones: 0,
+      autoTuneEnabled: false,
+      autoTuneStrength: 0.7,
     },
   ];
 
   return {
-    schemaVersion: 3,
+    schemaVersion: 4,
     bpm: 120,
     musicalKey: 'B Minor',
     zoomPxPerSec: 18,
@@ -554,9 +886,13 @@ export function createDefaultAudioProjectState(): AudioStudioProjectState {
     loopEnabled: false,
     loopStartSec: 0,
     loopEndSec: 56,
+    punchInEnabled: false,
+    punchInSec: 4,
+    punchOutSec: 16,
     metronomeEnabled: false,
     masterVolumeDb: -6.0,
     masterEq: createDefaultProEq('default'),
+    buses: createDefaultBuses(),
     tracks,
     clips,
     library: [],
@@ -566,14 +902,37 @@ export function createDefaultAudioProjectState(): AudioStudioProjectState {
 export function normalizeAudioProjectState(raw: unknown): AudioStudioProjectState {
   const fallback = createDefaultAudioProjectState();
   if (!raw || typeof raw !== 'object') return fallback;
-  const r = raw as Partial<AudioStudioProjectState>;
-  if (r.schemaVersion !== 3 || !Array.isArray(r.tracks) || r.tracks.length === 0) {
+  const r = raw as Omit<Partial<AudioStudioProjectState>, 'schemaVersion'> & {
+    schemaVersion?: number;
+  };
+  if (
+    (r.schemaVersion !== 3 && r.schemaVersion !== 4) ||
+    !Array.isArray(r.tracks) ||
+    r.tracks.length === 0
+  ) {
     return fallback;
   }
 
+  const buses: AudioBus[] =
+    Array.isArray(r.buses) && r.buses.length > 0
+      ? r.buses.map((b, idx) => ({
+          id: b.id || `bus-${idx + 1}`,
+          name: b.name || `Bus ${idx + 1}`,
+          kind: b.kind === 'reverb' || b.kind === 'delay' || b.kind === 'submix' ? b.kind : 'submix',
+          color: b.color || '#38bdf8',
+          volumeDb: typeof b.volumeDb === 'number' ? Math.max(-60, Math.min(6, b.volumeDb)) : -3,
+          pan: typeof b.pan === 'number' ? Math.max(-1, Math.min(1, b.pan)) : 0,
+          muted: Boolean(b.muted),
+          solo: Boolean(b.solo),
+          reverbIr: b.reverbIr ?? 'studio-hall',
+          delayTime: typeof b.delayTime === 'number' ? Math.max(0.05, Math.min(1.0, b.delayTime)) : 0.375,
+          delayFeedback: typeof b.delayFeedback === 'number' ? Math.max(0, Math.min(0.85, b.delayFeedback)) : 0.35,
+          compAmount: typeof b.compAmount === 'number' ? Math.max(0, Math.min(1, b.compAmount)) : 0.2,
+        }))
+      : createDefaultBuses();
+
   const tracks: DawTrack[] = r.tracks.map((t, idx) => {
-    const kind: TrackKind =
-      t.kind && t.kind in TRACK_KIND_META ? t.kind : 'audio';
+    const kind: TrackKind = t.kind && t.kind in TRACK_KIND_META ? t.kind : 'audio';
     const meta = TRACK_KIND_META[kind];
     const eq: ProEqConfig =
       t.eq && Array.isArray(t.eq.bands) && t.eq.bands.length === 6
@@ -590,6 +949,10 @@ export function normalizeAudioProjectState(raw: unknown): AudioStudioProjectStat
             })),
           }
         : createDefaultProEq('default');
+    const fx = createDefaultFx(t.fx);
+    if (!Array.isArray(fx.insertOrder) || fx.insertOrder.length !== DEFAULT_FX_INSERT_ORDER.length) {
+      fx.insertOrder = [...DEFAULT_FX_INSERT_ORDER];
+    }
     return {
       id: t.id || `trk-${idx + 1}`,
       name: t.name || meta.defaultName,
@@ -602,8 +965,22 @@ export function normalizeAudioProjectState(raw: unknown): AudioStudioProjectStat
       armed: Boolean(t.armed),
       sampleRate: typeof t.sampleRate === 'number' ? t.sampleRate : 48000,
       bitDepth: typeof t.bitDepth === 'string' ? t.bitDepth : '32-bit float',
-      fx: createDefaultFx(t.fx),
+      fx,
       eq,
+      sends:
+        t.sends && typeof t.sends === 'object'
+          ? { 'bus-reverb': 0, 'bus-delay': 0, 'bus-submix': 0, ...t.sends }
+          : { 'bus-reverb': 0, 'bus-delay': 0, 'bus-submix': 0 },
+      outputBusId: typeof t.outputBusId === 'string' ? t.outputBusId : 'master',
+      takes: Array.isArray(t.takes) ? t.takes : [],
+      compSections: Array.isArray(t.compSections) ? t.compSections : [],
+      takesExpanded: Boolean(t.takesExpanded),
+      automationVisible: Boolean(t.automationVisible),
+      activeAutomationParam:
+        t.activeAutomationParam && t.activeAutomationParam in AUTOMATION_PARAM_META
+          ? t.activeAutomationParam
+          : 'volume',
+      automation: t.automation && typeof t.automation === 'object' ? t.automation : {},
     };
   });
 
@@ -614,12 +991,31 @@ export function normalizeAudioProjectState(raw: unknown): AudioStudioProjectStat
         name: c.name || `Clip_${idx + 1}.wav`,
         assetId: c.assetId || 'proc-chord-rhodes',
         startSec: Math.max(0, Number(c.startSec) || 0),
-        durationSec: Math.max(0.5, Number(c.durationSec) || 8),
+        durationSec: Math.max(0.25, Number(c.durationSec) || 8),
         trimOffsetSec: Math.max(0, Number(c.trimOffsetSec) || 0),
-        sourceDurationSec: Math.max(0.5, Number(c.sourceDurationSec) || Number(c.durationSec) || 8),
+        sourceDurationSec: Math.max(0.25, Number(c.sourceDurationSec) || Number(c.durationSec) || 8),
         gainDb: typeof c.gainDb === 'number' ? c.gainDb : 0,
         color: c.color || '#22d3ee',
-        peaks: Array.isArray(c.peaks) && c.peaks.length >= 8 ? c.peaks : generateSeededPeaks(idx + 17, 64),
+        peaks:
+          Array.isArray(c.peaks) && c.peaks.length >= 8
+            ? c.peaks
+            : generateSeededPeaks(idx + 17, 64),
+        fadeInSec: Math.max(0, Number(c.fadeInSec) || 0),
+        fadeOutSec: Math.max(0, Number(c.fadeOutSec) || 0),
+        fadeCurve: c.fadeCurve === 'linear' ? 'linear' : 'equal-power',
+        warpEnabled: Boolean(c.warpEnabled),
+        sourceBpm: typeof c.sourceBpm === 'number' ? c.sourceBpm : undefined,
+        stretchRatio:
+          typeof c.stretchRatio === 'number' ? Math.max(0.5, Math.min(2.0, c.stretchRatio)) : 1,
+        pitchSemitones:
+          typeof c.pitchSemitones === 'number'
+            ? Math.max(-12, Math.min(12, Math.round(c.pitchSemitones)))
+            : 0,
+        autoTuneEnabled: Boolean(c.autoTuneEnabled),
+        autoTuneStrength:
+          typeof c.autoTuneStrength === 'number'
+            ? Math.max(0, Math.min(1, c.autoTuneStrength))
+            : 0.7,
       }))
     : fallback.clips;
 
@@ -629,7 +1025,7 @@ export function normalizeAudioProjectState(raw: unknown): AudioStudioProjectStat
       : createDefaultProEq('default');
 
   return {
-    schemaVersion: 3,
+    schemaVersion: 4,
     bpm: typeof r.bpm === 'number' ? Math.max(40, Math.min(240, r.bpm)) : fallback.bpm,
     musicalKey:
       r.musicalKey && MUSICAL_KEYS.includes(r.musicalKey)
@@ -643,12 +1039,16 @@ export function normalizeAudioProjectState(raw: unknown): AudioStudioProjectStat
     loopEnabled: Boolean(r.loopEnabled),
     loopStartSec: Math.max(0, Number(r.loopStartSec) || 0),
     loopEndSec: Math.max(4, Number(r.loopEndSec) || 56),
+    punchInEnabled: Boolean(r.punchInEnabled),
+    punchInSec: Math.max(0, Number(r.punchInSec) || 4),
+    punchOutSec: Math.max(1, Number(r.punchOutSec) || 16),
     metronomeEnabled: Boolean(r.metronomeEnabled),
     masterVolumeDb:
       typeof r.masterVolumeDb === 'number'
         ? Math.max(-60, Math.min(6, r.masterVolumeDb))
         : -6.0,
     masterEq,
+    buses,
     tracks,
     clips,
     library: Array.isArray(r.library) ? r.library : [],

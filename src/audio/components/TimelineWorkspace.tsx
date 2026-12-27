@@ -3,9 +3,11 @@ import {
   useMemo,
   useRef,
   useState,
+  type DragEvent as ReactDragEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {
+  Activity,
   ArrowDown,
   ArrowUp,
   AudioWaveform,
@@ -13,6 +15,7 @@ import {
   Disc3,
   Drum,
   Guitar,
+  Layers,
   Magnet,
   Mic,
   Music2,
@@ -24,12 +27,17 @@ import {
   Waves,
 } from 'lucide-react';
 import {
+  AUTOMATION_PARAM_META,
   TRACK_KIND_META,
+  createId,
   formatShortTime,
   type AudioClip,
+  type AutomationParam,
+  type AutomationPoint,
   type DawTrack,
   type TrackKind,
 } from '../types';
+import { computeTrackCrossfades } from '../webAudioEngine';
 
 interface TimelineWorkspaceProps {
   tracks: DawTrack[];
@@ -41,12 +49,17 @@ interface TimelineWorkspaceProps {
   zoomPxPerSec: number;
   snapEnabled: boolean;
   bpm: number;
+  punchInEnabled: boolean;
+  punchInSec: number;
+  punchOutSec: number;
   trackLevels: Record<string, number>;
   isRecording: boolean;
   onSelectTrack: (trackId: string) => void;
   onSelectClip: (clipId: string, trackId: string) => void;
   onScrub: (sec: number) => void;
   onToggleRecordArm: () => void;
+  onToggleTrackArm: (trackId: string) => void;
+  onTogglePunchIn: () => void;
   onSplitAtPlayhead: () => void;
   onDuplicateClip: () => void;
   onDeleteClip: () => void;
@@ -58,10 +71,28 @@ interface TimelineWorkspaceProps {
   onToggleSolo: (trackId: string) => void;
   onChangeTrackVolume: (trackId: string, volumeDb: number) => void;
   onMoveClip: (clipId: string, nextStartSec: number) => void;
+  onUpdateClipFades: (clipId: string, fadeInSec: number, fadeOutSec: number) => void;
   onToggleSnap: () => void;
   onChangeZoom: (pxPerSec: number) => void;
   onOpenTrackEq: (trackId: string) => void;
   onOpenTrackDetailsMobile: (trackId: string) => void;
+  onToggleAutomationLane: (trackId: string) => void;
+  onChangeAutomationParam: (trackId: string, param: AutomationParam) => void;
+  onUpdateAutomationPoints: (
+    trackId: string,
+    param: AutomationParam,
+    points: AutomationPoint[],
+  ) => void;
+  onToggleTakesExpanded: (trackId: string) => void;
+  onSelectTakeCompRange: (
+    trackId: string,
+    takeId: string,
+    startSec: number,
+    endSec: number,
+  ) => void;
+  onAddTakeToTrack: (trackId: string) => void;
+  onBuildCompToTrack: (trackId: string) => void;
+  onDropR2ClipOnTrack?: (r2ClipId: string, trackId: string, startSec: number) => void;
 }
 
 export function TrackKindIcon({ kind, size = 15 }: { kind: TrackKind; size?: number }) {
@@ -92,6 +123,16 @@ const ADD_TRACK_KINDS: TrackKind[] = [
   'bass',
   'synth',
   'keys',
+];
+
+const AUTOMATION_PARAMS: AutomationParam[] = [
+  'volume',
+  'pan',
+  'mute',
+  'eq1Gain',
+  'eq1Freq',
+  'eq4Gain',
+  'eq4Freq',
 ];
 
 function ClipWaveformSvg({ peaks, color }: { peaks: number[]; color: string }) {
@@ -128,6 +169,171 @@ function ClipWaveformSvg({ peaks, color }: { peaks: number[]; color: string }) {
   );
 }
 
+function AutomationLaneSvg({
+  track,
+  timelineWidthPx,
+  zoomPxPerSec,
+  onChangePoints,
+}: {
+  track: DawTrack;
+  timelineWidthPx: number;
+  zoomPxPerSec: number;
+  onChangePoints: (points: AutomationPoint[]) => void;
+}) {
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const [dragPtId, setDragPtId] = useState<string | null>(null);
+  const param = track.activeAutomationParam || 'volume';
+  const meta = AUTOMATION_PARAM_META[param];
+  const points = useMemo(
+    () => [...(track.automation?.[param] ?? [])].sort((a, b) => a.timeSec - b.timeSec),
+    [track.automation, param],
+  );
+  const laneH = 62;
+
+  const valToY = (v: number) => {
+    const norm = (v - meta.min) / Math.max(1e-4, meta.max - meta.min);
+    return Math.max(7, Math.min(laneH - 7, (1 - norm) * (laneH - 14) + 7));
+  };
+
+  const yToVal = (y: number) => {
+    const norm = 1 - Math.max(0, Math.min(1, (y - 7) / (laneH - 14)));
+    const raw = meta.min + norm * (meta.max - meta.min);
+    return Number(raw.toFixed(param === 'pan' || param === 'mute' ? 2 : 1));
+  };
+
+  const pathD = useMemo(() => {
+    if (points.length === 0) {
+      const y = valToY(meta.defaultValue);
+      return `M 0 ${y} L ${timelineWidthPx} ${y}`;
+    }
+    const coords = points.map((p) => ({
+      x: p.timeSec * zoomPxPerSec,
+      y: valToY(p.value),
+      curve: p.curve,
+    }));
+    let d = `M 0 ${coords[0].y.toFixed(1)} L ${coords[0].x.toFixed(1)} ${coords[0].y.toFixed(1)}`;
+    for (let i = 1; i < coords.length; i += 1) {
+      const prev = coords[i - 1];
+      const curr = coords[i];
+      if (curr.curve === 'bezier') {
+        const cx = ((prev.x + curr.x) / 2).toFixed(1);
+        d += ` C ${cx} ${prev.y.toFixed(1)}, ${cx} ${curr.y.toFixed(1)}, ${curr.x.toFixed(1)} ${curr.y.toFixed(1)}`;
+      } else {
+        d += ` L ${curr.x.toFixed(1)} ${curr.y.toFixed(1)}`;
+      }
+    }
+    d += ` L ${timelineWidthPx} ${coords[coords.length - 1].y.toFixed(1)}`;
+    return d;
+  }, [points, timelineWidthPx, zoomPxPerSec, meta.defaultValue]);
+
+  const handleSvgPointerDown = (e: ReactPointerEvent<SVGSVGElement>) => {
+    if ((e.target as HTMLElement).dataset.pointId) return;
+    const svg = svgRef.current;
+    if (!svg) return;
+    const rect = svg.getBoundingClientRect();
+    const x = Math.max(0, e.clientX - rect.left);
+    const y = Math.max(0, Math.min(laneH, e.clientY - rect.top));
+    const timeSec = Number((x / zoomPxPerSec).toFixed(2));
+    const value = yToVal(y);
+    const nextPt: AutomationPoint = {
+      id: createId('apt'),
+      timeSec,
+      value,
+      curve: 'bezier',
+    };
+    const next = [...points, nextPt].sort((a, b) => a.timeSec - b.timeSec);
+    onChangePoints(next);
+    setDragPtId(nextPt.id);
+    svg.setPointerCapture(e.pointerId);
+  };
+
+  const handleSvgPointerMove = (e: ReactPointerEvent<SVGSVGElement>) => {
+    if (!dragPtId || !svgRef.current) return;
+    const rect = svgRef.current.getBoundingClientRect();
+    const x = Math.max(0, Math.min(timelineWidthPx, e.clientX - rect.left));
+    const y = Math.max(0, Math.min(laneH, e.clientY - rect.top));
+    const timeSec = Number((x / zoomPxPerSec).toFixed(2));
+    const value = yToVal(y);
+    onChangePoints(
+      points
+        .map((p) => (p.id === dragPtId ? { ...p, timeSec, value } : p))
+        .sort((a, b) => a.timeSec - b.timeSec),
+    );
+  };
+
+  const handleSvgPointerUp = (e: ReactPointerEvent<SVGSVGElement>) => {
+    if (dragPtId) {
+      setDragPtId(null);
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  return (
+    <svg
+      id={`audio-auto-lane-${track.id}`}
+      ref={svgRef}
+      className="audio-automation-svg"
+      width={timelineWidthPx}
+      height={laneH}
+      onPointerDown={handleSvgPointerDown}
+      onPointerMove={handleSvgPointerMove}
+      onPointerUp={handleSvgPointerUp}
+      onPointerCancel={handleSvgPointerUp}
+    >
+      <line
+        x1={0}
+        y1={laneH / 2}
+        x2={timelineWidthPx}
+        y2={laneH / 2}
+        stroke="currentColor"
+        strokeOpacity={0.14}
+        strokeDasharray="4 4"
+      />
+      <path d={pathD} fill="none" stroke={meta.color} strokeWidth={2} />
+      {points.map((pt) => {
+        const cx = pt.timeSec * zoomPxPerSec;
+        const cy = valToY(pt.value);
+        return (
+          <circle
+            key={pt.id}
+            data-point-id={pt.id}
+            cx={cx}
+            cy={cy}
+            r={5}
+            fill={meta.color}
+            stroke="#0d0f14"
+            strokeWidth={1.6}
+            className="audio-auto-point"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              setDragPtId(pt.id);
+              svgRef.current?.setPointerCapture(e.pointerId);
+            }}
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              onChangePoints(points.filter((p) => p.id !== pt.id));
+            }}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onChangePoints(points.filter((p) => p.id !== pt.id));
+            }}
+          >
+            <title>
+              {meta.label}: {pt.value}
+              {meta.unit} @ {pt.timeSec.toFixed(1)}s (drag to move, double-click to delete)
+            </title>
+          </circle>
+        );
+      })}
+    </svg>
+  );
+}
+
 export function TimelineWorkspace({
   tracks,
   clips,
@@ -138,12 +344,17 @@ export function TimelineWorkspace({
   zoomPxPerSec,
   snapEnabled,
   bpm,
+  punchInEnabled,
+  punchInSec,
+  punchOutSec,
   trackLevels,
   isRecording,
   onSelectTrack,
   onSelectClip,
   onScrub,
   onToggleRecordArm,
+  onToggleTrackArm,
+  onTogglePunchIn,
   onSplitAtPlayhead,
   onDuplicateClip,
   onDeleteClip,
@@ -155,10 +366,19 @@ export function TimelineWorkspace({
   onToggleSolo,
   onChangeTrackVolume,
   onMoveClip,
+  onUpdateClipFades,
   onToggleSnap,
   onChangeZoom,
   onOpenTrackEq,
   onOpenTrackDetailsMobile,
+  onToggleAutomationLane,
+  onChangeAutomationParam,
+  onUpdateAutomationPoints,
+  onToggleTakesExpanded,
+  onSelectTakeCompRange,
+  onAddTakeToTrack,
+  onBuildCompToTrack,
+  onDropR2ClipOnTrack,
 }: TimelineWorkspaceProps) {
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [editingTrackId, setEditingTrackId] = useState<string | null>(null);
@@ -167,6 +387,19 @@ export function TimelineWorkspace({
     id: string;
     startClientX: number;
     origStartSec: number;
+  } | null>(null);
+  const [dragFade, setDragFade] = useState<{
+    clipId: string;
+    edge: 'in' | 'out';
+    startClientX: number;
+    origFadeIn: number;
+    origFadeOut: number;
+    durationSec: number;
+  } | null>(null);
+  const [compSwipe, setCompSwipe] = useState<{
+    trackId: string;
+    takeId: string;
+    startSec: number;
   } | null>(null);
   const [scrubbing, setScrubbing] = useState(false);
 
@@ -228,10 +461,7 @@ export function TimelineWorkspace({
     }
   };
 
-  const handleClipPointerDown = (
-    e: ReactPointerEvent<HTMLDivElement>,
-    clip: AudioClip,
-  ) => {
+  const handleClipPointerDown = (e: ReactPointerEvent<HTMLDivElement>, clip: AudioClip) => {
     e.stopPropagation();
     onSelectClip(clip.id, clip.trackId);
     setDragClip({
@@ -242,10 +472,19 @@ export function TimelineWorkspace({
     e.currentTarget.setPointerCapture(e.pointerId);
   };
 
-  const handleClipPointerMove = (
-    e: ReactPointerEvent<HTMLDivElement>,
-    clip: AudioClip,
-  ) => {
+  const handleClipPointerMove = (e: ReactPointerEvent<HTMLDivElement>, clip: AudioClip) => {
+    if (dragFade && dragFade.clipId === clip.id) {
+      const dxSec = (e.clientX - dragFade.startClientX) / zoomPxPerSec;
+      const maxFade = Math.max(0.1, dragFade.durationSec * 0.48);
+      if (dragFade.edge === 'in') {
+        const nextIn = Math.max(0, Math.min(maxFade, dragFade.origFadeIn + dxSec));
+        onUpdateClipFades(clip.id, Number(nextIn.toFixed(2)), dragFade.origFadeOut);
+      } else {
+        const nextOut = Math.max(0, Math.min(maxFade, dragFade.origFadeOut - dxSec));
+        onUpdateClipFades(clip.id, dragFade.origFadeIn, Number(nextOut.toFixed(2)));
+      }
+      return;
+    }
     if (!dragClip || dragClip.id !== clip.id) return;
     const dx = e.clientX - dragClip.startClientX;
     let nextSec = Math.max(0, dragClip.origStartSec + dx / zoomPxPerSec);
@@ -257,14 +496,25 @@ export function TimelineWorkspace({
   };
 
   const handleClipPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (dragClip) {
+    if (dragClip || dragFade) {
       try {
         e.currentTarget.releasePointerCapture(e.pointerId);
       } catch {
         // ignore
       }
       setDragClip(null);
+      setDragFade(null);
     }
+  };
+
+  const handleLaneDrop = (e: ReactDragEvent<HTMLDivElement>, trackId: string) => {
+    const r2Id = e.dataTransfer.getData('application/x-gleedwave-r2-clip');
+    if (!r2Id || !onDropR2ClipOnTrack) return;
+    e.preventDefault();
+    const rect = e.currentTarget.getBoundingClientRect();
+    const relX = Math.max(0, e.clientX - rect.left);
+    const startSec = Number(Math.max(0, relX / zoomPxPerSec).toFixed(2));
+    onDropR2ClipOnTrack(r2Id, trackId, startSec);
   };
 
   const zoomFactor = (zoomPxPerSec / 18).toFixed(1).replace(/\.0$/, '');
@@ -279,10 +529,21 @@ export function TimelineWorkspace({
             type="button"
             className={`audio-tl-btn ${isRecording ? 'danger-active' : ''}`}
             onClick={onToggleRecordArm}
-            title="Record / Arm track"
+            title="Record / Punch-In"
             aria-label="Record or Arm track"
           >
             <Mic size={14} />
+          </button>
+
+          <button
+            id="audio-tl-punch-btn"
+            type="button"
+            className={`audio-tl-pill-btn ${punchInEnabled ? 'active' : ''}`}
+            onClick={onTogglePunchIn}
+            title="Toggle Punch-In / Punch-Out range recording"
+            aria-pressed={punchInEnabled}
+          >
+            <span>Punch {punchInEnabled ? `${punchInSec}–${punchOutSec}s` : 'Off'}</span>
           </button>
 
           <button
@@ -405,186 +666,301 @@ export function TimelineWorkspace({
               const isEditing = editingTrackId === track.id;
 
               return (
-                <div
-                  key={track.id}
-                  id={`audio-track-header-${track.id}`}
-                  className={`audio-track-header ${selected ? 'selected' : ''} ${
-                    track.muted ? 'muted' : ''
-                  }`}
-                  onClick={() => onSelectTrack(track.id)}
-                >
-                  <div className="audio-th-top">
-                    <span
-                      className="audio-th-icon"
-                      style={{ color: track.color, borderColor: `${track.color}44` }}
-                    >
-                      <TrackKindIcon kind={track.kind} size={14} />
-                    </span>
+                <div key={track.id} className="audio-track-header-group">
+                  <div
+                    id={`audio-track-header-${track.id}`}
+                    className={`audio-track-header ${selected ? 'selected' : ''} ${
+                      track.muted ? 'muted' : ''
+                    }`}
+                    onClick={() => onSelectTrack(track.id)}
+                  >
+                    <div className="audio-th-top">
+                      <span
+                        className="audio-th-icon"
+                        style={{ color: track.color, borderColor: `${track.color}44` }}
+                      >
+                        <TrackKindIcon kind={track.kind} size={14} />
+                      </span>
 
-                    <div className="audio-th-title-wrap">
-                      {isEditing ? (
-                        <input
-                          type="text"
-                          className="audio-th-rename-input"
-                          value={editingDraft}
-                          autoFocus
-                          onClick={(e) => e.stopPropagation()}
-                          onChange={(e) => setEditingDraft(e.target.value)}
-                          onBlur={() => {
-                            if (editingDraft.trim()) {
-                              onRenameTrack(track.id, editingDraft.trim());
-                            }
-                            setEditingTrackId(null);
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
+                      <div className="audio-th-title-wrap">
+                        {isEditing ? (
+                          <input
+                            type="text"
+                            className="audio-th-rename-input"
+                            value={editingDraft}
+                            autoFocus
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) => setEditingDraft(e.target.value)}
+                            onBlur={() => {
                               if (editingDraft.trim()) {
                                 onRenameTrack(track.id, editingDraft.trim());
                               }
                               setEditingTrackId(null);
-                            } else if (e.key === 'Escape') {
-                              setEditingTrackId(null);
-                            }
-                          }}
-                        />
-                      ) : (
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                if (editingDraft.trim()) {
+                                  onRenameTrack(track.id, editingDraft.trim());
+                                }
+                                setEditingTrackId(null);
+                              } else if (e.key === 'Escape') {
+                                setEditingTrackId(null);
+                              }
+                            }}
+                          />
+                        ) : (
+                          <button
+                            type="button"
+                            className="audio-th-name"
+                            title="Double-click to rename track"
+                            onDoubleClick={(e) => {
+                              e.stopPropagation();
+                              setEditingTrackId(track.id);
+                              setEditingDraft(track.name);
+                            }}
+                          >
+                            {track.name}
+                          </button>
+                        )}
+                        <span className="audio-th-type">
+                          {TRACK_KIND_META[track.kind].typeLabel}
+                          {track.fx.sidechainSourceTrackId ? ' · SC' : ''}
+                        </span>
+                      </div>
+
+                      <div className="audio-th-actions">
                         <button
                           type="button"
-                          className="audio-th-name"
-                          title="Click to rename track"
-                          onDoubleClick={(e) => {
+                          className="audio-th-mini-btn mobile-details-trigger"
+                          title="Track Details"
+                          aria-label={`Inspect ${track.name}`}
+                          onClick={(e) => {
                             e.stopPropagation();
-                            setEditingTrackId(track.id);
-                            setEditingDraft(track.name);
+                            onOpenTrackDetailsMobile(track.id);
                           }}
                         >
-                          {track.name}
+                          <Sliders size={12} />
                         </button>
-                      )}
-                      <span className="audio-th-type">
-                        {TRACK_KIND_META[track.kind].typeLabel}
-                      </span>
+                        <button
+                          type="button"
+                          className="audio-th-mini-btn"
+                          disabled={idx === 0}
+                          title="Move track up"
+                          aria-label={`Move ${track.name} up`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onMoveTrack(track.id, -1);
+                          }}
+                        >
+                          <ArrowUp size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          className="audio-th-mini-btn"
+                          disabled={idx === tracks.length - 1}
+                          title="Move track down"
+                          aria-label={`Move ${track.name} down`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onMoveTrack(track.id, 1);
+                          }}
+                        >
+                          <ArrowDown size={12} />
+                        </button>
+                        <button
+                          id={`audio-track-delete-${track.id}`}
+                          type="button"
+                          className="audio-th-mini-btn danger"
+                          disabled={tracks.length <= 1}
+                          title="Delete track"
+                          aria-label={`Delete ${track.name}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDeleteTrack(track.id);
+                          }}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
                     </div>
 
-                    <div className="audio-th-actions">
+                    <div className="audio-th-controls">
                       <button
+                        id={`audio-track-arm-${track.id}`}
                         type="button"
-                        className="audio-th-mini-btn mobile-details-trigger"
-                        title="Track Details"
-                        aria-label={`Inspect ${track.name}`}
+                        className={`audio-ms-btn arm ${track.armed ? 'active' : ''}`}
                         onClick={(e) => {
                           e.stopPropagation();
-                          onOpenTrackDetailsMobile(track.id);
+                          onToggleTrackArm(track.id);
                         }}
+                        aria-pressed={track.armed}
+                        title="Arm track for recording"
                       >
-                        <Sliders size={12} />
+                        R
                       </button>
+
                       <button
+                        id={`audio-track-mute-${track.id}`}
                         type="button"
-                        className="audio-th-mini-btn"
-                        disabled={idx === 0}
-                        title="Move track up"
-                        aria-label={`Move ${track.name} up`}
+                        className={`audio-ms-btn mute ${track.muted ? 'active' : ''}`}
                         onClick={(e) => {
                           e.stopPropagation();
-                          onMoveTrack(track.id, -1);
+                          onToggleMute(track.id);
                         }}
+                        aria-pressed={track.muted}
+                        title="Mute track"
                       >
-                        <ArrowUp size={12} />
+                        M
                       </button>
+
                       <button
+                        id={`audio-track-solo-${track.id}`}
                         type="button"
-                        className="audio-th-mini-btn"
-                        disabled={idx === tracks.length - 1}
-                        title="Move track down"
-                        aria-label={`Move ${track.name} down`}
+                        className={`audio-ms-btn solo ${track.solo ? 'active' : ''}`}
                         onClick={(e) => {
                           e.stopPropagation();
-                          onMoveTrack(track.id, 1);
+                          onToggleSolo(track.id);
                         }}
+                        aria-pressed={track.solo}
+                        title="Solo track"
                       >
-                        <ArrowDown size={12} />
+                        S
                       </button>
+
                       <button
-                        id={`audio-track-delete-${track.id}`}
+                        id={`audio-track-auto-${track.id}`}
                         type="button"
-                        className="audio-th-mini-btn danger"
-                        disabled={tracks.length <= 1}
-                        title="Delete track"
-                        aria-label={`Delete ${track.name}`}
+                        className={`audio-ms-btn auto ${track.automationVisible ? 'active' : ''}`}
                         onClick={(e) => {
                           e.stopPropagation();
-                          onDeleteTrack(track.id);
+                          onToggleAutomationLane(track.id);
                         }}
+                        aria-pressed={track.automationVisible}
+                        title="Toggle Automation Lane"
                       >
-                        <Trash2 size={12} />
+                        <Activity size={10} />
                       </button>
+
+                      <button
+                        id={`audio-track-takes-${track.id}`}
+                        type="button"
+                        className={`audio-ms-btn takes ${track.takesExpanded ? 'active' : ''}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleTakesExpanded(track.id);
+                        }}
+                        aria-pressed={track.takesExpanded}
+                        title={`Take Lanes (${track.takes.length})`}
+                      >
+                        <Layers size={10} />
+                      </button>
+
+                      <input
+                        id={`audio-track-vol-${track.id}`}
+                        type="range"
+                        min={-48}
+                        max={6}
+                        step={0.1}
+                        value={track.volumeDb}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => onChangeTrackVolume(track.id, Number(e.target.value))}
+                        className="audio-range track-vol"
+                        style={{ accentColor: track.color }}
+                        aria-label={`${track.name} volume`}
+                      />
+
+                      <span className="audio-th-db mono">{track.volumeDb.toFixed(1)}</span>
+                    </div>
+
+                    <div className="audio-th-meter" aria-hidden="true">
+                      <div
+                        className="audio-th-meter-fill"
+                        style={{ width: `${meterPct}%`, backgroundColor: track.color }}
+                      />
                     </div>
                   </div>
 
-                  <div className="audio-th-controls">
-                    <button
-                      id={`audio-track-mute-${track.id}`}
-                      type="button"
-                      className={`audio-ms-btn mute ${track.muted ? 'active' : ''}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onToggleMute(track.id);
-                      }}
-                      aria-pressed={track.muted}
-                      title="Mute track"
-                    >
-                      M
-                    </button>
+                  {/* Automation Header Sub-row */}
+                  {track.automationVisible && (
+                    <div className="audio-sub-header automation">
+                      <select
+                        id={`audio-auto-param-${track.id}`}
+                        className="audio-sub-select"
+                        value={track.activeAutomationParam || 'volume'}
+                        onChange={(e) =>
+                          onChangeAutomationParam(track.id, e.target.value as AutomationParam)
+                        }
+                        aria-label={`${track.name} automation parameter`}
+                      >
+                        {AUTOMATION_PARAMS.map((p) => (
+                          <option key={p} value={p}>
+                            {AUTOMATION_PARAM_META[p].label}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        className="audio-sub-mini-btn"
+                        onClick={() =>
+                          onUpdateAutomationPoints(
+                            track.id,
+                            track.activeAutomationParam || 'volume',
+                            [],
+                          )
+                        }
+                        title="Clear automation points"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  )}
 
-                    <button
-                      id={`audio-track-solo-${track.id}`}
-                      type="button"
-                      className={`audio-ms-btn solo ${track.solo ? 'active' : ''}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onToggleSolo(track.id);
-                      }}
-                      aria-pressed={track.solo}
-                      title="Solo track"
-                    >
-                      S
-                    </button>
-
-                    <input
-                      id={`audio-track-vol-${track.id}`}
-                      type="range"
-                      min={-48}
-                      max={6}
-                      step={0.1}
-                      value={track.volumeDb}
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={(e) => onChangeTrackVolume(track.id, Number(e.target.value))}
-                      className="audio-range track-vol"
-                      style={{ accentColor: track.color }}
-                      aria-label={`${track.name} volume`}
-                    />
-
-                    <span className="audio-th-db mono">{track.volumeDb.toFixed(1)} dB</span>
-                  </div>
-
-                  {/* Subtle live track peak meter */}
-                  <div className="audio-th-meter" aria-hidden="true">
-                    <div
-                      className="audio-th-meter-fill"
-                      style={{ width: `${meterPct}%`, backgroundColor: track.color }}
-                    />
-                  </div>
+                  {/* Take Lanes Header Sub-rows */}
+                  {track.takesExpanded && (
+                    <div className="audio-takes-headers">
+                      <div className="audio-sub-header takes-bar">
+                        <span>Takes ({track.takes.length})</span>
+                        <div className="audio-takes-bar-btns">
+                          <button
+                            id={`audio-add-take-${track.id}`}
+                            type="button"
+                            className="audio-sub-mini-btn"
+                            onClick={() => onAddTakeToTrack(track.id)}
+                          >
+                            + Take
+                          </button>
+                          <button
+                            id={`audio-build-comp-${track.id}`}
+                            type="button"
+                            className="audio-sub-mini-btn primary"
+                            disabled={track.takes.length === 0}
+                            onClick={() => onBuildCompToTrack(track.id)}
+                          >
+                            Comp
+                          </button>
+                        </div>
+                      </div>
+                      {track.takes.map((take) => (
+                        <div key={take.id} className="audio-sub-header take-row">
+                          <span
+                            className="audio-color-dot"
+                            style={{ backgroundColor: take.color }}
+                          />
+                          <span className="audio-take-label">{take.name}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               );
             })}
           </div>
         </div>
 
-        {/* Right: Scrollable Ruler + Clip Lanes + Playhead */}
+        {/* Right: Scrollable Ruler + Clip Lanes + Sub-lanes + Playhead */}
         <div className="audio-lanes-scroll" ref={lanesScrollRef}>
           <div className="audio-lanes-inner" style={{ width: `${timelineWidthPx}px` }}>
-            {/* Time Ruler */}
+            {/* Time Ruler + Punch-In Range */}
             <div
               id="audio-timeline-ruler"
               ref={rulerRef}
@@ -594,6 +970,18 @@ export function TimelineWorkspace({
               onPointerUp={handleRulerPointerUp}
               onPointerCancel={handleRulerPointerUp}
             >
+              {punchInEnabled && (
+                <div
+                  className="audio-punch-range-bar"
+                  style={{
+                    left: `${punchInSec * zoomPxPerSec}px`,
+                    width: `${Math.max(12, (punchOutSec - punchInSec) * zoomPxPerSec)}px`,
+                  }}
+                  title={`Punch-In: ${punchInSec}s – ${punchOutSec}s`}
+                >
+                  <span>PUNCH IN/OUT</span>
+                </div>
+              )}
               {ticks.map((sec) => (
                 <div
                   key={sec}
@@ -610,79 +998,298 @@ export function TimelineWorkspace({
               {tracks.map((track) => {
                 const selected = track.id === selectedTrackId;
                 const trackClips = clips.filter((c) => c.trackId === track.id);
+                const crossfades = computeTrackCrossfades(trackClips);
+                const sortedClips = [...trackClips].sort((a, b) => a.startSec - b.startSec);
+                const overlaps: { leftPx: number; widthPx: number; key: string }[] = [];
+                for (let i = 0; i < sortedClips.length - 1; i += 1) {
+                  const a = sortedClips[i];
+                  const b = sortedClips[i + 1];
+                  const aEnd = a.startSec + a.durationSec;
+                  if (aEnd > b.startSec + 0.05) {
+                    overlaps.push({
+                      key: `${a.id}-${b.id}`,
+                      leftPx: b.startSec * zoomPxPerSec,
+                      widthPx: Math.max(8, (aEnd - b.startSec) * zoomPxPerSec),
+                    });
+                  }
+                }
+
                 return (
-                  <div
-                    key={track.id}
-                    className={`audio-track-lane ${selected ? 'selected' : ''} ${
-                      track.muted ? 'muted' : ''
-                    }`}
-                    onClick={() => onSelectTrack(track.id)}
-                  >
-                    {trackClips.map((clip) => {
-                      const isClipSel = clip.id === selectedClipId;
-                      const leftPx = clip.startSec * zoomPxPerSec;
-                      const widthPx = Math.max(44, clip.durationSec * zoomPxPerSec);
-                      return (
-                        <div
-                          key={clip.id}
-                          id={`audio-clip-${clip.id}`}
-                          className={`audio-clip ${isClipSel ? 'selected' : ''}`}
-                          style={{
-                            left: `${leftPx}px`,
-                            width: `${widthPx}px`,
-                            borderColor: track.color,
-                            background: `linear-gradient(180deg, ${track.color}2b 0%, ${track.color}14 100%)`,
-                          }}
-                          onPointerDown={(e) => handleClipPointerDown(e, clip)}
-                          onPointerMove={(e) => handleClipPointerMove(e, clip)}
-                          onPointerUp={handleClipPointerUp}
-                          onPointerCancel={handleClipPointerUp}
-                        >
-                          <span
-                            className="audio-clip-accent-bar"
-                            style={{ backgroundColor: track.color }}
-                          />
-                          <div className="audio-clip-header">
-                            <span className="audio-clip-name">{clip.name}</span>
-                            <button
-                              type="button"
-                              className="audio-clip-fx-badge"
-                              style={{ backgroundColor: `${track.color}38`, color: '#ffffff' }}
-                              title="Open Pro EQ for this track"
-                              onClick={(e) => {
+                  <div key={track.id} className="audio-track-lane-group">
+                    <div
+                      className={`audio-track-lane ${selected ? 'selected' : ''} ${
+                        track.muted ? 'muted' : ''
+                      }`}
+                      onClick={() => onSelectTrack(track.id)}
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={(e) => handleLaneDrop(e, track.id)}
+                    >
+                      {trackClips.map((clip) => {
+                        const isClipSel = clip.id === selectedClipId;
+                        const leftPx = clip.startSec * zoomPxPerSec;
+                        const widthPx = Math.max(44, clip.durationSec * zoomPxPerSec);
+                        const cf = crossfades.get(clip.id);
+                        const fadeInPx = Math.min(
+                          widthPx * 0.45,
+                          Math.max(clip.fadeInSec || 0, cf?.autoFadeInSec || 0) * zoomPxPerSec,
+                        );
+                        const fadeOutPx = Math.min(
+                          widthPx * 0.45,
+                          Math.max(clip.fadeOutSec || 0, cf?.autoFadeOutSec || 0) * zoomPxPerSec,
+                        );
+
+                        return (
+                          <div
+                            key={clip.id}
+                            id={`audio-clip-${clip.id}`}
+                            className={`audio-clip ${isClipSel ? 'selected' : ''}`}
+                            style={{
+                              left: `${leftPx}px`,
+                              width: `${widthPx}px`,
+                              borderColor: track.color,
+                              background: `linear-gradient(180deg, ${track.color}2b 0%, ${track.color}14 100%)`,
+                            }}
+                            onPointerDown={(e) => handleClipPointerDown(e, clip)}
+                            onPointerMove={(e) => handleClipPointerMove(e, clip)}
+                            onPointerUp={handleClipPointerUp}
+                            onPointerCancel={handleClipPointerUp}
+                          >
+                            <span
+                              className="audio-clip-accent-bar"
+                              style={{ backgroundColor: track.color }}
+                            />
+
+                            {/* Non-destructive Fade-In & Fade-Out SVG overlays */}
+                            {fadeInPx > 2 && (
+                              <svg
+                                className="audio-fade-overlay left"
+                                width={fadeInPx}
+                                height={74}
+                                viewBox={`0 0 ${fadeInPx} 74`}
+                                preserveAspectRatio="none"
+                                aria-hidden="true"
+                              >
+                                <path
+                                  d={
+                                    clip.fadeCurve === 'equal-power'
+                                      ? `M 0 0 L ${fadeInPx} 0 Q ${fadeInPx * 0.35} 18 0 74 Z`
+                                      : `M 0 0 L ${fadeInPx} 0 L 0 74 Z`
+                                  }
+                                  fill="rgba(7, 10, 16, 0.46)"
+                                />
+                              </svg>
+                            )}
+                            {fadeOutPx > 2 && (
+                              <svg
+                                className="audio-fade-overlay right"
+                                width={fadeOutPx}
+                                height={74}
+                                viewBox={`0 0 ${fadeOutPx} 74`}
+                                preserveAspectRatio="none"
+                                aria-hidden="true"
+                              >
+                                <path
+                                  d={
+                                    clip.fadeCurve === 'equal-power'
+                                      ? `M 0 0 L ${fadeOutPx} 0 L ${fadeOutPx} 74 Q ${fadeOutPx * 0.65} 18 0 0 Z`
+                                      : `M 0 0 L ${fadeOutPx} 0 L ${fadeOutPx} 74 Z`
+                                  }
+                                  fill="rgba(7, 10, 16, 0.46)"
+                                />
+                              </svg>
+                            )}
+
+                            {/* Draggable Fade-In & Fade-Out Corner Handles */}
+                            <div
+                              id={`audio-fade-in-${clip.id}`}
+                              className="audio-fade-handle left"
+                              style={{ left: `${Math.max(2, fadeInPx - 4)}px` }}
+                              title={`Fade In: ${(clip.fadeInSec || 0).toFixed(2)}s (drag)`}
+                              onPointerDown={(e) => {
                                 e.stopPropagation();
-                                onOpenTrackEq(track.id);
+                                onSelectClip(clip.id, clip.trackId);
+                                setDragFade({
+                                  clipId: clip.id,
+                                  edge: 'in',
+                                  startClientX: e.clientX,
+                                  origFadeIn: clip.fadeInSec || 0,
+                                  origFadeOut: clip.fadeOutSec || 0,
+                                  durationSec: clip.durationSec,
+                                });
+                                e.currentTarget.parentElement?.setPointerCapture(e.pointerId);
+                              }}
+                            />
+                            <div
+                              id={`audio-fade-out-${clip.id}`}
+                              className="audio-fade-handle right"
+                              style={{ right: `${Math.max(2, fadeOutPx - 4)}px` }}
+                              title={`Fade Out: ${(clip.fadeOutSec || 0).toFixed(2)}s (drag)`}
+                              onPointerDown={(e) => {
+                                e.stopPropagation();
+                                onSelectClip(clip.id, clip.trackId);
+                                setDragFade({
+                                  clipId: clip.id,
+                                  edge: 'out',
+                                  startClientX: e.clientX,
+                                  origFadeIn: clip.fadeInSec || 0,
+                                  origFadeOut: clip.fadeOutSec || 0,
+                                  durationSec: clip.durationSec,
+                                });
+                                e.currentTarget.parentElement?.setPointerCapture(e.pointerId);
+                              }}
+                            />
+
+                            <div className="audio-clip-header">
+                              <span className="audio-clip-name">{clip.name}</span>
+                              <div className="audio-clip-badges">
+                                {clip.warpEnabled && (
+                                  <span className="audio-clip-tag warp">WARP</span>
+                                )}
+                                {clip.pitchSemitones !== 0 && (
+                                  <span className="audio-clip-tag pitch">
+                                    {clip.pitchSemitones > 0
+                                      ? `+${clip.pitchSemitones}st`
+                                      : `${clip.pitchSemitones}st`}
+                                  </span>
+                                )}
+                                {clip.autoTuneEnabled && (
+                                  <span className="audio-clip-tag autotune">AT</span>
+                                )}
+                                <button
+                                  type="button"
+                                  className="audio-clip-fx-badge"
+                                  style={{ backgroundColor: `${track.color}38`, color: '#ffffff' }}
+                                  title={`Open Pro EQ for ${track.name}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onOpenTrackEq(track.id);
+                                  }}
+                                >
+                                  <Disc3 size={10} />
+                                  <span>EQ</span>
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="audio-clip-wave-wrap">
+                              <ClipWaveformSvg peaks={clip.peaks} color={track.color} />
+                            </div>
+                          </div>
+                        );
+                      })}
+
+                      {/* Automatic Crossfade X-Curve Overlays */}
+                      {overlaps.map((ov) => (
+                        <svg
+                          key={ov.key}
+                          className="audio-crossfade-x"
+                          style={{ left: `${ov.leftPx}px`, width: `${ov.widthPx}px` }}
+                          viewBox="0 0 100 74"
+                          preserveAspectRatio="none"
+                          aria-hidden="true"
+                        >
+                          <line x1="0" y1="6" x2="100" y2="68" stroke="#facc15" strokeWidth="2" />
+                          <line x1="0" y1="68" x2="100" y2="6" stroke="#22d3ee" strokeWidth="2" />
+                        </svg>
+                      ))}
+                    </div>
+
+                    {/* Interactive Automation Lane */}
+                    {track.automationVisible && (
+                      <div className="audio-automation-lane">
+                        <AutomationLaneSvg
+                          track={track}
+                          timelineWidthPx={timelineWidthPx}
+                          zoomPxPerSec={zoomPxPerSec}
+                          onChangePoints={(pts) =>
+                            onUpdateAutomationPoints(
+                              track.id,
+                              track.activeAutomationParam || 'volume',
+                              pts,
+                            )
+                          }
+                        />
+                      </div>
+                    )}
+
+                    {/* Expandable Take Lanes with Click-Drag Comping */}
+                    {track.takesExpanded && (
+                      <div className="audio-takes-lanes">
+                        <div className="audio-takes-spacer-lane">
+                          <span>Click &amp; drag across any take below to swipe-comp sections</span>
+                        </div>
+                        {track.takes.map((take) => {
+                          const leftPx = take.startSec * zoomPxPerSec;
+                          const widthPx = Math.max(48, take.durationSec * zoomPxPerSec);
+                          const activeComps = track.compSections.filter(
+                            (cs) => cs.takeId === take.id,
+                          );
+                          return (
+                            <div
+                              key={take.id}
+                              id={`audio-take-lane-${take.id}`}
+                              className="audio-take-lane"
+                              onPointerDown={(e) => {
+                                const rect = e.currentTarget.getBoundingClientRect();
+                                const sec = Math.max(
+                                  0,
+                                  Number(((e.clientX - rect.left) / zoomPxPerSec).toFixed(2)),
+                                );
+                                setCompSwipe({ trackId: track.id, takeId: take.id, startSec: sec });
+                              }}
+                              onPointerUp={(e) => {
+                                if (!compSwipe || compSwipe.takeId !== take.id) return;
+                                const rect = e.currentTarget.getBoundingClientRect();
+                                const endRaw = Math.max(
+                                  0,
+                                  Number(((e.clientX - rect.left) / zoomPxPerSec).toFixed(2)),
+                                );
+                                const s = Math.min(compSwipe.startSec, endRaw);
+                                const en = Math.max(compSwipe.startSec, endRaw);
+                                const finalEnd = en - s < 0.4 ? s + Math.min(4, take.durationSec) : en;
+                                onSelectTakeCompRange(track.id, take.id, s, finalEnd);
+                                setCompSwipe(null);
                               }}
                             >
-                              fx
-                            </button>
-                          </div>
-                          <div className="audio-clip-wave-wrap">
-                            <ClipWaveformSvg peaks={clip.peaks} color={track.color} />
-                          </div>
-                        </div>
-                      );
-                    })}
-
-                    {trackClips.length === 0 && (
-                      <div className="audio-lane-empty-hint">
-                        <Disc3 size={12} />
-                        <span>Drop audio from Library or Record onto this track</span>
+                              <div
+                                className="audio-take-clip"
+                                style={{
+                                  left: `${leftPx}px`,
+                                  width: `${widthPx}px`,
+                                  borderColor: `${take.color}88`,
+                                }}
+                              >
+                                <span className="audio-take-clip-name">{take.name}</span>
+                                <ClipWaveformSvg peaks={take.peaks} color={take.color} />
+                              </div>
+                              {activeComps.map((cs) => (
+                                <div
+                                  key={cs.id}
+                                  className="audio-comp-highlight"
+                                  style={{
+                                    left: `${cs.startSec * zoomPxPerSec}px`,
+                                    width: `${Math.max(10, (cs.endSec - cs.startSec) * zoomPxPerSec)}px`,
+                                  }}
+                                  title={`Comp active: ${cs.startSec.toFixed(1)}s – ${cs.endSec.toFixed(1)}s`}
+                                />
+                              ))}
+                            </div>
+                          );
+                        })}
                       </div>
                     )}
                   </div>
                 );
               })}
+            </div>
 
-              {/* Glowing vertical playhead */}
-              <div
-                id="audio-playhead"
-                className="audio-playhead"
-                style={{ left: `${playheadLeftPx}px` }}
-                aria-hidden="true"
-              >
-                <span className="audio-playhead-cap" />
-              </div>
+            {/* Playhead Needle */}
+            <div
+              className="audio-playhead"
+              style={{ transform: `translateX(${playheadLeftPx}px)` }}
+              aria-hidden="true"
+            >
+              <span className="audio-playhead-cap" />
             </div>
           </div>
         </div>

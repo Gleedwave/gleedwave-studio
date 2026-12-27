@@ -16,24 +16,42 @@ import {
   saveAudioAsset,
 } from '../audio/audioAssetStore';
 import {
-  ensureProceduralSoundAsset,
-  type ProceduralSoundMeta,
-} from '../audio/synthAndSounds';
+  listCustomIrs,
+  listCustomWorklets,
+  loadCustomImpulseResponseFile,
+  loadSandboxedAudioWorkletFile,
+} from '../audio/dspProcessors';
+import {
+  loadActiveSessionFromIdb,
+  parseAudioProjectBundle,
+  saveActiveSessionToIdb,
+  saveAudioProjectWithDriveFallback,
+} from '../audio/sessionPersistence';
+import {
+  getR2SoundClipById,
+  type R2SoundClipMeta,
+} from '../audio/soundLibraryClient';
 import {
   TRACK_KIND_META,
   createDefaultAudioProjectState,
   createDefaultFx,
   createDefaultProEq,
   createId,
+  generateSeededPeaks,
   normalizeAudioProjectState,
+  type AudioBus,
   type AudioClip,
   type AudioRailTab,
   type AudioStudioProjectState,
+  type AutomationParam,
+  type AutomationPoint,
   type DawTrack,
+  type FxInsertId,
   type LibraryAssetItem,
   type MusicalKey,
   type ProEqConfig,
   type TrackKind,
+  type TrackTake,
 } from '../audio/types';
 import { AudioDawEngine, getProjectEndSeconds } from '../audio/webAudioEngine';
 import { AudioIconRail } from '../audio/components/AudioIconRail';
@@ -74,7 +92,7 @@ export default function AudioPage() {
     toolId: 'audio',
     defaultName: 'Midnight Session',
     initialData: createDefaultAudioProjectState(),
-    schemaVersion: 3,
+    schemaVersion: 4,
     normalize: normalizeAudioProjectState,
     getSummary: (raw) => {
       const s = normalizeAudioProjectState(raw);
@@ -84,11 +102,36 @@ export default function AudioPage() {
 
   const state = useMemo(() => normalizeAudioProjectState(rawState), [rawState]);
   const stateRef = useRef(state);
+  const projectNameRef = useRef(projectName);
   useEffect(() => {
     stateRef.current = state;
   }, [state]);
+  useEffect(() => {
+    projectNameRef.current = projectName;
+  }, [projectName]);
 
-  // Default to Dark Obsidian (#0D0F14) with a clean Light mode toggle
+  // Restore last auto-saved IndexedDB session once on mount if present
+  const idbHydratedRef = useRef(false);
+  useEffect(() => {
+    if (idbHydratedRef.current) return;
+    idbHydratedRef.current = true;
+    void loadActiveSessionFromIdb().then((saved) => {
+      if (saved && saved.state.tracks.length > 0) {
+        setProjectName(saved.projectName);
+        setProjectData(saved.state);
+      }
+    });
+  }, [setProjectData, setProjectName]);
+
+  // Auto-save active multi-track session to IndexedDB every 30 seconds
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      void saveActiveSessionToIdb(projectNameRef.current, stateRef.current);
+    }, 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  // Default to Dark Obsidian (#0D0F14) with Light mode toggle
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     if (typeof window === 'undefined') return 'dark';
     try {
@@ -165,6 +208,12 @@ export default function AudioPage() {
   const [eqTargetMode, setEqTargetMode] = useState<'track' | 'master'>('track');
   const [exportOpen, setExportOpen] = useState(false);
   const [saveToast, setSaveToast] = useState<string | null>(null);
+  const [auditioningId, setAuditioningId] = useState<string | null>(null);
+  const [pluginStatus, setPluginStatus] = useState<string | null>(null);
+  const [customIrs, setCustomIrs] = useState<{ id: string; name: string }[]>(() => listCustomIrs());
+  const [customWorklets, setCustomWorklets] = useState<
+    { id: string; name: string; processorName: string }[]
+  >(() => listCustomWorklets());
 
   // Playback State
   const engineRef = useRef<AudioDawEngine | null>(null);
@@ -174,6 +223,7 @@ export default function AudioPage() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTimeSec, setCurrentTimeSec] = useState(0);
   const [masterLevel, setMasterLevel] = useState(0);
+  const [masterLoudness, setMasterLoudness] = useState({ lufs: -60, truePeakDb: -60 });
   const [trackLevels, setTrackLevels] = useState<Record<string, number>>({});
 
   // Recording State
@@ -189,15 +239,18 @@ export default function AudioPage() {
   const micAnalyserRef = useRef<AnalyserNode | null>(null);
   const micCtxRef = useRef<AudioContext | null>(null);
 
-  // Keep selected track valid
   const selectedTrack = useMemo(
     () => state.tracks.find((t) => t.id === selectedTrackId) ?? state.tracks[0] ?? null,
     [state.tracks, selectedTrackId],
   );
 
+  const selectedClip = useMemo(
+    () => state.clips.find((c) => c.id === selectedClipId) ?? null,
+    [state.clips, selectedClipId],
+  );
+
   const selectedTrackClips = useMemo(
-    () =>
-      selectedTrack ? state.clips.filter((c) => c.trackId === selectedTrack.id) : [],
+    () => (selectedTrack ? state.clips.filter((c) => c.trackId === selectedTrack.id) : []),
     [state.clips, selectedTrack],
   );
 
@@ -241,12 +294,14 @@ export default function AudioPage() {
           setIsPlaying(false);
           setCurrentTimeSec(endSec);
           setMasterLevel(0);
+          setMasterLoudness({ lufs: -60, truePeakDb: -60 });
           setTrackLevels({});
           return;
         }
       } else {
         setCurrentTimeSec(nowSec);
         setMasterLevel(engine.getMasterLevel());
+        setMasterLoudness(engine.getMasterLoudness());
         setTrackLevels(engine.getTrackLevels());
       }
       rafId = window.requestAnimationFrame(tick);
@@ -263,6 +318,7 @@ export default function AudioPage() {
       engine.stop();
       setIsPlaying(false);
       setMasterLevel(0);
+      setMasterLoudness({ lufs: -60, truePeakDb: -60 });
       setTrackLevels({});
       return;
     }
@@ -307,6 +363,19 @@ export default function AudioPage() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleRedo, handleTogglePlay, handleUndo]);
 
+  const updateTrack = useCallback(
+    (trackId: string, updater: (t: DawTrack) => DawTrack, recordUndo = true) => {
+      commitState(
+        (prev) => ({
+          ...prev,
+          tracks: prev.tracks.map((t) => (t.id === trackId ? updater(t) : t)),
+        }),
+        recordUndo,
+      );
+    },
+    [commitState],
+  );
+
   // Track CRUD & Controls
   const handleAddTrack = useCallback(
     (kind: TrackKind) => {
@@ -326,6 +395,14 @@ export default function AudioPage() {
         bitDepth: '32-bit float',
         fx: createDefaultFx(),
         eq: createDefaultProEq('default'),
+        sends: { 'bus-reverb': 0.15, 'bus-delay': 0, 'bus-submix': 0 },
+        outputBusId: 'master',
+        takes: [],
+        compSections: [],
+        takesExpanded: false,
+        automationVisible: false,
+        activeAutomationParam: 'volume',
+        automation: {},
       };
       commitState((prev) => ({ ...prev, tracks: [...prev.tracks, newTrack] }));
       setSelectedTrackId(newTrack.id);
@@ -364,20 +441,18 @@ export default function AudioPage() {
     [commitState],
   );
 
-  const updateTrack = useCallback(
-    (trackId: string, updater: (t: DawTrack) => DawTrack, recordUndo = true) => {
-      commitState(
-        (prev) => ({
-          ...prev,
-          tracks: prev.tracks.map((t) => (t.id === trackId ? updater(t) : t)),
-        }),
-        recordUndo,
-      );
+  const handleToggleTrackArm = useCallback(
+    (trackId: string) => {
+      commitState((prev) => ({
+        ...prev,
+        tracks: prev.tracks.map((t) => ({ ...t, armed: t.id === trackId ? !t.armed : false })),
+      }));
+      setSelectedTrackId(trackId);
     },
     [commitState],
   );
 
-  // Clip Editing: Split, Duplicate, Delete, Move
+  // Clip Editing
   const handleSplitAtPlayhead = useCallback(() => {
     if (!selectedClipId) return;
     const clip = stateRef.current.clips.find((c) => c.id === selectedClipId);
@@ -389,7 +464,10 @@ export default function AudioPage() {
     const leftDur = Number((splitAt - clip.startSec).toFixed(3));
     const rightDur = Number((clip.durationSec - leftDur).toFixed(3));
     const ratio = leftDur / clip.durationSec;
-    const splitPeakIdx = Math.max(4, Math.min(clip.peaks.length - 4, Math.round(clip.peaks.length * ratio)));
+    const splitPeakIdx = Math.max(
+      4,
+      Math.min(clip.peaks.length - 4, Math.round(clip.peaks.length * ratio)),
+    );
 
     const leftClip: AudioClip = {
       ...clip,
@@ -451,6 +529,138 @@ export default function AudioPage() {
     [commitState],
   );
 
+  const handleUpdateClipFades = useCallback(
+    (clipId: string, fadeInSec: number, fadeOutSec: number) => {
+      commitState(
+        (prev) => ({
+          ...prev,
+          clips: prev.clips.map((c) => (c.id === clipId ? { ...c, fadeInSec, fadeOutSec } : c)),
+        }),
+        false,
+      );
+    },
+    [commitState],
+  );
+
+  const handleUpdateClip = useCallback(
+    (clipId: string, patch: Partial<AudioClip>) => {
+      commitState(
+        (prev) => ({
+          ...prev,
+          clips: prev.clips.map((c) => (c.id === clipId ? { ...c, ...patch } : c)),
+        }),
+        false,
+      );
+    },
+    [commitState],
+  );
+
+  // Take Lanes & Comping
+  const handleAddTakeToTrack = useCallback(
+    (trackId: string) => {
+      updateTrack(trackId, (t) => {
+        const nextNum = t.takes.length + 1;
+        const startSec = stateRef.current.punchInEnabled ? stateRef.current.punchInSec : 0;
+        const durationSec = stateRef.current.punchInEnabled
+          ? Math.max(2, stateRef.current.punchOutSec - stateRef.current.punchInSec)
+          : 24;
+        const newTake: TrackTake = {
+          id: createId('take'),
+          name: `Take ${nextNum}`,
+          assetId: 'proc-melody-pluck',
+          startSec,
+          durationSec,
+          peaks: generateSeededPeaks(nextNum * 97 + 13, 84, 'vocal'),
+          color: t.color,
+        };
+        return {
+          ...t,
+          takesExpanded: true,
+          takes: [...t.takes, newTake],
+        };
+      });
+    },
+    [updateTrack],
+  );
+
+  const handleSelectTakeCompRange = useCallback(
+    (trackId: string, takeId: string, startSec: number, endSec: number) => {
+      updateTrack(trackId, (t) => {
+        // Trim or replace overlapping comp sections
+        const cleaned = t.compSections.filter(
+          (cs) => cs.endSec <= startSec || cs.startSec >= endSec,
+        );
+        return {
+          ...t,
+          compSections: [
+            ...cleaned,
+            { id: createId('comp'), takeId, startSec, endSec },
+          ].sort((a, b) => a.startSec - b.startSec),
+        };
+      });
+    },
+    [updateTrack],
+  );
+
+  const handleBuildCompToTrack = useCallback(
+    (trackId: string) => {
+      const track = stateRef.current.tracks.find((t) => t.id === trackId);
+      if (!track || track.takes.length === 0) return;
+      const sections =
+        track.compSections.length > 0
+          ? track.compSections
+          : [
+              {
+                id: createId('comp'),
+                takeId: track.takes[track.takes.length - 1].id,
+                startSec: track.takes[track.takes.length - 1].startSec,
+                endSec:
+                  track.takes[track.takes.length - 1].startSec +
+                  track.takes[track.takes.length - 1].durationSec,
+              },
+            ];
+
+      const compClips: AudioClip[] = sections
+        .map((sec, idx): AudioClip | null => {
+          const take = track.takes.find((tk) => tk.id === sec.takeId);
+          if (!take) return null;
+          const dur = Math.max(0.5, Number((sec.endSec - sec.startSec).toFixed(2)));
+          return {
+            id: createId('clip'),
+            trackId,
+            name: `Comp_${idx + 1}_${take.name}.wav`,
+            assetId: take.assetId,
+            startSec: sec.startSec,
+            durationSec: dur,
+            trimOffsetSec: Math.max(0, sec.startSec - take.startSec),
+            sourceDurationSec: take.durationSec,
+            gainDb: 0,
+            color: track.color,
+            peaks: take.peaks,
+            fadeInSec: 0.12,
+            fadeOutSec: 0.12,
+            fadeCurve: 'equal-power',
+            warpEnabled: false,
+            stretchRatio: 1,
+            pitchSemitones: 0,
+            autoTuneEnabled: false,
+            autoTuneStrength: 0.7,
+          };
+        })
+        .filter((c): c is AudioClip => c !== null);
+
+      if (compClips.length === 0) return;
+      commitState((prev) => ({
+        ...prev,
+        clips: [...prev.clips.filter((c) => c.trackId !== trackId), ...compClips],
+      }));
+      setSelectedClipId(compClips[0].id);
+      setSaveToast('Comp built');
+      window.setTimeout(() => setSaveToast(null), 1600);
+    },
+    [commitState],
+  );
+
   // Import Audio Files
   const handleImportFiles = useCallback(
     async (files: FileList) => {
@@ -500,6 +710,14 @@ export default function AudioPage() {
             gainDb: 0,
             color: targetTrack?.color ?? '#22d3ee',
             peaks,
+            fadeInSec: 0,
+            fadeOutSec: 0,
+            fadeCurve: 'equal-power',
+            warpEnabled: false,
+            stretchRatio: 1,
+            pitchSemitones: 0,
+            autoTuneEnabled: false,
+            autoTuneStrength: 0.7,
           };
 
           commitState((prev) => ({
@@ -535,29 +753,62 @@ export default function AudioPage() {
     })();
   }, [handoffIdParam, searchParams, setSearchParams, handleImportFiles]);
 
-  // Add Procedural Sample from Library
-  const handleAddProceduralToTimeline = useCallback(
-    async (sound: ProceduralSoundMeta) => {
-      const res = await ensureProceduralSoundAsset(sound.id, stateRef.current.bpm);
-      const targetTrack = selectedTrack ?? stateRef.current.tracks[0];
+  // R2 Sound Library Preview & Add/Drop to Timeline
+  const handleAuditionAsset = useCallback(async (assetId: string) => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    setAuditioningId((prev) => (prev === assetId ? null : assetId));
+    const started = await engine.auditionAsset(assetId, stateRef.current.bpm, () => {
+      setAuditioningId((prev) => (prev === assetId ? null : prev));
+    });
+    if (!started) {
+      setAuditioningId((prev) => (prev === assetId ? null : prev));
+    }
+  }, []);
+
+  const handleAddR2SoundToTimeline = useCallback(
+    (sound: R2SoundClipMeta, targetTrackId?: string, startAtSec?: number) => {
+      const targetTrack =
+        (targetTrackId
+          ? stateRef.current.tracks.find((t) => t.id === targetTrackId)
+          : selectedTrack) ?? stateRef.current.tracks[0];
       if (!targetTrack) return;
       const newClip: AudioClip = {
         id: createId('clip'),
         trackId: targetTrack.id,
-        name: `${sound.name}.wav`,
+        name: `${sound.title}.mp3`,
         assetId: sound.id,
-        startSec: Number(currentTimeSec.toFixed(2)),
+        startSec: Number((startAtSec ?? currentTimeSec).toFixed(2)),
         durationSec: sound.durationSec,
         trimOffsetSec: 0,
         sourceDurationSec: sound.durationSec,
         gainDb: 0,
         color: targetTrack.color,
-        peaks: res.peaks,
+        peaks: sound.peaks,
+        fadeInSec: 0.05,
+        fadeOutSec: 0.05,
+        fadeCurve: 'equal-power',
+        warpEnabled: sound.bpm > 0,
+        sourceBpm: sound.bpm > 0 ? sound.bpm : undefined,
+        stretchRatio: 1,
+        pitchSemitones: 0,
+        autoTuneEnabled: false,
+        autoTuneStrength: 0.7,
       };
       commitState((prev) => ({ ...prev, clips: [...prev.clips, newClip] }));
       setSelectedClipId(newClip.id);
     },
     [commitState, currentTimeSec, selectedTrack],
+  );
+
+  const handleDropR2ClipOnTrack = useCallback(
+    (r2ClipId: string, trackId: string, startSec: number) => {
+      const sound = getR2SoundClipById(r2ClipId);
+      if (sound) {
+        handleAddR2SoundToTimeline(sound, trackId, startSec);
+      }
+    },
+    [handleAddR2SoundToTimeline],
   );
 
   const handleAddLibraryItemToTimeline = useCallback(
@@ -576,6 +827,14 @@ export default function AudioPage() {
         gainDb: 0,
         color: targetTrack.color,
         peaks: item.peaks,
+        fadeInSec: 0,
+        fadeOutSec: 0,
+        fadeCurve: 'equal-power',
+        warpEnabled: false,
+        stretchRatio: 1,
+        pitchSemitones: 0,
+        autoTuneEnabled: false,
+        autoTuneStrength: 0.7,
       };
       commitState((prev) => ({ ...prev, clips: [...prev.clips, newClip] }));
       setSelectedClipId(newClip.id);
@@ -583,7 +842,7 @@ export default function AudioPage() {
     [commitState, currentTimeSec, selectedTrack],
   );
 
-  // Real Mic Recording directly onto a new Vocal track
+  // Mic Recording with Punch-In/Out & Armed Track Take Lanes
   const stopMicRecording = useCallback(() => {
     if (recordTimerRef.current !== null) {
       window.clearInterval(recordTimerRef.current);
@@ -613,7 +872,6 @@ export default function AudioPage() {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       mediaStreamRef.current = stream;
 
-      // Live input meter
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -626,6 +884,13 @@ export default function AudioPage() {
         src.connect(analyser);
         micAnalyserRef.current = analyser;
       }
+
+      const startAtSec = stateRef.current.punchInEnabled
+        ? stateRef.current.punchInSec
+        : currentTimeSec;
+      const punchMaxDurSec = stateRef.current.punchInEnabled
+        ? Math.max(1, stateRef.current.punchOutSec - stateRef.current.punchInSec)
+        : null;
 
       const recorder = new MediaRecorder(stream);
       recordChunksRef.current = [];
@@ -642,9 +907,9 @@ export default function AudioPage() {
           const decoded = await decodeBlobToAudioBuffer(blob, ctx);
           const peaks = extractWaveformPeaks(decoded, 96);
           const assetId = createId('rec');
-          const recCount =
-            stateRef.current.tracks.filter((t) => t.kind === 'vocal').length + 1;
-          const clipName = `Mic_Take_${recCount}.wav`;
+          const armedTrack = stateRef.current.tracks.find((t) => t.armed);
+          const takeNum = (armedTrack?.takes.length ?? 0) + 1;
+          const clipName = `Mic_Take_${takeNum}.wav`;
           await saveAudioAsset(
             {
               id: assetId,
@@ -658,52 +923,96 @@ export default function AudioPage() {
             decoded,
           );
 
-          const newTrack: DawTrack = {
-            id: createId('trk'),
-            name: `Vocal Take ${recCount}`,
-            kind: 'vocal',
-            color: TRACK_KIND_META.vocal.color,
-            volumeDb: -2.0,
-            pan: 0,
-            muted: false,
-            solo: false,
-            armed: false,
-            sampleRate: decoded.sampleRate,
-            bitDepth: '32-bit float',
-            fx: createDefaultFx({ reverbMix: 0.14, compAmount: 0.3 }),
-            eq: createDefaultProEq('vocal-clarity'),
+          const durSec = Math.max(0.5, Number(decoded.duration.toFixed(2)));
+          const targetTrackId = armedTrack?.id ?? createId('trk');
+          const newTake: TrackTake = {
+            id: createId('take'),
+            name: `Take ${takeNum}`,
+            assetId,
+            startSec: Number(startAtSec.toFixed(2)),
+            durationSec: durSec,
+            peaks,
+            color: armedTrack?.color ?? TRACK_KIND_META.vocal.color,
           };
+
           const newClip: AudioClip = {
             id: createId('clip'),
-            trackId: newTrack.id,
+            trackId: targetTrackId,
             name: clipName,
             assetId,
-            startSec: Number(currentTimeSec.toFixed(2)),
-            durationSec: Math.max(0.5, Number(decoded.duration.toFixed(2))),
+            startSec: Number(startAtSec.toFixed(2)),
+            durationSec: durSec,
             trimOffsetSec: 0,
-            sourceDurationSec: Math.max(0.5, Number(decoded.duration.toFixed(2))),
+            sourceDurationSec: durSec,
             gainDb: 0,
-            color: newTrack.color,
+            color: armedTrack?.color ?? TRACK_KIND_META.vocal.color,
             peaks,
+            fadeInSec: 0.05,
+            fadeOutSec: 0.05,
+            fadeCurve: 'equal-power',
+            warpEnabled: false,
+            stretchRatio: 1,
+            pitchSemitones: 0,
+            autoTuneEnabled: false,
+            autoTuneStrength: 0.7,
           };
+
           const libItem: LibraryAssetItem = {
             id: createId('lib'),
             name: clipName,
             assetId,
             category: 'Recorded',
-            durationSec: newClip.durationSec,
+            durationSec: durSec,
             bpm: stateRef.current.bpm,
-            color: newTrack.color,
+            color: newClip.color,
             peaks,
             createdAt: Date.now(),
           };
-          commitState((prev) => ({
-            ...prev,
-            tracks: [...prev.tracks, newTrack],
-            clips: [...prev.clips, newClip],
-            library: [libItem, ...prev.library],
-          }));
-          setSelectedTrackId(newTrack.id);
+
+          if (armedTrack) {
+            commitState((prev) => ({
+              ...prev,
+              tracks: prev.tracks.map((t) =>
+                t.id === armedTrack.id
+                  ? { ...t, takesExpanded: true, takes: [...t.takes, newTake] }
+                  : t,
+              ),
+              clips: [...prev.clips, newClip],
+              library: [libItem, ...prev.library],
+            }));
+            setSelectedTrackId(armedTrack.id);
+          } else {
+            const newTrack: DawTrack = {
+              id: targetTrackId,
+              name: `Vocal Take ${stateRef.current.tracks.filter((t) => t.kind === 'vocal').length + 1}`,
+              kind: 'vocal',
+              color: TRACK_KIND_META.vocal.color,
+              volumeDb: -2.0,
+              pan: 0,
+              muted: false,
+              solo: false,
+              armed: true,
+              sampleRate: decoded.sampleRate,
+              bitDepth: '32-bit float',
+              fx: createDefaultFx({ reverbMix: 0.14, compAmount: 0.3 }),
+              eq: createDefaultProEq('vocal-clarity'),
+              sends: { 'bus-reverb': 0.2, 'bus-delay': 0, 'bus-submix': 0 },
+              outputBusId: 'master',
+              takes: [newTake],
+              compSections: [],
+              takesExpanded: true,
+              automationVisible: false,
+              activeAutomationParam: 'volume',
+              automation: {},
+            };
+            commitState((prev) => ({
+              ...prev,
+              tracks: [...prev.tracks, newTrack],
+              clips: [...prev.clips, newClip],
+              library: [libItem, ...prev.library],
+            }));
+            setSelectedTrackId(newTrack.id);
+          }
           setSelectedClipId(newClip.id);
           setActiveTab('tracks');
         } catch {
@@ -719,7 +1028,12 @@ export default function AudioPage() {
 
       const meterData = new Float32Array(256);
       recordTimerRef.current = window.setInterval(() => {
-        setRecordingSec((performance.now() - recordStartRef.current) / 1000);
+        const elapsed = (performance.now() - recordStartRef.current) / 1000;
+        setRecordingSec(elapsed);
+        if (punchMaxDurSec !== null && elapsed >= punchMaxDurSec) {
+          stopMicRecording();
+          return;
+        }
         if (micAnalyserRef.current) {
           micAnalyserRef.current.getFloatTimeDomainData(meterData);
           let sum = 0;
@@ -730,12 +1044,43 @@ export default function AudioPage() {
         }
       }, 60);
     } catch (err) {
-      setRecordError(
-        err instanceof Error ? err.message : 'Microphone access denied.',
-      );
+      setRecordError(err instanceof Error ? err.message : 'Microphone access denied.');
     }
-  }, [commitState, currentTimeSec]);
+  }, [commitState, currentTimeSec, stopMicRecording]);
 
+  // Custom AudioWorklet JS / IR (.wav) Loader
+  const handleLoadPluginOrIr = useCallback(
+    async (file: File) => {
+      const ctx = engineRef.current?.ensureContext();
+      if (!ctx) return;
+      try {
+        if (file.name.toLowerCase().endsWith('.wav')) {
+          const loaded = await loadCustomImpulseResponseFile(file, ctx);
+          setCustomIrs(listCustomIrs());
+          if (selectedTrack) {
+            updateTrack(
+              selectedTrack.id,
+              (t) => ({
+                ...t,
+                fx: { ...t.fx, reverbIr: 'custom', customIrId: loaded.id, reverbMix: Math.max(t.fx.reverbMix, 0.25) },
+              }),
+              false,
+            );
+          }
+          setPluginStatus(`Loaded IR "${loaded.name}" (${loaded.durationSec}s)`);
+        } else {
+          const loaded = await loadSandboxedAudioWorkletFile(file, ctx);
+          setCustomWorklets(listCustomWorklets());
+          setPluginStatus(`Loaded AudioWorklet "${loaded.processorName}"`);
+        }
+      } catch (err) {
+        setPluginStatus(err instanceof Error ? err.message : 'Failed to load file.');
+      }
+    },
+    [selectedTrack, updateTrack],
+  );
+
+  // Project Persistence (New, Manual Save, Save .gleedwave-audio.json, Open .gleedwave-audio.json)
   const handleNewSession = useCallback(() => {
     engineRef.current?.stop();
     setIsPlaying(false);
@@ -743,6 +1088,7 @@ export default function AudioPage() {
     const fresh = createDefaultAudioProjectState();
     setProjectName('Untitled Session');
     setProjectData(fresh);
+    void saveActiveSessionToIdb('Untitled Session', fresh);
     setUndoStack([]);
     setRedoStack([]);
     setSelectedTrackId(fresh.tracks[0]?.id ?? null);
@@ -751,10 +1097,44 @@ export default function AudioPage() {
   }, [setProjectData, setProjectName]);
 
   const handleManualSave = useCallback(() => {
-    setProjectData((prev) => ({ ...normalizeAudioProjectState(prev) }));
+    const normalized = normalizeAudioProjectState(stateRef.current);
+    setProjectData(normalized);
+    void saveActiveSessionToIdb(projectNameRef.current, normalized);
     setSaveToast('Saved');
     window.setTimeout(() => setSaveToast(null), 1600);
   }, [setProjectData]);
+
+  const handleSaveProjectBundle = useCallback(async () => {
+    const res = await saveAudioProjectWithDriveFallback(
+      projectNameRef.current,
+      stateRef.current,
+      true,
+    );
+    setSaveToast(res.syncedToDrive ? 'Synced to Drive' : 'Saved .json');
+    window.setTimeout(() => setSaveToast(null), 2200);
+  }, []);
+
+  const handleOpenProjectBundle = useCallback(
+    async (file: File) => {
+      try {
+        const text = await file.text();
+        const { projectName: loadedName, state: loadedState } = parseAudioProjectBundle(text);
+        engineRef.current?.stop();
+        setIsPlaying(false);
+        setProjectName(loadedName);
+        setProjectData(loadedState);
+        void saveActiveSessionToIdb(loadedName, loadedState);
+        setSelectedTrackId(loadedState.tracks[0]?.id ?? null);
+        setSelectedClipId(loadedState.clips[0]?.id ?? null);
+        setSaveToast('Project loaded');
+        window.setTimeout(() => setSaveToast(null), 2000);
+      } catch {
+        setSaveToast('Invalid project file');
+        window.setTimeout(() => setSaveToast(null), 2000);
+      }
+    },
+    [setProjectData, setProjectName],
+  );
 
   // Active Pro EQ config (Track or Master)
   const activeEq: ProEqConfig =
@@ -771,16 +1151,31 @@ export default function AudioPage() {
     [commitState, eqTargetMode, selectedTrack, updateTrack],
   );
 
+  const handleUpdateBus = useCallback(
+    (busId: string, patch: Partial<AudioBus>) => {
+      commitState(
+        (prev) => ({
+          ...prev,
+          buses: prev.buses.map((b) => (b.id === busId ? { ...b, ...patch } : b)),
+        }),
+        false,
+      );
+    },
+    [commitState],
+  );
+
   const saveLabel = saveToast ?? (saveStatus === 'saving' ? 'Saving…' : 'Save');
 
   return (
     <div id="audio-studio-root" className={`audio-studio-shell ${theme}`} data-theme={theme}>
-      {/* Top Bar (52px, single row) */}
+      {/* Top Bar */}
       <AudioTopBar
         sessionTitle={projectName}
         onChangeSessionTitle={setProjectName}
         onBackToStudioHome={() => navigate('/')}
         onNewSession={handleNewSession}
+        onSaveProjectBundle={() => void handleSaveProjectBundle()}
+        onOpenProjectBundle={(file) => void handleOpenProjectBundle(file)}
         canUndo={undoStack.length > 0}
         canRedo={redoStack.length > 0}
         onUndo={handleUndo}
@@ -792,7 +1187,7 @@ export default function AudioPage() {
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
       />
 
-      {/* Main Workspace: Slim Left Icon Rail + Optional Drawer / EQ / Mixer + Timeline + Right Track Details */}
+      {/* Main Workspace */}
       <div className="audio-workspace-body">
         <AudioIconRail
           activeTab={activeTab}
@@ -806,15 +1201,13 @@ export default function AudioPage() {
           }}
         />
 
-        {/* Contextual Left Drawers (Library / Record / Effects) */}
         {activeTab === 'library' && (
           <LibraryDrawer
             library={state.library}
+            auditioningId={auditioningId}
             onImportFiles={(files) => void handleImportFiles(files)}
-            onAuditionAsset={(assetId) =>
-              void engineRef.current?.auditionAsset(assetId, state.bpm)
-            }
-            onAddProceduralToTimeline={(sound) => void handleAddProceduralToTimeline(sound)}
+            onAuditionAsset={(assetId) => void handleAuditionAsset(assetId)}
+            onAddR2SoundToTimeline={(sound) => handleAddR2SoundToTimeline(sound)}
             onAddLibraryItemToTimeline={handleAddLibraryItemToTimeline}
             onClose={() => setActiveTab('tracks')}
           />
@@ -822,12 +1215,25 @@ export default function AudioPage() {
 
         {activeTab === 'record' && (
           <RecordDrawer
+            tracks={state.tracks}
             isRecording={isRecording}
             recordingSec={recordingSec}
             micLevel={micLevel}
             recordError={recordError}
+            punchInEnabled={state.punchInEnabled}
+            punchInSec={state.punchInSec}
+            punchOutSec={state.punchOutSec}
+            onToggleTrackArm={handleToggleTrackArm}
+            onChangePunch={(patch) => commitState((prev) => ({ ...prev, ...patch }), false)}
             onStartRecord={() => void startMicRecording()}
             onStopRecord={stopMicRecording}
+            onAddTakeToArmedTrack={() => {
+              const target = state.tracks.find((t) => t.armed) ?? state.tracks[0];
+              if (target) {
+                handleAddTakeToTrack(target.id);
+                setActiveTab('tracks');
+              }
+            }}
             onClose={() => setActiveTab('tracks')}
           />
         )}
@@ -835,10 +1241,27 @@ export default function AudioPage() {
         {activeTab === 'effects' && (
           <EffectsDrawer
             track={selectedTrack}
+            allTracks={state.tracks}
+            customIrs={customIrs}
+            customWorklets={customWorklets}
+            pluginStatus={pluginStatus}
             onChangeFx={(patch) => {
               if (!selectedTrack) return;
               updateTrack(selectedTrack.id, (t) => ({ ...t, fx: { ...t.fx, ...patch } }), false);
             }}
+            onMoveInsert={(insertId: FxInsertId, dir: -1 | 1) => {
+              if (!selectedTrack) return;
+              updateTrack(selectedTrack.id, (t) => {
+                const order = [...t.fx.insertOrder];
+                const idx = order.indexOf(insertId);
+                const nextIdx = idx + dir;
+                if (idx < 0 || nextIdx < 0 || nextIdx >= order.length) return t;
+                const [item] = order.splice(idx, 1);
+                order.splice(nextIdx, 0, item);
+                return { ...t, fx: { ...t.fx, insertOrder: order } };
+              });
+            }}
+            onLoadPluginOrIr={(file) => void handleLoadPluginOrIr(file)}
             onResetFx={() => {
               if (!selectedTrack) return;
               updateTrack(selectedTrack.id, (t) => ({ ...t, fx: createDefaultFx() }));
@@ -847,7 +1270,6 @@ export default function AudioPage() {
           />
         )}
 
-        {/* Center Area: Pro EQ Editor, Mixer Console, or Multi-Track Timeline */}
         <main className="audio-center-stage">
           {activeTab === 'eq' ? (
             <ProEqEditor
@@ -866,19 +1288,20 @@ export default function AudioPage() {
           ) : activeTab === 'mixer' ? (
             <MixerView
               tracks={state.tracks}
+              buses={state.buses}
               selectedTrackId={selectedTrack?.id ?? null}
               trackLevels={trackLevels}
               masterVolumeDb={state.masterVolumeDb}
               masterLevel={masterLevel}
-              onSelectTrack={(id) => {
-                setSelectedTrackId(id);
-              }}
+              masterLoudness={masterLoudness}
+              onSelectTrack={(id) => setSelectedTrackId(id)}
               onToggleMute={(id) => updateTrack(id, (t) => ({ ...t, muted: !t.muted }))}
               onToggleSolo={(id) => updateTrack(id, (t) => ({ ...t, solo: !t.solo }))}
               onChangeTrackVolume={(id, volumeDb) =>
                 updateTrack(id, (t) => ({ ...t, volumeDb }), false)
               }
               onChangeTrackPan={(id, pan) => updateTrack(id, (t) => ({ ...t, pan }), false)}
+              onUpdateBus={handleUpdateBus}
               onChangeMasterVolume={(db) =>
                 commitState((prev) => ({ ...prev, masterVolumeDb: db }), false)
               }
@@ -895,6 +1318,9 @@ export default function AudioPage() {
               zoomPxPerSec={state.zoomPxPerSec}
               snapEnabled={state.snapEnabled}
               bpm={state.bpm}
+              punchInEnabled={state.punchInEnabled}
+              punchInSec={state.punchInSec}
+              punchOutSec={state.punchOutSec}
               trackLevels={trackLevels}
               isRecording={isRecording}
               onSelectTrack={(id) => {
@@ -908,6 +1334,10 @@ export default function AudioPage() {
               }}
               onScrub={handleScrub}
               onToggleRecordArm={() => setActiveTab('record')}
+              onToggleTrackArm={handleToggleTrackArm}
+              onTogglePunchIn={() =>
+                commitState((prev) => ({ ...prev, punchInEnabled: !prev.punchInEnabled }), false)
+              }
               onSplitAtPlayhead={handleSplitAtPlayhead}
               onDuplicateClip={handleDuplicateClip}
               onDeleteClip={handleDeleteClip}
@@ -921,6 +1351,7 @@ export default function AudioPage() {
                 updateTrack(id, (t) => ({ ...t, volumeDb }), false)
               }
               onMoveClip={handleMoveClip}
+              onUpdateClipFades={handleUpdateClipFades}
               onToggleSnap={() =>
                 commitState((prev) => ({ ...prev, snapEnabled: !prev.snapEnabled }), false)
               }
@@ -936,15 +1367,46 @@ export default function AudioPage() {
                 setSelectedTrackId(trackId);
                 setDetailsOpen(true);
               }}
+              onToggleAutomationLane={(trackId) =>
+                updateTrack(
+                  trackId,
+                  (t) => ({ ...t, automationVisible: !t.automationVisible }),
+                  false,
+                )
+              }
+              onChangeAutomationParam={(trackId, param: AutomationParam) =>
+                updateTrack(trackId, (t) => ({ ...t, activeAutomationParam: param }), false)
+              }
+              onUpdateAutomationPoints={(
+                trackId,
+                param: AutomationParam,
+                points: AutomationPoint[],
+              ) =>
+                updateTrack(
+                  trackId,
+                  (t) => ({ ...t, automation: { ...t.automation, [param]: points } }),
+                  false,
+                )
+              }
+              onToggleTakesExpanded={(trackId) =>
+                updateTrack(trackId, (t) => ({ ...t, takesExpanded: !t.takesExpanded }), false)
+              }
+              onSelectTakeCompRange={handleSelectTakeCompRange}
+              onAddTakeToTrack={handleAddTakeToTrack}
+              onBuildCompToTrack={handleBuildCompToTrack}
+              onDropR2ClipOnTrack={handleDropR2ClipOnTrack}
             />
           )}
         </main>
 
-        {/* Right Panel: Track Details (Desktop sidebar / Mobile slide-up sheet) */}
+        {/* Right Panel: Track & Clip Details */}
         {activeTab !== 'eq' && (
           <TrackDetailsPanel
             track={selectedTrack}
+            selectedClip={selectedClip}
             trackClips={selectedTrackClips}
+            buses={state.buses}
+            musicalKey={state.musicalKey}
             currentTimeSec={currentTimeSec}
             open={detailsOpen}
             onClose={() => setDetailsOpen(false)}
@@ -958,12 +1420,21 @@ export default function AudioPage() {
             }}
             onChangeFx={(patch) => {
               if (!selectedTrack) return;
+              updateTrack(selectedTrack.id, (t) => ({ ...t, fx: { ...t.fx, ...patch } }), false);
+            }}
+            onChangeSend={(busId, level) => {
+              if (!selectedTrack) return;
               updateTrack(
                 selectedTrack.id,
-                (t) => ({ ...t, fx: { ...t.fx, ...patch } }),
+                (t) => ({ ...t, sends: { ...t.sends, [busId]: level } }),
                 false,
               );
             }}
+            onChangeOutputBus={(busId) => {
+              if (!selectedTrack) return;
+              updateTrack(selectedTrack.id, (t) => ({ ...t, outputBusId: busId }), false);
+            }}
+            onUpdateClip={handleUpdateClip}
             onOpenProEq={() => {
               setEqTargetMode('track');
               setActiveTab('eq');
@@ -987,6 +1458,7 @@ export default function AudioPage() {
         musicalKey={state.musicalKey}
         masterVolumeDb={state.masterVolumeDb}
         masterLevel={masterLevel}
+        masterLoudness={masterLoudness}
         onTogglePlay={() => void handleTogglePlay()}
         onSkipStart={() => handleScrub(0)}
         onSkipEnd={() => handleScrub(totalDurationSec)}

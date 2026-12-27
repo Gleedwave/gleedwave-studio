@@ -27,6 +27,7 @@ interface TransportBarProps {
   musicalKey: MusicalKey;
   masterVolumeDb: number;
   masterLevel: number; // 0..1
+  masterLoudness: { lufs: number; truePeakDb: number };
   onTogglePlay: () => void;
   onSkipStart: () => void;
   onSkipEnd: () => void;
@@ -52,6 +53,7 @@ export function TransportBar({
   musicalKey,
   masterVolumeDb,
   masterLevel,
+  masterLoudness,
   onTogglePlay,
   onSkipStart,
   onSkipEnd,
@@ -149,7 +151,7 @@ export function TransportBar({
         </div>
       </div>
 
-      {/* Right: Zoom, Tempo, Key, Master Meter + dB */}
+      {/* Right: Zoom, Tempo, Key, Master LUFS + Meter + dB */}
       <div className="audio-transport-right">
         <div className="audio-transport-zoom">
           <input
@@ -200,6 +202,10 @@ export function TransportBar({
               </option>
             ))}
           </select>
+        </div>
+
+        <div id="audio-master-lufs-readout" className="audio-lufs-chip mono" title="Master Bus BS.1770 LUFS">
+          {masterLoudness.lufs <= -58 ? '-∞' : masterLoudness.lufs.toFixed(1)} LUFS
         </div>
 
         <div className="audio-master-meter-group">
