@@ -1,84 +1,130 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowDown,
+  ArrowRight,
   ArrowUp,
+  Badge,
+  Brush,
+  Check,
   ChevronLeft,
   Circle,
   Copy,
+  Crop,
+  Eraser,
   Eye,
   EyeOff,
+  FlipHorizontal2,
+  FlipVertical2,
+  Frame,
   GripVertical,
   Hexagon,
   Image as ImageIcon,
   Layers,
-  LayoutTemplate,
+  Link2,
+  Link2Off,
   Lock,
+  Maximize2,
+  Merge,
   Minus,
+  MousePointer2,
   PanelLeftOpen,
+  RotateCcw,
+  RotateCw,
+  Scissors,
   Shapes,
   SlidersHorizontal,
   Sparkles,
   Square,
+  Stamp,
   Star,
   Trash2,
   Triangle,
   Type,
   Unlock,
-  Upload,
   Wand2,
-  Crop,
-  RotateCw,
-  SunMedium,
-  Palette,
-  Maximize2,
-  Frame,
+  X,
 } from 'lucide-react';
-import { FontPicker } from '../FontPicker';
 import { TextPresetsPanel } from '../TextPresetsPanel';
 import type { TextPreset } from '../../lib/textPresets';
 import type { SharedColorPreset } from '../../lib/colorPresets';
 import {
+  BLEND_MODES,
+  DEFAULT_DOCUMENT_BORDER,
+  type CanvasTheme,
   type ColorAdjustments,
+  type CropAspectPreset,
+  type CropRect,
+  type DocumentBorderConfig,
+  type DocumentBorderStyle,
+  type FrameMaskKind,
   type ImageLayer,
+  type LayerBlendMode,
   type PhotoLayer,
   type PhotoLeftTab,
-  type PhotoTemplatePreset,
+  type RetouchBrushSettings,
+  type RetouchTool,
   type ShapeKind,
-  type TextLayer,
 } from './types';
-import { CANVAS_SIZE_PRESETS, PHOTO_TEMPLATES } from './templates';
+import { CANVAS_SIZE_PRESETS } from './templates';
 import { AdjustmentsPanel } from './AdjustmentsPanel';
+import { EffectsPanel } from './EffectsPanel';
+import type { MagicWandSelection } from './retouchEngine';
 
 interface LeftRailProps {
   activeTab: PhotoLeftTab;
   collapsed: boolean;
+  theme: CanvasTheme;
   onSelectTab: (tab: PhotoLeftTab) => void;
   onToggleCollapsed: () => void;
-  // Templates & document size
+  // Document size & border
   docWidth: number;
   docHeight: number;
-  onApplyTemplate: (template: PhotoTemplatePreset) => void;
-  onResizeCanvas: (width: number, height: number) => void;
-  // Elements & images
-  onUploadImageClick: () => void;
-  onOpenStockPhotos?: () => void;
+  border: DocumentBorderConfig;
+  onUpdateBorder: (patch: Partial<DocumentBorderConfig>) => void;
+  // Transform / Edit actions
+  onAutoFix: () => void;
+  cropRect: CropRect | null;
+  cropAspect: CropAspectPreset;
+  onStartCrop: () => void;
+  onChangeCropAspect: (aspect: CropAspectPreset) => void;
+  onApplyCrop: () => void;
+  onCancelCrop: () => void;
+  onRotate90: (dir: -1 | 1) => void;
+  onFlip: (axis: 'x' | 'y') => void;
+  straightenDeg: number;
+  onChangeStraighten: (deg: number) => void;
+  onApplyStraighten: () => void;
+  onResampleResize: (width: number, height: number) => void;
+  onUpdateSkew: (skewX: number, skewY: number) => void;
+  // Retouch tools
+  activeTool: RetouchTool;
+  onSelectTool: (tool: RetouchTool) => void;
+  brushSettings: RetouchBrushSettings;
+  onUpdateBrushSettings: (patch: Partial<RetouchBrushSettings>) => void;
+  cloneSourcePickMode: boolean;
+  onRequestCloneSourcePick: () => void;
+  magicSelection: MagicWandSelection | null;
+  onDeleteMagicSelection: () => void;
+  onMaskMagicSelection: (keepSelected: boolean) => void;
+  onClearMagicSelection: () => void;
+  bgRemovalStatus: string | null;
+  onRemoveBackground: () => void;
+  // Shapes & Frames
   onAddShape: (kind: ShapeKind) => void;
-  onQuickColorApply: (hex: string) => void;
-  brandColors?: string[];
+  onApplyFrameMask: (mask: FrameMaskKind) => void;
   // Text
-  defaultFontFamily: string;
-  brandFonts?: { heading?: string; body?: string };
-  selectedLayer: PhotoLayer | null;
-  onDefaultFontChange: (cssFont: string) => void;
-  onAddTextPreset: (preset: 'heading' | 'subheading' | 'body' | 'tag' | 'quote') => void;
-  onAddStyledTextPreset?: (preset: TextPreset) => void;
-  // Adjustments (non-destructive per-image-layer WebGL2 engine)
+  onAddTextBox: () => void;
+  onAddStyledTextPreset: (preset: TextPreset) => void;
+  // Adjustments & Effects
   targetImageLayer: ImageLayer | null;
   colorPresets: SharedColorPreset[];
   showBefore: boolean;
   onToggleBeforeAfter: () => void;
   onBeginAdjustment: () => void;
-  onChangeAdjustment: (key: keyof ColorAdjustments, value: number) => void;
+  onChangeAdjustment: <K extends keyof ColorAdjustments>(
+    key: K,
+    value: ColorAdjustments[K],
+  ) => void;
   onApplyColorPreset: (preset: SharedColorPreset) => void;
   onChangeLutIntensity: (intensity: number) => void;
   onClearActiveLut: () => void;
@@ -86,9 +132,13 @@ interface LeftRailProps {
   onDeleteCustomPreset: (id: string) => void;
   onResetAdjustments: () => void;
   // Layers
-  layers: PhotoLayer[]; // bottom-to-top
+  layers: PhotoLayer[];
   selectedLayerId: string | null;
+  selectedLayer: PhotoLayer | null;
+  onUploadImageClick: () => void;
+  onAddAdjustmentLayer: () => void;
   onSelectLayer: (id: string) => void;
+  onUpdateLayer: (id: string, patch: Partial<PhotoLayer>, recordHistory?: boolean) => void;
   onToggleVisibility: (id: string) => void;
   onToggleLock: (id: string) => void;
   onRenameLayer: (id: string, name: string) => void;
@@ -96,58 +146,102 @@ interface LeftRailProps {
   onDeleteLayer: (id: string) => void;
   onReorderLayers: (fromBottomUp: number, toBottomUp: number) => void;
   onMoveLayerStep: (id: string, delta: 1 | -1) => void;
+  onToggleClippingMask: (id: string) => void;
+  onMergeDown: (id: string) => void;
+  onFlattenLayers: () => void;
 }
 
-const RAIL_TABS: { id: PhotoLeftTab; label: string; icon: typeof LayoutTemplate }[] = [
-  { id: 'templates', label: 'Templates', icon: LayoutTemplate },
-  { id: 'elements', label: 'Elements', icon: Shapes },
-  { id: 'text', label: 'Text', icon: Type },
-  { id: 'adjustments', label: 'Adjust', icon: SlidersHorizontal },
-  { id: 'layers', label: 'Layers', icon: Layers },
+const RAIL_TABS: { id: PhotoLeftTab; label: string; title: string; Icon: typeof Crop }[] = [
+  { id: 'transform', label: 'Edit', title: 'Transform & Edit', Icon: Crop },
+  { id: 'adjust', label: 'Adjust', title: 'Tone, Light & Color', Icon: SlidersHorizontal },
+  { id: 'effects', label: 'Effects', title: 'Filters, LUTs & Effects', Icon: Sparkles },
+  { id: 'retouch', label: 'Retouch', title: 'Brush, Heal & Cutout', Icon: Brush },
+  { id: 'text', label: 'Text', title: 'Text & 105 Presets', Icon: Type },
+  { id: 'shapes', label: 'Shapes', title: 'Vector Shapes', Icon: Shapes },
+  { id: 'frames', label: 'Frames', title: 'Frames & Borders', Icon: Frame },
+  { id: 'layers', label: 'Layers', title: 'Layers Stack', Icon: Layers },
 ];
 
-const SHAPE_ITEMS: { kind: ShapeKind; label: string; icon: typeof Square }[] = [
-  { kind: 'rect', label: 'Rectangle', icon: Square },
-  { kind: 'rounded-rect', label: 'Rounded', icon: Square },
-  { kind: 'ellipse', label: 'Circle', icon: Circle },
-  { kind: 'triangle', label: 'Triangle', icon: Triangle },
-  { kind: 'star', label: 'Star', icon: Star },
-  { kind: 'polygon', label: 'Hexagon', icon: Hexagon },
-  { kind: 'line', label: 'Line', icon: Minus },
+const CROP_ASPECTS: { id: CropAspectPreset; label: string }[] = [
+  { id: 'free', label: 'Free' },
+  { id: '1:1', label: '1:1' },
+  { id: '4:5', label: '4:5' },
+  { id: '16:9', label: '16:9' },
+  { id: '9:16', label: '9:16' },
+  { id: '3:2', label: '3:2' },
 ];
 
-const STUDIO_SWATCHES = [
-  '#ffffff',
-  '#0f172a',
-  '#3b82f6',
-  '#38bdf8',
-  '#8b5cf6',
-  '#ec4899',
-  '#f97316',
-  '#eab308',
-  '#10b981',
-  '#ef4444',
+const SHAPE_ITEMS: { kind: ShapeKind; label: string; Icon: typeof Square }[] = [
+  { kind: 'rect', label: 'Rectangle', Icon: Square },
+  { kind: 'rounded-rect', label: 'Rounded Rect', Icon: Square },
+  { kind: 'circle', label: 'Circle', Icon: Circle },
+  { kind: 'ellipse', label: 'Ellipse', Icon: Circle },
+  { kind: 'triangle', label: 'Triangle', Icon: Triangle },
+  { kind: 'star', label: 'Star', Icon: Star },
+  { kind: 'line', label: 'Line', Icon: Minus },
+  { kind: 'arrow', label: 'Arrow', Icon: ArrowRight },
+  { kind: 'polygon', label: 'Polygon', Icon: Hexagon },
+  { kind: 'badge', label: 'Badge / Pill', Icon: Badge },
+];
+
+const FRAME_MASK_ITEMS: { id: FrameMaskKind; label: string }[] = [
+  { id: 'none', label: 'None' },
+  { id: 'circle', label: 'Circle' },
+  { id: 'rounded', label: 'Rounded' },
+  { id: 'polaroid', label: 'Polaroid' },
+  { id: 'phone', label: 'Phone Mockup' },
+  { id: 'laptop', label: 'Laptop Mockup' },
+  { id: 'blob', label: 'Organic Blob' },
+  { id: 'hexagon', label: 'Geometric Hex' },
+];
+
+const BORDER_STYLES: { id: DocumentBorderStyle; label: string }[] = [
+  { id: 'none', label: 'None' },
+  { id: 'solid', label: 'Solid' },
+  { id: 'gradient', label: 'Gradient' },
+  { id: 'inner', label: 'Inner' },
+  { id: 'outer', label: 'Outer' },
 ];
 
 export function LeftRail({
   activeTab,
   collapsed,
+  theme,
   onSelectTab,
   onToggleCollapsed,
   docWidth,
   docHeight,
-  onApplyTemplate,
-  onResizeCanvas,
-  onUploadImageClick,
-  onOpenStockPhotos,
+  border,
+  onUpdateBorder,
+  onAutoFix,
+  cropRect,
+  cropAspect,
+  onStartCrop,
+  onChangeCropAspect,
+  onApplyCrop,
+  onCancelCrop,
+  onRotate90,
+  onFlip,
+  straightenDeg,
+  onChangeStraighten,
+  onApplyStraighten,
+  onResampleResize,
+  onUpdateSkew,
+  activeTool,
+  onSelectTool,
+  brushSettings,
+  onUpdateBrushSettings,
+  cloneSourcePickMode,
+  onRequestCloneSourcePick,
+  magicSelection,
+  onDeleteMagicSelection,
+  onMaskMagicSelection,
+  onClearMagicSelection,
+  bgRemovalStatus,
+  onRemoveBackground,
   onAddShape,
-  onQuickColorApply,
-  brandColors,
-  defaultFontFamily,
-  brandFonts,
-  selectedLayer,
-  onDefaultFontChange,
-  onAddTextPreset,
+  onApplyFrameMask,
+  onAddTextBox,
   onAddStyledTextPreset,
   targetImageLayer,
   colorPresets,
@@ -163,7 +257,11 @@ export function LeftRail({
   onResetAdjustments,
   layers,
   selectedLayerId,
+  selectedLayer,
+  onUploadImageClick,
+  onAddAdjustmentLayer,
   onSelectLayer,
+  onUpdateLayer,
   onToggleVisibility,
   onToggleLock,
   onRenameLayer,
@@ -171,59 +269,56 @@ export function LeftRail({
   onDeleteLayer,
   onReorderLayers,
   onMoveLayerStep,
+  onToggleClippingMask,
+  onMergeDown,
+  onFlattenLayers,
 }: LeftRailProps) {
   const [dragFromBottomIdx, setDragFromBottomIdx] = useState<number | null>(null);
   const [dragOverBottomIdx, setDragOverBottomIdx] = useState<number | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
+  const [framesSubTab, setFramesSubTab] = useState<'frames' | 'borders'>('frames');
 
-  const [activeRailKey, setActiveRailKey] = useState<string>('edit');
-  const [activeBasicTool, setActiveBasicTool] = useState<string>('auto-fix');
+  // Resize form state synced with current document size
+  const [resizeW, setResizeW] = useState(docWidth);
+  const [resizeH, setResizeH] = useState(docHeight);
+  const [resizeLockAspect, setResizeLockAspect] = useState(true);
 
-  const railButtons: {
-    key: string;
-    tab: PhotoLeftTab;
-    label: string;
-    Icon: typeof Wand2;
-  }[] = [
-    { key: 'edit', tab: 'adjustments', label: 'Edit', Icon: Wand2 },
-    { key: 'adjust', tab: 'adjustments', label: 'Adjust', Icon: SlidersHorizontal },
-    { key: 'effects', tab: 'adjustments', label: 'Effects', Icon: Sparkles },
-    { key: 'text', tab: 'text', label: 'Text', Icon: Type },
-    { key: 'shapes', tab: 'elements', label: 'Shapes', Icon: Shapes },
-    { key: 'layers', tab: 'layers', label: 'Layers', Icon: Layers },
-    { key: 'frames', tab: 'templates', label: 'Frames', Icon: Frame },
-    { key: 'borders', tab: 'elements', label: 'Borders', Icon: Square },
-  ];
+  useEffect(() => {
+    setResizeW(docWidth);
+    setResizeH(docHeight);
+  }, [docWidth, docHeight]);
 
   const topDownLayers = [...layers].reverse();
+  const activeBorder = { ...DEFAULT_DOCUMENT_BORDER, ...border };
+  const skewLayer = selectedLayer ?? targetImageLayer;
+  const activeMeta = RAIL_TABS.find((t) => t.id === activeTab) ?? RAIL_TABS[0];
 
   return (
     <div className={`photo-left-area photo-v2-left-area ${collapsed ? 'drawer-collapsed' : ''}`}>
-      {/* Narrow Far-Left Vertical Icon Rail */}
+      {/* Far-Left Vertical Icon Rail — 8 unique, non-duplicated tabs */}
       <nav className="photo-icon-rail photo-v2-icon-rail" aria-label="Photo editor tools">
-        {railButtons.map(({ key, tab, label, Icon }) => {
-          const isActive = !collapsed && activeTab === tab && (activeRailKey === key || (tab !== 'adjustments' && tab !== 'elements'));
+        {RAIL_TABS.map(({ id, label, title, Icon }) => {
+          const isActive = !collapsed && activeTab === id;
           return (
             <button
-              key={key}
-              id={`photo-rail-tab-${key}`}
+              key={id}
+              id={`photo-rail-tab-${id}`}
               type="button"
               className={`photo-rail-btn ${isActive ? 'active' : ''}`}
               onClick={() => {
-                if (activeRailKey === key && activeTab === tab && !collapsed) {
+                if (activeTab === id && !collapsed) {
                   onToggleCollapsed();
                 } else {
-                  setActiveRailKey(key);
-                  onSelectTab(tab);
+                  onSelectTab(id);
                 }
               }}
               aria-pressed={isActive}
-              title={label}
+              title={title}
             >
               <Icon size={17} />
               <span>{label}</span>
-              {tab === 'layers' && layers.length > 0 && (
+              {id === 'layers' && layers.length > 0 && (
                 <em className="photo-rail-count">{layers.length}</em>
               )}
             </button>
@@ -248,13 +343,13 @@ export function LeftRail({
 
       {/* Expandable Panel Drawer */}
       {!collapsed && (
-        <aside className="photo-left-drawer photo-v2-drawer" aria-label={`${activeTab} panel`}>
+        <aside
+          className="photo-left-drawer photo-v2-drawer"
+          aria-label={`${activeMeta.title} panel`}
+          data-active-tab={activeTab}
+        >
           <div className="photo-drawer-header">
-            <span className="photo-drawer-title">
-              {activeTab === 'adjustments'
-                ? 'BASIC'
-                : RAIL_TABS.find((t) => t.id === activeTab)?.label ?? 'Panel'}
-            </span>
+            <span className="photo-drawer-title">{activeMeta.title}</span>
             <button
               type="button"
               className="photo-icon-mini"
@@ -267,241 +362,710 @@ export function LeftRail({
           </div>
 
           <div className="photo-drawer-body">
-            {/* 1. TEMPLATES */}
-            {activeTab === 'templates' && (
+            {/* 1. TRANSFORM / EDIT (Geometry & Quick Fix ONLY — zero Light/Color/LUT duplicates) */}
+            {activeTab === 'transform' && (
               <>
                 <div className="photo-drawer-section">
-                  <div className="photo-section-label">Starter Templates</div>
-                  <div className="photo-template-grid">
-                    {PHOTO_TEMPLATES.map((tpl) => (
-                      <button
-                        key={tpl.id}
-                        id={`photo-template-${tpl.id}`}
-                        type="button"
-                        className="photo-template-card"
-                        onClick={() => onApplyTemplate(tpl)}
-                      >
-                        <div
-                          className="photo-template-thumb"
-                          style={{
-                            background: `linear-gradient(135deg, ${tpl.swatch[0]} 0%, ${tpl.swatch[1]} 55%, ${tpl.swatch[2]} 100%)`,
-                          }}
+                  <div className="photo-section-label">One-Click Fix</div>
+                  <button
+                    id="photo-auto-fix-btn"
+                    type="button"
+                    className="photo-prop-btn primary full"
+                    disabled={!targetImageLayer}
+                    onClick={onAutoFix}
+                  >
+                    <Wand2 size={14} /> Auto-Fix Tone &amp; Contrast
+                  </button>
+                </div>
+
+                {/* Crop */}
+                <div className="photo-drawer-section">
+                  <div className="photo-section-head-row">
+                    <span className="photo-section-label">Crop</span>
+                    {cropRect && (
+                      <span className="photo-z-meta mono">
+                        {cropRect.width}×{cropRect.height}
+                      </span>
+                    )}
+                  </div>
+                  {!cropRect ? (
+                    <button
+                      id="photo-start-crop-btn"
+                      type="button"
+                      className="photo-prop-btn full"
+                      onClick={onStartCrop}
+                    >
+                      <Crop size={14} /> Crop Canvas
+                    </button>
+                  ) : (
+                    <>
+                      <div className="photo-chip-grid-3">
+                        {CROP_ASPECTS.map((preset) => (
+                          <button
+                            key={preset.id}
+                            id={`photo-crop-aspect-${preset.id.replace(':', '-')}`}
+                            type="button"
+                            className={`photo-chip-btn ${cropAspect === preset.id ? 'active' : ''}`}
+                            onClick={() => onChangeCropAspect(preset.id)}
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="photo-grid-2" style={{ marginTop: 8 }}>
+                        <button
+                          id="photo-crop-apply-btn"
+                          type="button"
+                          className="photo-prop-btn primary"
+                          onClick={onApplyCrop}
                         >
-                          <span className="photo-template-dim mono">
-                            {tpl.docWidth}×{tpl.docHeight}
-                          </span>
-                        </div>
-                        <div className="photo-template-meta">
-                          <strong>{tpl.name}</strong>
-                          <span>{tpl.description}</span>
-                        </div>
+                          <Check size={13} /> Apply
+                        </button>
+                        <button
+                          id="photo-crop-cancel-btn"
+                          type="button"
+                          className="photo-prop-btn"
+                          onClick={onCancelCrop}
+                        >
+                          <X size={13} /> Cancel
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {/* Rotate & Flip + Straighten */}
+                <div className="photo-drawer-section">
+                  <div className="photo-section-label">Rotate &amp; Flip</div>
+                  <div className="photo-grid-4">
+                    <button
+                      id="photo-rotate-ccw-btn"
+                      type="button"
+                      className="photo-prop-btn"
+                      onClick={() => onRotate90(-1)}
+                      title="Rotate 90° CCW"
+                    >
+                      <RotateCcw size={14} />
+                    </button>
+                    <button
+                      id="photo-rotate-cw-btn"
+                      type="button"
+                      className="photo-prop-btn"
+                      onClick={() => onRotate90(1)}
+                      title="Rotate 90° CW"
+                    >
+                      <RotateCw size={14} />
+                    </button>
+                    <button
+                      id="photo-flip-h-btn"
+                      type="button"
+                      className="photo-prop-btn"
+                      onClick={() => onFlip('x')}
+                      title="Flip Horizontal"
+                    >
+                      <FlipHorizontal2 size={14} />
+                    </button>
+                    <button
+                      id="photo-flip-v-btn"
+                      type="button"
+                      className="photo-prop-btn"
+                      onClick={() => onFlip('y')}
+                      title="Flip Vertical"
+                    >
+                      <FlipVertical2 size={14} />
+                    </button>
+                  </div>
+
+                  <div className="photo-slider-row" style={{ marginTop: 10 }}>
+                    <div className="photo-slider-head">
+                      <span>Straighten</span>
+                      <span className="photo-slider-val mono">{straightenDeg.toFixed(1)}°</span>
+                    </div>
+                    <input
+                      id="photo-straighten-slider"
+                      type="range"
+                      min={-45}
+                      max={45}
+                      step={0.5}
+                      value={straightenDeg}
+                      onChange={(e) => onChangeStraighten(Number(e.target.value))}
+                      className="photo-range"
+                    />
+                  </div>
+                  {Math.abs(straightenDeg) > 0.05 && (
+                    <div className="photo-grid-2" style={{ marginTop: 6 }}>
+                      <button
+                        id="photo-straighten-apply-btn"
+                        type="button"
+                        className="photo-prop-btn primary"
+                        onClick={onApplyStraighten}
+                      >
+                        <Check size={13} /> Apply Angle
+                      </button>
+                      <button
+                        type="button"
+                        className="photo-prop-btn"
+                        onClick={() => onChangeStraighten(0)}
+                      >
+                        Reset
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Resize */}
+                <div className="photo-drawer-section">
+                  <div className="photo-section-head-row">
+                    <span className="photo-section-label">Resize Canvas</span>
+                    <button
+                      type="button"
+                      className={`photo-inline-toggle ${resizeLockAspect ? 'active' : ''}`}
+                      onClick={() => setResizeLockAspect((v) => !v)}
+                      title="Lock aspect ratio"
+                    >
+                      {resizeLockAspect ? <Link2 size={12} /> : <Link2Off size={12} />}
+                      <span>Lock</span>
+                    </button>
+                  </div>
+                  <div className="photo-grid-2">
+                    <label className="photo-num-field">
+                      <span>W</span>
+                      <input
+                        id="photo-resize-w-input"
+                        type="number"
+                        min={64}
+                        max={8192}
+                        value={resizeW}
+                        onChange={(e) => {
+                          const w = Math.max(64, Math.min(8192, Number(e.target.value) || 64));
+                          setResizeW(w);
+                          if (resizeLockAspect && docWidth > 0) {
+                            setResizeH(Math.max(64, Math.round((w * docHeight) / docWidth)));
+                          }
+                        }}
+                      />
+                    </label>
+                    <label className="photo-num-field">
+                      <span>H</span>
+                      <input
+                        id="photo-resize-h-input"
+                        type="number"
+                        min={64}
+                        max={8192}
+                        value={resizeH}
+                        onChange={(e) => {
+                          const h = Math.max(64, Math.min(8192, Number(e.target.value) || 64));
+                          setResizeH(h);
+                          if (resizeLockAspect && docHeight > 0) {
+                            setResizeW(Math.max(64, Math.round((h * docWidth) / docHeight)));
+                          }
+                        }}
+                      />
+                    </label>
+                  </div>
+                  <button
+                    id="photo-resize-apply-btn"
+                    type="button"
+                    className="photo-prop-btn primary full"
+                    style={{ marginTop: 8 }}
+                    onClick={() => onResampleResize(resizeW, resizeH)}
+                  >
+                    <Maximize2 size={13} /> Apply Resize ({resizeW}×{resizeH})
+                  </button>
+                  <div className="photo-preset-chips compact" style={{ marginTop: 8 }}>
+                    {CANVAS_SIZE_PRESETS.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className={`photo-size-chip ${docWidth === p.width && docHeight === p.height ? 'active' : ''}`}
+                        onClick={() => {
+                          setResizeW(p.width);
+                          setResizeH(p.height);
+                          onResampleResize(p.width, p.height);
+                        }}
+                      >
+                        <strong>{p.category}</strong>
+                        <span className="mono">{p.label}</span>
                       </button>
                     ))}
                   </div>
                 </div>
 
+                {/* Perspective / Skew */}
                 <div className="photo-drawer-section">
-                  <div className="photo-section-label">Canvas Size Presets</div>
-                  <div className="photo-preset-chips">
-                    {CANVAS_SIZE_PRESETS.map((preset) => {
-                      const active = docWidth === preset.width && docHeight === preset.height;
-                      return (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          className={`photo-size-chip ${active ? 'active' : ''}`}
-                          onClick={() => onResizeCanvas(preset.width, preset.height)}
-                        >
-                          <strong>{preset.category}</strong>
-                          <span className="mono">{preset.label}</span>
-                        </button>
-                      );
-                    })}
+                  <div className="photo-section-head-row">
+                    <span className="photo-section-label">Perspective / Skew</span>
+                    {skewLayer && ((skewLayer.skewX ?? 0) !== 0 || (skewLayer.skewY ?? 0) !== 0) && (
+                      <button
+                        type="button"
+                        className="photo-inline-toggle"
+                        onClick={() => onUpdateSkew(0, 0)}
+                      >
+                        Reset
+                      </button>
+                    )}
                   </div>
-                </div>
-              </>
-            )}
-
-            {/* 2. ELEMENTS */}
-            {activeTab === 'elements' && (
-              <>
-                <div className="photo-drawer-section">
-                  <div className="photo-section-label">Media</div>
-                  <button
-                    id="photo-elements-upload-btn"
-                    type="button"
-                    className="photo-upload-card"
-                    onClick={onUploadImageClick}
-                  >
-                    <Upload size={18} />
-                    <div>
-                      <strong>Upload Photo or Graphic</strong>
-                      <span>PNG, JPG, WebP, SVG · 100% local</span>
+                  <div className="photo-slider-row">
+                    <div className="photo-slider-head">
+                      <span>Horizontal Tilt</span>
+                      <span className="photo-slider-val mono">{skewLayer?.skewX ?? 0}°</span>
                     </div>
-                  </button>
-                  {onOpenStockPhotos && (
-                    <button
-                      id="photo-elements-stock-btn"
-                      type="button"
-                      className="photo-upload-card"
-                      style={{ marginTop: 8 }}
-                      onClick={onOpenStockPhotos}
-                    >
-                      <ImageIcon size={18} />
-                      <div>
-                        <strong>Stock Photos</strong>
-                        <span>CC0 Starter Pack &amp; Openverse search</span>
-                      </div>
-                    </button>
-                  )}
-                </div>
-
-                <div className="photo-drawer-section">
-                  <div className="photo-section-label">Vector Shapes</div>
-                  <div className="photo-shape-grid">
-                    {SHAPE_ITEMS.map((item) => {
-                      const Icon = item.icon;
-                      return (
-                        <button
-                          key={item.kind}
-                          id={`photo-add-shape-${item.kind}`}
-                          type="button"
-                          className="photo-shape-tile"
-                          onClick={() => onAddShape(item.kind)}
-                        >
-                          <Icon size={18} />
-                          <span>{item.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="photo-drawer-section">
-                  <div className="photo-section-label">
-                    {brandColors && brandColors.length > 0
-                      ? 'Brand & Studio Colors'
-                      : 'Quick Swatches'}
-                  </div>
-                  <div className="photo-swatch-grid">
-                    {[...(brandColors ?? []), ...STUDIO_SWATCHES]
-                      .filter((c, i, arr) => arr.indexOf(c) === i)
-                      .slice(0, 14)
-                      .map((hex) => (
-                        <button
-                          key={hex}
-                          type="button"
-                          className="photo-color-dot"
-                          style={{ backgroundColor: hex }}
-                          title={`Apply ${hex} to selected layer`}
-                          onClick={() => onQuickColorApply(hex)}
-                        />
-                      ))}
-                  </div>
-                </div>
-              </>
-            )}
-
-            {/* 3. TEXT */}
-            {activeTab === 'text' && (
-              <>
-                <div className="photo-drawer-section">
-                  <div className="photo-section-label">Font Family</div>
-                  <FontPicker
-                    id="photo-left-font-picker"
-                    value={
-                      selectedLayer?.kind === 'text'
-                        ? (selectedLayer as TextLayer).fontFamily
-                        : defaultFontFamily
-                    }
-                    onChange={(cssFamily) => onDefaultFontChange(cssFamily)}
-                    brandFonts={brandFonts}
-                    ariaLabel="Choose text font"
-                  />
-                </div>
-
-                <div className="photo-drawer-section" style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-                  <TextPresetsPanel
-                    onAddTextBox={() => onAddTextPreset('heading')}
-                    onSelectPreset={(preset) => {
-                      if (onAddStyledTextPreset) {
-                        onAddStyledTextPreset(preset);
-                      } else {
-                        onAddTextPreset('heading');
+                    <input
+                      id="photo-skew-x"
+                      type="range"
+                      min={-35}
+                      max={35}
+                      step={1}
+                      value={skewLayer?.skewX ?? 0}
+                      disabled={!skewLayer}
+                      onPointerDown={onBeginAdjustment}
+                      onChange={(e) =>
+                        onUpdateSkew(Number(e.target.value), skewLayer?.skewY ?? 0)
                       }
-                    }}
-                    addButtonLabel="Add a text box"
-                    surface="auto"
-                  />
+                      className="photo-range"
+                    />
+                  </div>
+                  <div className="photo-slider-row">
+                    <div className="photo-slider-head">
+                      <span>Vertical Tilt</span>
+                      <span className="photo-slider-val mono">{skewLayer?.skewY ?? 0}°</span>
+                    </div>
+                    <input
+                      id="photo-skew-y"
+                      type="range"
+                      min={-35}
+                      max={35}
+                      step={1}
+                      value={skewLayer?.skewY ?? 0}
+                      disabled={!skewLayer}
+                      onPointerDown={onBeginAdjustment}
+                      onChange={(e) =>
+                        onUpdateSkew(skewLayer?.skewX ?? 0, Number(e.target.value))
+                      }
+                      className="photo-range"
+                    />
+                  </div>
                 </div>
               </>
             )}
 
-            {/* 4. BASIC TOOLS + ADJUSTMENTS */}
-            {activeTab === 'adjustments' && (
+            {/* 2. ADJUST (All Tone, Light, Color, Curve, Levels, HSL, Detail) */}
+            {activeTab === 'adjust' && (
+              <AdjustmentsPanel
+                targetLayer={targetImageLayer}
+                theme={theme}
+                showBefore={showBefore}
+                onToggleBeforeAfter={onToggleBeforeAfter}
+                onBeginEdit={onBeginAdjustment}
+                onChangeAdjustment={onChangeAdjustment}
+                onResetAdjustments={onResetAdjustments}
+              />
+            )}
+
+            {/* 3. FILTERS & EFFECTS (Presets, 3D LUTs & Creative Effects) */}
+            {activeTab === 'effects' && (
+              <EffectsPanel
+                targetLayer={targetImageLayer}
+                presets={colorPresets}
+                showBefore={showBefore}
+                onBeginEdit={onBeginAdjustment}
+                onChangeAdjustment={onChangeAdjustment}
+                onApplyPreset={onApplyColorPreset}
+                onChangeLutIntensity={onChangeLutIntensity}
+                onClearActiveLut={onClearActiveLut}
+                onImportCubeFile={onImportCubeFile}
+                onDeleteCustomPreset={onDeleteCustomPreset}
+              />
+            )}
+
+            {/* 4. RETOUCH (Brush, Eraser, Spot Heal, Clone Stamp, Magic Wand, Cutout) */}
+            {activeTab === 'retouch' && (
               <>
-                <div className="photo-v2-basic-list" role="list" aria-label="Basic Photo Tools">
-                  {(
-                    [
-                      { id: 'auto-fix', label: 'Auto-Fix', Icon: Wand2 },
-                      { id: 'crop', label: 'Crop', Icon: Crop },
-                      { id: 'rotate', label: 'Rotate', Icon: RotateCw },
-                      { id: 'exposure', label: 'Exposure', Icon: SunMedium },
-                      { id: 'colors', label: 'Colors', Icon: Palette },
-                      { id: 'sharpen', label: 'Sharpen', Icon: Sparkles },
-                      { id: 'resize', label: 'Resize', Icon: Maximize2 },
-                    ] as const
-                  ).map(({ id, label, Icon }) => (
-                    <button
-                      key={id}
-                      id={`photo-basic-${id}`}
-                      type="button"
-                      className={`photo-v2-basic-row ${activeBasicTool === id ? 'active' : ''}`}
-                      onClick={() => {
-                        setActiveBasicTool(id);
-                        if (id === 'auto-fix') {
-                          onBeginAdjustment();
-                          onChangeAdjustment('exposure', 8);
-                          onChangeAdjustment('contrast', 14);
-                          onChangeAdjustment('vibrance', 16);
-                          onChangeAdjustment('clarity', 12);
-                        } else if (id === 'exposure') {
-                          onBeginAdjustment();
-                          onChangeAdjustment('exposure', 12);
-                        } else if (id === 'colors') {
-                          onBeginAdjustment();
-                          onChangeAdjustment('saturation', 15);
-                        } else if (id === 'sharpen') {
-                          onBeginAdjustment();
-                          onChangeAdjustment('clarity', 24);
-                        } else if (id === 'resize' || id === 'crop') {
-                          onSelectTab('templates');
+                <div className="photo-drawer-section">
+                  <div className="photo-section-label">Retouching Tools</div>
+                  <div className="photo-retouch-grid">
+                    {(
+                      [
+                        { id: 'select', label: 'Select', Icon: MousePointer2 },
+                        { id: 'spot-heal', label: 'Spot Heal', Icon: Sparkles },
+                        { id: 'clone-stamp', label: 'Clone Stamp', Icon: Stamp },
+                        { id: 'brush', label: 'Brush', Icon: Brush },
+                        { id: 'eraser', label: 'Eraser', Icon: Eraser },
+                        { id: 'magic-wand', label: 'Magic Wand', Icon: Wand2 },
+                      ] as const
+                    ).map(({ id, label, Icon }) => (
+                      <button
+                        key={id}
+                        id={`photo-retouch-tool-${id}`}
+                        type="button"
+                        className={`photo-shape-tile ${activeTool === id ? 'active' : ''}`}
+                        onClick={() => onSelectTool(id)}
+                      >
+                        <Icon size={17} />
+                        <span>{label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {(activeTool === 'brush' ||
+                  activeTool === 'eraser' ||
+                  activeTool === 'spot-heal' ||
+                  activeTool === 'clone-stamp') && (
+                  <div className="photo-drawer-section">
+                    <div className="photo-section-label">Brush Settings</div>
+                    <div className="photo-slider-row">
+                      <div className="photo-slider-head">
+                        <span>Size</span>
+                        <span className="photo-slider-val mono">{brushSettings.size}px</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={4}
+                        max={160}
+                        value={brushSettings.size}
+                        onChange={(e) =>
+                          onUpdateBrushSettings({ size: Number(e.target.value) })
                         }
-                      }}
+                        className="photo-range"
+                      />
+                    </div>
+                    <div className="photo-slider-row">
+                      <div className="photo-slider-head">
+                        <span>Hardness</span>
+                        <span className="photo-slider-val mono">{brushSettings.hardness}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={brushSettings.hardness}
+                        onChange={(e) =>
+                          onUpdateBrushSettings({ hardness: Number(e.target.value) })
+                        }
+                        className="photo-range"
+                      />
+                    </div>
+                    {activeTool !== 'spot-heal' && (
+                      <div className="photo-slider-row">
+                        <div className="photo-slider-head">
+                          <span>Opacity</span>
+                          <span className="photo-slider-val mono">{brushSettings.opacity}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={5}
+                          max={100}
+                          value={brushSettings.opacity}
+                          onChange={(e) =>
+                            onUpdateBrushSettings({ opacity: Number(e.target.value) })
+                          }
+                          className="photo-range"
+                        />
+                      </div>
+                    )}
+                    {activeTool === 'brush' && (
+                      <div className="photo-color-row" style={{ marginTop: 6 }}>
+                        <span>Brush Color</span>
+                        <label className="photo-color-chip">
+                          <input
+                            type="color"
+                            value={brushSettings.color}
+                            onChange={(e) =>
+                              onUpdateBrushSettings({ color: e.target.value })
+                            }
+                          />
+                          <span className="mono">{brushSettings.color.toUpperCase()}</span>
+                        </label>
+                      </div>
+                    )}
+                    {activeTool === 'clone-stamp' && (
+                      <button
+                        type="button"
+                        className={`photo-prop-btn full ${cloneSourcePickMode ? 'primary' : ''}`}
+                        style={{ marginTop: 8 }}
+                        onClick={onRequestCloneSourcePick}
+                      >
+                        <Stamp size={13} />{' '}
+                        {cloneSourcePickMode
+                          ? 'Click canvas to set source…'
+                          : 'Set Clone Source (or Alt+Click)'}
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {activeTool === 'magic-wand' && (
+                  <div className="photo-drawer-section">
+                    <div className="photo-section-label">Magic Wand Selection</div>
+                    <div className="photo-slider-row">
+                      <div className="photo-slider-head">
+                        <span>Tolerance</span>
+                        <span className="photo-slider-val mono">{brushSettings.tolerance}</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={4}
+                        max={120}
+                        value={brushSettings.tolerance}
+                        onChange={(e) =>
+                          onUpdateBrushSettings({ tolerance: Number(e.target.value) })
+                        }
+                        className="photo-range"
+                      />
+                    </div>
+                    <p className="photo-mask-hint" style={{ marginTop: 6 }}>
+                      {magicSelection
+                        ? `Selected ${magicSelection.pixelCount.toLocaleString()} pixels.`
+                        : 'Click any area on the active photo to select matching pixels.'}
+                    </p>
+                    {magicSelection && (
+                      <div className="photo-stack-gap" style={{ marginTop: 8 }}>
+                        <button
+                          type="button"
+                          className="photo-prop-btn primary full"
+                          onClick={onDeleteMagicSelection}
+                        >
+                          <Trash2 size={13} /> Delete Selected Pixels
+                        </button>
+                        <div className="photo-grid-2">
+                          <button
+                            type="button"
+                            className="photo-prop-btn"
+                            onClick={() => onMaskMagicSelection(true)}
+                          >
+                            Keep Selection
+                          </button>
+                          <button
+                            type="button"
+                            className="photo-prop-btn"
+                            onClick={() => onMaskMagicSelection(false)}
+                          >
+                            Mask Out
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          className="photo-prop-btn full"
+                          onClick={onClearMagicSelection}
+                        >
+                          Clear Selection
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Background Removal / Cutout */}
+                <div className="photo-drawer-section">
+                  <div className="photo-section-label">Background Removal / Cutout</div>
+                  <button
+                    id="photo-remove-bg-btn"
+                    type="button"
+                    className="photo-prop-btn primary full"
+                    disabled={!targetImageLayer || Boolean(bgRemovalStatus)}
+                    onClick={onRemoveBackground}
+                  >
+                    <Scissors size={14} />{' '}
+                    {bgRemovalStatus ? bgRemovalStatus : 'Remove Background'}
+                  </button>
+                  <p className="photo-mask-hint" style={{ marginTop: 6 }}>
+                    Edge-aware &amp; foreground cutout producing a transparent PNG layer locally.
+                  </p>
+                </div>
+              </>
+            )}
+
+            {/* 5. TEXT (Single home for 105 Text Presets) */}
+            {activeTab === 'text' && (
+              <div
+                className="photo-drawer-section"
+                style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}
+              >
+                <TextPresetsPanel
+                  onAddTextBox={onAddTextBox}
+                  onSelectPreset={onAddStyledTextPreset}
+                  addButtonLabel="Add a text box"
+                  surface={theme}
+                />
+              </div>
+            )}
+
+            {/* 6. SHAPES (Vector Shapes & Elements) */}
+            {activeTab === 'shapes' && (
+              <div className="photo-drawer-section">
+                <div className="photo-section-label">Vector Shapes</div>
+                <div className="photo-shape-grid">
+                  {SHAPE_ITEMS.map(({ kind, label, Icon }) => (
+                    <button
+                      key={kind}
+                      id={`photo-add-shape-${kind}`}
+                      type="button"
+                      className="photo-shape-tile"
+                      onClick={() => onAddShape(kind)}
                     >
-                      <Icon size={15} />
+                      <Icon size={18} />
                       <span>{label}</span>
                     </button>
                   ))}
                 </div>
-                <AdjustmentsPanel
-                  targetLayer={targetImageLayer}
-                  presets={colorPresets}
-                  showBefore={showBefore}
-                  onToggleBeforeAfter={onToggleBeforeAfter}
-                  onBeginEdit={onBeginAdjustment}
-                  onChangeAdjustment={onChangeAdjustment}
-                  onApplyPreset={onApplyColorPreset}
-                  onChangeLutIntensity={onChangeLutIntensity}
-                  onClearActiveLut={onClearActiveLut}
-                  onImportCubeFile={onImportCubeFile}
-                  onDeleteCustomPreset={onDeleteCustomPreset}
-                  onResetAdjustments={onResetAdjustments}
-                />
+              </div>
+            )}
+
+            {/* 7. FRAMES & BORDERS (Sub-tabs) */}
+            {activeTab === 'frames' && (
+              <>
+                <div className="photo-seg-2" style={{ marginBottom: 10 }}>
+                  <button
+                    id="photo-frames-subtab"
+                    type="button"
+                    className={framesSubTab === 'frames' ? 'active' : ''}
+                    onClick={() => setFramesSubTab('frames')}
+                  >
+                    Frames
+                  </button>
+                  <button
+                    id="photo-borders-subtab"
+                    type="button"
+                    className={framesSubTab === 'borders' ? 'active' : ''}
+                    onClick={() => setFramesSubTab('borders')}
+                  >
+                    Borders
+                  </button>
+                </div>
+
+                {framesSubTab === 'frames' ? (
+                  <div className="photo-drawer-section">
+                    <div className="photo-section-label">Photo Mask Frames</div>
+                    {!targetImageLayer ? (
+                      <p className="photo-mask-hint">
+                        Import or select an image layer to clip it into a frame.
+                      </p>
+                    ) : (
+                      <div className="photo-shape-grid">
+                        {FRAME_MASK_ITEMS.map((item) => {
+                          const active = (targetImageLayer.frameMask ?? 'none') === item.id;
+                          return (
+                            <button
+                              key={item.id}
+                              id={`photo-frame-mask-${item.id}`}
+                              type="button"
+                              className={`photo-shape-tile ${active ? 'active' : ''}`}
+                              onClick={() => onApplyFrameMask(item.id)}
+                            >
+                              <Frame size={16} />
+                              <span>{item.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="photo-drawer-section">
+                    <div className="photo-section-label">Canvas Border Style</div>
+                    <div className="photo-chip-grid-3">
+                      {BORDER_STYLES.map((st) => (
+                        <button
+                          key={st.id}
+                          id={`photo-border-style-${st.id}`}
+                          type="button"
+                          className={`photo-chip-btn ${activeBorder.style === st.id ? 'active' : ''}`}
+                          onClick={() => onUpdateBorder({ style: st.id })}
+                        >
+                          {st.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {activeBorder.style !== 'none' && (
+                      <div className="photo-slider-list" style={{ marginTop: 10 }}>
+                        <div className="photo-slider-row">
+                          <div className="photo-slider-head">
+                            <span>Border Width</span>
+                            <span className="photo-slider-val mono">{activeBorder.width}px</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={1}
+                            max={100}
+                            value={activeBorder.width}
+                            onChange={(e) =>
+                              onUpdateBorder({ width: Number(e.target.value) })
+                            }
+                            className="photo-range"
+                          />
+                        </div>
+                        <div className="photo-color-row">
+                          <span>Color</span>
+                          <label className="photo-color-chip">
+                            <input
+                              type="color"
+                              value={activeBorder.color}
+                              onChange={(e) => onUpdateBorder({ color: e.target.value })}
+                            />
+                            <span className="mono">{activeBorder.color.toUpperCase()}</span>
+                          </label>
+                        </div>
+                        {activeBorder.style === 'gradient' && (
+                          <div className="photo-color-row">
+                            <span>Color 2</span>
+                            <label className="photo-color-chip">
+                              <input
+                                type="color"
+                                value={activeBorder.color2}
+                                onChange={(e) => onUpdateBorder({ color2: e.target.value })}
+                              />
+                              <span className="mono">{activeBorder.color2.toUpperCase()}</span>
+                            </label>
+                          </div>
+                        )}
+                        <div className="photo-slider-row">
+                          <div className="photo-slider-head">
+                            <span>Corner Radius</span>
+                            <span className="photo-slider-val mono">
+                              {activeBorder.cornerRadius}px
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={160}
+                            value={activeBorder.cornerRadius}
+                            onChange={(e) =>
+                              onUpdateBorder({ cornerRadius: Number(e.target.value) })
+                            }
+                            className="photo-range"
+                          />
+                        </div>
+                        {activeBorder.style === 'inner' && (
+                          <div className="photo-slider-row">
+                            <div className="photo-slider-head">
+                              <span>Inset Padding</span>
+                              <span className="photo-slider-val mono">
+                                {activeBorder.padding}px
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={100}
+                              value={activeBorder.padding}
+                              onChange={(e) =>
+                                onUpdateBorder({ padding: Number(e.target.value) })
+                              }
+                              className="photo-range"
+                            />
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               </>
             )}
 
-            {/* 5. LAYERS */}
+            {/* 8. LAYERS (Full Photoshop/PhotoCraft-style stack) */}
             {activeTab === 'layers' && (
               <>
                 <div className="photo-layers-toolbar">
@@ -511,7 +1075,7 @@ export function LeftRail({
                     onClick={onUploadImageClick}
                     title="Add image layer"
                   >
-                    <ImageIcon size={13} /> Image
+                    <ImageIcon size={12} /> Image
                   </button>
                   <button
                     type="button"
@@ -519,26 +1083,104 @@ export function LeftRail({
                     onClick={() => onAddShape('rounded-rect')}
                     title="Add shape layer"
                   >
-                    <Shapes size={13} /> Shape
+                    <Shapes size={12} /> Shape
                   </button>
                   <button
                     type="button"
                     className="photo-mini-action"
-                    onClick={() => onAddTextPreset('subheading')}
+                    onClick={onAddTextBox}
                     title="Add text layer"
                   >
-                    <Type size={13} /> Text
+                    <Type size={12} /> Text
+                  </button>
+                  <button
+                    id="photo-add-adjustment-layer-btn"
+                    type="button"
+                    className="photo-mini-action"
+                    onClick={onAddAdjustmentLayer}
+                    title="Add Adjustment Layer"
+                  >
+                    <SlidersHorizontal size={12} /> Adj
                   </button>
                 </div>
 
+                {/* Selected layer blend mode & opacity quick bar */}
+                {selectedLayer && (
+                  <div className="photo-layers-blend-bar">
+                    <select
+                      className="photo-select"
+                      value={selectedLayer.blendMode}
+                      aria-label="Layer blend mode"
+                      onChange={(e) =>
+                        onUpdateLayer(selectedLayer.id, {
+                          blendMode: e.target.value as LayerBlendMode,
+                        })
+                      }
+                    >
+                      {BLEND_MODES.map((bm) => (
+                        <option key={bm.value} value={bm.value}>
+                          {bm.label}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="photo-slider-row" style={{ marginTop: 6 }}>
+                      <div className="photo-slider-head">
+                        <span>Opacity</span>
+                        <span className="photo-slider-val mono">{selectedLayer.opacity}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={selectedLayer.opacity}
+                        onPointerDown={onBeginAdjustment}
+                        onChange={(e) =>
+                          onUpdateLayer(
+                            selectedLayer.id,
+                            { opacity: Number(e.target.value) },
+                            false,
+                          )
+                        }
+                        className="photo-range"
+                      />
+                    </div>
+                    <div className="photo-grid-3" style={{ marginTop: 6 }}>
+                      <button
+                        type="button"
+                        className={`photo-mini-action ${selectedLayer.clippedToBelow ? 'active' : ''}`}
+                        onClick={() => onToggleClippingMask(selectedLayer.id)}
+                        title="Create / Release Clipping Mask"
+                      >
+                        Clip
+                      </button>
+                      <button
+                        type="button"
+                        className="photo-mini-action"
+                        onClick={() => onMergeDown(selectedLayer.id)}
+                        title="Merge Down"
+                      >
+                        <Merge size={11} /> Merge
+                      </button>
+                      <button
+                        type="button"
+                        className="photo-mini-action"
+                        onClick={onFlattenLayers}
+                        title="Flatten all layers"
+                      >
+                        Flatten
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {topDownLayers.length === 0 ? (
                   <div className="photo-empty-state">
-                    <Sparkles size={18} />
+                    <Layers size={18} />
                     <strong>No layers yet</strong>
-                    <span>Add an image, shape, text, or pick a template.</span>
+                    <span>Add an image, shape, text, or adjustment layer.</span>
                   </div>
                 ) : (
-                  <div className="photo-layer-stack" role="list">
+                  <div className="photo-layer-stack" role="list" data-testid="photo-layer-stack">
                     {topDownLayers.map((layer, visualIdx) => {
                       const bottomIdx = layers.length - 1 - visualIdx;
                       const isSelected = layer.id === selectedLayerId;
@@ -547,6 +1189,7 @@ export function LeftRail({
                         <div
                           key={layer.id}
                           role="listitem"
+                          data-layer-id={layer.id}
                           draggable={renamingId !== layer.id}
                           onDragStart={() => setDragFromBottomIdx(bottomIdx)}
                           onDragOver={(e) => {
@@ -585,6 +1228,7 @@ export function LeftRail({
                               {layer.kind === 'image' && <ImageIcon size={12} />}
                               {layer.kind === 'text' && <Type size={12} />}
                               {layer.kind === 'shape' && <Shapes size={12} />}
+                              {layer.kind === 'adjustment' && <SlidersHorizontal size={12} />}
                             </span>
 
                             <div
@@ -618,6 +1262,7 @@ export function LeftRail({
                                 />
                               ) : (
                                 <span className="photo-layer-name" title={layer.name}>
+                                  {layer.clippedToBelow ? '↳ ' : ''}
                                   {layer.name}
                                 </span>
                               )}
@@ -653,8 +1298,7 @@ export function LeftRail({
                             onClick={(e) => e.stopPropagation()}
                           >
                             <span className="photo-layer-sub mono">
-                              z{bottomIdx + 1} · {layer.opacity}%
-                              {layer.mask?.enabled ? ' · Mask' : ''}
+                              z{bottomIdx + 1} · {layer.opacity}% · {layer.blendMode}
                             </span>
                             <div className="photo-layer-actions">
                               <button
@@ -662,7 +1306,7 @@ export function LeftRail({
                                 className="photo-row-btn"
                                 disabled={bottomIdx === layers.length - 1}
                                 onClick={() => onMoveLayerStep(layer.id, 1)}
-                                title="Move layer up (higher z-index)"
+                                title="Move layer up"
                                 aria-label="Move layer up"
                               >
                                 <ArrowUp size={12} />
@@ -672,7 +1316,7 @@ export function LeftRail({
                                 className="photo-row-btn"
                                 disabled={bottomIdx === 0}
                                 onClick={() => onMoveLayerStep(layer.id, -1)}
-                                title="Move layer down (lower z-index)"
+                                title="Move layer down"
                                 aria-label="Move layer down"
                               >
                                 <ArrowDown size={12} />

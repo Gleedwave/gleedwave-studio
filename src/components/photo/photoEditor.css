@@ -1677,3 +1677,393 @@
   color: var(--ph-danger);
   border-color: var(--ph-danger);
 }
+
+/* ============================================================
+   PhotoCraft-Grade Refactor Additions:
+   Crop Overlay, Tone Curve, Live Histogram, HSL Mixer,
+   Retouch Tools, Segmented Controls, Modals & Light/Dark Polish
+   ============================================================ */
+
+.photo-stage-viewport.is-retouching {
+  cursor: crosshair;
+}
+
+.photo-hud-dim {
+  background: transparent;
+  border: none;
+  color: var(--ph-ink);
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 3px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.photo-hud-dim:hover {
+  background: var(--ph-btn-hover);
+}
+
+.photo-prop-btn.full {
+  width: 100%;
+  justify-content: center;
+}
+
+.photo-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.photo-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.photo-chip-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.photo-chip-btn {
+  padding: 6px 6px;
+  border-radius: 7px;
+  border: 1px solid var(--ph-border);
+  background: var(--ph-btn-bg);
+  color: var(--ph-ink);
+  font-size: 0.7rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.photo-chip-btn:hover {
+  background: var(--ph-btn-hover);
+}
+
+.photo-chip-btn.active {
+  background: var(--ph-accent-soft);
+  border-color: var(--ph-accent);
+  color: var(--ph-accent);
+}
+
+.photo-seg-2,
+.photo-seg-3 {
+  display: grid;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--ph-input-bg);
+  border: 1px solid var(--ph-border);
+}
+
+.photo-seg-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.photo-seg-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.photo-seg-2 button,
+.photo-seg-3 button {
+  padding: 6px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ph-muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.photo-seg-2 button.active,
+.photo-seg-3 button.active {
+  background: var(--ph-accent);
+  color: #ffffff;
+}
+
+.photo-retouch-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.photo-shape-tile.active {
+  border-color: var(--ph-accent);
+  background: var(--ph-accent-soft);
+  color: var(--ph-accent);
+}
+
+.photo-stack-gap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.photo-inline-num {
+  width: 56px;
+  padding: 2px 5px;
+  border-radius: 5px;
+  border: 1px solid var(--ph-border);
+  background: var(--ph-input-bg);
+  color: var(--ph-ink);
+  font-size: 0.7rem;
+  text-align: right;
+}
+
+/* Tone Curve & Histogram */
+.photo-curve-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.photo-curve-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.photo-curve-tab {
+  flex: 1;
+  padding: 4px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--ph-border);
+  background: var(--ph-btn-bg);
+  color: var(--ph-muted);
+  font-size: 0.68rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.photo-curve-tab.active {
+  background: var(--ph-panel-elev);
+}
+
+.photo-curve-svg {
+  width: 100%;
+  height: 140px;
+  border-radius: 8px;
+  border: 1px solid var(--ph-border);
+  background: var(--ph-input-bg);
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.photo-histogram-canvas {
+  width: 100%;
+  height: 68px;
+  border-radius: 8px;
+  border: 1px solid var(--ph-border);
+  display: block;
+}
+
+/* 8-channel HSL Color Mixer */
+.photo-hsl-channels {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 6px;
+  padding: 4px 0;
+}
+
+.photo-hsl-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 2px solid transparent;
+  cursor: pointer;
+  margin: 0 auto;
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+
+.photo-hsl-dot.active {
+  transform: scale(1.18);
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px var(--ph-accent);
+}
+
+/* Layers Blend Bar */
+.photo-layers-blend-bar {
+  padding: 8px;
+  margin-bottom: 10px;
+  border-radius: 9px;
+  border: 1px solid var(--ph-border);
+  background: var(--ph-panel-elev);
+}
+
+.photo-mini-action.active {
+  border-color: var(--ph-accent);
+  background: var(--ph-accent-soft);
+  color: var(--ph-accent);
+}
+
+/* Interactive On-Canvas Crop Overlay */
+.photo-crop-overlay-layer {
+  position: absolute;
+  pointer-events: none;
+  z-index: 15;
+}
+
+.photo-crop-scrim {
+  position: absolute;
+  background: rgba(2, 6, 23, 0.62);
+  pointer-events: none;
+}
+
+.photo-crop-box {
+  position: absolute;
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.65);
+  pointer-events: auto;
+  cursor: move;
+  box-sizing: border-box;
+}
+
+.photo-crop-thirds-v {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.42);
+  pointer-events: none;
+}
+
+.photo-crop-thirds-h {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.42);
+  pointer-events: none;
+}
+
+.photo-crop-badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(15, 23, 42, 0.85);
+  color: #ffffff;
+  font-size: 0.66rem;
+  pointer-events: none;
+}
+
+.photo-crop-handle {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  background: #ffffff;
+  border: 2px solid #2563eb;
+  border-radius: 2px;
+  box-sizing: border-box;
+  pointer-events: auto;
+}
+
+.photo-crop-handle.handle-nw { top: -6px; left: -6px; cursor: nwse-resize; }
+.photo-crop-handle.handle-n { top: -6px; left: calc(50% - 6px); cursor: ns-resize; }
+.photo-crop-handle.handle-ne { top: -6px; right: -6px; cursor: nesw-resize; }
+.photo-crop-handle.handle-e { top: calc(50% - 6px); right: -6px; cursor: ew-resize; }
+.photo-crop-handle.handle-se { bottom: -6px; right: -6px; cursor: nwse-resize; }
+.photo-crop-handle.handle-s { bottom: -6px; left: calc(50% - 6px); cursor: ns-resize; }
+.photo-crop-handle.handle-sw { bottom: -6px; left: -6px; cursor: nesw-resize; }
+.photo-crop-handle.handle-w { top: calc(50% - 6px); left: -6px; cursor: ew-resize; }
+
+.photo-crop-floating-bar {
+  position: absolute;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 10px;
+  background: var(--ph-hud-bg);
+  border: 1px solid var(--ph-border-strong);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
+  pointer-events: auto;
+  z-index: 16;
+}
+
+.photo-crop-bar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--ph-border);
+  background: var(--ph-btn-bg);
+  color: var(--ph-ink);
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.photo-crop-bar-btn.primary {
+  background: var(--ph-accent);
+  border-color: var(--ph-accent);
+  color: #ffffff;
+}
+
+/* Modals (Export & New Project) */
+.photo-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(2, 6, 23, 0.65);
+  backdrop-filter: blur(4px);
+  display: grid;
+  place-items: center;
+  z-index: 60;
+  padding: 16px;
+}
+
+.photo-modal-card {
+  width: 100%;
+  max-width: 420px;
+  border-radius: 14px;
+  border: 1px solid var(--ph-border-strong);
+  background: var(--ph-panel);
+  color: var(--ph-ink);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+}
+
+.photo-modal-card.wide {
+  max-width: 640px;
+}
+
+.photo-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--ph-border);
+}
+
+.photo-modal-header h3 {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 700;
+}
+
+.photo-modal-body {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: 75vh;
+  overflow-y: auto;
+}
+
+.photo-modal-divider {
+  height: 1px;
+  background: var(--ph-border);
+}
+
+.photo-template-grid.modal-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}

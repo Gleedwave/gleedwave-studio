@@ -9,23 +9,17 @@ import {
 import {
   ArrowLeft,
   Download,
-  FileJson,
-  FolderOpen,
-  HelpCircle,
-  Image as ImageIcon,
   Moon,
   Redo2,
   Sun,
   Undo2,
   Upload,
+  X,
 } from 'lucide-react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { GleedwaveEmblem } from '../components/GleedwaveBrand';
 import { LazyStockPhotoPicker } from '../components/LazyStockPhotoPicker';
-import {
-  fetchStockPhotoAsFile,
-  type StockPhoto,
-} from '../lib/stockPhotos';
+import { fetchStockPhotoAsFile, type StockPhoto } from '../lib/stockPhotos';
 import { useStudioProject } from '../utils/projectStore';
 import { useBrainStore } from '../utils/brainStore';
 import {
@@ -38,22 +32,32 @@ import {
   handoffPayloadToFile,
 } from '../lib/studioHandoff';
 import type { StudioHandoffState } from '../utils/studioRouter';
+import { removeBackgroundClientSide } from '../utils/backgroundRemoval';
 import {
   DEFAULT_ADJUSTMENTS,
+  DEFAULT_DOCUMENT_BORDER,
+  DEFAULT_RETOUCH_SETTINGS,
   createLayerId,
+  type AdjustmentLayer,
   type ColorAdjustments,
+  type CropAspectPreset,
+  type CropRect,
+  type DocumentBorderConfig,
   type ExportMime,
+  type FrameMaskKind,
   type ImageLayer,
   type PhotoDocumentSnapshot,
   type PhotoLayer,
   type PhotoLeftTab,
   type PhotoProjectState,
   type PhotoTemplatePreset,
+  type RetouchBrushSettings,
+  type RetouchTool,
   type ShapeKind,
   type ShapeLayer,
   type TextLayer,
 } from '../components/photo/types';
-import { createDefaultPhotoLayers } from '../components/photo/templates';
+import { PHOTO_TEMPLATES, createDefaultPhotoLayers } from '../components/photo/templates';
 import {
   downloadDataUrl,
   downloadTextFile,
@@ -65,6 +69,15 @@ import {
 import { KonvaStage, type KonvaStageHandle } from '../components/photo/KonvaStage';
 import { LeftRail } from '../components/photo/LeftRail';
 import { PropertiesPanel } from '../components/photo/PropertiesPanel';
+import { PhotoExportModal } from '../components/photo/PhotoExportModal';
+import { computeAutoFixAdjustments } from '../components/photo/colorEngine';
+import { loadHtmlImage } from '../components/photo/renderPipeline';
+import {
+  deleteMagicWandSelection,
+  ensureDocumentFontsLoaded,
+  selectionToMaskDataUrl,
+  type MagicWandSelection,
+} from '../components/photo/retouchEngine';
 import type { TextPreset } from '../lib/textPresets';
 import '../components/photo/photoEditor.css';
 
@@ -78,6 +91,7 @@ function getInitialPhotoProjectState(): PhotoProjectState {
   cachedInitialProject = {
     version: 3,
     ...starter,
+    border: { ...DEFAULT_DOCUMENT_BORDER },
     adjustments: { ...DEFAULT_ADJUSTMENTS },
     activePresetId: null,
     theme: 'dark',
@@ -94,6 +108,8 @@ function extractSnapshot(state: PhotoProjectState): PhotoDocumentSnapshot {
     docHeight: state.docHeight,
     backgroundColor: state.backgroundColor,
     transparentBackground: state.transparentBackground,
+    backgroundGradient: state.backgroundGradient,
+    border: state.border,
     layers: state.layers,
     selectedLayerId: state.selectedLayerId,
     adjustments: state.adjustments,
@@ -109,6 +125,23 @@ function slugifyFilename(name: string): string {
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '') || 'gleedwave-photo'
   );
+}
+
+function getAspectRatioValue(preset: CropAspectPreset): number | null {
+  switch (preset) {
+    case '1:1':
+      return 1;
+    case '4:5':
+      return 4 / 5;
+    case '16:9':
+      return 16 / 9;
+    case '9:16':
+      return 9 / 16;
+    case '3:2':
+      return 3 / 2;
+    default:
+      return null;
+  }
 }
 
 export default function PhotoPage() {
@@ -152,18 +185,31 @@ export default function PhotoPage() {
   const locationHandoffRef = useRef(false);
 
   const navigate = useNavigate();
-  const [topNavMode, setTopNavMode] = useState<'new' | 'library' | 'edit' | 'save' | 'share'>('edit');
-  const [leftTab, setLeftTab] = useState<PhotoLeftTab>('adjustments');
+  const [topNavMode, setTopNavMode] = useState<'new' | 'library' | 'edit' | 'export'>('edit');
+  const [leftTab, setLeftTab] = useState<PhotoLeftTab>('transform');
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [rightCollapsed, setRightCollapsed] = useState(false);
   const [showBefore, setShowBefore] = useState(false);
-  const [defaultFontFamily, setDefaultFontFamily] = useState<string>(
-    activeKit.fonts.heading || '"Space Grotesk", sans-serif',
-  );
   const [past, setPast] = useState<PhotoDocumentSnapshot[]>([]);
   const [future, setFuture] = useState<PhotoDocumentSnapshot[]>([]);
   const [toast, setToast] = useState<string | null>(null);
   const [stockPickerOpen, setStockPickerOpen] = useState(false);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [newProjectModalOpen, setNewProjectModalOpen] = useState(false);
+
+  // Interactive Transform / Crop / Straighten state
+  const [cropRect, setCropRect] = useState<CropRect | null>(null);
+  const [cropAspect, setCropAspect] = useState<CropAspectPreset>('free');
+  const [straightenDeg, setStraightenDeg] = useState(0);
+
+  // Interactive Retouch state
+  const [activeTool, setActiveTool] = useState<RetouchTool>('select');
+  const [brushSettings, setBrushSettings] = useState<RetouchBrushSettings>(
+    DEFAULT_RETOUCH_SETTINGS,
+  );
+  const [cloneSourcePickMode, setCloneSourcePickMode] = useState(false);
+  const [magicSelection, setMagicSelection] = useState<MagicWandSelection | null>(null);
+  const [bgRemovalStatus, setBgRemovalStatus] = useState<string | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -193,7 +239,7 @@ export default function PhotoPage() {
   futureRef.current = future;
 
   // ============================================================
-  // Undo / Redo History Engine (React 19 StrictMode-pure)
+  // Undo / Redo History Engine
   // ============================================================
 
   const commitDocChange = useCallback(
@@ -252,7 +298,7 @@ export default function PhotoPage() {
   }, [setProjectState]);
 
   // ============================================================
-  // Layer CRUD & Z-Index Operations
+  // Layer CRUD & Stack Operations
   // ============================================================
 
   const handleUpdateLayer = useCallback(
@@ -348,10 +394,347 @@ export default function PhotoPage() {
     [commitDocChange],
   );
 
+  const handleAddAdjustmentLayer = useCallback(() => {
+    const adjLayer: AdjustmentLayer = {
+      id: createLayerId('adj'),
+      name: `Adjustment ${state.layers.length + 1}`,
+      kind: 'adjustment',
+      visible: true,
+      locked: false,
+      opacity: 100,
+      blendMode: 'normal',
+      x: 0,
+      y: 0,
+      width: state.docWidth,
+      height: state.docHeight,
+      rotation: 0,
+      flipX: false,
+      flipY: false,
+      adjustments: { contrast: 12, vibrance: 10 },
+      activeLut: null,
+    };
+    commitDocChange((prev) => ({
+      ...prev,
+      layers: [...prev.layers, adjLayer],
+      selectedLayerId: adjLayer.id,
+    }));
+    setRightCollapsed(false);
+    showToast('Added Adjustment Layer.');
+  }, [state.layers.length, state.docWidth, state.docHeight, commitDocChange, showToast]);
+
+  const handleToggleClippingMask = useCallback(
+    (id: string) => {
+      const target = state.layers.find((l) => l.id === id);
+      if (!target) return;
+      handleUpdateLayer(id, { clippedToBelow: !target.clippedToBelow });
+      showToast(
+        !target.clippedToBelow ? 'Clipping Mask enabled.' : 'Clipping Mask released.',
+      );
+    },
+    [state.layers, handleUpdateLayer, showToast],
+  );
+
+  const handleFlattenLayers = useCallback(async () => {
+    await ensureDocumentFontsLoaded(state.layers);
+    const dataUrl = stageRef.current?.exportImage({
+      mime: 'image/png',
+      quality: 1,
+      pixelRatio: 1,
+    });
+    if (!dataUrl) return;
+    const flatLayer: ImageLayer = {
+      id: createLayerId('img'),
+      name: 'Flattened Image',
+      kind: 'image',
+      visible: true,
+      locked: false,
+      opacity: 100,
+      blendMode: 'normal',
+      x: 0,
+      y: 0,
+      width: state.docWidth,
+      height: state.docHeight,
+      rotation: 0,
+      flipX: false,
+      flipY: false,
+      src: dataUrl,
+      naturalWidth: state.docWidth,
+      naturalHeight: state.docHeight,
+    };
+    commitDocChange((prev) => ({
+      ...prev,
+      layers: [flatLayer],
+      selectedLayerId: flatLayer.id,
+      adjustments: { ...DEFAULT_ADJUSTMENTS },
+      activePresetId: null,
+    }));
+    showToast('Flattened all layers into a single image.');
+  }, [state.layers, state.docWidth, state.docHeight, commitDocChange, showToast]);
+
+  const handleMergeDown = useCallback(
+    (id: string) => {
+      const idx = state.layers.findIndex((l) => l.id === id);
+      if (idx <= 0) {
+        showToast('Select a layer above another layer to Merge Down.');
+        return;
+      }
+      void handleFlattenLayers();
+    },
+    [state.layers, handleFlattenLayers, showToast],
+  );
+
+  // ============================================================
+  // Transform / Edit Tools: Auto-Fix, Crop, Rotate, Flip, Straighten, Resize, Skew
+  // ============================================================
+
+  const handleAutoFix = useCallback(async () => {
+    if (!targetImageLayer) {
+      showToast('Import an image layer first.');
+      return;
+    }
+    try {
+      const img = await loadHtmlImage(targetImageLayer.src);
+      const autoAdj = computeAutoFixAdjustments(img);
+      const targetId = targetImageLayer.id;
+      setShowBefore(false);
+      commitDocChange((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) =>
+          l.id === targetId && l.kind === 'image'
+            ? { ...l, adjustments: { ...(l.adjustments ?? {}), ...autoAdj } }
+            : l,
+        ),
+      }));
+      showToast('Applied Auto-Fix (auto-levels, contrast & vibrance).');
+    } catch {
+      showToast('Could not analyze image for Auto-Fix.');
+    }
+  }, [targetImageLayer, commitDocChange, showToast]);
+
+  const handleStartCrop = useCallback(() => {
+    setActiveTool('select');
+    setLeftTab('transform');
+    setLeftCollapsed(false);
+    const padX = Math.round(state.docWidth * 0.08);
+    const padY = Math.round(state.docHeight * 0.08);
+    setCropAspect('free');
+    setCropRect({
+      x: padX,
+      y: padY,
+      width: Math.max(64, state.docWidth - padX * 2),
+      height: Math.max(64, state.docHeight - padY * 2),
+    });
+  }, [state.docWidth, state.docHeight]);
+
+  const handleChangeCropAspect = useCallback(
+    (aspect: CropAspectPreset) => {
+      setCropAspect(aspect);
+      const ratio = getAspectRatioValue(aspect);
+      if (!ratio || !cropRect) return;
+      let w = cropRect.width;
+      let h = Math.round(w / ratio);
+      if (h > state.docHeight) {
+        h = state.docHeight;
+        w = Math.round(h * ratio);
+      }
+      if (w > state.docWidth) {
+        w = state.docWidth;
+        h = Math.round(w / ratio);
+      }
+      setCropRect({
+        x: Math.round((state.docWidth - w) / 2),
+        y: Math.round((state.docHeight - h) / 2),
+        width: Math.max(32, w),
+        height: Math.max(32, h),
+      });
+    },
+    [cropRect, state.docWidth, state.docHeight],
+  );
+
+  const handleApplyCrop = useCallback(() => {
+    if (!cropRect) return;
+    const { x, y, width, height } = cropRect;
+    setCropRect(null);
+    commitDocChange((prev) => ({
+      ...prev,
+      docWidth: width,
+      docHeight: height,
+      layers: prev.layers.map((l) => ({
+        ...l,
+        x: Math.round(l.x - x),
+        y: Math.round(l.y - y),
+      })),
+    }));
+    window.requestAnimationFrame(() => stageRef.current?.fitToScreen(width, height));
+    showToast(`Cropped canvas to ${width} × ${height}px.`);
+  }, [cropRect, commitDocChange, showToast]);
+
+  const handleRotate90 = useCallback(
+    (dir: -1 | 1) => {
+      const target = selectedLayer ?? targetImageLayer;
+      if (!target || target.kind === 'adjustment') return;
+      const nextRot = (target.rotation + dir * 90 + 360) % 360;
+      handleUpdateLayer(target.id, { rotation: nextRot });
+      showToast(`Rotated ${dir > 0 ? '90° CW' : '90° CCW'}.`);
+    },
+    [selectedLayer, targetImageLayer, handleUpdateLayer, showToast],
+  );
+
+  const handleFlip = useCallback(
+    (axis: 'x' | 'y') => {
+      const target = selectedLayer ?? targetImageLayer;
+      if (!target || target.kind === 'adjustment') return;
+      handleUpdateLayer(
+        target.id,
+        axis === 'x' ? { flipX: !target.flipX } : { flipY: !target.flipY },
+      );
+      showToast(`Flipped ${axis === 'x' ? 'horizontally' : 'vertically'}.`);
+    },
+    [selectedLayer, targetImageLayer, handleUpdateLayer, showToast],
+  );
+
+  const handleApplyStraighten = useCallback(() => {
+    const target = targetImageLayer;
+    if (!target || Math.abs(straightenDeg) < 0.05) return;
+    const nextRot = Math.round((target.rotation + straightenDeg) * 10) / 10;
+    setStraightenDeg(0);
+    handleUpdateLayer(target.id, { rotation: nextRot });
+    showToast(`Applied straighten (${straightenDeg.toFixed(1)}°).`);
+  }, [targetImageLayer, straightenDeg, handleUpdateLayer, showToast]);
+
+  const handleResampleResize = useCallback(
+    (newW: number, newH: number) => {
+      const clampedW = Math.max(64, Math.min(8192, Math.round(newW)));
+      const clampedH = Math.max(64, Math.min(8192, Math.round(newH)));
+      const sx = clampedW / Math.max(1, state.docWidth);
+      const sy = clampedH / Math.max(1, state.docHeight);
+      commitDocChange((prev) => ({
+        ...prev,
+        docWidth: clampedW,
+        docHeight: clampedH,
+        layers: prev.layers.map((l) => {
+          const base = {
+            ...l,
+            x: Math.round(l.x * sx),
+            y: Math.round(l.y * sy),
+            width: Math.max(8, Math.round(l.width * sx)),
+            height: Math.max(8, Math.round(l.height * sy)),
+          };
+          if (l.kind === 'text') {
+            return {
+              ...base,
+              fontSize: Math.max(8, Math.round(l.fontSize * Math.min(sx, sy))),
+            };
+          }
+          return base;
+        }),
+      }));
+      window.requestAnimationFrame(() => stageRef.current?.fitToScreen(clampedW, clampedH));
+      showToast(`Resized canvas to ${clampedW} × ${clampedH}px.`);
+    },
+    [state.docWidth, state.docHeight, commitDocChange, showToast],
+  );
+
+  const handleUpdateSkew = useCallback(
+    (skewX: number, skewY: number) => {
+      const target = selectedLayer ?? targetImageLayer;
+      if (!target || target.kind === 'adjustment') return;
+      handleUpdateLayer(target.id, { skewX, skewY }, false);
+    },
+    [selectedLayer, targetImageLayer, handleUpdateLayer],
+  );
+
+  // ============================================================
+  // Retouching & Background Removal
+  // ============================================================
+
+  const handleCommitRetouchImage = useCallback(
+    (layerId: string, dataUrl: string, w: number, h: number) => {
+      handleUpdateLayer(layerId, { src: dataUrl, naturalWidth: w, naturalHeight: h }, true);
+    },
+    [handleUpdateLayer],
+  );
+
+  const handleDeleteMagicSelection = useCallback(async () => {
+    if (!magicSelection || !targetImageLayer) return;
+    const img = await loadHtmlImage(targetImageLayer.src);
+    const c = document.createElement('canvas');
+    c.width = img.naturalWidth || targetImageLayer.naturalWidth;
+    c.height = img.naturalHeight || targetImageLayer.naturalHeight;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return;
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    const nextUrl = deleteMagicWandSelection(c, magicSelection);
+    setMagicSelection(null);
+    handleUpdateLayer(targetImageLayer.id, { src: nextUrl }, true);
+    showToast('Deleted selected pixels.');
+  }, [magicSelection, targetImageLayer, handleUpdateLayer, showToast]);
+
+  const handleMaskMagicSelection = useCallback(
+    (keepSelected: boolean) => {
+      if (!magicSelection || !targetImageLayer) return;
+      const maskDataUrl = selectionToMaskDataUrl(magicSelection, keepSelected);
+      setMagicSelection(null);
+      handleUpdateLayer(
+        targetImageLayer.id,
+        {
+          mask: {
+            enabled: true,
+            inverted: false,
+            feather: 1,
+            maskDataUrl,
+            width: magicSelection.width,
+            height: magicSelection.height,
+          },
+        },
+        true,
+      );
+      showToast(keepSelected ? 'Masked to selection.' : 'Masked out selection.');
+    },
+    [magicSelection, targetImageLayer, handleUpdateLayer, showToast],
+  );
+
+  const handleRemoveBackground = useCallback(async () => {
+    if (!targetImageLayer) return;
+    try {
+      setBgRemovalStatus('Segmenting…');
+      const res = await fetch(targetImageLayer.src);
+      const blob = await res.blob();
+      const result = await removeBackgroundClientSide(blob, (p) => {
+        setBgRemovalStatus(`${p.message} (${Math.round(p.percent)}%)`);
+      });
+      handleUpdateLayer(
+        targetImageLayer.id,
+        {
+          src: result.dataUrl,
+          naturalWidth: result.width,
+          naturalHeight: result.height,
+        },
+        true,
+      );
+      setProjectState((prev) => ({ ...prev, transparentBackground: true }));
+      showToast('Background removed cleanly.');
+    } catch {
+      showToast('Could not remove background on this image.');
+    } finally {
+      setBgRemovalStatus(null);
+    }
+  }, [targetImageLayer, handleUpdateLayer, setProjectState, showToast]);
+
+  // ============================================================
+  // Shapes, Frames, Borders & Text (105 Presets + Text Box)
+  // ============================================================
+
   const handleAddShape = useCallback(
     (kind: ShapeKind) => {
-      const w = kind === 'line' ? 320 : 220;
-      const h = kind === 'line' ? 24 : 220;
+      setActiveTool('select');
+      const isLinear = kind === 'line' || kind === 'arrow';
+      const w = isLinear ? 320 : kind === 'badge' ? 240 : 220;
+      const h = isLinear ? 32 : kind === 'badge' ? 68 : kind === 'ellipse' ? 160 : 220;
+      const center = stageRef.current?.getViewportCenter() ?? {
+        x: Math.round(state.docWidth / 2),
+        y: Math.round(state.docHeight / 2),
+      };
       const shapeLayer: ShapeLayer = {
         id: createLayerId('shape'),
         name: `${kind.replace('-', ' ')} ${state.layers.length + 1}`,
@@ -361,17 +744,17 @@ export default function PhotoPage() {
         locked: false,
         opacity: 100,
         blendMode: 'normal',
-        x: Math.round((state.docWidth - w) / 2),
-        y: Math.round((state.docHeight - h) / 2),
+        x: Math.round(center.x - w / 2),
+        y: Math.round(center.y - h / 2),
         width: w,
         height: h,
         rotation: 0,
         flipX: false,
         flipY: false,
         fillColor: activeKit.accentColor || '#3b82f6',
-        fillEnabled: kind !== 'line',
-        strokeColor: '#ffffff',
-        strokeWidth: kind === 'line' ? 4 : 0,
+        fillEnabled: !isLinear,
+        strokeColor: isLinear ? activeKit.accentColor || '#38bdf8' : '#ffffff',
+        strokeWidth: isLinear ? 5 : 0,
         cornerRadius: kind === 'rounded-rect' ? 24 : 0,
         sides: kind === 'polygon' ? 6 : 5,
       };
@@ -380,176 +763,160 @@ export default function PhotoPage() {
         layers: [...prev.layers, shapeLayer],
         selectedLayerId: shapeLayer.id,
       }));
+      setRightCollapsed(false);
     },
     [state.docWidth, state.docHeight, state.layers.length, activeKit.accentColor, commitDocChange],
   );
 
-  const handleAddTextPreset = useCallback(
-    (preset: 'heading' | 'subheading' | 'body' | 'tag' | 'quote') => {
-      const presets: Record<
-        typeof preset,
-        {
-          name: string;
-          text: string;
-          fontSize: number;
-          fontWeight: number;
-          fontStyle: 'normal' | 'italic';
-          fontFamily: string;
-          letterSpacing: number;
-          width: number;
-          height: number;
-        }
-      > = {
-        heading: {
-          name: 'Heading',
-          text: 'Bold Display Headline',
-          fontSize: 72,
-          fontWeight: 700,
-          fontStyle: 'normal',
-          fontFamily: defaultFontFamily,
-          letterSpacing: -1,
-          width: Math.min(720, Math.round(state.docWidth * 0.72)),
-          height: 110,
-        },
-        subheading: {
-          name: 'Subheading',
-          text: 'Clean Studio Subheading',
-          fontSize: 38,
-          fontWeight: 600,
-          fontStyle: 'normal',
-          fontFamily: defaultFontFamily,
-          letterSpacing: -0.4,
-          width: Math.min(540, Math.round(state.docWidth * 0.58)),
-          height: 70,
-        },
-        body: {
-          name: 'Body Text',
-          text: 'Double-click any text layer on the stage to edit directly inline.',
-          fontSize: 22,
-          fontWeight: 400,
-          fontStyle: 'normal',
-          fontFamily: activeKit.fonts.body || '"Inter", sans-serif',
-          letterSpacing: 0,
-          width: Math.min(480, Math.round(state.docWidth * 0.52)),
-          height: 74,
-        },
-        tag: {
-          name: 'Monospace Tag',
-          text: 'STUDIO EDITION · 01',
-          fontSize: 15,
-          fontWeight: 600,
-          fontStyle: 'normal',
-          fontFamily: '"JetBrains Mono", monospace',
-          letterSpacing: 2.2,
-          width: 300,
-          height: 36,
-        },
-        quote: {
-          name: 'Pull Quote',
-          text: '“Light reveals texture.”',
-          fontSize: 44,
-          fontWeight: 600,
-          fontStyle: 'italic',
-          fontFamily: '"Playfair Display", Georgia, serif',
-          letterSpacing: -0.5,
-          width: Math.min(580, Math.round(state.docWidth * 0.6)),
-          height: 80,
-        },
-      };
+  const handleApplyFrameMask = useCallback(
+    (frameMask: FrameMaskKind) => {
+      if (!targetImageLayer) return;
+      handleUpdateLayer(targetImageLayer.id, { frameMask });
+      showToast(frameMask === 'none' ? 'Cleared photo frame mask.' : `Applied ${frameMask} frame.`);
+    },
+    [targetImageLayer, handleUpdateLayer, showToast],
+  );
 
-      const cfg = presets[preset];
-      const textLayer: TextLayer = {
-        id: createLayerId('text'),
-        name: cfg.name,
-        kind: 'text',
-        visible: true,
-        locked: false,
-        opacity: 100,
-        blendMode: 'normal',
-        x: Math.round((state.docWidth - cfg.width) / 2),
-        y: Math.round((state.docHeight - cfg.height) / 2),
-        width: cfg.width,
-        height: cfg.height,
-        rotation: 0,
-        flipX: false,
-        flipY: false,
-        text: cfg.text,
-        fontFamily: cfg.fontFamily,
-        fontSize: cfg.fontSize,
-        fontWeight: cfg.fontWeight,
-        fontStyle: cfg.fontStyle,
-        color: state.backgroundColor === '#ffffff' || state.backgroundColor === '#f8fafc' ? '#0f172a' : '#ffffff',
-        align: 'center',
-        lineHeight: 1.18,
-        letterSpacing: cfg.letterSpacing,
-      };
-
+  const handleUpdateBorder = useCallback(
+    (patch: Partial<DocumentBorderConfig>) => {
       commitDocChange((prev) => ({
         ...prev,
-        layers: [...prev.layers, textLayer],
-        selectedLayerId: textLayer.id,
+        border: { ...DEFAULT_DOCUMENT_BORDER, ...(prev.border ?? {}), ...patch },
       }));
     },
-    [
-      defaultFontFamily,
-      state.docWidth,
-      state.docHeight,
-      state.backgroundColor,
-      activeKit.fonts.body,
-      commitDocChange,
-    ],
+    [commitDocChange],
   );
+
+  const handleAddTextBox = useCallback(() => {
+    setActiveTool('select');
+    const w = Math.min(620, Math.round(state.docWidth * 0.65));
+    const h = 96;
+    const center = stageRef.current?.getViewportCenter() ?? {
+      x: Math.round(state.docWidth / 2),
+      y: Math.round(state.docHeight / 2),
+    };
+    const textLayer: TextLayer = {
+      id: createLayerId('text'),
+      name: `Text ${state.layers.filter((l) => l.kind === 'text').length + 1}`,
+      kind: 'text',
+      visible: true,
+      locked: false,
+      opacity: 100,
+      blendMode: 'normal',
+      x: Math.round(center.x - w / 2),
+      y: Math.round(center.y - h / 2),
+      width: w,
+      height: h,
+      rotation: 0,
+      flipX: false,
+      flipY: false,
+      text: 'Double-click to edit text',
+      fontFamily: activeKit.fonts.heading || '"Space Grotesk", sans-serif',
+      fontSize: 54,
+      fontWeight: 700,
+      fontStyle: 'normal',
+      color:
+        state.backgroundColor === '#ffffff' || state.backgroundColor === '#f8fafc'
+          ? '#0f172a'
+          : '#ffffff',
+      align: 'center',
+      lineHeight: 1.18,
+      letterSpacing: -0.5,
+    };
+    commitDocChange((prev) => ({
+      ...prev,
+      layers: [...prev.layers, textLayer],
+      selectedLayerId: textLayer.id,
+    }));
+    setRightCollapsed(false);
+    showToast('Added text box. Double-click on canvas to edit inline.');
+  }, [
+    state.docWidth,
+    state.docHeight,
+    state.layers,
+    state.backgroundColor,
+    activeKit.fonts.heading,
+    commitDocChange,
+    showToast,
+  ]);
 
   const handleAddStyledTextPreset = useCallback(
     (preset: TextPreset) => {
-      const scale = Math.max(0.75, Math.min(1.5, state.docWidth / 1080));
-      const totalH = preset.lines.reduce((acc, l) => acc + Math.round(l.fontSize * scale * 1.25), 0);
-      let cursorY = Math.round((state.docHeight - totalH) / 2);
+      setActiveTool('select');
+      const scale = Math.max(0.75, Math.min(1.4, state.docWidth / 1080));
+      const totalH = preset.lines.reduce(
+        (acc, l) => acc + Math.round(l.fontSize * scale * 1.32),
+        0,
+      );
+      const center = stageRef.current?.getViewportCenter() ?? {
+        x: Math.round(state.docWidth / 2),
+        y: Math.round(state.docHeight / 2),
+      };
+      let cursorY = Math.round(center.y - totalH / 2);
 
       const newLayers: TextLayer[] = preset.lines.map((line, idx) => {
         const fontSize = Math.round(line.fontSize * scale);
-        const h = Math.max(44, Math.round(fontSize * 1.32));
+        const padX = line.backgroundColor ? Math.round((line.paddingX ?? 16) * scale) : 0;
+        const padY = line.backgroundColor ? Math.round((line.paddingY ?? 8) * scale) : 0;
+        const h = Math.max(48, Math.round(fontSize * 1.34) + padY * 2);
         const w = Math.min(
-          Math.round(state.docWidth * 0.84),
-          Math.max(260, Math.round(line.text.length * fontSize * 0.72 + 56)),
+          Math.round(state.docWidth * 0.86),
+          Math.max(260, Math.round(line.text.length * fontSize * 0.72 + 56 + padX * 2)),
         );
         const layer: TextLayer = {
           id: createLayerId('text'),
-          name: `${preset.name} ${idx + 1}`,
+          name: `${preset.name}${preset.lines.length > 1 ? ` ${idx + 1}` : ''}`,
           kind: 'text',
           visible: true,
           locked: false,
           opacity: 100,
           blendMode: 'normal',
-          x: Math.round((state.docWidth - w) / 2),
+          x: Math.round(center.x - w / 2),
           y: cursorY,
           width: w,
           height: h,
           rotation: line.rotation ?? 0,
           flipX: false,
           flipY: false,
-          text: line.uppercase ? line.text.toUpperCase() : line.text,
+          text: line.text,
+          textTransform: line.uppercase ? 'uppercase' : 'none',
           fontFamily: line.fontFamily,
           fontSize,
           fontWeight: line.fontWeight,
           fontStyle: line.italic ? 'italic' : 'normal',
           color: line.color,
           align: 'center',
-          lineHeight: 1.12,
+          lineHeight: 1.15,
           letterSpacing: line.letterSpacing ?? 0,
           strokeColor: line.strokeColor,
           strokeWidth: line.strokeWidth,
+          bgEnabled: Boolean(line.backgroundColor),
+          bgColor: line.backgroundColor,
+          bgPaddingX: padX || 14,
+          bgPaddingY: padY || 6,
+          bgRadius: line.borderRadius ?? 12,
+          shadow: line.shadowColor
+            ? {
+                enabled: true,
+                color: line.shadowColor,
+                blur: line.shadowBlur ?? 12,
+                offsetX: line.shadowOffsetX ?? 0,
+                offsetY: line.shadowOffsetY ?? 4,
+                opacity: 0.75,
+              }
+            : undefined,
         };
-        cursorY += h + Math.round(4 * scale);
+        cursorY += h + Math.round(6 * scale);
         return layer;
       });
 
       commitDocChange((prev) => ({
         ...prev,
         layers: [...prev.layers, ...newLayers],
-        selectedLayerId: newLayers[newLayers.length - 1]?.id ?? prev.selectedLayerId,
+        selectedLayerId: newLayers[0]?.id ?? prev.selectedLayerId,
       }));
-      showToast(`Added "${preset.name}" text preset`);
+      setRightCollapsed(false);
+      showToast(`Added "${preset.name}" text preset.`);
     },
     [state.docWidth, state.docHeight, commitDocChange, showToast],
   );
@@ -590,7 +957,7 @@ export default function PhotoPage() {
             added.push(layer);
           }
         } catch {
-          // Skip unreadable image cleanly
+          // Skip unreadable file
         }
       }
 
@@ -646,7 +1013,6 @@ export default function PhotoPage() {
     }
   };
 
-  // Support incoming file handoff via router state or ?handoff=<id>
   useEffect(() => {
     if (locationHandoffRef.current) return;
     const handoff = location.state as StudioHandoffState | null;
@@ -676,7 +1042,7 @@ export default function PhotoPage() {
   }, [handoffIdParam, setProjectName, importImageFiles, setSearchParams]);
 
   // ============================================================
-  // Templates, Adjustments, JSON Save/Load, PNG/JPG Export
+  // Templates, Adjustments, LUTs, JSON Save/Load, Export
   // ============================================================
 
   const handleApplyTemplate = useCallback(
@@ -688,6 +1054,7 @@ export default function PhotoPage() {
         docHeight: tpl.docHeight,
         backgroundColor: tpl.backgroundColor,
         transparentBackground: Boolean(tpl.transparentBackground),
+        border: { ...DEFAULT_DOCUMENT_BORDER },
         layers,
         selectedLayerId: layers[layers.length - 1]?.id ?? null,
         adjustments: {
@@ -696,6 +1063,8 @@ export default function PhotoPage() {
         },
         activePresetId: null,
       }));
+      setNewProjectModalOpen(false);
+      setTopNavMode('edit');
       window.requestAnimationFrame(() =>
         stageRef.current?.fitToScreen(tpl.docWidth, tpl.docHeight),
       );
@@ -704,40 +1073,18 @@ export default function PhotoPage() {
     [commitDocChange, showToast],
   );
 
-  const handleResizeCanvas = useCallback(
-    (docWidth: number, docHeight: number) => {
-      commitDocChange((prev) => ({
-        ...prev,
-        docWidth,
-        docHeight,
-      }));
-      window.requestAnimationFrame(() => stageRef.current?.fitToScreen(docWidth, docHeight));
-    },
-    [commitDocChange],
-  );
-
   const handleChangeAdjustment = useCallback(
-    (key: keyof ColorAdjustments, value: number) => {
+    <K extends keyof ColorAdjustments>(key: K, value: ColorAdjustments[K]) => {
       if (!targetImageLayer) return;
       const targetId = targetImageLayer.id;
       setProjectState((prev) => ({
         ...prev,
         layers: prev.layers.map((l) => {
           if (l.id !== targetId || l.kind !== 'image') return l;
-          const cur = l.adjustments ?? {};
           const nextAdj: Partial<ColorAdjustments> = {
-            exposure: cur.exposure ?? 0,
-            contrast: cur.contrast ?? 0,
-            highlights: cur.highlights ?? 0,
-            shadows: cur.shadows ?? 0,
-            temperature: cur.temperature ?? 0,
-            tint: cur.tint ?? 0,
-            vibrance: cur.vibrance ?? 0,
-            saturation: cur.saturation ?? 0,
-            ...cur,
+            ...(l.adjustments ?? {}),
             [key]: value,
           };
-          // Keep custom .cube LUT active while fine-tuning sliders; clear parametric preset highlight
           const keepLut = l.activeLut?.cubeLut ? l.activeLut : null;
           return {
             ...l,
@@ -763,16 +1110,7 @@ export default function PhotoPage() {
           if (preset.cubeLut) {
             return {
               ...l,
-              adjustments: {
-                exposure: 0,
-                contrast: 0,
-                highlights: 0,
-                shadows: 0,
-                temperature: 0,
-                tint: 0,
-                vibrance: 0,
-                saturation: 0,
-              },
+              adjustments: { ...DEFAULT_ADJUSTMENTS },
               activeLut: {
                 id: preset.id,
                 name: preset.name,
@@ -811,10 +1149,7 @@ export default function PhotoPage() {
           if (l.id !== targetId || l.kind !== 'image' || !l.activeLut) return l;
           return {
             ...l,
-            activeLut: {
-              ...l.activeLut,
-              intensity,
-            },
+            activeLut: { ...l.activeLut, intensity },
             adjustments:
               presetObj && !presetObj.cubeLut
                 ? scalePhotoAdjustments(presetObj.photoAdjustments, intensity)
@@ -863,20 +1198,7 @@ export default function PhotoPage() {
       adjustments: { ...DEFAULT_ADJUSTMENTS },
       layers: prev.layers.map((l) =>
         l.id === targetId && l.kind === 'image'
-          ? {
-              ...l,
-              adjustments: {
-                exposure: 0,
-                contrast: 0,
-                highlights: 0,
-                shadows: 0,
-                temperature: 0,
-                tint: 0,
-                vibrance: 0,
-                saturation: 0,
-              },
-              activeLut: null,
-            }
+          ? { ...l, adjustments: { ...DEFAULT_ADJUSTMENTS }, activeLut: null }
           : l,
       ),
     }));
@@ -897,10 +1219,7 @@ export default function PhotoPage() {
       try {
         const text = await file.text();
         const { name, snapshot } = parsePhotoDocumentJSON(text);
-        commitDocChange((prev) => ({
-          ...prev,
-          ...snapshot,
-        }));
+        commitDocChange((prev) => ({ ...prev, ...snapshot }));
         if (name) setProjectName(name);
         window.requestAnimationFrame(() =>
           stageRef.current?.fitToScreen(snapshot.docWidth, snapshot.docHeight),
@@ -913,22 +1232,25 @@ export default function PhotoPage() {
     [commitDocChange, setProjectName, showToast],
   );
 
-  const handleExport = useCallback(
-    (mime: ExportMime) => {
+  const handleExportWithOptions = useCallback(
+    async ({ mime, quality, scale }: { mime: ExportMime; quality: number; scale: 1 | 2 | 3 }) => {
+      await ensureDocumentFontsLoaded(state.layers);
       const dataUrl = stageRef.current?.exportImage({
         mime,
-        quality: state.exportQuality,
-        pixelRatio: 1,
+        quality,
+        pixelRatio: scale,
       });
       if (!dataUrl) {
         showToast('Could not export stage image.');
         return;
       }
-      const ext = mime === 'image/jpeg' ? 'jpg' : 'png';
+      const ext = mime === 'image/jpeg' ? 'jpg' : mime === 'image/webp' ? 'webp' : 'png';
       downloadDataUrl(`${slugifyFilename(projectName)}.${ext}`, dataUrl);
-      showToast(`Exported ${ext.toUpperCase()} (${state.docWidth}×${state.docHeight}px).`);
+      showToast(
+        `Exported ${ext.toUpperCase()} (${state.docWidth * scale}×${state.docHeight * scale}px).`,
+      );
     },
-    [state.exportQuality, state.docWidth, state.docHeight, projectName, showToast],
+    [state.layers, state.docWidth, state.docHeight, projectName, showToast],
   );
 
   // ============================================================
@@ -978,7 +1300,13 @@ export default function PhotoPage() {
         return;
       }
       if (e.key === 'Escape') {
-        setProjectState((prev) => ({ ...prev, selectedLayerId: null }));
+        if (cropRect) {
+          setCropRect(null);
+        } else if (activeTool !== 'select') {
+          setActiveTool('select');
+        } else {
+          setProjectState((prev) => ({ ...prev, selectedLayerId: null }));
+        }
         return;
       }
       if (key === '0') {
@@ -988,6 +1316,7 @@ export default function PhotoPage() {
       }
       if (
         selectedLayer &&
+        selectedLayer.kind !== 'adjustment' &&
         !selectedLayer.locked &&
         ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)
       ) {
@@ -1006,6 +1335,8 @@ export default function PhotoPage() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     selectedLayer,
+    cropRect,
+    activeTool,
     handleUndo,
     handleRedo,
     handleDuplicateLayer,
@@ -1014,14 +1345,6 @@ export default function PhotoPage() {
     handleUpdateLayer,
     setProjectState,
   ]);
-
-  const brandSwatches = useMemo(
-    () =>
-      [activeKit.accentColor, activeKit.secondaryColor, activeKit.textColor].filter(
-        (c): c is string => Boolean(c),
-      ),
-    [activeKit],
-  );
 
   return (
     <div className={`photo-pro-shell photo-ws photo-v2-slate ${state.theme}`}>
@@ -1051,7 +1374,7 @@ export default function PhotoPage() {
         style={{ display: 'none' }}
       />
 
-      {/* Sleek Dark Slate Top Navigation Bar */}
+      {/* Clean, Non-Duplicated Top Header Bar */}
       <header className="photo-v2-topbar" aria-label="Gleedwave Photo Navigation">
         <div className="photo-v2-top-left">
           <button
@@ -1074,18 +1397,19 @@ export default function PhotoPage() {
             aria-label="Document Title"
             placeholder="Untitled Photo"
           />
-          <span className="photo-v2-save-pill">{saveStatus === 'saving' ? 'Saving…' : 'Saved'}</span>
+          <span className="photo-v2-save-pill">
+            {saveStatus === 'saving' ? 'Saving…' : 'Saved'}
+          </span>
         </div>
 
-        {/* Horizontal Mode Tabs [ New | Library | Edit | Save | Share ] */}
+        {/* [ New | Library | Edit | Export / Share ] */}
         <nav className="photo-v2-mode-tabs" role="tablist" aria-label="Photo Modes">
           {(
             [
               { id: 'new', label: 'New' },
               { id: 'library', label: 'Library' },
               { id: 'edit', label: 'Edit' },
-              { id: 'save', label: 'Save' },
-              { id: 'share', label: 'Share' },
+              { id: 'export', label: 'Export / Share' },
             ] as const
           ).map((tab) => (
             <button
@@ -1098,17 +1422,13 @@ export default function PhotoPage() {
               onClick={() => {
                 setTopNavMode(tab.id);
                 if (tab.id === 'new') {
-                  setLeftTab('templates');
-                  setLeftCollapsed(false);
+                  setNewProjectModalOpen(true);
                 } else if (tab.id === 'library') {
                   setStockPickerOpen(true);
                 } else if (tab.id === 'edit') {
-                  setLeftTab('adjustments');
                   setLeftCollapsed(false);
-                } else if (tab.id === 'save') {
-                  handleSaveJson();
-                } else if (tab.id === 'share') {
-                  handleExport('image/png');
+                } else if (tab.id === 'export') {
+                  setExportModalOpen(true);
                 }
               }}
             >
@@ -1117,26 +1437,8 @@ export default function PhotoPage() {
           ))}
         </nav>
 
+        {/* Single Undo, Single Redo, Single Import Image, Theme Toggle, Single Export */}
         <div className="photo-v2-top-right">
-          <button
-            id="photo-import-btn"
-            type="button"
-            className="photo-v2-action-btn"
-            onClick={() => imageInputRef.current?.click()}
-            title="Import image layer"
-          >
-            <Upload size={13} />
-            <span>Import</span>
-          </button>
-          <button
-            id="photo-stock-photos-btn"
-            type="button"
-            className="photo-v2-icon-btn"
-            onClick={() => setStockPickerOpen(true)}
-            title="Stock Photos"
-          >
-            <ImageIcon size={14} />
-          </button>
           <button
             id="photo-undo-btn"
             type="button"
@@ -1144,6 +1446,7 @@ export default function PhotoPage() {
             onClick={handleUndo}
             disabled={past.length === 0}
             title="Undo (Cmd/Ctrl+Z)"
+            aria-label="Undo"
           >
             <Undo2 size={14} />
           </button>
@@ -1154,26 +1457,19 @@ export default function PhotoPage() {
             onClick={handleRedo}
             disabled={future.length === 0}
             title="Redo (Cmd/Ctrl+Shift+Z)"
+            aria-label="Redo"
           >
             <Redo2 size={14} />
           </button>
           <button
-            id="photo-save-json-btn"
+            id="photo-import-btn"
             type="button"
-            className="photo-v2-icon-btn"
-            onClick={handleSaveJson}
-            title="Save JSON"
+            className="photo-v2-action-btn"
+            onClick={() => imageInputRef.current?.click()}
+            title="Import image layer"
           >
-            <FileJson size={14} />
-          </button>
-          <button
-            id="photo-load-json-btn"
-            type="button"
-            className="photo-v2-icon-btn"
-            onClick={() => jsonInputRef.current?.click()}
-            title="Load JSON"
-          >
-            <FolderOpen size={14} />
+            <Upload size={13} />
+            <span>Import Image</span>
           </button>
           <button
             id="photo-theme-toggle-btn"
@@ -1186,68 +1482,75 @@ export default function PhotoPage() {
               }))
             }
             title={`Switch to ${state.theme === 'dark' ? 'Light' : 'Dark'} theme`}
+            aria-label="Toggle Light/Dark theme"
           >
             {state.theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
           </button>
           <button
-            id="photo-export-png-btn"
+            id="photo-export-btn"
             type="button"
             className="photo-v2-export-btn"
-            onClick={() => handleExport('image/png')}
-            title="Export PNG"
+            onClick={() => setExportModalOpen(true)}
+            title="Export PNG, JPEG, or WebP"
           >
             <Download size={13} />
             <span>Export</span>
           </button>
-          <button
-            id="photo-help-btn"
-            type="button"
-            className="photo-v2-help-btn"
-            onClick={() => window.dispatchEvent(new CustomEvent('gleedwave:open-help'))}
-            title="Help & Shortcuts"
-          >
-            <HelpCircle size={14} />
-            <span>Help</span>
-          </button>
         </div>
       </header>
 
-      {/* 3-Pane Workspace: Left Rail + Center Konva Stage + Right Properties Panel */}
+      {/* 3-Pane Workspace: Left Rail + Center Konva Stage + Right Inspector */}
       <div className="photo-editor-body">
         <LeftRail
           activeTab={leftTab}
           collapsed={leftCollapsed}
+          theme={state.theme}
           onSelectTab={(tab) => {
             setLeftTab(tab);
             setLeftCollapsed(false);
+            if (tab !== 'retouch' && activeTool !== 'select' && activeTool !== 'pan') {
+              setActiveTool('select');
+            }
           }}
           onToggleCollapsed={() => setLeftCollapsed((v) => !v)}
           docWidth={state.docWidth}
           docHeight={state.docHeight}
-          onApplyTemplate={handleApplyTemplate}
-          onResizeCanvas={handleResizeCanvas}
-          onUploadImageClick={() => imageInputRef.current?.click()}
-          onOpenStockPhotos={() => setStockPickerOpen(true)}
+          border={state.border ?? DEFAULT_DOCUMENT_BORDER}
+          onUpdateBorder={handleUpdateBorder}
+          onAutoFix={() => void handleAutoFix()}
+          cropRect={cropRect}
+          cropAspect={cropAspect}
+          onStartCrop={handleStartCrop}
+          onChangeCropAspect={handleChangeCropAspect}
+          onApplyCrop={handleApplyCrop}
+          onCancelCrop={() => setCropRect(null)}
+          onRotate90={handleRotate90}
+          onFlip={handleFlip}
+          straightenDeg={straightenDeg}
+          onChangeStraighten={setStraightenDeg}
+          onApplyStraighten={handleApplyStraighten}
+          onResampleResize={handleResampleResize}
+          onUpdateSkew={handleUpdateSkew}
+          activeTool={activeTool}
+          onSelectTool={(tool) => {
+            setActiveTool(tool);
+            if (tool !== 'magic-wand') setMagicSelection(null);
+          }}
+          brushSettings={brushSettings}
+          onUpdateBrushSettings={(patch) =>
+            setBrushSettings((prev) => ({ ...prev, ...patch }))
+          }
+          cloneSourcePickMode={cloneSourcePickMode}
+          onRequestCloneSourcePick={() => setCloneSourcePickMode(true)}
+          magicSelection={magicSelection}
+          onDeleteMagicSelection={() => void handleDeleteMagicSelection()}
+          onMaskMagicSelection={handleMaskMagicSelection}
+          onClearMagicSelection={() => setMagicSelection(null)}
+          bgRemovalStatus={bgRemovalStatus}
+          onRemoveBackground={() => void handleRemoveBackground()}
           onAddShape={handleAddShape}
-          onQuickColorApply={(hex) => {
-            if (!selectedLayer || selectedLayer.locked) return;
-            if (selectedLayer.kind === 'text') {
-              handleUpdateLayer(selectedLayer.id, { color: hex });
-            } else if (selectedLayer.kind === 'shape') {
-              handleUpdateLayer(selectedLayer.id, { fillColor: hex, fillEnabled: true });
-            }
-          }}
-          brandColors={brandSwatches}
-          defaultFontFamily={defaultFontFamily}
-          brandFonts={activeKit.fonts}
-          selectedLayer={selectedLayer}
-          onDefaultFontChange={(cssFont) => {
-            setDefaultFontFamily(cssFont);
-            if (selectedLayer && selectedLayer.kind === 'text' && !selectedLayer.locked) {
-              handleUpdateLayer(selectedLayer.id, { fontFamily: cssFont });
-            }
-          }}
-          onAddTextPreset={handleAddTextPreset}
+          onApplyFrameMask={handleApplyFrameMask}
+          onAddTextBox={handleAddTextBox}
           onAddStyledTextPreset={handleAddStyledTextPreset}
           targetImageLayer={targetImageLayer}
           colorPresets={colorPresets}
@@ -1268,9 +1571,14 @@ export default function PhotoPage() {
           onResetAdjustments={handleResetAdjustments}
           layers={state.layers}
           selectedLayerId={state.selectedLayerId}
-          onSelectLayer={(id) =>
-            setProjectState((prev) => ({ ...prev, selectedLayerId: id }))
-          }
+          selectedLayer={selectedLayer}
+          onUploadImageClick={() => imageInputRef.current?.click()}
+          onAddAdjustmentLayer={handleAddAdjustmentLayer}
+          onSelectLayer={(id) => {
+            setProjectState((prev) => ({ ...prev, selectedLayerId: id }));
+            setRightCollapsed(false);
+          }}
+          onUpdateLayer={handleUpdateLayer}
           onToggleVisibility={(id) => {
             const target = state.layers.find((l) => l.id === id);
             if (target) handleUpdateLayer(id, { visible: !target.visible });
@@ -1286,6 +1594,9 @@ export default function PhotoPage() {
           onMoveLayerStep={(id, delta) =>
             handleMoveZIndex(id, delta > 0 ? 'forward' : 'backward')
           }
+          onToggleClippingMask={handleToggleClippingMask}
+          onMergeDown={handleMergeDown}
+          onFlattenLayers={() => void handleFlattenLayers()}
         />
 
         <KonvaStage
@@ -1294,6 +1605,8 @@ export default function PhotoPage() {
           docHeight={state.docHeight}
           backgroundColor={state.backgroundColor}
           transparentBackground={state.transparentBackground}
+          backgroundGradient={state.backgroundGradient}
+          border={state.border}
           layers={state.layers}
           selectedLayerId={state.selectedLayerId}
           adjustments={state.adjustments}
@@ -1301,12 +1614,34 @@ export default function PhotoPage() {
           theme={state.theme}
           snapEnabled={state.snapEnabled}
           showGrid={state.showGrid}
+          activeTool={activeTool}
+          brushSettings={brushSettings}
+          cloneSourcePickMode={cloneSourcePickMode}
+          onCloneSourcePicked={() => {
+            setCloneSourcePickMode(false);
+            showToast('Clone Stamp source set. Paint on canvas to clone.');
+          }}
+          magicSelection={magicSelection}
+          onMagicSelectionChange={setMagicSelection}
+          cropRect={cropRect}
+          cropAspect={cropAspect}
+          onCropRectChange={setCropRect}
+          onApplyCrop={handleApplyCrop}
+          onCancelCrop={() => setCropRect(null)}
+          straightenPreviewDeg={straightenDeg}
           onToggleSnap={() =>
             setProjectState((prev) => ({ ...prev, snapEnabled: !prev.snapEnabled }))
           }
           onToggleGrid={() =>
             setProjectState((prev) => ({ ...prev, showGrid: !prev.showGrid }))
           }
+          onTogglePanTool={() =>
+            setActiveTool((cur) => (cur === 'pan' ? 'select' : 'pan'))
+          }
+          onOpenResize={() => {
+            setLeftTab('transform');
+            setLeftCollapsed(false);
+          }}
           onSelectLayer={(id) =>
             setProjectState((prev) => ({ ...prev, selectedLayerId: id }))
           }
@@ -1314,6 +1649,7 @@ export default function PhotoPage() {
           onUpdateLayerLive={(id, patch) => handleUpdateLayer(id, patch, false)}
           onCommitInteraction={commitInteraction}
           onCommitLayerPatch={(id, patch) => handleUpdateLayer(id, patch, true)}
+          onCommitRetouchImage={handleCommitRetouchImage}
           onDropFiles={(files) => void importImageFiles(files, false)}
           onUploadImageClick={() => imageInputRef.current?.click()}
           onOpenStockPhotos={() => setStockPickerOpen(true)}
@@ -1326,17 +1662,14 @@ export default function PhotoPage() {
           docHeight={state.docHeight}
           backgroundColor={state.backgroundColor}
           transparentBackground={state.transparentBackground}
+          backgroundGradient={state.backgroundGradient}
           snapEnabled={state.snapEnabled}
           showGrid={state.showGrid}
-          exportQuality={state.exportQuality}
           layers={state.layers}
           selectedLayer={selectedLayer}
           brandFonts={activeKit.fonts}
           onUpdateDocument={(patch) => {
-            commitDocChange((prev) => ({
-              ...prev,
-              ...patch,
-            }));
+            commitDocChange((prev) => ({ ...prev, ...patch }));
             if (patch.docWidth || patch.docHeight) {
               window.requestAnimationFrame(() =>
                 stageRef.current?.fitToScreen(
@@ -1352,17 +1685,96 @@ export default function PhotoPage() {
           onDeleteLayer={handleDeleteLayer}
           onMoveZIndex={handleMoveZIndex}
           onReplaceImageClick={() => replaceImageInputRef.current?.click()}
-          onExportPng={() => handleExport('image/png')}
-          onExportJpg={() => handleExport('image/jpeg')}
-          onSaveJson={handleSaveJson}
-          onLoadJsonClick={() => jsonInputRef.current?.click()}
+          onStartCrop={handleStartCrop}
+          onOpenAdjustTab={() => {
+            setLeftTab('adjust');
+            setLeftCollapsed(false);
+          }}
         />
       </div>
+
+      {/* New Project / Templates Modal */}
+      {newProjectModalOpen && (
+        <div
+          className="photo-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="New Photo Project"
+          onClick={() => {
+            setNewProjectModalOpen(false);
+            setTopNavMode('edit');
+          }}
+        >
+          <div className="photo-modal-card wide" onClick={(e) => e.stopPropagation()}>
+            <div className="photo-modal-header">
+              <h3>New Photo Document &amp; Templates</h3>
+              <button
+                type="button"
+                className="photo-icon-mini"
+                onClick={() => {
+                  setNewProjectModalOpen(false);
+                  setTopNavMode('edit');
+                }}
+                aria-label="Close"
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <div className="photo-modal-body">
+              <div className="photo-template-grid modal-grid">
+                {PHOTO_TEMPLATES.map((tpl) => (
+                  <button
+                    key={tpl.id}
+                    id={`photo-template-${tpl.id}`}
+                    type="button"
+                    className="photo-template-card"
+                    onClick={() => handleApplyTemplate(tpl)}
+                  >
+                    <div
+                      className="photo-template-thumb"
+                      style={{
+                        background: `linear-gradient(135deg, ${tpl.swatch[0]} 0%, ${tpl.swatch[1]} 55%, ${tpl.swatch[2]} 100%)`,
+                      }}
+                    >
+                      <span className="photo-template-dim mono">
+                        {tpl.docWidth}×{tpl.docHeight}
+                      </span>
+                    </div>
+                    <div className="photo-template-meta">
+                      <strong>{tpl.name}</strong>
+                      <span>{tpl.description}</span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Primary Export Modal (PNG/JPEG/WebP, Quality, 1x/2x/3x Scale, Project JSON) */}
+      <PhotoExportModal
+        open={exportModalOpen}
+        docWidth={state.docWidth}
+        docHeight={state.docHeight}
+        exportQuality={state.exportQuality}
+        onClose={() => {
+          setExportModalOpen(false);
+          setTopNavMode('edit');
+        }}
+        onChangeQuality={(q) => setProjectState((prev) => ({ ...prev, exportQuality: q }))}
+        onExport={(opts) => void handleExportWithOptions(opts)}
+        onSaveJson={handleSaveJson}
+        onLoadJsonClick={() => jsonInputRef.current?.click()}
+      />
 
       <LazyStockPhotoPicker
         variant="drawer"
         open={stockPickerOpen}
-        onClose={() => setStockPickerOpen(false)}
+        onClose={() => {
+          setStockPickerOpen(false);
+          setTopNavMode('edit');
+        }}
         onSelectPhoto={handleSelectStockPhoto}
         title="Stock Photo Library"
         subtitle="Open on Photo stage for WebGL2 LUTs, adjustments & Remove BG"

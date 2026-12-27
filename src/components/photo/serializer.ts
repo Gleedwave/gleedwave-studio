@@ -36,6 +36,7 @@ const VALID_BLEND_MODES = new Set<LayerBlendMode>([
   'color-dodge',
   'color-burn',
   'soft-light',
+  'hard-light',
   'difference',
 ]);
 
@@ -44,11 +45,60 @@ function clampNum(val: unknown, fallback: number, min: number, max: number): num
   return Math.max(min, Math.min(max, val));
 }
 
+function sanitizeAdjustmentsObject(raw: unknown): Partial<ColorAdjustments> | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const a = raw as Record<string, unknown>;
+  return {
+    exposure: clampNum(a.exposure, 0, -100, 100),
+    contrast: clampNum(a.contrast, 0, -100, 100),
+    highlights: clampNum(a.highlights, 0, -100, 100),
+    shadows: clampNum(a.shadows, 0, -100, 100),
+    whites: clampNum(a.whites, 0, -100, 100),
+    blacks: clampNum(a.blacks, 0, -100, 100),
+    temperature: clampNum(a.temperature, 0, -100, 100),
+    tint: clampNum(a.tint, 0, -100, 100),
+    vibrance: clampNum(a.vibrance, 0, -100, 100),
+    saturation: clampNum(a.saturation, 0, -100, 100),
+    clarity: clampNum(a.clarity, 0, -100, 100),
+    sharpen: clampNum(a.sharpen, 0, 0, 100),
+    sharpenRadius: clampNum(a.sharpenRadius, 1.5, 0.5, 5),
+    noiseReduction: clampNum(a.noiseReduction, 0, 0, 100),
+    dehaze: clampNum(a.dehaze, 0, -100, 100),
+    levelsBlack: clampNum(a.levelsBlack, 0, 0, 240),
+    levelsMid: clampNum(a.levelsMid, 1, 0.2, 3),
+    levelsWhite: clampNum(a.levelsWhite, 255, 15, 255),
+    toneCurve: a.toneCurve as ColorAdjustments['toneCurve'],
+    hsl: a.hsl as ColorAdjustments['hsl'],
+    blur: clampNum(a.blur, 0, 0, 20),
+    motionBlur: clampNum(a.motionBlur, 0, 0, 40),
+    glow: clampNum(a.glow, 0, 0, 100),
+    duotone: clampNum(a.duotone, 0, 0, 100),
+    duotoneDark: typeof a.duotoneDark === 'string' ? a.duotoneDark : '#0f172a',
+    duotoneLight: typeof a.duotoneLight === 'string' ? a.duotoneLight : '#38bdf8',
+    sepia: clampNum(a.sepia, 0, 0, 100),
+    halftone: clampNum(a.halftone, 0, 0, 100),
+    pixelate: clampNum(a.pixelate, 0, 0, 100),
+    invert: clampNum(a.invert, 0, 0, 100),
+    grayscale: clampNum(a.grayscale, 0, 0, 100),
+    chromaticAberration: clampNum(a.chromaticAberration, 0, 0, 100),
+    vignette: clampNum(a.vignette, 0, -100, 100),
+    grain: clampNum(a.grain, 0, 0, 100),
+    fade: clampNum(a.fade, 0, 0, 100),
+  };
+}
+
 function sanitizeLayer(raw: unknown): PhotoLayer | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
   const rawKind = r.kind === 'raster' ? 'image' : r.kind;
-  if (rawKind !== 'image' && rawKind !== 'text' && rawKind !== 'shape') return null;
+  if (
+    rawKind !== 'image' &&
+    rawKind !== 'text' &&
+    rawKind !== 'shape' &&
+    rawKind !== 'adjustment'
+  ) {
+    return null;
+  }
 
   const base = {
     id: typeof r.id === 'string' && r.id.trim() ? r.id : createLayerId(rawKind),
@@ -67,6 +117,9 @@ function sanitizeLayer(raw: unknown): PhotoLayer | null {
     rotation: clampNum(r.rotation, 0, -3600, 3600),
     flipX: Boolean(r.flipX),
     flipY: Boolean(r.flipY),
+    skewX: clampNum(r.skewX, 0, -45, 45),
+    skewY: clampNum(r.skewY, 0, -45, 45),
+    clippedToBelow: Boolean(r.clippedToBelow),
     shadow:
       r.shadow && typeof r.shadow === 'object'
         ? {
@@ -97,6 +150,15 @@ function sanitizeLayer(raw: unknown): PhotoLayer | null {
         : null,
   };
 
+  if (rawKind === 'adjustment') {
+    return {
+      ...base,
+      kind: 'adjustment',
+      adjustments: sanitizeAdjustmentsObject(r.adjustments) ?? {},
+      activeLut: null,
+    };
+  }
+
   if (rawKind === 'image') {
     const src =
       typeof r.src === 'string'
@@ -106,27 +168,7 @@ function sanitizeLayer(raw: unknown): PhotoLayer | null {
           : '';
     if (!src) return null;
 
-    let sanitizedAdj: Partial<ColorAdjustments> | undefined;
-    if (r.adjustments && typeof r.adjustments === 'object') {
-      const a = r.adjustments as Record<string, unknown>;
-      sanitizedAdj = {
-        exposure: clampNum(a.exposure, 0, -100, 100),
-        contrast: clampNum(a.contrast, 0, -100, 100),
-        highlights: clampNum(a.highlights, 0, -100, 100),
-        shadows: clampNum(a.shadows, 0, -100, 100),
-        whites: clampNum(a.whites, 0, -100, 100),
-        blacks: clampNum(a.blacks, 0, -100, 100),
-        temperature: clampNum(a.temperature, 0, -100, 100),
-        tint: clampNum(a.tint, 0, -100, 100),
-        vibrance: clampNum(a.vibrance, 0, -100, 100),
-        saturation: clampNum(a.saturation, 0, -100, 100),
-        clarity: clampNum(a.clarity, 0, -100, 100),
-        blur: clampNum(a.blur, 0, 0, 20),
-        vignette: clampNum(a.vignette, 0, -100, 100),
-        grain: clampNum(a.grain, 0, 0, 100),
-        fade: clampNum(a.fade, 0, 0, 100),
-      };
-    }
+    const sanitizedAdj = sanitizeAdjustmentsObject(r.adjustments);
 
     let sanitizedLut: ImageLayer['activeLut'] = null;
     if (r.activeLut && typeof r.activeLut === 'object') {
@@ -168,6 +210,7 @@ function sanitizeLayer(raw: unknown): PhotoLayer | null {
       naturalHeight: clampNum(r.naturalHeight ?? r.bitmapHeight, base.height, 1, 16384),
       adjustments: sanitizedAdj,
       activeLut: sanitizedLut,
+      frameMask: typeof r.frameMask === 'string' ? (r.frameMask as ImageLayer['frameMask']) : 'none',
     };
     return imgLayer;
   }
@@ -184,7 +227,18 @@ function sanitizeLayer(raw: unknown): PhotoLayer | null {
       fontSize: clampNum(r.fontSize, 48, 8, 600),
       fontWeight: clampNum(r.fontWeight, 700, 100, 900),
       fontStyle: r.fontStyle === 'italic' ? 'italic' : 'normal',
+      underline: Boolean(r.underline),
+      strikethrough: Boolean(r.strikethrough),
+      textTransform:
+        r.textTransform === 'uppercase' ||
+        r.textTransform === 'lowercase' ||
+        r.textTransform === 'capitalize'
+          ? r.textTransform
+          : 'none',
       color: typeof r.color === 'string' ? r.color : '#ffffff',
+      fillType: r.fillType === 'gradient' ? 'gradient' : 'solid',
+      gradientColor2: typeof r.gradientColor2 === 'string' ? r.gradientColor2 : '#38bdf8',
+      gradientAngle: clampNum(r.gradientAngle, 90, 0, 360),
       align:
         r.align === 'left' || r.align === 'center' || r.align === 'right'
           ? r.align
@@ -195,6 +249,11 @@ function sanitizeLayer(raw: unknown): PhotoLayer | null {
       letterSpacing: clampNum(r.letterSpacing, 0, -10, 40),
       strokeColor: typeof r.strokeColor === 'string' ? r.strokeColor : undefined,
       strokeWidth: clampNum(r.strokeWidth, 0, 0, 40),
+      bgEnabled: Boolean(r.bgEnabled),
+      bgColor: typeof r.bgColor === 'string' ? r.bgColor : '#0f172a',
+      bgPaddingX: clampNum(r.bgPaddingX, 16, 0, 120),
+      bgPaddingY: clampNum(r.bgPaddingY, 8, 0, 120),
+      bgRadius: clampNum(r.bgRadius, 12, 0, 200),
     };
     return textLayer;
   }
@@ -202,11 +261,14 @@ function sanitizeLayer(raw: unknown): PhotoLayer | null {
   const shapeKind =
     r.shapeKind === 'rect' ||
     r.shapeKind === 'rounded-rect' ||
+    r.shapeKind === 'circle' ||
     r.shapeKind === 'ellipse' ||
     r.shapeKind === 'triangle' ||
     r.shapeKind === 'star' ||
+    r.shapeKind === 'line' ||
+    r.shapeKind === 'arrow' ||
     r.shapeKind === 'polygon' ||
-    r.shapeKind === 'line'
+    r.shapeKind === 'badge'
       ? r.shapeKind
       : 'rounded-rect';
 

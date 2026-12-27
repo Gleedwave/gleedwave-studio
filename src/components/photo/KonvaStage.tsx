@@ -11,6 +11,8 @@ import {
 import Konva from 'konva';
 import { resolveEffectiveTextDirection } from '../../lib/multilingualFonts';
 import {
+  Arrow,
+  Circle as KonvaCircle,
   Ellipse,
   Group,
   Image as KonvaImage,
@@ -24,27 +26,48 @@ import {
   Transformer,
 } from 'react-konva';
 import {
+  Check,
   Grid3x3,
+  Hand,
   Image as ImageIcon,
   Magnet,
   Maximize2,
   Upload,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
 import {
+  applyTextCaseTransform,
   blendModeToCompositeOp,
+  DEFAULT_ADJUSTMENTS,
+  type BackgroundGradientConfig,
   type CanvasTheme,
   type ColorAdjustments,
+  type CropAspectPreset,
+  type CropRect,
+  type DocumentBorderConfig,
   type ExportMime,
   type ImageLayer,
   type PhotoLayer,
+  type RetouchBrushSettings,
+  type RetouchTool,
   type ShapeLayer,
   type SnapGuide,
   type TextLayer,
 } from './types';
-import { useProcessedLayerImage } from './renderPipeline';
+import { loadHtmlImage, mergeAdjustments, useProcessedLayerImage } from './renderPipeline';
 import { computeSnapForDrag, ROTATION_SNAP_ANGLES } from './snapEngine';
+import {
+  applyBrushStroke,
+  applyCloneStamp,
+  applyEraserStroke,
+  applySpotHeal,
+  buildFrameMaskClipFunc,
+  computeMagicWandSelection,
+  type MagicWandSelection,
+  type Point2D,
+} from './retouchEngine';
 
 export interface KonvaStageHandle {
   exportImage: (options: {
@@ -53,6 +76,7 @@ export interface KonvaStageHandle {
     pixelRatio?: number;
   }) => string | null;
   fitToScreen: (targetW?: number, targetH?: number) => void;
+  getViewportCenter: () => { x: number; y: number };
 }
 
 interface KonvaStageProps {
@@ -60,6 +84,8 @@ interface KonvaStageProps {
   docHeight: number;
   backgroundColor: string;
   transparentBackground: boolean;
+  backgroundGradient?: BackgroundGradientConfig;
+  border?: DocumentBorderConfig;
   layers: PhotoLayer[];
   selectedLayerId: string | null;
   adjustments: ColorAdjustments;
@@ -67,13 +93,28 @@ interface KonvaStageProps {
   theme: CanvasTheme;
   snapEnabled: boolean;
   showGrid: boolean;
+  activeTool: RetouchTool;
+  brushSettings: RetouchBrushSettings;
+  cloneSourcePickMode: boolean;
+  onCloneSourcePicked: () => void;
+  magicSelection: MagicWandSelection | null;
+  onMagicSelectionChange: (sel: MagicWandSelection | null) => void;
+  cropRect: CropRect | null;
+  cropAspect: CropAspectPreset;
+  onCropRectChange: (rect: CropRect) => void;
+  onApplyCrop: () => void;
+  onCancelCrop: () => void;
+  straightenPreviewDeg?: number;
   onToggleSnap: () => void;
   onToggleGrid: () => void;
+  onTogglePanTool: () => void;
+  onOpenResize: () => void;
   onSelectLayer: (id: string | null) => void;
   onBeginInteraction: () => void;
   onUpdateLayerLive: (id: string, patch: Partial<PhotoLayer>) => void;
   onCommitInteraction: () => void;
   onCommitLayerPatch: (id: string, patch: Partial<PhotoLayer>) => void;
+  onCommitRetouchImage: (layerId: string, dataUrl: string, w: number, h: number) => void;
   onDropFiles: (files: FileList) => void;
   onUploadImageClick?: () => void;
   onOpenStockPhotos?: () => void;
@@ -103,11 +144,38 @@ function buildFontStyleString(layer: TextLayer): string {
   return parts.length > 0 ? parts.join(' ') : 'normal';
 }
 
+function buildTextDecoration(layer: TextLayer): string {
+  const parts: string[] = [];
+  if (layer.underline) parts.push('underline');
+  if (layer.strikethrough) parts.push('line-through');
+  return parts.join(' ');
+}
+
+function getAspectRatioNumber(preset: CropAspectPreset): number | null {
+  switch (preset) {
+    case '1:1':
+      return 1;
+    case '4:5':
+      return 4 / 5;
+    case '16:9':
+      return 16 / 9;
+    case '9:16':
+      return 9 / 16;
+    case '3:2':
+      return 3 / 2;
+    default:
+      return null;
+  }
+}
+
 interface LayerNodeProps {
   layer: PhotoLayer;
   globalAdjustments: ColorAdjustments;
   bypassAdjustments: boolean;
   isEditingText: boolean;
+  isSelectTool: boolean;
+  liveRetouchCanvas: HTMLCanvasElement | null;
+  straightenDeg: number;
   registerNode: (id: string, node: Konva.Group | null) => void;
   onSelect: (id: string) => void;
   onDoubleClickText: (layer: TextLayer) => void;
@@ -122,10 +190,12 @@ function ImageLayerContent({
   layer,
   globalAdjustments,
   bypassAdjustments,
+  liveRetouchCanvas,
 }: {
   layer: ImageLayer;
   globalAdjustments: ColorAdjustments;
   bypassAdjustments: boolean;
+  liveRetouchCanvas: HTMLCanvasElement | null;
 }) {
   const surface = useProcessedLayerImage(
     layer.src,
@@ -136,23 +206,98 @@ function ImageLayerContent({
     bypassAdjustments,
   );
 
+  const imageSource = liveRetouchCanvas ?? surface ?? undefined;
+  const clipFunc = useMemo(
+    () => buildFrameMaskClipFunc(layer.frameMask, layer.width, layer.height),
+    [layer.frameMask, layer.width, layer.height],
+  );
+
+  const w = layer.width;
+  const h = layer.height;
+
   return (
-    <KonvaImage
-      image={surface ?? undefined}
-      x={layer.flipX ? layer.width : 0}
-      y={layer.flipY ? layer.height : 0}
-      width={layer.width}
-      height={layer.height}
-      scaleX={layer.flipX ? -1 : 1}
-      scaleY={layer.flipY ? -1 : 1}
-    />
+    <Group>
+      {/* Decorative Polaroid / Device Mockup backing */}
+      {layer.frameMask === 'polaroid' && (
+        <Rect
+          width={w}
+          height={h}
+          fill="#ffffff"
+          cornerRadius={6}
+          shadowColor="rgba(0,0,0,0.35)"
+          shadowBlur={16}
+          shadowOffsetY={6}
+        />
+      )}
+      {layer.frameMask === 'phone' && (() => {
+        const pw = Math.min(w, h * 0.54);
+        const ph = Math.min(h, pw / 0.54);
+        const px = (w - pw) / 2;
+        const py = (h - ph) / 2;
+        return (
+          <Rect
+            x={px - 10}
+            y={py - 12}
+            width={pw + 20}
+            height={ph + 24}
+            fill="#0f172a"
+            stroke="#475569"
+            strokeWidth={3}
+            cornerRadius={Math.min(pw, ph) * 0.14}
+          />
+        );
+      })()}
+      {layer.frameMask === 'laptop' && (() => {
+        const lw = w * 0.88;
+        const lh = Math.min(h * 0.72, lw * 0.62);
+        const lx = (w - lw) / 2;
+        const ly = (h - lh) * 0.42;
+        return (
+          <>
+            <Rect
+              x={lx - 12}
+              y={ly - 12}
+              width={lw + 24}
+              height={lh + 24}
+              fill="#0f172a"
+              stroke="#475569"
+              strokeWidth={3}
+              cornerRadius={16}
+            />
+            <Rect
+              x={lx - 34}
+              y={ly + lh + 12}
+              width={lw + 68}
+              height={16}
+              fill="#334155"
+              cornerRadius={[2, 2, 10, 10]}
+            />
+          </>
+        );
+      })()}
+
+      <Group clipFunc={clipFunc}>
+        <KonvaImage
+          image={imageSource}
+          x={layer.flipX ? w : 0}
+          y={layer.flipY ? h : 0}
+          width={w}
+          height={h}
+          scaleX={layer.flipX ? -1 : 1}
+          scaleY={layer.flipY ? -1 : 1}
+        />
+      </Group>
+    </Group>
   );
 }
 
 function ShapeLayerContent({ layer }: { layer: ShapeLayer }) {
   const w = layer.width;
   const h = layer.height;
-  const fill = layer.fillEnabled && layer.shapeKind !== 'line' ? layer.fillColor : undefined;
+  const fill =
+    layer.fillEnabled && layer.shapeKind !== 'line' && layer.shapeKind !== 'arrow'
+      ? layer.fillColor
+      : undefined;
   const stroke = layer.strokeWidth > 0 ? layer.strokeColor : undefined;
   const strokeWidth = layer.strokeWidth > 0 ? layer.strokeWidth : 0;
 
@@ -163,7 +308,6 @@ function ShapeLayerContent({ layer }: { layer: ShapeLayer }) {
       scaleX={layer.flipX ? -1 : 1}
       scaleY={layer.flipY ? -1 : 1}
     >
-      {/* Transparent hit-box ensures accurate Konva Transformer bounds for all vector shapes */}
       <Rect width={w} height={h} fill="rgba(0,0,0,0)" />
 
       {layer.shapeKind === 'rect' && (
@@ -175,6 +319,28 @@ function ShapeLayerContent({ layer }: { layer: ShapeLayer }) {
           width={w}
           height={h}
           cornerRadius={Math.min(layer.cornerRadius, Math.min(w, h) / 2)}
+          fill={fill}
+          stroke={stroke}
+          strokeWidth={strokeWidth}
+        />
+      )}
+
+      {layer.shapeKind === 'badge' && (
+        <Rect
+          width={w}
+          height={h}
+          cornerRadius={Math.min(w, h) / 2}
+          fill={fill}
+          stroke={stroke}
+          strokeWidth={strokeWidth}
+        />
+      )}
+
+      {layer.shapeKind === 'circle' && (
+        <KonvaCircle
+          x={w / 2}
+          y={h / 2}
+          radius={Math.max(2, Math.min(w, h) / 2)}
           fill={fill}
           stroke={stroke}
           strokeWidth={strokeWidth}
@@ -241,6 +407,92 @@ function ShapeLayerContent({ layer }: { layer: ShapeLayer }) {
           lineCap="round"
         />
       )}
+
+      {layer.shapeKind === 'arrow' && (
+        <Arrow
+          points={[0, h / 2, w, h / 2]}
+          stroke={layer.strokeWidth > 0 ? layer.strokeColor : layer.fillColor}
+          fill={layer.strokeWidth > 0 ? layer.strokeColor : layer.fillColor}
+          strokeWidth={Math.max(3, layer.strokeWidth || 5)}
+          pointerLength={Math.max(12, Math.min(28, h * 0.5))}
+          pointerWidth={Math.max(12, Math.min(28, h * 0.5))}
+          lineCap="round"
+        />
+      )}
+    </Group>
+  );
+}
+
+function TextLayerContent({
+  layer,
+  isEditingText,
+}: {
+  layer: TextLayer;
+  isEditingText: boolean;
+}) {
+  const displayText = applyTextCaseTransform(layer.text, layer.textTransform);
+  const isGrad = layer.fillType === 'gradient';
+  const angleRad = ((layer.gradientAngle ?? 90) * Math.PI) / 180;
+  const cx = layer.width / 2;
+  const cy = layer.height / 2;
+  const dx = Math.cos(angleRad) * (layer.width / 2);
+  const dy = Math.sin(angleRad) * (layer.height / 2);
+  const padX = layer.bgEnabled ? (layer.bgPaddingX ?? 16) : 0;
+  const padY = layer.bgEnabled ? (layer.bgPaddingY ?? 8) : 0;
+
+  return (
+    <Group
+      x={layer.flipX ? layer.width : 0}
+      y={layer.flipY ? layer.height : 0}
+      scaleX={layer.flipX ? -1 : 1}
+      scaleY={layer.flipY ? -1 : 1}
+      visible={!isEditingText}
+    >
+      {/* Transparent hit-box */}
+      <Rect width={layer.width} height={layer.height} fill="rgba(0,0,0,0)" />
+
+      {/* Optional Background Pill/Box */}
+      {layer.bgEnabled && (
+        <Rect
+          x={0}
+          y={0}
+          width={layer.width}
+          height={layer.height}
+          fill={layer.bgColor ?? '#0f172a'}
+          cornerRadius={layer.bgRadius ?? 12}
+        />
+      )}
+
+      <KonvaText
+        x={padX}
+        y={padY}
+        text={displayText}
+        width={Math.max(16, layer.width - padX * 2)}
+        height={Math.max(16, layer.height - padY * 2)}
+        fontFamily={layer.fontFamily}
+        fontSize={layer.fontSize}
+        fontStyle={buildFontStyleString(layer)}
+        textDecoration={buildTextDecoration(layer)}
+        fill={isGrad ? undefined : layer.color}
+        fillPriority={isGrad ? 'linear-gradient' : 'color'}
+        fillLinearGradientStartPoint={isGrad ? { x: cx - dx, y: cy - dy } : undefined}
+        fillLinearGradientEndPoint={isGrad ? { x: cx + dx, y: cy + dy } : undefined}
+        fillLinearGradientColorStops={
+          isGrad ? [0, layer.color, 1, layer.gradientColor2 ?? '#38bdf8'] : undefined
+        }
+        align={layer.align}
+        direction={resolveEffectiveTextDirection(
+          displayText,
+          layer.direction,
+          layer.fontFamily,
+        )}
+        lineHeight={layer.lineHeight}
+        letterSpacing={layer.letterSpacing}
+        stroke={layer.strokeWidth && layer.strokeWidth > 0 ? layer.strokeColor : undefined}
+        strokeWidth={layer.strokeWidth && layer.strokeWidth > 0 ? layer.strokeWidth : 0}
+        fillAfterStrokeEnabled
+        wrap="word"
+      />
     </Group>
   );
 }
@@ -250,6 +502,9 @@ function PhotoLayerNode({
   globalAdjustments,
   bypassAdjustments,
   isEditingText,
+  isSelectTool,
+  liveRetouchCanvas,
+  straightenDeg,
   registerNode,
   onSelect,
   onDoubleClickText,
@@ -259,8 +514,12 @@ function PhotoLayerNode({
   onTransformStart,
   onTransformEnd,
 }: LayerNodeProps) {
+  if (layer.kind === 'adjustment') return null;
+
   const shadow = layer.shadow;
   const shadowEnabled = Boolean(shadow?.enabled);
+  const skewXRad = Math.tan(((layer.skewX ?? 0) * Math.PI) / 180);
+  const skewYRad = Math.tan(((layer.skewY ?? 0) * Math.PI) / 180);
 
   return (
     <Group
@@ -273,12 +532,14 @@ function PhotoLayerNode({
       offsetY={layer.height / 2}
       width={layer.width}
       height={layer.height}
-      rotation={layer.rotation}
+      rotation={layer.rotation + straightenDeg}
+      skewX={skewXRad}
+      skewY={skewYRad}
       visible={layer.visible}
       opacity={Math.max(0, Math.min(1, layer.opacity / 100))}
       globalCompositeOperation={blendModeToCompositeOp(layer.blendMode)}
-      draggable={!layer.locked && !isEditingText}
-      listening={!layer.locked}
+      draggable={isSelectTool && !layer.locked && !isEditingText}
+      listening={isSelectTool && !layer.locked}
       shadowEnabled={shadowEnabled}
       shadowColor={shadow?.color ?? '#000000'}
       shadowBlur={shadow?.blur ?? 16}
@@ -286,22 +547,22 @@ function PhotoLayerNode({
       shadowOffsetY={shadow?.offsetY ?? 6}
       shadowOpacity={shadow?.opacity ?? 0.35}
       onMouseDown={(e) => {
-        if (layer.locked) return;
+        if (!isSelectTool || layer.locked) return;
         e.cancelBubble = true;
         onSelect(layer.id);
       }}
       onTap={(e) => {
-        if (layer.locked) return;
+        if (!isSelectTool || layer.locked) return;
         e.cancelBubble = true;
         onSelect(layer.id);
       }}
       onDblClick={(e) => {
-        if (layer.locked || layer.kind !== 'text') return;
+        if (!isSelectTool || layer.locked || layer.kind !== 'text') return;
         e.cancelBubble = true;
         onDoubleClickText(layer);
       }}
       onDblTap={(e) => {
-        if (layer.locked || layer.kind !== 'text') return;
+        if (!isSelectTool || layer.locked || layer.kind !== 'text') return;
         e.cancelBubble = true;
         onDoubleClickText(layer);
       }}
@@ -316,41 +577,14 @@ function PhotoLayerNode({
           layer={layer}
           globalAdjustments={globalAdjustments}
           bypassAdjustments={bypassAdjustments}
+          liveRetouchCanvas={liveRetouchCanvas}
         />
       )}
 
       {layer.kind === 'shape' && <ShapeLayerContent layer={layer} />}
 
       {layer.kind === 'text' && (
-        <Group
-          x={layer.flipX ? layer.width : 0}
-          y={layer.flipY ? layer.height : 0}
-          scaleX={layer.flipX ? -1 : 1}
-          scaleY={layer.flipY ? -1 : 1}
-          visible={!isEditingText}
-        >
-          <Rect width={layer.width} height={layer.height} fill="rgba(0,0,0,0)" />
-          <KonvaText
-            text={layer.text}
-            width={layer.width}
-            height={layer.height}
-            fontFamily={layer.fontFamily}
-            fontSize={layer.fontSize}
-            fontStyle={buildFontStyleString(layer)}
-            fill={layer.color}
-            align={layer.align}
-            direction={resolveEffectiveTextDirection(
-              layer.text,
-              layer.direction,
-              layer.fontFamily,
-            )}
-            lineHeight={layer.lineHeight}
-            letterSpacing={layer.letterSpacing}
-            stroke={layer.strokeWidth && layer.strokeWidth > 0 ? layer.strokeColor : undefined}
-            strokeWidth={layer.strokeWidth && layer.strokeWidth > 0 ? layer.strokeWidth : 0}
-            wrap="word"
-          />
-        </Group>
+        <TextLayerContent layer={layer} isEditingText={isEditingText} />
       )}
     </Group>
   );
@@ -362,6 +596,8 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
     docHeight,
     backgroundColor,
     transparentBackground,
+    backgroundGradient,
+    border,
     layers,
     selectedLayerId,
     adjustments,
@@ -369,13 +605,28 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
     theme,
     snapEnabled,
     showGrid,
+    activeTool,
+    brushSettings,
+    cloneSourcePickMode,
+    onCloneSourcePicked,
+    magicSelection,
+    onMagicSelectionChange,
+    cropRect,
+    cropAspect,
+    onCropRectChange,
+    onApplyCrop,
+    onCancelCrop,
+    straightenPreviewDeg = 0,
     onToggleSnap,
     onToggleGrid,
+    onTogglePanTool,
+    onOpenResize,
     onSelectLayer,
     onBeginInteraction,
     onUpdateLayerLive,
     onCommitInteraction,
     onCommitLayerPatch,
+    onCommitRetouchImage,
     onDropFiles,
     onUploadImageClick,
     onOpenStockPhotos,
@@ -401,6 +652,27 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
   const [editingTextDraft, setEditingTextDraft] = useState('');
 
+  // Retouch working state
+  const retouchCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const retouchLayerIdRef = useRef<string | null>(null);
+  const retouchLastPtRef = useRef<Point2D | null>(null);
+  const [liveRetouchState, setLiveRetouchState] = useState<{
+    layerId: string;
+    canvas: HTMLCanvasElement;
+    tick: number;
+  } | null>(null);
+  const [cloneSource, setCloneSource] = useState<Point2D | null>(null);
+  const cloneOffsetRef = useRef<Point2D | null>(null);
+  const [magicOverlayImg, setMagicOverlayImg] = useState<HTMLImageElement | null>(null);
+
+  // Crop drag state
+  const cropDragRef = useRef<{
+    mode: 'move' | 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
+    startClientX: number;
+    startClientY: number;
+    startRect: CropRect;
+  } | null>(null);
+
   const panStartRef = useRef<{
     clientX: number;
     clientY: number;
@@ -417,7 +689,25 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
 
   const didFitRef = useRef(false);
 
-  // Measure viewport container cleanly via ResizeObserver and auto-fit on first real layout
+  // Load magic wand overlay preview image
+  useEffect(() => {
+    if (!magicSelection?.overlayDataUrl) {
+      setMagicOverlayImg(null);
+      return;
+    }
+    let active = true;
+    loadHtmlImage(magicSelection.overlayDataUrl)
+      .then((img) => {
+        if (active) setMagicOverlayImg(img);
+      })
+      .catch(() => {
+        if (active) setMagicOverlayImg(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [magicSelection?.overlayDataUrl]);
+
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -429,7 +719,7 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
         setViewportSize({ width: vw, height: vh });
         if (!didFitRef.current) {
           didFitRef.current = true;
-          const pad = 48;
+          const pad = 56;
           const availW = Math.max(160, vw - pad);
           const availH = Math.max(160, vh - pad);
           const nextZoom = Math.min(
@@ -453,7 +743,7 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
       const el = containerRef.current;
       const vw = el?.clientWidth || viewportSize.width;
       const vh = el?.clientHeight || viewportSize.height;
-      const pad = 48;
+      const pad = 56;
       const availW = Math.max(160, vw - pad);
       const availH = Math.max(160, vh - pad);
       const nextZoom = Math.min(availW / Math.max(1, targetW), availH / Math.max(1, targetH), 1);
@@ -463,14 +753,14 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
     [docWidth, docHeight, viewportSize.width, viewportSize.height],
   );
 
+  const artboardX = Math.round((viewportSize.width - docWidth * zoom) / 2 + pan.x);
+  const artboardY = Math.round((viewportSize.height - docHeight * zoom) / 2 + pan.y);
+
   // Spacebar hand/pan mode
   useEffect(() => {
     const onDown = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
-      if (
-        t &&
-        (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)
-      ) {
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) {
         return;
       }
       if (e.code === 'Space' && !e.repeat) {
@@ -493,17 +783,41 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
     };
   }, []);
 
-  // Attach Konva Transformer to the currently selected unlocked visible layer
   const selectedLayer = useMemo(
     () => layers.find((l) => l.id === selectedLayerId) ?? null,
     [layers, selectedLayerId],
   );
 
+  const targetImageLayer = useMemo<ImageLayer | null>(() => {
+    if (selectedLayer?.kind === 'image') return selectedLayer;
+    for (let i = layers.length - 1; i >= 0; i--) {
+      if (layers[i].kind === 'image') return layers[i] as ImageLayer;
+    }
+    return null;
+  }, [selectedLayer, layers]);
+
+  const isSelectTool = activeTool === 'select' && !cropRect;
+  const isPanMode = spacePressed || activeTool === 'pan';
+
+  // Compute effective global adjustments including any visible Adjustment Layers
+  const stackedAdjustments = useMemo<ColorAdjustments>(() => {
+    let acc = { ...DEFAULT_ADJUSTMENTS, ...adjustments };
+    for (const l of layers) {
+      if (l.kind === 'adjustment' && l.visible) {
+        acc = mergeAdjustments(acc, l.adjustments);
+      }
+    }
+    return acc;
+  }, [adjustments, layers]);
+
+  // Attach Konva Transformer when in select mode
   useEffect(() => {
     const tr = transformerRef.current;
     if (!tr) return;
     if (
+      !isSelectTool ||
       !selectedLayer ||
+      selectedLayer.kind === 'adjustment' ||
       selectedLayer.locked ||
       !selectedLayer.visible ||
       editingTextId === selectedLayer.id
@@ -519,13 +833,21 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
     } else {
       tr.nodes([]);
     }
-  }, [selectedLayer, layers, editingTextId]);
+  }, [isSelectTool, selectedLayer, layers, editingTextId]);
 
-  // Expose pixel-exact PNG/JPG export & fitToScreen via ref
+  // Expose pixel-exact PNG/JPG/WebP export, fitToScreen, and viewport center
   useImperativeHandle(
     ref,
     () => ({
       fitToScreen,
+      getViewportCenter: () => {
+        const cx = (viewportSize.width / 2 - artboardX) / Math.max(0.05, zoom);
+        const cy = (viewportSize.height / 2 - artboardY) / Math.max(0.05, zoom);
+        return {
+          x: Math.max(0, Math.min(docWidth, Math.round(cx))),
+          y: Math.max(0, Math.min(docHeight, Math.round(cy))),
+        };
+      },
       exportImage: ({ mime, quality = 0.92, pixelRatio = 1 }) => {
         const layer = mainLayerRef.current;
         const artboard = artboardGroupRef.current;
@@ -534,7 +856,6 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
         const exportBg = exportBgRectRef.current;
         if (!layer || !artboard) return null;
 
-        // Snapshot current viewport transform & chrome visibility
         const prevPos = { x: layer.x(), y: layer.y() };
         const prevScale = { x: layer.scaleX(), y: layer.scaleY() };
         const prevTrVisible = tr ? tr.visible() : false;
@@ -545,18 +866,15 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
           if (tr) tr.visible(false);
           if (checker) checker.visible(false);
 
-          // For JPEG, always guarantee an opaque backdrop (white fallback if canvas was transparent)
           if (exportBg) {
             if (mime === 'image/jpeg' && transparentBackground) {
               exportBg.fill('#ffffff');
               exportBg.visible(true);
             } else {
-              exportBg.fill(backgroundColor);
               exportBg.visible(!transparentBackground);
             }
           }
 
-          // Reset layer transform to 1:1 document pixels synchronously for pixel-exact export
           layer.position({ x: 0, y: 0 });
           layer.scale({ x: 1, y: 1 });
           layer.draw();
@@ -568,7 +886,7 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
             height: docHeight,
             pixelRatio,
             mimeType: mime,
-            quality: mime === 'image/jpeg' ? quality : undefined,
+            quality: mime === 'image/png' ? undefined : quality,
           });
         } finally {
           layer.position(prevPos);
@@ -576,18 +894,14 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
           if (tr) tr.visible(prevTrVisible);
           if (checker) checker.visible(prevCheckerVisible);
           if (exportBg) {
-            exportBg.fill(backgroundColor);
             exportBg.visible(prevExportBgVisible);
           }
           layer.batchDraw();
         }
       },
     }),
-    [fitToScreen, docWidth, docHeight, backgroundColor, transparentBackground],
+    [fitToScreen, viewportSize, artboardX, artboardY, zoom, docWidth, docHeight, transparentBackground],
   );
-
-  const artboardX = Math.round((viewportSize.width - docWidth * zoom) / 2 + pan.x);
-  const artboardY = Math.round((viewportSize.height - docHeight * zoom) / 2 + pan.y);
 
   // Drag & snap handlers
   const handleNodeDragStart = useCallback(() => {
@@ -604,12 +918,7 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
         const threshold = Math.max(4, 7 / zoom);
         const snapped = computeSnapForDrag({
           movingId: layer.id,
-          candidate: {
-            x: candX,
-            y: candY,
-            width: layer.width,
-            height: layer.height,
-          },
+          candidate: { x: candX, y: candY, width: layer.width, height: layer.height },
           docWidth,
           docHeight,
           layers,
@@ -618,16 +927,10 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
         node.x(snapped.x + layer.width / 2);
         node.y(snapped.y + layer.height / 2);
         setSnapGuides(snapped.guides);
-        onUpdateLayerLive(layer.id, {
-          x: Math.round(snapped.x),
-          y: Math.round(snapped.y),
-        });
+        onUpdateLayerLive(layer.id, { x: Math.round(snapped.x), y: Math.round(snapped.y) });
       } else {
         setSnapGuides([]);
-        onUpdateLayerLive(layer.id, {
-          x: Math.round(candX),
-          y: Math.round(candY),
-        });
+        onUpdateLayerLive(layer.id, { x: Math.round(candX), y: Math.round(candY) });
       }
     },
     [snapEnabled, zoom, docWidth, docHeight, layers, onUpdateLayerLive],
@@ -658,7 +961,6 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
       const nextY = Math.round(node.y() - nextH / 2);
       const nextRot = Math.round(node.rotation() * 10) / 10;
 
-      // Normalize Konva scale back to 1 so state dimensions remain authoritative
       node.scaleX(1);
       node.scaleY(1);
 
@@ -705,26 +1007,237 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
     [editingTextId, layers],
   );
 
-  // Wheel zoom (Ctrl/Cmd + wheel or trackpad pinch; plain wheel pans vertically/horizontally)
-  const handleWheel = useCallback(
-    (e: Konva.KonvaEventObject<WheelEvent>) => {
-      e.evt.preventDefault();
-      if (e.evt.ctrlKey || e.evt.metaKey) {
-        const factor = e.evt.deltaY > 0 ? 0.92 : 1.08;
-        setZoom((z) => Math.max(0.15, Math.min(4, Number((z * factor).toFixed(3)))));
-      } else {
-        setPan((p) => ({
-          x: p.x - e.evt.deltaX * 0.75,
-          y: p.y - e.evt.deltaY * 0.75,
-        }));
-      }
+  // Convert client pointer to target image layer local pixel coordinates
+  const clientToLayerPixel = useCallback(
+    (clientX: number, clientY: number, imgLayer: ImageLayer): Point2D | null => {
+      const el = containerRef.current;
+      if (!el) return null;
+      const rect = el.getBoundingClientRect();
+      const docX = (clientX - rect.left - artboardX) / zoom;
+      const docY = (clientY - rect.top - artboardY) / zoom;
+      const relX = (docX - imgLayer.x) / Math.max(1, imgLayer.width);
+      const relY = (docY - imgLayer.y) / Math.max(1, imgLayer.height);
+      const px = (imgLayer.flipX ? 1 - relX : relX) * imgLayer.naturalWidth;
+      const py = (imgLayer.flipY ? 1 - relY : relY) * imgLayer.naturalHeight;
+      return { x: px, y: py };
     },
-    [],
+    [artboardX, artboardY, zoom],
   );
 
-  // Viewport panning via Space+drag or middle mouse button
+  // Interactive Retouch Pointer Down / Move / Up
+  const startRetouchAt = useCallback(
+    async (clientX: number, clientY: number, altKey: boolean) => {
+      if (!targetImageLayer) return;
+      const pt = clientToLayerPixel(clientX, clientY, targetImageLayer);
+      if (!pt) return;
+
+      // Clone stamp source picking
+      if (activeTool === 'clone-stamp' && (altKey || cloneSourcePickMode)) {
+        setCloneSource(pt);
+        onCloneSourcePicked();
+        return;
+      }
+
+      const img = await loadHtmlImage(targetImageLayer.src);
+      const workCanvas = document.createElement('canvas');
+      workCanvas.width = Math.max(1, img.naturalWidth || targetImageLayer.naturalWidth);
+      workCanvas.height = Math.max(1, img.naturalHeight || targetImageLayer.naturalHeight);
+      const wctx = workCanvas.getContext('2d', { willReadFrequently: true });
+      if (!wctx) return;
+      wctx.drawImage(img, 0, 0, workCanvas.width, workCanvas.height);
+
+      if (activeTool === 'magic-wand') {
+        const sel = computeMagicWandSelection(
+          workCanvas,
+          targetImageLayer.id,
+          pt.x,
+          pt.y,
+          brushSettings.tolerance,
+        );
+        onMagicSelectionChange(sel);
+        return;
+      }
+
+      retouchCanvasRef.current = workCanvas;
+      retouchLayerIdRef.current = targetImageLayer.id;
+      retouchLastPtRef.current = pt;
+
+      // Scale brush size to natural image pixels
+      const scaleFactor =
+        workCanvas.width / Math.max(1, targetImageLayer.width);
+      const scaledSettings: RetouchBrushSettings = {
+        ...brushSettings,
+        size: Math.max(2, brushSettings.size * scaleFactor),
+      };
+
+      if (activeTool === 'brush') {
+        applyBrushStroke(workCanvas, pt, pt, scaledSettings);
+      } else if (activeTool === 'eraser') {
+        applyEraserStroke(workCanvas, pt, pt, scaledSettings);
+      } else if (activeTool === 'spot-heal') {
+        applySpotHeal(workCanvas, pt.x, pt.y, scaledSettings.size, scaledSettings.hardness);
+      } else if (activeTool === 'clone-stamp') {
+        const src = cloneSource ?? {
+          x: Math.max(0, pt.x - scaledSettings.size * 1.5),
+          y: pt.y,
+        };
+        cloneOffsetRef.current = { x: src.x - pt.x, y: src.y - pt.y };
+        applyCloneStamp(workCanvas, src.x, src.y, pt.x, pt.y, scaledSettings);
+      }
+
+      setLiveRetouchState({
+        layerId: targetImageLayer.id,
+        canvas: workCanvas,
+        tick: Date.now(),
+      });
+    },
+    [
+      targetImageLayer,
+      clientToLayerPixel,
+      activeTool,
+      cloneSourcePickMode,
+      onCloneSourcePicked,
+      brushSettings,
+      onMagicSelectionChange,
+      cloneSource,
+    ],
+  );
+
+  const moveRetouchAt = useCallback(
+    (clientX: number, clientY: number) => {
+      const workCanvas = retouchCanvasRef.current;
+      const layerId = retouchLayerIdRef.current;
+      const lastPt = retouchLastPtRef.current;
+      if (!workCanvas || !layerId || !lastPt || !targetImageLayer) return;
+
+      const pt = clientToLayerPixel(clientX, clientY, targetImageLayer);
+      if (!pt) return;
+
+      const scaleFactor = workCanvas.width / Math.max(1, targetImageLayer.width);
+      const scaledSettings: RetouchBrushSettings = {
+        ...brushSettings,
+        size: Math.max(2, brushSettings.size * scaleFactor),
+      };
+
+      if (activeTool === 'brush') {
+        applyBrushStroke(workCanvas, lastPt, pt, scaledSettings);
+      } else if (activeTool === 'eraser') {
+        applyEraserStroke(workCanvas, lastPt, pt, scaledSettings);
+      } else if (activeTool === 'spot-heal') {
+        applySpotHeal(workCanvas, pt.x, pt.y, scaledSettings.size, scaledSettings.hardness);
+      } else if (activeTool === 'clone-stamp' && cloneOffsetRef.current) {
+        const sx = pt.x + cloneOffsetRef.current.x;
+        const sy = pt.y + cloneOffsetRef.current.y;
+        applyCloneStamp(workCanvas, sx, sy, pt.x, pt.y, scaledSettings);
+      }
+
+      retouchLastPtRef.current = pt;
+      setLiveRetouchState({
+        layerId,
+        canvas: workCanvas,
+        tick: Date.now(),
+      });
+    },
+    [targetImageLayer, clientToLayerPixel, brushSettings, activeTool],
+  );
+
+  const finishRetouch = useCallback(() => {
+    const workCanvas = retouchCanvasRef.current;
+    const layerId = retouchLayerIdRef.current;
+    if (!workCanvas || !layerId) return;
+    retouchCanvasRef.current = null;
+    retouchLayerIdRef.current = null;
+    retouchLastPtRef.current = null;
+    cloneOffsetRef.current = null;
+    const dataUrl = workCanvas.toDataURL('image/png');
+    setLiveRetouchState(null);
+    onCommitRetouchImage(layerId, dataUrl, workCanvas.width, workCanvas.height);
+  }, [onCommitRetouchImage]);
+
+  // Crop overlay pointer move/up
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      const drag = cropDragRef.current;
+      if (!drag) return;
+      const dx = (e.clientX - drag.startClientX) / zoom;
+      const dy = (e.clientY - drag.startClientY) / zoom;
+      const s = drag.startRect;
+      const minSize = 32;
+      const ratio = getAspectRatioNumber(cropAspect);
+
+      let { x, y, width, height } = s;
+      if (drag.mode === 'move') {
+        x = Math.max(0, Math.min(docWidth - width, s.x + dx));
+        y = Math.max(0, Math.min(docHeight - height, s.y + dy));
+      } else {
+        if (drag.mode.includes('e')) {
+          width = Math.max(minSize, Math.min(docWidth - s.x, s.width + dx));
+        }
+        if (drag.mode.includes('s')) {
+          height = Math.max(minSize, Math.min(docHeight - s.y, s.height + dy));
+        }
+        if (drag.mode.includes('w')) {
+          const clampedDx = Math.max(-s.x, Math.min(s.width - minSize, dx));
+          x = s.x + clampedDx;
+          width = s.width - clampedDx;
+        }
+        if (drag.mode.includes('n')) {
+          const clampedDy = Math.max(-s.y, Math.min(s.height - minSize, dy));
+          y = s.y + clampedDy;
+          height = s.height - clampedDy;
+        }
+        if (ratio) {
+          if (drag.mode === 'n' || drag.mode === 's') {
+            width = Math.min(docWidth - x, Math.max(minSize, height * ratio));
+          } else {
+            height = Math.min(docHeight - y, Math.max(minSize, width / ratio));
+            width = Math.min(docWidth - x, height * ratio);
+          }
+        }
+      }
+
+      onCropRectChange({
+        x: Math.round(x),
+        y: Math.round(y),
+        width: Math.max(minSize, Math.round(width)),
+        height: Math.max(minSize, Math.round(height)),
+      });
+    };
+    const onUp = () => {
+      cropDragRef.current = null;
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+  }, [zoom, cropAspect, docWidth, docHeight, onCropRectChange]);
+
+  // Wheel zoom
+  const handleWheel = useCallback((e: Konva.KonvaEventObject<WheelEvent>) => {
+    e.evt.preventDefault();
+    if (e.evt.ctrlKey || e.evt.metaKey) {
+      const factor = e.evt.deltaY > 0 ? 0.92 : 1.08;
+      setZoom((z) => Math.max(0.15, Math.min(4, Number((z * factor).toFixed(3)))));
+    } else {
+      setPan((p) => ({
+        x: p.x - e.evt.deltaX * 0.75,
+        y: p.y - e.evt.deltaY * 0.75,
+      }));
+    }
+  }, []);
+
+  const isRetouchTool =
+    !cropRect &&
+    (activeTool === 'brush' ||
+      activeTool === 'eraser' ||
+      activeTool === 'spot-heal' ||
+      activeTool === 'clone-stamp' ||
+      activeTool === 'magic-wand');
+
   const handleContainerPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (spacePressed || e.button === 1) {
+    if (isPanMode || e.button === 1) {
       e.preventDefault();
       setIsPanning(true);
       panStartRef.current = {
@@ -733,17 +1246,30 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
         panX: pan.x,
         panY: pan.y,
       };
+      return;
+    }
+    if (isRetouchTool && e.button === 0) {
+      const target = e.target as HTMLElement;
+      if (target.closest('.photo-stage-hud') || target.closest('.photo-crop-floating-bar')) {
+        return;
+      }
+      void startRetouchAt(e.clientX, e.clientY, e.altKey);
     }
   };
 
   const handleContainerPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!panStartRef.current) return;
-    const dx = e.clientX - panStartRef.current.clientX;
-    const dy = e.clientY - panStartRef.current.clientY;
-    setPan({
-      x: panStartRef.current.panX + dx,
-      y: panStartRef.current.panY + dy,
-    });
+    if (panStartRef.current) {
+      const dx = e.clientX - panStartRef.current.clientX;
+      const dy = e.clientY - panStartRef.current.clientY;
+      setPan({
+        x: panStartRef.current.panX + dx,
+        y: panStartRef.current.panY + dy,
+      });
+      return;
+    }
+    if (retouchCanvasRef.current) {
+      moveRetouchAt(e.clientX, e.clientY);
+    }
   };
 
   const handleContainerPointerUp = () => {
@@ -751,9 +1277,11 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
       panStartRef.current = null;
       setIsPanning(false);
     }
+    if (retouchCanvasRef.current) {
+      finishRetouch();
+    }
   };
 
-  // Drag-and-drop image import
   const handleDragOver = (e: ReactDragEvent<HTMLDivElement>) => {
     e.preventDefault();
     if (!isDraggingFile) setIsDraggingFile(true);
@@ -771,10 +1299,20 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
     }
   };
 
+  // Document background gradient points
+  const bgGradEnabled = Boolean(backgroundGradient?.enabled && !transparentBackground);
+  const bgGradAngleRad = ((backgroundGradient?.angle ?? 135) * Math.PI) / 180;
+  const bgDx = Math.cos(bgGradAngleRad) * (docWidth / 2);
+  const bgDy = Math.sin(bgGradAngleRad) * (docHeight / 2);
+
+  // Document border rendering helper
+  const hasBorder = Boolean(border && border.style !== 'none' && border.width > 0);
+  const borderPad = border?.padding ?? 0;
+
   return (
     <div
       ref={containerRef}
-      className={`photo-stage-viewport ${spacePressed || isPanning ? 'is-panning' : ''}`}
+      className={`photo-stage-viewport ${isPanMode || isPanning ? 'is-panning' : ''} ${isRetouchTool ? 'is-retouching' : ''}`}
       onPointerDown={handleContainerPointerDown}
       onPointerMove={handleContainerPointerMove}
       onPointerUp={handleContainerPointerUp}
@@ -789,7 +1327,7 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
         height={viewportSize.height}
         onWheel={handleWheel}
         onMouseDown={(e) => {
-          if (spacePressed || e.evt.button === 1) return;
+          if (isPanMode || isRetouchTool || cropRect || e.evt.button === 1) return;
           const clickedOnEmpty =
             e.target === e.target.getStage() ||
             e.target.name() === 'artboard-backdrop' ||
@@ -842,7 +1380,7 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
               fillPatternRepeat="repeat"
             />
 
-            {/* Artboard solid background color */}
+            {/* Artboard solid or gradient background */}
             <Rect
               ref={exportBgRectRef}
               name="artboard-backdrop"
@@ -850,7 +1388,24 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
               y={0}
               width={docWidth}
               height={docHeight}
-              fill={backgroundColor}
+              fill={bgGradEnabled ? undefined : backgroundColor}
+              fillPriority={bgGradEnabled ? 'linear-gradient' : 'color'}
+              fillLinearGradientStartPoint={
+                bgGradEnabled ? { x: docWidth / 2 - bgDx, y: docHeight / 2 - bgDy } : undefined
+              }
+              fillLinearGradientEndPoint={
+                bgGradEnabled ? { x: docWidth / 2 + bgDx, y: docHeight / 2 + bgDy } : undefined
+              }
+              fillLinearGradientColorStops={
+                bgGradEnabled
+                  ? [
+                      0,
+                      backgroundGradient?.color1 ?? '#0f172a',
+                      1,
+                      backgroundGradient?.color2 ?? '#1d4ed8',
+                    ]
+                  : undefined
+              }
               visible={!transparentBackground}
             />
 
@@ -859,9 +1414,16 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
               <PhotoLayerNode
                 key={layer.id}
                 layer={layer}
-                globalAdjustments={adjustments}
+                globalAdjustments={stackedAdjustments}
                 bypassAdjustments={bypassAdjustments}
                 isEditingText={editingTextId === layer.id}
+                isSelectTool={isSelectTool}
+                liveRetouchCanvas={
+                  liveRetouchState?.layerId === layer.id ? liveRetouchState.canvas : null
+                }
+                straightenDeg={
+                  targetImageLayer?.id === layer.id ? straightenPreviewDeg : 0
+                }
                 registerNode={registerNode}
                 onSelect={onSelectLayer}
                 onDoubleClickText={handleDoubleClickText}
@@ -872,6 +1434,38 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
                 onTransformEnd={handleNodeTransformEnd}
               />
             ))}
+
+            {/* Document Border Overlay (exported with image!) */}
+            {hasBorder && border && (
+              <Rect
+                x={
+                  border.style === 'inner'
+                    ? borderPad + border.width / 2
+                    : border.width / 2
+                }
+                y={
+                  border.style === 'inner'
+                    ? borderPad + border.width / 2
+                    : border.width / 2
+                }
+                width={Math.max(
+                  4,
+                  docWidth -
+                    border.width -
+                    (border.style === 'inner' ? borderPad * 2 : 0),
+                )}
+                height={Math.max(
+                  4,
+                  docHeight -
+                    border.width -
+                    (border.style === 'inner' ? borderPad * 2 : 0),
+                )}
+                cornerRadius={border.cornerRadius}
+                stroke={border.style === 'gradient' ? border.color2 : border.color}
+                strokeWidth={border.width}
+                listening={false}
+              />
+            )}
           </Group>
 
           {/* Subtle artboard outline */}
@@ -885,7 +1479,7 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
             listening={false}
           />
 
-          {/* Interactive Konva Transformer (drag, 8-point resize, rotate with angle snaps) */}
+          {/* Interactive Konva Transformer */}
           <Transformer
             ref={transformerRef}
             rotateEnabled
@@ -908,7 +1502,7 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
           />
         </KonvaLayer>
 
-        {/* Non-listening overlay layer: optional Grid + live magnetic Snap Guides */}
+        {/* Non-listening overlay layer: Grid, Snap Guides, Magic Wand Selection, Clone Source */}
         <KonvaLayer
           x={artboardX}
           y={artboardY}
@@ -939,6 +1533,35 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
             </>
           )}
 
+          {/* Magic Wand Selection Preview */}
+          {magicOverlayImg && targetImageLayer && magicSelection?.layerId === targetImageLayer.id && (
+            <KonvaImage
+              image={magicOverlayImg}
+              x={targetImageLayer.x}
+              y={targetImageLayer.y}
+              width={targetImageLayer.width}
+              height={targetImageLayer.height}
+            />
+          )}
+
+          {/* Clone Stamp Source Crosshair */}
+          {activeTool === 'clone-stamp' && cloneSource && targetImageLayer && (() => {
+            const sx =
+              targetImageLayer.x +
+              (cloneSource.x / Math.max(1, targetImageLayer.naturalWidth)) * targetImageLayer.width;
+            const sy =
+              targetImageLayer.y +
+              (cloneSource.y / Math.max(1, targetImageLayer.naturalHeight)) * targetImageLayer.height;
+            const r = 10 / zoom;
+            return (
+              <Group x={sx} y={sy}>
+                <KonvaCircle radius={r} stroke="#38bdf8" strokeWidth={1.5 / zoom} />
+                <Line points={[-r * 1.4, 0, r * 1.4, 0]} stroke="#38bdf8" strokeWidth={1.5 / zoom} />
+                <Line points={[0, -r * 1.4, 0, r * 1.4]} stroke="#38bdf8" strokeWidth={1.5 / zoom} />
+              </Group>
+            );
+          })()}
+
           {snapGuides.map((guide, idx) => {
             const color =
               guide.kind === 'canvas-center'
@@ -963,10 +1586,132 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
         </KonvaLayer>
       </Stage>
 
+      {/* Interactive On-Canvas Crop Box Overlay */}
+      {cropRect && (
+        <div
+          className="photo-crop-overlay-layer"
+          data-testid="photo-crop-overlay"
+          style={{
+            left: artboardX,
+            top: artboardY,
+            width: docWidth * zoom,
+            height: docHeight * zoom,
+          }}
+        >
+          {/* Dark outside scrim */}
+          <div
+            className="photo-crop-scrim"
+            style={{ top: 0, left: 0, right: 0, height: cropRect.y * zoom }}
+          />
+          <div
+            className="photo-crop-scrim"
+            style={{
+              top: (cropRect.y + cropRect.height) * zoom,
+              left: 0,
+              right: 0,
+              bottom: 0,
+            }}
+          />
+          <div
+            className="photo-crop-scrim"
+            style={{
+              top: cropRect.y * zoom,
+              left: 0,
+              width: cropRect.x * zoom,
+              height: cropRect.height * zoom,
+            }}
+          />
+          <div
+            className="photo-crop-scrim"
+            style={{
+              top: cropRect.y * zoom,
+              left: (cropRect.x + cropRect.width) * zoom,
+              right: 0,
+              height: cropRect.height * zoom,
+            }}
+          />
+
+          {/* Interactive crop frame */}
+          <div
+            className="photo-crop-box"
+            data-testid="photo-crop-box"
+            style={{
+              left: cropRect.x * zoom,
+              top: cropRect.y * zoom,
+              width: cropRect.width * zoom,
+              height: cropRect.height * zoom,
+            }}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              cropDragRef.current = {
+                mode: 'move',
+                startClientX: e.clientX,
+                startClientY: e.clientY,
+                startRect: cropRect,
+              };
+            }}
+          >
+            {/* Rule of thirds grid */}
+            <div className="photo-crop-thirds-v" style={{ left: '33.33%' }} />
+            <div className="photo-crop-thirds-v" style={{ left: '66.66%' }} />
+            <div className="photo-crop-thirds-h" style={{ top: '33.33%' }} />
+            <div className="photo-crop-thirds-h" style={{ top: '66.66%' }} />
+
+            <span className="photo-crop-badge mono">
+              {cropRect.width} × {cropRect.height}px
+            </span>
+
+            {(['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'] as const).map((dir) => (
+              <div
+                key={dir}
+                className={`photo-crop-handle handle-${dir}`}
+                data-crop-handle={dir}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  cropDragRef.current = {
+                    mode: dir,
+                    startClientX: e.clientX,
+                    startClientY: e.clientY,
+                    startRect: cropRect,
+                  };
+                }}
+              />
+            ))}
+          </div>
+
+          {/* Floating Apply / Cancel bar */}
+          <div
+            className="photo-crop-floating-bar"
+            style={{
+              left: Math.max(8, cropRect.x * zoom + (cropRect.width * zoom) / 2),
+              top: Math.min(docHeight * zoom + 12, (cropRect.y + cropRect.height) * zoom + 12),
+            }}
+          >
+            <button
+              id="photo-stage-crop-apply"
+              type="button"
+              className="photo-crop-bar-btn primary"
+              onClick={onApplyCrop}
+            >
+              <Check size={13} /> Apply Crop
+            </button>
+            <button
+              id="photo-stage-crop-cancel"
+              type="button"
+              className="photo-crop-bar-btn"
+              onClick={onCancelCrop}
+            >
+              <X size={13} /> Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Inline Text Editor Overlay (on double-click of any TextLayer) */}
       {editingTextLayer && (
         <textarea
           autoFocus
+          data-testid="photo-inline-text-editor"
           dir={editingTextLayer.direction ?? 'auto'}
           className="photo-inline-text-editor"
           value={editingTextDraft}
@@ -996,7 +1741,7 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
         />
       )}
 
-      {/* Empty Stage CTA (shown when document has no layers) */}
+      {/* Empty Stage CTA */}
       {layers.length === 0 && (onUploadImageClick || onOpenStockPhotos) && (
         <div className="photo-empty-stage-cta">
           <div className="photo-empty-stage-card">
@@ -1004,7 +1749,7 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
             <h3>Start Editing a Photo</h3>
             <p>
               Import a local image or pick from our open-source Stock Photo Library
-              for WebGL2 LUTs, adjustments, and background removal.
+              for WebGL2 LUTs, adjustments, retouching, and typography.
             </p>
             <div className="photo-empty-stage-actions">
               {onUploadImageClick && (
@@ -1037,15 +1782,21 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
         <div className="photo-drop-overlay">
           <Upload size={28} />
           <strong>Drop image onto canvas</strong>
-          <span>PNG, JPG, WebP, or SVG added as a new Konva layer</span>
+          <span>PNG, JPG, WebP, or SVG added as a new layer</span>
         </div>
       )}
 
-      {/* Bottom Floating Stage HUD */}
-      <div className="photo-stage-hud">
-        <span className="photo-hud-dim mono">
+      {/* Bottom Canvas Status Bar */}
+      <div className="photo-stage-hud" role="toolbar" aria-label="Canvas status bar">
+        <button
+          id="photo-hud-dim-btn"
+          type="button"
+          className="photo-hud-dim mono"
+          onClick={onOpenResize}
+          title="Click to resize canvas"
+        >
           {docWidth} × {docHeight}px
-        </span>
+        </button>
         <div className="photo-hud-sep" />
         <button
           id="photo-snap-toggle"
@@ -1066,6 +1817,16 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
         >
           <Grid3x3 size={13} />
           <span>Grid</span>
+        </button>
+        <button
+          id="photo-pan-toggle"
+          type="button"
+          className={`photo-hud-btn ${activeTool === 'pan' ? 'active' : ''}`}
+          onClick={onTogglePanTool}
+          title="Hand / Pan tool (or hold Space)"
+        >
+          <Hand size={13} />
+          <span>Pan</span>
         </button>
         <div className="photo-hud-sep" />
         <button

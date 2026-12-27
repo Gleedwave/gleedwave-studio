@@ -399,11 +399,17 @@ export function scalePhotoAdjustments(
   const t = Math.max(0, Math.min(1, intensityPct / 100));
   const out: ColorAdjustments = { ...DEFAULT_ADJUSTMENTS };
   for (const key of Object.keys(DEFAULT_ADJUSTMENTS) as (keyof ColorAdjustments)[]) {
-    const target = partial[key] ?? DEFAULT_ADJUSTMENTS[key];
-    out[key] =
-      key === 'blur'
-        ? Number((DEFAULT_ADJUSTMENTS[key] + (target - DEFAULT_ADJUSTMENTS[key]) * t).toFixed(1))
-        : Math.round(DEFAULT_ADJUSTMENTS[key] + (target - DEFAULT_ADJUSTMENTS[key]) * t);
+    const baseVal = DEFAULT_ADJUSTMENTS[key];
+    const targetVal = partial[key] ?? baseVal;
+    if (typeof baseVal === 'number' && typeof targetVal === 'number') {
+      const scaled =
+        key === 'blur' || key === 'sharpenRadius' || key === 'levelsMid'
+          ? Number((baseVal + (targetVal - baseVal) * t).toFixed(2))
+          : Math.round(baseVal + (targetVal - baseVal) * t);
+      (out as unknown as Record<string, unknown>)[key] = scaled;
+    } else if (targetVal !== undefined) {
+      (out as unknown as Record<string, unknown>)[key] = targetVal;
+    }
   }
   return out;
 }

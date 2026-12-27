@@ -1,34 +1,31 @@
-import { useRef, type ChangeEvent } from 'react';
+import { useEffect, useState } from 'react';
+import { Image as ImageIcon, RotateCcw, SplitSquareHorizontal } from 'lucide-react';
 import {
-  Check,
-  Image as ImageIcon,
-  RotateCcw,
-  SplitSquareHorizontal,
-  Trash2,
-  Upload,
-  X,
-} from 'lucide-react';
-import type { SharedColorPreset } from '../../lib/colorPresets';
-import {
+  createDefaultHslMixer,
   DEFAULT_ADJUSTMENTS,
+  HSL_CHANNELS,
   isNeutralAdjustments,
+  type CanvasTheme,
   type ColorAdjustments,
+  type HistogramData,
+  type HslChannel,
   type ImageLayer,
+  type ToneCurveData,
 } from './types';
-import { getColorGradingProcessor } from './renderPipeline';
+import { computeHistogramFromSource } from './colorEngine';
+import { getColorGradingProcessor, loadHtmlImage } from './renderPipeline';
+import { LiveHistogram, ToneCurveEditor } from './ToneCurveEditor';
 
 interface AdjustmentsPanelProps {
   targetLayer: ImageLayer | null;
-  presets: SharedColorPreset[];
+  theme: CanvasTheme;
   showBefore: boolean;
   onToggleBeforeAfter: () => void;
   onBeginEdit: () => void;
-  onChangeAdjustment: (key: keyof ColorAdjustments, value: number) => void;
-  onApplyPreset: (preset: SharedColorPreset) => void;
-  onChangeLutIntensity: (intensity: number) => void;
-  onClearActiveLut: () => void;
-  onImportCubeFile: (file: File) => void;
-  onDeleteCustomPreset: (id: string) => void;
+  onChangeAdjustment: <K extends keyof ColorAdjustments>(
+    key: K,
+    value: ColorAdjustments[K],
+  ) => void;
   onResetAdjustments: () => void;
 }
 
@@ -38,6 +35,7 @@ interface SliderSpec {
   min: number;
   max: number;
   step?: number;
+  defaultVal?: number;
 }
 
 const LIGHT_SLIDERS: SliderSpec[] = [
@@ -45,6 +43,8 @@ const LIGHT_SLIDERS: SliderSpec[] = [
   { key: 'contrast', label: 'Contrast', min: -100, max: 100 },
   { key: 'highlights', label: 'Highlights', min: -100, max: 100 },
   { key: 'shadows', label: 'Shadows', min: -100, max: 100 },
+  { key: 'whites', label: 'Whites', min: -100, max: 100 },
+  { key: 'blacks', label: 'Blacks', min: -100, max: 100 },
 ];
 
 const COLOR_SLIDERS: SliderSpec[] = [
@@ -54,35 +54,57 @@ const COLOR_SLIDERS: SliderSpec[] = [
   { key: 'saturation', label: 'Saturation', min: -100, max: 100 },
 ];
 
+const DETAIL_SLIDERS: SliderSpec[] = [
+  { key: 'sharpen', label: 'Sharpen', min: 0, max: 100 },
+  { key: 'sharpenRadius', label: 'Sharpen Radius', min: 0.5, max: 5, step: 0.1, defaultVal: 1.5 },
+  { key: 'clarity', label: 'Clarity', min: -100, max: 100 },
+  { key: 'noiseReduction', label: 'Noise Reduction', min: 0, max: 100 },
+  { key: 'dehaze', label: 'Dehaze', min: -100, max: 100 },
+];
+
+const OPTICS_SLIDERS: SliderSpec[] = [
+  { key: 'vignette', label: 'Vignette', min: -100, max: 100 },
+  { key: 'grain', label: 'Film Grain', min: 0, max: 100 },
+];
+
 export function AdjustmentsPanel({
   targetLayer,
-  presets,
+  theme,
   showBefore,
   onToggleBeforeAfter,
   onBeginEdit,
   onChangeAdjustment,
-  onApplyPreset,
-  onChangeLutIntensity,
-  onClearActiveLut,
-  onImportCubeFile,
-  onDeleteCustomPreset,
   onResetAdjustments,
 }: AdjustmentsPanelProps) {
-  const cubeInputRef = useRef<HTMLInputElement | null>(null);
   const processor = getColorGradingProcessor();
+  const [activeHslChannel, setActiveHslChannel] = useState<HslChannel>('red');
+  const [histogram, setHistogram] = useState<HistogramData | null>(null);
 
-  const handleCubeInputChange = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (file) onImportCubeFile(file);
-  };
+  useEffect(() => {
+    if (!targetLayer?.src) {
+      setHistogram(null);
+      return;
+    }
+    let active = true;
+    loadHtmlImage(targetLayer.src)
+      .then((img) => {
+        if (!active) return;
+        setHistogram(computeHistogramFromSource(img));
+      })
+      .catch(() => {
+        if (active) setHistogram(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [targetLayer?.src]);
 
   if (!targetLayer) {
     return (
       <div className="photo-empty-state">
         <ImageIcon size={20} />
         <strong>No Image Layer</strong>
-        <span>Import a photo or apply an image template to adjust color &amp; LUTs.</span>
+        <span>Import a photo to unlock Light, Color, Tone Curve, Levels, HSL &amp; Detail.</span>
       </div>
     );
   }
@@ -91,16 +113,18 @@ export function AdjustmentsPanel({
     ...DEFAULT_ADJUSTMENTS,
     ...(targetLayer.adjustments ?? {}),
   };
-  const activeLut = targetLayer.activeLut ?? null;
-  const hasChanges = !isNeutralAdjustments(adj) || Boolean(activeLut);
+  const hasChanges = !isNeutralAdjustments(adj) || Boolean(targetLayer.activeLut);
+  const hslMap = { ...createDefaultHslMixer(), ...(adj.hsl ?? {}) };
+  const activeHsl = hslMap[activeHslChannel];
 
   const renderSliderGroup = (title: string, defs: SliderSpec[]) => (
     <div className="photo-drawer-section">
       <div className="photo-section-label">{title}</div>
       <div className="photo-slider-list">
         {defs.map((spec) => {
-          const val = adj[spec.key];
-          const isModified = val !== DEFAULT_ADJUSTMENTS[spec.key];
+          const fallback = spec.defaultVal ?? 0;
+          const val = (adj[spec.key] as number | undefined) ?? fallback;
+          const isModified = Math.abs(val - fallback) > 0.001;
           return (
             <div key={spec.key} className="photo-slider-row">
               <div className="photo-slider-head">
@@ -108,13 +132,17 @@ export function AdjustmentsPanel({
                 <button
                   type="button"
                   className={`photo-slider-val mono ${isModified ? 'modified' : ''}`}
-                  title="Click to reset slider to 0"
+                  title="Click to reset"
                   onClick={() => {
                     onBeginEdit();
-                    onChangeAdjustment(spec.key, 0);
+                    onChangeAdjustment(spec.key, fallback as never);
                   }}
                 >
-                  {val > 0 ? `+${val}` : val}
+                  {spec.step && spec.step < 1
+                    ? val.toFixed(1)
+                    : val > 0 && spec.min < 0
+                      ? `+${val}`
+                      : val}
                 </button>
               </div>
               <input
@@ -126,7 +154,7 @@ export function AdjustmentsPanel({
                 value={val}
                 disabled={showBefore}
                 onPointerDown={onBeginEdit}
-                onChange={(e) => onChangeAdjustment(spec.key, Number(e.target.value))}
+                onChange={(e) => onChangeAdjustment(spec.key, Number(e.target.value) as never)}
                 className="photo-range"
               />
             </div>
@@ -138,16 +166,7 @@ export function AdjustmentsPanel({
 
   return (
     <>
-      <input
-        ref={cubeInputRef}
-        id="photo-cube-lut-input"
-        type="file"
-        accept=".cube,text/plain"
-        onChange={handleCubeInputChange}
-        style={{ display: 'none' }}
-      />
-
-      {/* Target Layer + Engine Badge + Before/After & Reset Controls */}
+      {/* Target Layer + Engine Badge + Before/After & Reset All */}
       <div className="photo-drawer-section">
         <div className="photo-section-head-row">
           <span className="photo-adj-target" title={`Grading layer: ${targetLayer.name}`}>
@@ -170,7 +189,6 @@ export function AdjustmentsPanel({
             className={`photo-adj-toggle-btn ${showBefore ? 'active' : ''}`}
             onClick={onToggleBeforeAfter}
             aria-pressed={showBefore}
-            title="Toggle between original ungraded photo (Before) and live adjustments (After)"
           >
             <SplitSquareHorizontal size={13} />
             <span>{showBefore ? 'Before (Original)' : 'Before / After'}</span>
@@ -182,123 +200,155 @@ export function AdjustmentsPanel({
             className="photo-adj-reset-btn"
             disabled={!hasChanges}
             onClick={onResetAdjustments}
-            title="Reset all adjustments and active LUT on this layer"
           >
             <RotateCcw size={12} />
-            <span>Reset</span>
+            <span>Reset All</span>
           </button>
         </div>
 
         {showBefore && (
           <div className="photo-before-banner">
-            Previewing original unmodified image layer. Toggle off to resume editing.
+            Previewing original ungraded image. Toggle off to resume editing.
           </div>
         )}
       </div>
 
-      {/* Presets & Client-Side .cube LUT Import */}
-      <div className="photo-drawer-section">
-        <div className="photo-section-head-row">
-          <span className="photo-section-label">Presets &amp; 3D LUTs</span>
-          <button
-            id="photo-import-cube-btn"
-            type="button"
-            className="photo-cube-import-btn"
-            onClick={() => cubeInputRef.current?.click()}
-            title="Load a local .cube 3D LUT file (100% client-side)"
-          >
-            <Upload size={11} /> Load .cube
-          </button>
-        </div>
+      {/* Light & Color */}
+      {renderSliderGroup('Light', LIGHT_SLIDERS)}
+      {renderSliderGroup('Color', COLOR_SLIDERS)}
 
-        {activeLut && (
-          <div className="photo-active-lut-card">
-            <div className="photo-section-head-row">
-              <span className="photo-active-lut-name">
-                <strong>{activeLut.name}</strong>
-                {activeLut.cubeLut && (
-                  <em className="mono">{activeLut.cubeLut.size}³ LUT</em>
-                )}
-              </span>
-              <button
-                type="button"
-                className="photo-row-btn"
-                onClick={onClearActiveLut}
-                title="Clear active LUT"
-                aria-label="Clear active LUT"
-              >
-                <X size={12} />
-              </button>
+      {/* Tone Curve */}
+      <div className="photo-drawer-section">
+        <div className="photo-section-label">Tone Curve</div>
+        <ToneCurveEditor
+          curve={adj.toneCurve}
+          onBeginEdit={onBeginEdit}
+          onChange={(nextCurve: ToneCurveData) => onChangeAdjustment('toneCurve', nextCurve)}
+        />
+      </div>
+
+      {/* Levels + Live Histogram */}
+      <div className="photo-drawer-section">
+        <div className="photo-section-label">Levels &amp; Histogram</div>
+        <LiveHistogram histogram={histogram} theme={theme} />
+        <div className="photo-slider-list" style={{ marginTop: 8 }}>
+          <div className="photo-slider-row">
+            <div className="photo-slider-head">
+              <span>Black Point</span>
+              <span className="photo-slider-val mono">{adj.levelsBlack ?? 0}</span>
             </div>
-            <div className="photo-slider-row">
+            <input
+              id="photo-adj-levelsBlack"
+              type="range"
+              min={0}
+              max={200}
+              step={1}
+              value={adj.levelsBlack ?? 0}
+              disabled={showBefore}
+              onPointerDown={onBeginEdit}
+              onChange={(e) => onChangeAdjustment('levelsBlack', Number(e.target.value))}
+              className="photo-range"
+            />
+          </div>
+          <div className="photo-slider-row">
+            <div className="photo-slider-head">
+              <span>Midtones (Gamma)</span>
+              <span className="photo-slider-val mono">{(adj.levelsMid ?? 1).toFixed(2)}</span>
+            </div>
+            <input
+              id="photo-adj-levelsMid"
+              type="range"
+              min={0.25}
+              max={2.5}
+              step={0.05}
+              value={adj.levelsMid ?? 1}
+              disabled={showBefore}
+              onPointerDown={onBeginEdit}
+              onChange={(e) => onChangeAdjustment('levelsMid', Number(e.target.value))}
+              className="photo-range"
+            />
+          </div>
+          <div className="photo-slider-row">
+            <div className="photo-slider-head">
+              <span>White Point</span>
+              <span className="photo-slider-val mono">{adj.levelsWhite ?? 255}</span>
+            </div>
+            <input
+              id="photo-adj-levelsWhite"
+              type="range"
+              min={55}
+              max={255}
+              step={1}
+              value={adj.levelsWhite ?? 255}
+              disabled={showBefore}
+              onPointerDown={onBeginEdit}
+              onChange={(e) => onChangeAdjustment('levelsWhite', Number(e.target.value))}
+              className="photo-range"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* HSL Color Mixer (8 channels) */}
+      <div className="photo-drawer-section">
+        <div className="photo-section-label">HSL Color Mixer</div>
+        <div className="photo-hsl-channels">
+          {HSL_CHANNELS.map((ch) => (
+            <button
+              key={ch.id}
+              type="button"
+              className={`photo-hsl-dot ${activeHslChannel === ch.id ? 'active' : ''}`}
+              style={{ backgroundColor: ch.swatch }}
+              title={ch.label}
+              aria-label={`HSL ${ch.label}`}
+              onClick={() => setActiveHslChannel(ch.id)}
+            />
+          ))}
+        </div>
+        <div className="photo-slider-list" style={{ marginTop: 8 }}>
+          {(
+            [
+              { k: 'h', label: 'Hue' },
+              { k: 's', label: 'Saturation' },
+              { k: 'l', label: 'Luminance' },
+            ] as const
+          ).map(({ k, label }) => (
+            <div key={k} className="photo-slider-row">
               <div className="photo-slider-head">
-                <span>Intensity</span>
-                <span className="photo-slider-val mono">{activeLut.intensity}%</span>
+                <span>
+                  {HSL_CHANNELS.find((c) => c.id === activeHslChannel)?.label} {label}
+                </span>
+                <span className="photo-slider-val mono">
+                  {activeHsl[k] > 0 ? `+${activeHsl[k]}` : activeHsl[k]}
+                </span>
               </div>
               <input
-                id="photo-lut-intensity"
                 type="range"
-                min={0}
+                min={-100}
                 max={100}
-                value={activeLut.intensity}
+                value={activeHsl[k]}
                 disabled={showBefore}
                 onPointerDown={onBeginEdit}
-                onChange={(e) => onChangeLutIntensity(Number(e.target.value))}
+                onChange={(e) => {
+                  const nextMap = {
+                    ...hslMap,
+                    [activeHslChannel]: {
+                      ...activeHsl,
+                      [k]: Number(e.target.value),
+                    },
+                  };
+                  onChangeAdjustment('hsl', nextMap);
+                }}
                 className="photo-range"
               />
             </div>
-          </div>
-        )}
-
-        <div className="photo-preset-strip">
-          {presets.map((preset) => {
-            const isActive = activeLut?.id === preset.id;
-            const isCustom = !preset.isBuiltIn;
-            return (
-              <div
-                key={preset.id}
-                className={`photo-look-chip-wrap ${isActive ? 'active' : ''}`}
-              >
-                <button
-                  id={`photo-preset-${preset.id}`}
-                  type="button"
-                  className={`photo-look-chip ${isActive ? 'active' : ''}`}
-                  onClick={() => onApplyPreset(preset)}
-                  title={preset.description || preset.name}
-                >
-                  <span
-                    className="photo-look-swatch"
-                    style={{
-                      background: `linear-gradient(135deg, ${preset.swatch[0]}, ${preset.swatch[1]}, ${preset.swatch[2]})`,
-                    }}
-                  />
-                  <span className="photo-look-name">{preset.name}</span>
-                  {preset.cubeLut && <em className="photo-lut-pill mono">LUT</em>}
-                  {isActive && <Check size={11} className="photo-look-check" />}
-                </button>
-                {isCustom && (
-                  <button
-                    type="button"
-                    className="photo-look-del"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onDeleteCustomPreset(preset.id);
-                    }}
-                    title={`Delete "${preset.name}"`}
-                    aria-label={`Delete ${preset.name}`}
-                  >
-                    <Trash2 size={11} />
-                  </button>
-                )}
-              </div>
-            );
-          })}
+          ))}
         </div>
       </div>
 
-      {/* Core Non-Destructive Lightroom Sliders */}
-      {renderSliderGroup('Light', LIGHT_SLIDERS)}
-      {renderSliderGroup('Color', COLOR_SLIDERS)}
+      {/* Detail & Vignette / Film Grain */}
+      {renderSliderGroup('Detail', DETAIL_SLIDERS)}
+      {renderSliderGroup('Vignette & Film Grain', OPTICS_SLIDERS)}
     </>
   );
 }
