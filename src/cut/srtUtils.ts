@@ -156,6 +156,35 @@ export function serializeToSrt(cues: CaptionCue[]): string {
     .concat(sorted.length > 0 ? '\n' : '');
 }
 
+/** Formats seconds into standard WebVTT timestamp: HH:MM:SS.mmm */
+export function formatVttTimestamp(seconds: number): string {
+  const safe = Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
+  const totalMs = Math.round(safe * 1000);
+  const ms = totalMs % 1000;
+  const totalSec = Math.floor(totalMs / 1000);
+  const s = totalSec % 60;
+  const m = Math.floor(totalSec / 60) % 60;
+  const h = Math.floor(totalSec / 3600);
+  return `${pad2(h)}:${pad2(m)}:${pad2(s)}.${pad3(ms)}`;
+}
+
+/** Serializes CaptionCue entries into a clean WebVTT `.vtt` string. */
+export function serializeToVtt(cues: CaptionCue[]): string {
+  const sorted = [...(cues ?? [])]
+    .filter((c) => c.text.trim().length > 0)
+    .sort((a, b) => a.start - b.start);
+
+  const body = sorted
+    .map((cue) => {
+      const startStr = formatVttTimestamp(cue.start);
+      const endStr = formatVttTimestamp(Math.max(cue.start + 0.2, cue.end));
+      return `${startStr} --> ${endStr}\n${cue.text.trim()}`;
+    })
+    .join('\n\n');
+
+  return `WEBVTT\n\n${body}${sorted.length > 0 ? '\n' : ''}`;
+}
+
 /** Triggers a local `.srt` file download in the browser. */
 export function downloadSrtFile(cues: CaptionCue[], baseName: string): void {
   const srt = serializeToSrt(cues);
@@ -168,6 +197,22 @@ export function downloadSrtFile(cues: CaptionCue[], baseName: string): void {
   const a = document.createElement('a');
   a.href = url;
   a.download = `${slug}.srt`;
+  a.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** Triggers a local `.vtt` file download in the browser. */
+export function downloadVttFile(cues: CaptionCue[], baseName: string): void {
+  const vtt = serializeToVtt(cues);
+  const blob = new Blob([vtt], { type: 'text/vtt;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const slug =
+    (baseName.trim() || 'gleedwave-captions')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-') || 'gleedwave-captions';
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${slug}.vtt`;
   a.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

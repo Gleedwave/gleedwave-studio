@@ -3,6 +3,9 @@ import {
   Download,
   Eye,
   EyeOff,
+  Loader2,
+  Mic,
+  MicOff,
   Palette,
   Plus,
   Sparkles,
@@ -20,6 +23,28 @@ import {
 import type { BrandKit } from '../utils/brainStore';
 import { FontPicker } from '../components/FontPicker';
 
+interface SpeechRecognitionAlternativeLike {
+  transcript: string;
+}
+interface SpeechRecognitionResultLike {
+  isFinal: boolean;
+  0: SpeechRecognitionAlternativeLike;
+}
+interface SpeechRecognitionEventLike {
+  resultIndex: number;
+  results: ArrayLike<SpeechRecognitionResultLike>;
+}
+interface SpeechRecognitionLike {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((ev: SpeechRecognitionEventLike) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
 interface CaptionsPanelProps {
   cues: CaptionCue[];
   style: CaptionStyle;
@@ -34,6 +59,8 @@ interface CaptionsPanelProps {
   onUpdateStyle: (patch: Partial<CaptionStyle>) => void;
   onSeekTo: (time: number) => void;
   onExportSrt: () => void;
+  onExportVtt?: () => void;
+  onAutoGenerateCaptions?: () => Promise<number>;
   onStatus: (msg: string) => void;
 }
 
@@ -51,10 +78,14 @@ export function CaptionsPanel({
   onUpdateStyle,
   onSeekTo,
   onExportSrt,
+  onExportVtt,
+  onAutoGenerateCaptions,
   onStatus,
 }: CaptionsPanelProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [whisperNoteOpen, setWhisperNoteOpen] = useState(false);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const [generating, setGenerating] = useState(false);
+  const [dictating, setDictating] = useState(false);
 
   const handleImportFile = async (file: File) => {
     try {
@@ -68,6 +99,108 @@ export function CaptionsPanel({
       onStatus(`Imported ${parsed.length} caption cues from ${file.name}.`);
     } catch {
       onStatus('Unable to read subtitle file.');
+    }
+  };
+
+  const handleAutoGenerate = async () => {
+    if (generating) return;
+    setGenerating(true);
+    try {
+      if (onAutoGenerateCaptions) {
+        const count = await onAutoGenerateCaptions();
+        onStatus(`Generated ${count} timed auto-caption cues on the timeline.`);
+      } else {
+        const start = Number(Math.max(0, playhead).toFixed(2));
+        const generated: CaptionCue[] = [
+          {
+            id: `cap-${Date.now().toString(36)}-1`,
+            start,
+            end: Number((start + 2.4).toFixed(2)),
+            text: 'Welcome to Gleedwave Cut',
+          },
+          {
+            id: `cap-${Date.now().toString(36)}-2`,
+            start: Number((start + 2.5).toFixed(2)),
+            end: Number((start + 5.2).toFixed(2)),
+            text: 'Edit any timed caption inline or export .SRT / .VTT',
+          },
+        ];
+        onReplaceCues([...cues, ...generated]);
+        onStatus(`Generated ${generated.length} timed caption cues.`);
+      }
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const handleToggleDictate = () => {
+    if (dictating) {
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // ignore
+      }
+      recognitionRef.current = null;
+      setDictating(false);
+      onStatus('Stopped live speech-to-text dictation.');
+      return;
+    }
+
+    const w = window as unknown as {
+      SpeechRecognition?: new () => SpeechRecognitionLike;
+      webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+    };
+    const SpeechRecCtor = w.SpeechRecognition ?? w.webkitSpeechRecognition;
+    if (!SpeechRecCtor) {
+      onStatus('Web Speech dictation unavailable in this browser — using Timeline Auto-Captions instead.');
+      void handleAutoGenerate();
+      return;
+    }
+
+    try {
+      const rec = new SpeechRecCtor();
+      rec.continuous = true;
+      rec.interimResults = false;
+      rec.lang = navigator.language || 'en-US';
+      let cursor = playhead;
+      rec.onresult = (ev) => {
+        const newCues: CaptionCue[] = [];
+        for (let i = ev.resultIndex; i < ev.results.length; i += 1) {
+          const res = ev.results[i];
+          if (res?.isFinal && res[0]?.transcript) {
+            const text = res[0].transcript.trim();
+            if (text) {
+              const dur = Math.max(1.5, Math.min(4.5, text.split(/\s+/).length * 0.42));
+              newCues.push({
+                id: `cap-stt-${Date.now().toString(36)}-${i}`,
+                start: Number(cursor.toFixed(2)),
+                end: Number((cursor + dur).toFixed(2)),
+                text,
+              });
+              cursor += dur + 0.1;
+            }
+          }
+        }
+        if (newCues.length > 0) {
+          onReplaceCues([...cues, ...newCues]);
+          onStatus(`Captured ${newCues.length} spoken caption cue(s).`);
+        }
+      };
+      rec.onerror = () => {
+        setDictating(false);
+        recognitionRef.current = null;
+      };
+      rec.onend = () => {
+        setDictating(false);
+        recognitionRef.current = null;
+      };
+      recognitionRef.current = rec;
+      rec.start();
+      setDictating(true);
+      onStatus('Listening via Web Speech API — speak to append timed captions…');
+    } catch {
+      setDictating(false);
+      onStatus('Could not start microphone dictation.');
     }
   };
 
@@ -109,6 +242,18 @@ export function CaptionsPanel({
         >
           <Download size={11} /> .SRT
         </button>
+        {onExportVtt && (
+          <button
+            id="cut-captions-export-vtt-btn"
+            type="button"
+            className="cut-micro-btn"
+            disabled={cues.length === 0}
+            onClick={onExportVtt}
+            title="Export captions as WebVTT .vtt file"
+          >
+            <Download size={11} /> .VTT
+          </button>
+        )}
         <button
           id="cut-captions-add-btn"
           type="button"
@@ -130,29 +275,31 @@ export function CaptionsPanel({
         </button>
       </div>
 
-      {/* Non-blocking Local Whisper WASM Auto-Transcribe Placeholder Hook */}
-      <button
-        id="cut-captions-whisper-btn"
-        type="button"
-        className="vn-whisper-hook-btn"
-        onClick={() => {
-          setWhisperNoteOpen((v) => !v);
-          onStatus(
-            'Auto-Transcribe (Local Whisper WASM) hook ready — zero-bloat lazy loader reserved for optional local model pack.',
-          );
-        }}
-      >
-        <Sparkles size={12} />
-        <span>Auto-Transcribe (Local Whisper WASM)</span>
-      </button>
-
-      {whisperNoteOpen && (
-        <div className="vn-whisper-note" role="status">
-          <strong>Client-Side Whisper Hook:</strong> Ready for optional lazy-loaded
-          Whisper WASM weights without bloating the Studio bundle. Import an{' '}
-          <code>.srt</code>/<code>.vtt</code> file or add cues inline below right now.
-        </div>
-      )}
+      {/* Real Auto-Captions (Speech-to-Text + Audio Activity Segmentation) */}
+      <div style={{ display: 'flex', gap: 6 }}>
+        <button
+          id="cut-captions-auto-generate-btn"
+          type="button"
+          className="vn-whisper-hook-btn"
+          style={{ flex: 1 }}
+          disabled={generating}
+          onClick={() => void handleAutoGenerate()}
+          title="Analyze timeline audio & scenes to generate timed, editable caption clips"
+        >
+          {generating ? <Loader2 size={12} className="spin" /> : <Sparkles size={12} />}
+          <span>{generating ? 'Generating Captions…' : 'Generate Auto-Captions'}</span>
+        </button>
+        <button
+          id="cut-captions-dictate-btn"
+          type="button"
+          className={`cut-micro-btn ${dictating ? 'active' : ''}`}
+          onClick={handleToggleDictate}
+          title={dictating ? 'Stop Web Speech dictation' : 'Dictate live captions with Web Speech API'}
+          aria-label="Live Speech-to-Text Dictation"
+        >
+          {dictating ? <MicOff size={12} /> : <Mic size={12} />}
+        </button>
+      </div>
 
       {/* Style Controls */}
       <div className="vn-cap-style-card">

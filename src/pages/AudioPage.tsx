@@ -7,7 +7,8 @@ import {
   useRef,
   useState,
 } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { consumeStudioHandoff, handoffPayloadToFile } from '../lib/studioHandoff';
 import { useStudioProject } from '../utils/projectStore';
 import {
   decodeBlobToAudioBuffer,
@@ -60,6 +61,8 @@ const MAX_HISTORY = 35;
 
 export default function AudioPage() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const consumedHandoffIdRef = useRef<string | null>(null);
 
   const {
     projectName,
@@ -512,6 +515,25 @@ export default function AudioPage() {
     },
     [commitState, currentTimeSec, selectedTrack],
   );
+
+  // Receive audio stem handoff from /cut (?handoff=<id>)
+  const handoffIdParam = searchParams.get('handoff');
+  useEffect(() => {
+    if (!handoffIdParam || consumedHandoffIdRef.current === handoffIdParam) return;
+    consumedHandoffIdRef.current = handoffIdParam;
+    void (async () => {
+      const payload = await consumeStudioHandoff(handoffIdParam);
+      if (payload) {
+        const file = handoffPayloadToFile(payload);
+        const dt = new DataTransfer();
+        dt.items.add(file);
+        await handleImportFiles(dt.files);
+      }
+      const next = new URLSearchParams(searchParams);
+      next.delete('handoff');
+      setSearchParams(next, { replace: true });
+    })();
+  }, [handoffIdParam, searchParams, setSearchParams, handleImportFiles]);
 
   // Add Procedural Sample from Library
   const handleAddProceduralToTimeline = useCallback(

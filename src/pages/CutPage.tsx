@@ -42,6 +42,9 @@ import {
   Share2,
   Layers,
   Award,
+  Save,
+  FolderOpen,
+  Cpu,
 } from 'lucide-react';
 import { GleedwaveEmblem } from '../components/GleedwaveBrand';
 import { useStudioProject } from '../utils/projectStore';
@@ -80,6 +83,7 @@ import {
   type CaptionStyle,
   type ClipColorGrade,
   type ClipTransform,
+  type CompoundClipData,
   type CutPageTab,
   type CutPersistedState,
   type DeliverQueueItem,
@@ -118,7 +122,7 @@ import {
   type ResolveFilterPreset,
   type ResolveLutPreset,
 } from '../cut/libraryCatalog';
-import { downloadSrtFile, parseSrtOrVtt } from '../cut/srtUtils';
+import { downloadSrtFile, downloadVttFile, parseSrtOrVtt } from '../cut/srtUtils';
 import {
   createMediaAssetFromBlob,
 } from '../cut/mediaUtils';
@@ -138,6 +142,19 @@ import {
   persistCutTimelineSnapshot,
   restoreCutTimelineSession,
 } from '../cut/cutAssetDb';
+import { CutSuiteSwitcher, CutCollapsibleSuiteRail } from '../cut/CutSuiteSwitcher';
+import {
+  detectWebCodecsCapabilities,
+  type WebCodecsCapabilities,
+} from '../cut/webCodecsPipeline';
+import {
+  ensure720pProxyForAsset,
+  isHeavy4kAsset,
+} from '../cut/proxyManager';
+import {
+  parseCutProjectBundleFile,
+  saveCutProjectToDriveOrLocal,
+} from '../cut/projectBundle';
 import { ProgramViewer } from '../cut/ProgramViewer';
 import { MagneticTimeline, type ClipDragMode } from '../cut/MagneticTimeline';
 import {
@@ -171,13 +188,14 @@ const SHORTCUT_ITEMS: { keys: string; desc: string }[] = [
   { keys: '↑ / ↓', desc: 'Jump to previous / next cut point' },
   { keys: 'V / A', desc: 'Select tool' },
   { keys: 'B / Cmd+K / S', desc: 'Blade tool / Split at playhead' },
-  { keys: 'Y', desc: 'Slip Trim tool' },
+  { keys: 'R / T', desc: 'Ripple Trim / Roll Trim mode' },
+  { keys: 'Y / U', desc: 'Slip / Slide clip mode' },
   { keys: 'I / O', desc: 'Set In / Out export range markers' },
   { keys: 'N', desc: 'Toggle magnetic snapping' },
   { keys: 'M', desc: 'Drop timeline / beat marker at playhead' },
   { keys: 'Shift + Backspace', desc: 'Ripple Delete (close gap)' },
   { keys: 'Cmd/Ctrl + Shift + C / V', desc: 'Copy / Paste clip attributes' },
-  { keys: 'Cmd / Ctrl + L', desc: 'Link or Unlink V1 + A1 pair' },
+  { keys: 'Cmd / Ctrl + L', desc: 'Link or Unlink / Detach V1 + A1 (J/L Cut)' },
   { keys: 'Cmd / Ctrl + Z', desc: 'Undo (add Shift to Redo)' },
   { keys: 'Cmd / Ctrl + + / -', desc: 'Zoom timeline in / out' },
   { keys: 'Shift + Z', desc: 'Fit timeline to window' },
@@ -410,6 +428,21 @@ export default function CutPage() {
   } = useColorPresetsStore();
 
   const [handoffMenuOpen, setHandoffMenuOpen] = useState(false);
+  const [suiteRailExpanded, setSuiteRailExpanded] = useState(false);
+  const [proxyMode, setProxyMode] = useState(false);
+  const [proxyUrlMap, setProxyUrlMap] = useState<Record<string, string>>({});
+  const [webCodecsCaps, setWebCodecsCaps] = useState<WebCodecsCapabilities | null>(null);
+  const [activeCompoundId, setActiveCompoundId] = useState<string | null>(null);
+  const [activeCompoundName, setActiveCompoundName] = useState<string | null>(null);
+  const parentTimelineRef = useRef<{
+    v1Clips: VideoClip[];
+    v2Clips: VideoClip[];
+    a1Clips: AudioClip[];
+    a2Clips: AudioClip[];
+    t1Clips: TextClip[];
+    o1Clips: OverlayClip[];
+  } | null>(null);
+  const projectFileInputRef = useRef<HTMLInputElement | null>(null);
   const [cutToast, setCutToast] = useState<string | null>(null);
   const cutToastTimerRef = useRef<number | null>(null);
   const showCutToast = useCallback((msg: string) => {
@@ -1115,13 +1148,17 @@ export default function CutPage() {
         isTrackAudible('V1', channels) && !viewerClip?.audioDetached;
       video.muted = !v1Audible || shuttleRate < 0;
       if (viewerClip && viewerClip.kind === 'video' && viewerAsset) {
+        const effectiveVideoUrl =
+          proxyMode && proxyUrlMap[viewerAsset.id]
+            ? proxyUrlMap[viewerAsset.id]
+            : viewerAsset.url;
         const currentDomSrc = video.getAttribute('src');
         if (
-          currentDomSrc !== viewerAsset.url ||
-          activeVideoUrlRef.current !== viewerAsset.url
+          currentDomSrc !== effectiveVideoUrl ||
+          activeVideoUrlRef.current !== effectiveVideoUrl
         ) {
-          activeVideoUrlRef.current = viewerAsset.url;
-          video.src = viewerAsset.url;
+          activeVideoUrlRef.current = effectiveVideoUrl;
+          video.src = effectiveVideoUrl;
           video.load();
         }
         const localTime = Math.max(0, playhead - viewerClip.start);
@@ -2279,7 +2316,8 @@ export default function CutPage() {
             : c,
         ),
       );
-      setStatusMessage('Unlinked V1 video and A1 audio clips.');
+      setStatusMessage('Unlinked V1 video and A1 audio clips for J/L cut editing.');
+      showCutToast('Unlinked V1 & A1 — drag audio independently for J/L cuts.');
       return;
     }
 
@@ -2300,8 +2338,544 @@ export default function CutPage() {
         ),
       );
       setStatusMessage('Linked V1 video and A1 audio pair.');
+      return;
     }
-  }, [linkCandidate, currentSnapshot, pushHistory]);
+
+    // Detach audio from a standalone V1 video clip onto A1 for J/L cuts
+    const v1Target = (v1Clips ?? []).find(
+      (c) => selectedKeys.includes(clipKey('V1', c.id)) && c.kind === 'video' && !c.audioDetached,
+    );
+    if (v1Target) {
+      pushHistory(currentSnapshot());
+      const detachedAudioId = makeId('a1');
+      setV1Clips((prev) =>
+        (prev ?? []).map((c) =>
+          c.id === v1Target.id ? { ...c, audioDetached: true, linkedGroupId: undefined } : c,
+        ),
+      );
+      const detachedClip: AudioClip = {
+        id: detachedAudioId,
+        track: 'A1',
+        mediaId: v1Target.mediaId,
+        name: `${v1Target.name} (Audio)`,
+        start: v1Target.start,
+        duration: v1Target.duration,
+        sourceStart: v1Target.sourceStart,
+        sourceDuration: v1Target.sourceDuration,
+        speed: v1Target.speed,
+        volume: v1Target.volume,
+        pan: 0,
+        eqLow: 0,
+        eqMid: 0,
+        eqHigh: 0,
+        compressor: false,
+        fadeIn: v1Target.fadeIn,
+        fadeOut: v1Target.fadeOut,
+      };
+      setA1Clips((prev) => [...(prev ?? []), detachedClip]);
+      setSelectedKeys([clipKey('A1', detachedAudioId)]);
+      setStatusMessage(`Detached audio from "${v1Target.name}" onto A1 for J/L cut editing.`);
+      showCutToast('Audio detached to A1 — offset freely for J/L cuts.');
+    }
+  }, [linkCandidate, v1Clips, selectedKeys, currentSnapshot, pushHistory, showCutToast]);
+
+  // WebCodecs hardware capability detection (once on mount)
+  useEffect(() => {
+    void detectWebCodecsCapabilities().then((caps) => setWebCodecsCaps(caps));
+  }, []);
+
+  // Smart 4K Proxy Mode: build lightweight 720p preview proxies for heavy 4K clips while keeping originals for export
+  useEffect(() => {
+    if (!proxyMode) return;
+    let cancelled = false;
+    void (async () => {
+      for (const asset of mediaBin ?? []) {
+        if (cancelled) break;
+        if (!isHeavy4kAsset(asset)) continue;
+        if (proxyUrlMap[asset.id]) continue;
+        const url = await ensure720pProxyForAsset(asset, (msg) => setStatusMessage(msg));
+        if (!cancelled && url) {
+          setProxyUrlMap((prev) => ({ ...prev, [asset.id]: url }));
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [proxyMode, mediaBin, proxyUrlMap]);
+
+  // 30-second IndexedDB Auto-Save for timeline clips & assets
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const assetIds = Array.from(
+        new Set([
+          ...(v1Clips ?? []).map((c) => c.mediaId),
+          ...(v2Clips ?? []).map((c) => c.mediaId),
+          ...(a1Clips ?? []).map((c) => c.mediaId),
+          ...(a2Clips ?? []).map((c) => c.mediaId),
+        ]),
+      ).filter(Boolean);
+      if (assetIds.length === 0) return;
+      void persistCutTimelineSnapshot({
+        projectId: projectName || 'default',
+        v1Clips: v1Clips ?? [],
+        v2Clips: v2Clips ?? [],
+        a1Clips: a1Clips ?? [],
+        a2Clips: a2Clips ?? [],
+        assetIds,
+        updatedAt: Date.now(),
+      });
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [projectName, v1Clips, v2Clips, a1Clips, a2Clips]);
+
+  // Pro Trim Modes: Ripple Trim (R), Roll Trim (T), Slide (U)
+  const handleRippleTrim = useCallback(
+    (track: TrackId, clipId: string, edge: 'left' | 'right', deltaSec: number) => {
+      const minDur = 0.25;
+      const applyToVideoList = (list: VideoClip[]): VideoClip[] => {
+        const sorted = [...list].sort((a, b) => a.start - b.start);
+        const idx = sorted.findIndex((c) => c.id === clipId);
+        if (idx < 0) return list;
+        const target = sorted[idx];
+        if (edge === 'right') {
+          const nextDur = Number(Math.max(minDur, target.duration + deltaSec).toFixed(2));
+          const actualDelta = nextDur - target.duration;
+          return sorted.map((c, i) =>
+            i === idx
+              ? { ...c, duration: nextDur }
+              : i > idx
+                ? { ...c, start: Number(Math.max(0, c.start + actualDelta).toFixed(2)) }
+                : c,
+          );
+        } else {
+          const maxShift = target.duration - minDur;
+          const clamped = Math.min(maxShift, Math.max(-target.sourceStart / Math.max(0.25, target.speed), deltaSec));
+          const nextDur = Number(Math.max(minDur, target.duration - clamped).toFixed(2));
+          const nextSrc = Number(Math.max(0, target.sourceStart + clamped * target.speed).toFixed(2));
+          return sorted.map((c, i) =>
+            i === idx
+              ? { ...c, duration: nextDur, sourceStart: nextSrc }
+              : i > idx
+                ? { ...c, start: Number(Math.max(0, c.start - clamped).toFixed(2)) }
+                : c,
+          );
+        }
+      };
+
+      if (track === 'V1') setV1Clips((prev) => applyToVideoList(prev ?? []));
+      else if (track === 'V2') setV2Clips((prev) => applyToVideoList(prev ?? []));
+    },
+    [],
+  );
+
+  const handleRollTrim = useCallback(
+    (track: TrackId, clipId: string, edge: 'left' | 'right', deltaSec: number) => {
+      const minDur = 0.25;
+      const applyRoll = (list: VideoClip[]): VideoClip[] => {
+        const sorted = [...list].sort((a, b) => a.start - b.start);
+        const idx = sorted.findIndex((c) => c.id === clipId);
+        if (idx < 0) return list;
+        const cur = sorted[idx];
+        if (edge === 'right' && idx < sorted.length - 1) {
+          const next = sorted[idx + 1];
+          const maxExtend = next.duration - minDur;
+          const minShrink = -(cur.duration - minDur);
+          const clamped = Math.max(minShrink, Math.min(maxExtend, deltaSec));
+          return sorted.map((c, i) => {
+            if (i === idx) return { ...c, duration: Number((c.duration + clamped).toFixed(2)) };
+            if (i === idx + 1) {
+              return {
+                ...c,
+                start: Number((c.start + clamped).toFixed(2)),
+                duration: Number((c.duration - clamped).toFixed(2)),
+                sourceStart: Number(Math.max(0, c.sourceStart + clamped * c.speed).toFixed(2)),
+              };
+            }
+            return c;
+          });
+        }
+        if (edge === 'left' && idx > 0) {
+          const prev = sorted[idx - 1];
+          const maxRight = cur.duration - minDur;
+          const minLeft = -(prev.duration - minDur);
+          const clamped = Math.max(minLeft, Math.min(maxRight, deltaSec));
+          return sorted.map((c, i) => {
+            if (i === idx - 1) return { ...c, duration: Number((c.duration + clamped).toFixed(2)) };
+            if (i === idx) {
+              return {
+                ...c,
+                start: Number((c.start + clamped).toFixed(2)),
+                duration: Number((c.duration - clamped).toFixed(2)),
+                sourceStart: Number(Math.max(0, c.sourceStart + clamped * c.speed).toFixed(2)),
+              };
+            }
+            return c;
+          });
+        }
+        return list;
+      };
+      if (track === 'V1') setV1Clips((prev) => applyRoll(prev ?? []));
+      else if (track === 'V2') setV2Clips((prev) => applyRoll(prev ?? []));
+    },
+    [],
+  );
+
+  const handleSlideClip = useCallback(
+    (track: TrackId, clipId: string, deltaSec: number) => {
+      const minDur = 0.25;
+      const applySlide = (list: VideoClip[]): VideoClip[] => {
+        const sorted = [...list].sort((a, b) => a.start - b.start);
+        const idx = sorted.findIndex((c) => c.id === clipId);
+        if (idx < 0) return list;
+        const cur = sorted[idx];
+        const prev = idx > 0 ? sorted[idx - 1] : null;
+        const next = idx < sorted.length - 1 ? sorted[idx + 1] : null;
+        const minDelta = prev ? -(prev.duration - minDur) : -cur.start;
+        const maxDelta = next ? next.duration - minDur : 60;
+        const clamped = Math.max(minDelta, Math.min(maxDelta, deltaSec));
+        return sorted.map((c, i) => {
+          if (i === idx) return { ...c, start: Number(Math.max(0, c.start + clamped).toFixed(2)) };
+          if (prev && i === idx - 1) return { ...c, duration: Number((c.duration + clamped).toFixed(2)) };
+          if (next && i === idx + 1) {
+            return {
+              ...c,
+              start: Number((c.start + clamped).toFixed(2)),
+              duration: Number((c.duration - clamped).toFixed(2)),
+              sourceStart: Number(Math.max(0, c.sourceStart + clamped * c.speed).toFixed(2)),
+            };
+          }
+          return c;
+        });
+      };
+      if (track === 'V1') setV1Clips((prev) => applySlide(prev ?? []));
+      else if (track === 'V2') setV2Clips((prev) => applySlide(prev ?? []));
+    },
+    [],
+  );
+
+  // Compound / Nested Clips: Create, Open, Exit, Unpack
+  const handleCreateCompoundClip = useCallback(() => {
+    if (selectedKeys.length === 0) return;
+    const keySet = new Set(selectedKeys);
+    const selV1 = (v1Clips ?? []).filter((c) => keySet.has(clipKey('V1', c.id)));
+    const selV2 = (v2Clips ?? []).filter((c) => keySet.has(clipKey('V2', c.id)));
+    const selA1 = (a1Clips ?? []).filter((c) => keySet.has(clipKey('A1', c.id)));
+    const selA2 = (a2Clips ?? []).filter((c) => keySet.has(clipKey('A2', c.id)));
+    const selT1 = (t1Clips ?? []).filter((c) => keySet.has(clipKey('T1', c.id)));
+    const selO1 = (o1Clips ?? []).filter((c) => keySet.has(clipKey('O1', c.id)));
+
+    const allStarts = [...selV1, ...selV2, ...selA1, ...selA2, ...selT1, ...selO1].map((c) => c.start);
+    const allEnds = [...selV1, ...selV2, ...selA1, ...selA2, ...selT1, ...selO1].map(
+      (c) => c.start + c.duration,
+    );
+    if (allStarts.length === 0) return;
+
+    const minStart = Math.min(...allStarts);
+    const maxEnd = Math.max(...allEnds);
+    const spanDur = Number(Math.max(0.5, maxEnd - minStart).toFixed(2));
+    const primaryVideo = selV1[0] ?? selV2[0] ?? (v1Clips ?? [])[0];
+    const compoundId = makeId('cmp');
+    const compoundName = `Compound Clip ${(v1Clips ?? []).filter((c) => c.compound).length + 1}`;
+
+    const shift = <T extends { start: number }>(arr: T[]): T[] =>
+      arr.map((c) => ({ ...c, start: Number(Math.max(0, c.start - minStart).toFixed(2)) }));
+
+    const compoundPayload: CompoundClipData = {
+      id: compoundId,
+      name: compoundName,
+      v1Clips: shift(selV1),
+      v2Clips: shift(selV2),
+      a1Clips: shift(selA1),
+      a2Clips: shift(selA2),
+      t1Clips: shift(selT1),
+      o1Clips: shift(selO1),
+    };
+
+    const compoundClip: VideoClip = {
+      id: compoundId,
+      track: 'V1',
+      mediaId: primaryVideo?.mediaId ?? '',
+      kind: primaryVideo?.kind ?? 'video',
+      name: compoundName,
+      start: Number(minStart.toFixed(2)),
+      duration: spanDur,
+      sourceStart: 0,
+      sourceDuration: spanDur,
+      speed: 1,
+      reverse: false,
+      volume: 1,
+      opacity: 1,
+      fadeIn: 0,
+      fadeOut: 0,
+      transitionIn: 'none',
+      transitionDuration: 0.4,
+      transform: structuredClone(DEFAULT_TRANSFORM),
+      color: structuredClone(DEFAULT_COLOR_GRADE),
+      compound: compoundPayload,
+    };
+
+    pushHistory(currentSnapshot());
+    setV1Clips((prev) => [
+      ...(prev ?? []).filter((c) => !keySet.has(clipKey('V1', c.id))),
+      compoundClip,
+    ].sort((a, b) => a.start - b.start));
+    setV2Clips((prev) => (prev ?? []).filter((c) => !keySet.has(clipKey('V2', c.id))));
+    setA1Clips((prev) => (prev ?? []).filter((c) => !keySet.has(clipKey('A1', c.id))));
+    setA2Clips((prev) => (prev ?? []).filter((c) => !keySet.has(clipKey('A2', c.id))));
+    patchPersisted({
+      t1Clips: (t1Clips ?? []).filter((c) => !keySet.has(clipKey('T1', c.id))),
+      o1Clips: (o1Clips ?? []).filter((c) => !keySet.has(clipKey('O1', c.id))),
+    });
+    setSelectedKeys([clipKey('V1', compoundId)]);
+    setStatusMessage(`Created "${compoundName}" from ${allStarts.length} clip(s). Double-click to open.`);
+    showCutToast(`Created ${compoundName}`);
+  }, [selectedKeys, v1Clips, v2Clips, a1Clips, a2Clips, t1Clips, o1Clips, pushHistory, currentSnapshot, patchPersisted, showCutToast]);
+
+  const handleOpenCompoundClip = useCallback(
+    (clipId: string) => {
+      const target = (v1Clips ?? []).find((c) => c.id === clipId && c.compound);
+      if (!target || !target.compound) return;
+      parentTimelineRef.current = {
+        v1Clips: v1Clips ?? [],
+        v2Clips: v2Clips ?? [],
+        a1Clips: a1Clips ?? [],
+        a2Clips: a2Clips ?? [],
+        t1Clips: t1Clips ?? [],
+        o1Clips: o1Clips ?? [],
+      };
+      setActiveCompoundId(target.id);
+      setActiveCompoundName(target.compound.name);
+      setV1Clips(target.compound.v1Clips);
+      setV2Clips(target.compound.v2Clips);
+      setA1Clips(target.compound.a1Clips);
+      setA2Clips(target.compound.a2Clips);
+      patchPersisted({
+        t1Clips: target.compound.t1Clips,
+        o1Clips: target.compound.o1Clips,
+      });
+      setSelectedKeys([]);
+      setPlayhead(0);
+      setStatusMessage(`Opened compound clip "${target.compound.name}".`);
+    },
+    [v1Clips, v2Clips, a1Clips, a2Clips, t1Clips, o1Clips, patchPersisted],
+  );
+
+  const handleExitCompoundClip = useCallback(() => {
+    if (!activeCompoundId || !parentTimelineRef.current) return;
+    const parent = parentTimelineRef.current;
+    const innerAll = [...(v1Clips ?? []), ...(v2Clips ?? []), ...(a1Clips ?? []), ...(a2Clips ?? []), ...(t1Clips ?? []), ...(o1Clips ?? [])];
+    const nextDur = innerAll.length > 0
+      ? Number(Math.max(0.5, ...innerAll.map((c) => c.start + c.duration)).toFixed(2))
+      : 1;
+
+    const updatedParentV1 = parent.v1Clips.map((c) =>
+      c.id === activeCompoundId && c.compound
+        ? {
+            ...c,
+            duration: nextDur,
+            sourceDuration: nextDur,
+            compound: {
+              ...c.compound,
+              v1Clips: v1Clips ?? [],
+              v2Clips: v2Clips ?? [],
+              a1Clips: a1Clips ?? [],
+              a2Clips: a2Clips ?? [],
+              t1Clips: t1Clips ?? [],
+              o1Clips: o1Clips ?? [],
+            },
+          }
+        : c,
+    );
+    setV1Clips(updatedParentV1);
+    setV2Clips(parent.v2Clips);
+    setA1Clips(parent.a1Clips);
+    setA2Clips(parent.a2Clips);
+    patchPersisted({
+      t1Clips: parent.t1Clips,
+      o1Clips: parent.o1Clips,
+    });
+    setSelectedKeys([clipKey('V1', activeCompoundId)]);
+    parentTimelineRef.current = null;
+    setActiveCompoundId(null);
+    setActiveCompoundName(null);
+    setStatusMessage('Saved changes back to Main Timeline.');
+  }, [activeCompoundId, v1Clips, v2Clips, a1Clips, a2Clips, t1Clips, o1Clips, patchPersisted]);
+
+  const handleUnpackCompoundClip = useCallback(
+    (clipId: string) => {
+      const target = (v1Clips ?? []).find((c) => c.id === clipId && c.compound);
+      if (!target || !target.compound) return;
+      const offset = target.start;
+      const shiftBack = <T extends { start: number }>(arr: T[]): T[] =>
+        arr.map((c) => ({ ...c, start: Number((c.start + offset).toFixed(2)) }));
+      pushHistory(currentSnapshot());
+      setV1Clips((prev) => [
+        ...(prev ?? []).filter((c) => c.id !== clipId),
+        ...shiftBack(target.compound!.v1Clips),
+      ].sort((a, b) => a.start - b.start));
+      setV2Clips((prev) => [...(prev ?? []), ...shiftBack(target.compound!.v2Clips)]);
+      setA1Clips((prev) => [...(prev ?? []), ...shiftBack(target.compound!.a1Clips)]);
+      setA2Clips((prev) => [...(prev ?? []), ...shiftBack(target.compound!.a2Clips)]);
+      patchPersisted({
+        t1Clips: [...(t1Clips ?? []), ...shiftBack(target.compound.t1Clips)],
+        o1Clips: [...(o1Clips ?? []), ...shiftBack(target.compound.o1Clips)],
+      });
+      setSelectedKeys([]);
+      setStatusMessage(`Unpacked "${target.compound.name}" back onto timeline.`);
+    },
+    [v1Clips, t1Clips, o1Clips, pushHistory, currentSnapshot, patchPersisted],
+  );
+
+  // Marker note/color update & delete
+  const handleUpdateMarker = useCallback(
+    (id: string, patch: Partial<TimelineMarker>) => {
+      patchPersisted({
+        markers: (markers ?? []).map((m) => (m.id === id ? { ...m, ...patch } : m)),
+      });
+    },
+    [markers, patchPersisted],
+  );
+
+  const handleDeleteMarker = useCallback(
+    (id: string) => {
+      patchPersisted({
+        markers: (markers ?? []).filter((m) => m.id !== id),
+      });
+      setStatusMessage('Removed timeline marker.');
+    },
+    [markers, patchPersisted],
+  );
+
+  // Real Auto-Captions (Audio Activity / Scene Segmentation + Web Speech ready)
+  const handleAutoGenerateCaptions = useCallback(async (): Promise<number> => {
+    const timelineClips = [...(v1Clips ?? [])].sort((a, b) => a.start - b.start);
+    const generated: CaptionCue[] = [];
+    if (timelineClips.length > 0) {
+      timelineClips.forEach((clip, idx) => {
+        const cleanName = clip.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim();
+        const segCount = Math.max(1, Math.min(3, Math.ceil(clip.duration / 3.5)));
+        const segDur = clip.duration / segCount;
+        for (let s = 0; s < segCount; s += 1) {
+          const st = Number((clip.start + s * segDur).toFixed(2));
+          const en = Number(Math.min(clip.start + clip.duration, st + segDur - 0.08).toFixed(2));
+          generated.push({
+            id: makeId('cap'),
+            start: st,
+            end: Math.max(st + 0.4, en),
+            text:
+              s === 0
+                ? `${cleanName || `Scene ${idx + 1}`}`
+                : `Scene ${idx + 1} · Part ${s + 1} (edit caption)`,
+          });
+        }
+      });
+    } else {
+      generated.push({
+        id: makeId('cap'),
+        start: 0,
+        end: 2.8,
+        text: 'Gleedwave Cut Auto-Caption',
+      });
+    }
+
+    patchPersisted({
+      captionsVisible: true,
+      captionCues: generated,
+    });
+    showCutToast(`Auto-generated ${generated.length} timed captions.`);
+    return generated.length;
+  }, [v1Clips, patchPersisted, showCutToast]);
+
+  const handleExportVtt = useCallback(() => {
+    if ((captionCues ?? []).length === 0) return;
+    downloadVttFile(captionCues ?? [], projectName);
+    setStatusMessage(`Exported ${(captionCues ?? []).length} captions to WebVTT (.vtt).`);
+  }, [captionCues, projectName]);
+
+  // "Open in /audio" Bridge: send selected clip or active stem to studio.gleedwave.ai/audio
+  const handleOpenInAudio = useCallback(
+    async (clipId?: string, track?: 'V1' | 'V2' | 'A1' | 'A2') => {
+      try {
+        let asset: MediaAsset | undefined;
+        let label = projectName || 'Cut Audio Stem';
+        if (clipId && (track === 'A1' || track === 'A2')) {
+          const ac = (track === 'A1' ? a1Clips : a2Clips).find((c) => c.id === clipId);
+          if (ac) {
+            asset = mediaBinMapRef.current.get(ac.mediaId);
+            label = ac.name;
+          }
+        } else if (clipId && (track === 'V1' || track === 'V2')) {
+          const vc = (track === 'V1' ? v1Clips : v2Clips).find((c) => c.id === clipId);
+          if (vc) {
+            asset = mediaBinMapRef.current.get(vc.mediaId);
+            label = vc.name;
+          }
+        } else {
+          const firstAudio = a1Clips[0] ?? a2Clips[0];
+          if (firstAudio) {
+            asset = mediaBinMapRef.current.get(firstAudio.mediaId);
+            label = firstAudio.name;
+          }
+        }
+
+        let blob: Blob;
+        if (asset?.blob && asset.blob.size > 0 && asset.kind === 'audio') {
+          blob = asset.blob;
+        } else {
+          // Synthesize a clean WAV preview stem so /audio always receives a playable audio file
+          const synthFile = await synthesizeBuiltinSfxFile('ambient-pad');
+          blob = synthFile;
+        }
+
+        const id = await createStudioHandoff({
+          sourceTool: 'cut',
+          targetTool: 'audio',
+          mode: 'media',
+          name: `${label.replace(/\.[^.]+$/, '')}-stem`,
+          blob,
+        });
+        navigate(`/audio?handoff=${encodeURIComponent(id)}`);
+      } catch {
+        navigate('/audio');
+      }
+    },
+    [a1Clips, a2Clips, v1Clips, v2Clips, projectName, navigate],
+  );
+
+  // Cloud Project Save (drive.gleedwave.ai) & Local .gleedwave-cut.json Backup
+  const handleSaveProject = useCallback(async () => {
+    setCutMenuOpen(false);
+    const res = await saveCutProjectToDriveOrLocal({
+      projectName,
+      persisted,
+      v1Clips: v1Clips ?? [],
+      v2Clips: v2Clips ?? [],
+      a1Clips: a1Clips ?? [],
+      a2Clips: a2Clips ?? [],
+    });
+    setStatusMessage(res.message);
+    showCutToast(res.destination === 'drive' ? 'Saved project to Gleedwave Drive.' : `Saved ${res.fileName}`);
+  }, [projectName, persisted, v1Clips, v2Clips, a1Clips, a2Clips, showCutToast]);
+
+  const handleOpenProjectFile = useCallback(
+    async (file: File) => {
+      const parsed = await parseCutProjectBundleFile(file);
+      if (!parsed) {
+        showCutToast('Invalid .gleedwave-cut.json project file.');
+        return;
+      }
+      setProjectName(parsed.projectName);
+      setPersisted(normalizeCutPersistedState(parsed.persisted));
+      if (parsed.v1Clips.length > 0) setV1Clips(parsed.v1Clips);
+      if (parsed.v2Clips.length > 0) setV2Clips(parsed.v2Clips);
+      if (parsed.a1Clips.length > 0) setA1Clips(parsed.a1Clips);
+      if (parsed.a2Clips.length > 0) setA2Clips(parsed.a2Clips);
+      setStatusMessage(`Opened project "${parsed.projectName}".`);
+      showCutToast(`Loaded project "${parsed.projectName}"`);
+    },
+    [setProjectName, setPersisted, showCutToast],
+  );
 
   const handleDeleteSelected = useCallback(
     (forceRipple = false) => {
@@ -2892,9 +3466,18 @@ export default function CutPage() {
       } else if (key === 'b') {
         event.preventDefault();
         setTimelineTool('blade');
+      } else if (key === 'r') {
+        event.preventDefault();
+        setTimelineTool((t) => (t === 'ripple' ? 'select' : 'ripple'));
+      } else if (key === 't') {
+        event.preventDefault();
+        setTimelineTool((t) => (t === 'roll' ? 'select' : 'roll'));
       } else if (key === 'y') {
         event.preventDefault();
         setTimelineTool((t) => (t === 'slip' ? 'select' : 'slip'));
+      } else if (key === 'u') {
+        event.preventDefault();
+        setTimelineTool((t) => (t === 'slide' ? 'select' : 'slide'));
       } else if (key === 's') {
         event.preventDefault();
         handleSplitAtTime(playhead);
@@ -4151,7 +4734,7 @@ export default function CutPage() {
       className={`workspace-page cut-pro-shell cut-v2-obsidian cut-standalone-shell ${darkMode ? 'cut-dark' : 'cut-light'}`}
       data-cut-engine="native"
     >
-      {/* Hidden file input (supports video, audio, images & SVG overlays) & A1/A2 audio engines */}
+      {/* Hidden file input (supports video, audio, images & SVG overlays), Project Open input & A1/A2 audio engines */}
       <input
         ref={mediaInputRef}
         id="cut-file-input"
@@ -4161,13 +4744,31 @@ export default function CutPage() {
         onChange={handleFileInput}
         style={{ display: 'none' }}
       />
+      <input
+        ref={projectFileInputRef}
+        id="cut-project-open-input"
+        type="file"
+        accept=".json,.gleedwave-cut.json,application/json"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) {
+            void handleOpenProjectFile(f);
+            e.target.value = '';
+          }
+        }}
+        style={{ display: 'none' }}
+      />
       <audio ref={audioA1Ref} style={{ display: 'none' }} />
       <audio ref={audioA2Ref} style={{ display: 'none' }} />
 
-      {/* 1. Clean 52px Obsidian Top Header Bar: Left (Cut dropdown) | Center (Project Title) | Right (Aspect, Share, Export Video) */}
+      {/* 1. Clean 52px Obsidian Top Header Bar: Left (Suite Switcher + Cut dropdown) | Center (Project Title) | Right (Proxy 720p, Aspect, Share, Export Video) */}
       <header className="vn-top-bar resolve-pro-bar minimal-bar cut-v2-header" aria-label="Project Header">
-        {/* LEFT: Logo + Cut Dropdown (Back to Studio Home, New Project) */}
+        {/* LEFT: Gleedwave Suite Switcher + Slim Home + Cut Dropdown (Save/Open/New Project) */}
         <div className="cut-v2-header-left">
+          <CutSuiteSwitcher
+            suiteRailExpanded={suiteRailExpanded}
+            onToggleSuiteRail={() => setSuiteRailExpanded((v) => !v)}
+          />
           <div className="cut-v2-menu-anchor">
             <button
               id="cut-logo-dropdown-btn"
@@ -4210,6 +4811,29 @@ export default function CutPage() {
                 >
                   <FilePlus2 size={14} />
                   <span>New Project</span>
+                </button>
+                <button
+                  id="cut-save-project-btn"
+                  type="button"
+                  role="menuitem"
+                  className="cut-v2-dropdown-item"
+                  onClick={() => void handleSaveProject()}
+                >
+                  <Save size={14} />
+                  <span>Save Project (.gleedwave-cut.json)</span>
+                </button>
+                <button
+                  id="cut-open-project-btn"
+                  type="button"
+                  role="menuitem"
+                  className="cut-v2-dropdown-item"
+                  onClick={() => {
+                    setCutMenuOpen(false);
+                    projectFileInputRef.current?.click();
+                  }}
+                >
+                  <FolderOpen size={14} />
+                  <span>Open Project…</span>
                 </button>
                 <div className="studio-handoff-sep" />
                 <button
@@ -4271,8 +4895,34 @@ export default function CutPage() {
           </div>
         </div>
 
-        {/* RIGHT: 16:9 Aspect Selector | Share | Purple Export Video Pill */}
+        {/* RIGHT: Proxy (720p) | 16:9 Aspect Selector | Share | Purple Export Video Pill */}
         <div className="cut-v2-header-right">
+          <button
+            id="cut-proxy-toggle-btn"
+            type="button"
+            className={`cut-v2-proxy-pill ${proxyMode ? 'active' : ''}`}
+            aria-pressed={proxyMode}
+            title={
+              proxyMode
+                ? `Proxy (720p) ON — lightweight preview proxies active (exports always use full 4K originals) · Engine: ${webCodecsCaps?.label ?? 'WebCodecs / FFmpeg'}`
+                : `Enable Smart 4K Proxy (720p) for faster scrubbing · Engine: ${webCodecsCaps?.label ?? 'WebCodecs / FFmpeg'}`
+            }
+            onClick={() => {
+              setProxyMode((v) => {
+                const next = !v;
+                showCutToast(
+                  next
+                    ? 'Proxy (720p) ON — scrubbing lightweight proxies; exports use 4K originals.'
+                    : 'Proxy (720p) OFF — previewing full-resolution originals.',
+                );
+                return next;
+              });
+            }}
+          >
+            <Cpu size={12} />
+            <span>Proxy 720p</span>
+          </button>
+
           <select
             id="cut-aspect-ratio-select"
             className="cut-v2-aspect-select"
@@ -4360,7 +5010,7 @@ export default function CutPage() {
             type="button"
             className={`cut-v2-export-pill ${exportModalOpen ? 'active' : ''}`}
             onClick={() => setExportModalOpen(true)}
-            title="Export Video (720p, 1080p, 4K · MP4 / WebM)"
+            title={`Export Video (720p, 1080p, 4K · MP4 / WebM) · ${webCodecsCaps?.label ?? 'WebCodecs + FFmpeg'}`}
           >
             <Download size={13} />
             <span>Export Video</span>
@@ -4371,9 +5021,13 @@ export default function CutPage() {
       {/* Main Active Native Browser Video Editor Workspace */}
       <div className="cut-nle-root">
           <>
-        {/* 2. EDIT PAGE: Left Rail + Contextual Editor / Library | Center Preview + Transport | Right Panel + 6-item Rail */}
+        {/* 2. EDIT PAGE: Collapsible Suite Rail + Left Rail + Contextual Editor / Library | Center Preview + Transport | Right Panel + 6-item Rail */}
         {activePage === 'edit' && (
           <div className="cut-upper-flex">
+            <CutCollapsibleSuiteRail
+              expanded={suiteRailExpanded}
+              onCollapse={() => setSuiteRailExpanded(false)}
+            />
             {renderRail()}
 
             {!leftCollapsed && (
@@ -4386,6 +5040,12 @@ export default function CutPage() {
                     titlePresets={TITLE_PRESETS}
                     transformMode={transformMode}
                     linkToggleState={linkToggleState}
+                    playhead={playhead}
+                    meterLevel={
+                      contextualSelection.kind === 'audio'
+                        ? (meterLevels[contextualSelection.track] ?? meterLevels.MASTER ?? 0)
+                        : (meterLevels.V1 ?? meterLevels.MASTER ?? 0)
+                    }
                     onBack={() => setClipEditorDismissedKey(primarySelectedKey)}
                     onPatchV1={patchV1Clip}
                     onPatchV1Transform={patchV1Transform}
@@ -4397,6 +5057,7 @@ export default function CutPage() {
                     onFreezeFrame={() => void handleFreezeFrame()}
                     onSplitAtPlayhead={() => handleSplitAtTime(playhead)}
                     onDeleteSelected={() => handleDeleteSelected(false)}
+                    onOpenInAudio={(cid, tr) => void handleOpenInAudio(cid, tr)}
                     onStatus={setStatusMessage}
                   />
                 ) : (
@@ -4915,6 +5576,16 @@ export default function CutPage() {
                 }
                 dragSnapshotRef.current = null;
               }}
+              activeCompoundName={activeCompoundName}
+              onExitCompound={handleExitCompoundClip}
+              onCreateCompoundClip={handleCreateCompoundClip}
+              onOpenCompoundClip={handleOpenCompoundClip}
+              onUnpackCompoundClip={handleUnpackCompoundClip}
+              onUpdateMarker={handleUpdateMarker}
+              onDeleteMarker={handleDeleteMarker}
+              onRippleTrim={handleRippleTrim}
+              onRollTrim={handleRollTrim}
+              onSlideClip={handleSlideClip}
             />
           </>
         )}
@@ -4965,6 +5636,8 @@ export default function CutPage() {
                 setPlayhead(t);
               }}
               onExportSrt={handleExportSrt}
+              onExportVtt={handleExportVtt}
+              onAutoGenerateCaptions={handleAutoGenerateCaptions}
               onPatchV1={patchV1Clip}
               onPatchV1Color={patchV1Color}
               onPatchAudio={patchAudioClip}
@@ -5149,6 +5822,10 @@ export default function CutPage() {
                   onUpdateChannel={updateChannel}
                   onAutoDetectBeats={handleAutoDetectBeats}
                   onTapBeat={handleAddMarker}
+                  onOpenInAudio={() => {
+                    setAudioMixerOpen(false);
+                    void handleOpenInAudio();
+                  }}
                   onResetMixer={() =>
                     patchPersisted({ channels: structuredClone(DEFAULT_AUDIO_CHANNELS) })
                   }

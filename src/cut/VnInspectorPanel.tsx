@@ -14,11 +14,13 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_COLOR_GRADE,
+  DEFAULT_COLOR_WHEEL,
   type AudioClip,
   type CaptionCue,
   type CaptionStyle,
   type ClipColorGrade,
   type InspectorTabId,
+  type ScopeMode,
   type SpeedRampPresetId,
   type TextClip,
   type VideoBlendMode,
@@ -26,7 +28,8 @@ import {
   type VideoEffectId,
   type VideoMaskShape,
 } from './types';
-import { buildLiveGradeCss } from './colorUtils';
+import { buildLiveGradeCss, renderVideoScope } from './colorUtils';
+import { ColorWheel } from './ColorWheel';
 import { RESOLVE_EFFECT_CATALOG } from './libraryCatalog';
 import { SPEED_RAMP_PRESETS } from './keyframeEngine';
 import { STOCK_4K_CLIPS } from './stock4kCatalog';
@@ -63,6 +66,8 @@ interface VnInspectorPanelProps {
   onUpdateCaptionStyle: (patch: Partial<CaptionStyle>) => void;
   onSeekTo: (time: number) => void;
   onExportSrt: () => void;
+  onExportVtt?: () => void;
+  onAutoGenerateCaptions?: () => Promise<number>;
   onPatchV1: (id: string, patch: Partial<VideoClip>, record?: boolean) => void;
   onPatchV1Color: (id: string, colorPatch: Partial<ClipColorGrade>) => void;
   onPatchAudio: (track: 'A1' | 'A2', id: string, patch: Partial<AudioClip>) => void;
@@ -166,6 +171,8 @@ export function VnInspectorPanel({
   onUpdateCaptionStyle,
   onSeekTo,
   onExportSrt,
+  onExportVtt,
+  onAutoGenerateCaptions,
   onPatchV1,
   onPatchV1Color,
   onPatchAudio,
@@ -180,15 +187,20 @@ export function VnInspectorPanel({
   onStatus,
 }: VnInspectorPanelProps) {
   const cubeInputRef = useRef<HTMLInputElement | null>(null);
+  const liveScopeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const scopePosterImgRef = useRef<HTMLImageElement | null>(null);
   const [savingPreset, setSavingPreset] = useState(false);
   const [presetDraftName, setPresetDraftName] = useState('');
   const [activeQuickFilter, setActiveQuickFilter] = useState<string>('none');
   const [liveFrameUrl, setLiveFrameUrl] = useState<string | null>(null);
+  const [scopeMode, setScopeMode] = useState<ScopeMode>('waveform');
   const [openGroups, setOpenGroups] = useState({
     wb: true,
     tone: true,
     creative: true,
     proColor: false,
+    scopes: false,
+    wheels: false,
     filters: true,
   });
 
@@ -234,6 +246,53 @@ export function VnInspectorPanel({
 
   const filterThumbSrc =
     liveFrameUrl || fallbackPosterUrl || STOCK_4K_CLIPS[0]?.posterUrl || '';
+
+  // Real-time Canvas 2D Video Scopes (Waveform / RGB Parade / Vectorscope) sampled from active preview frame
+  useEffect(() => {
+    if (collapsed || rightTab !== 'adjust' || !openGroups.scopes) return;
+
+    const drawScope = () => {
+      const canvas = liveScopeCanvasRef.current;
+      if (!canvas) return;
+      const vid = videoRef?.current;
+      const img = imageRef?.current;
+      const source: HTMLVideoElement | HTMLImageElement | null =
+        vid && vid.readyState >= 2 && vid.videoWidth > 0
+          ? vid
+          : img && img.complete && img.naturalWidth > 0
+            ? img
+            : scopePosterImgRef.current &&
+                scopePosterImgRef.current.complete &&
+                scopePosterImgRef.current.naturalWidth > 0
+              ? scopePosterImgRef.current
+              : null;
+      renderVideoScope(canvas, source, scopeMode, liveColor);
+    };
+
+    if (filterThumbSrc && (!scopePosterImgRef.current || scopePosterImgRef.current.src !== filterThumbSrc)) {
+      const poster = new Image();
+      poster.crossOrigin = 'anonymous';
+      poster.onload = () => {
+        scopePosterImgRef.current = poster;
+        drawScope();
+      };
+      poster.src = filterThumbSrc;
+    }
+
+    drawScope();
+    const timer = window.setInterval(drawScope, 180);
+    return () => window.clearInterval(timer);
+  }, [
+    collapsed,
+    rightTab,
+    openGroups.scopes,
+    scopeMode,
+    playhead,
+    liveColor,
+    filterThumbSrc,
+    videoRef,
+    imageRef,
+  ]);
 
   const filterCssMap = useMemo(
     () =>
@@ -714,6 +773,123 @@ export function VnInspectorPanel({
                   )}
                 </section>
 
+                {/* Live Video Scopes (Waveform / RGB Parade / Vectorscope) */}
+                <section className="cut-v2-sec" id="cut-scopes-section">
+                  <div className="cut-v2-sec-head">
+                    <button
+                      id="cut-scopes-toggle"
+                      type="button"
+                      className="cut-v2-sec-title"
+                      onClick={() => toggleGroup('scopes')}
+                    >
+                      <span>Live Video Scopes</span>
+                    </button>
+                    <div className="cut-v2-sec-actions">
+                      <button
+                        type="button"
+                        className="cut-v2-sec-chev"
+                        aria-label="Toggle Video Scopes"
+                        onClick={() => toggleGroup('scopes')}
+                      >
+                        {openGroups.scopes ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                      </button>
+                    </div>
+                  </div>
+                  {openGroups.scopes && (
+                    <div className="cut-v2-sec-body">
+                      <div className="cut-scope-tabs" role="tablist" aria-label="Video Scope Mode">
+                        {(
+                          [
+                            ['waveform', 'Waveform'],
+                            ['parade', 'RGB Parade'],
+                            ['vectorscope', 'Vectorscope'],
+                          ] as [ScopeMode, string][]
+                        ).map(([id, label]) => (
+                          <button
+                            key={id}
+                            id={`cut-scope-tab-${id}`}
+                            type="button"
+                            role="tab"
+                            aria-selected={scopeMode === id}
+                            className={`cut-micro-btn ${scopeMode === id ? 'active' : ''}`}
+                            onClick={() => setScopeMode(id)}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                      <canvas
+                        ref={liveScopeCanvasRef}
+                        id="cut-live-scope-canvas"
+                        className="cut-live-scope-canvas"
+                        width={256}
+                        height={116}
+                        aria-label={`Live ${scopeMode} video scope`}
+                      />
+                    </div>
+                  )}
+                </section>
+
+                {/* 3-Way Color Wheels (Lift / Gamma / Gain) */}
+                <section className="cut-v2-sec" id="cut-color-wheels-section">
+                  <div className="cut-v2-sec-head">
+                    <button
+                      id="cut-color-wheels-toggle"
+                      type="button"
+                      className="cut-v2-sec-title"
+                      onClick={() => toggleGroup('wheels')}
+                    >
+                      <span>Color Wheels (Lift / Gamma / Gain)</span>
+                    </button>
+                    <div className="cut-v2-sec-actions">
+                      <button
+                        type="button"
+                        className="cut-v2-sec-reset-txt"
+                        onClick={() =>
+                          activeV1 &&
+                          onPatchV1Color(activeV1.id, {
+                            lift: { ...DEFAULT_COLOR_WHEEL },
+                            gamma: { ...DEFAULT_COLOR_WHEEL },
+                            gain: { ...DEFAULT_COLOR_WHEEL },
+                          })
+                        }
+                      >
+                        Reset
+                      </button>
+                      <button
+                        type="button"
+                        className="cut-v2-sec-chev"
+                        aria-label="Toggle Color Wheels"
+                        onClick={() => toggleGroup('wheels')}
+                      >
+                        {openGroups.wheels ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                      </button>
+                    </div>
+                  </div>
+                  {openGroups.wheels && (
+                    <div className="cut-v2-sec-body cut-inspector-wheels-stack">
+                      <ColorWheel
+                        id="cut-inspector-wheel-lift"
+                        label="Lift (Shadows)"
+                        value={liveColor.lift ?? DEFAULT_COLOR_WHEEL}
+                        onChange={(next) => activeV1 && onPatchV1Color(activeV1.id, { lift: next })}
+                      />
+                      <ColorWheel
+                        id="cut-inspector-wheel-gamma"
+                        label="Gamma (Midtones)"
+                        value={liveColor.gamma ?? DEFAULT_COLOR_WHEEL}
+                        onChange={(next) => activeV1 && onPatchV1Color(activeV1.id, { gamma: next })}
+                      />
+                      <ColorWheel
+                        id="cut-inspector-wheel-gain"
+                        label="Gain (Highlights)"
+                        value={liveColor.gain ?? DEFAULT_COLOR_WHEEL}
+                        onChange={(next) => activeV1 && onPatchV1Color(activeV1.id, { gain: next })}
+                      />
+                    </div>
+                  )}
+                </section>
+
                 {/* Live 3x3 Filters Section */}
                 <section className="cut-v2-sec cut-v2-sec-last">
                   <div className="cut-v2-sec-head">
@@ -958,6 +1134,8 @@ export function VnInspectorPanel({
                   onUpdateStyle={onUpdateCaptionStyle}
                   onSeekTo={onSeekTo}
                   onExportSrt={onExportSrt}
+                  onExportVtt={onExportVtt}
+                  onAutoGenerateCaptions={onAutoGenerateCaptions}
                   onStatus={onStatus}
                 />
               </div>

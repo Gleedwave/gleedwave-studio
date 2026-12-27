@@ -9604,3 +9604,434 @@ a {
 .cut-pro-shell.cut-light .cut-deliver-page {
   background: #f8fafc;
 }
+
+
+/* ============================================================================
+   Gleedwave Cut Pro NLE Upgrades (Suite Switcher, Trim Modes, Compounds, Scopes, LUFS)
+   ============================================================================ */
+
+.cut-suite-controls {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 6px;
+}
+
+.cut-suite-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+  color: inherit;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.cut-suite-icon-btn:hover,
+.cut-suite-icon-btn.active {
+  background: rgba(124, 92, 255, 0.22);
+  border-color: rgba(124, 92, 255, 0.55);
+  color: #e9d5ff;
+}
+
+.cut-suite-home-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+  color: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.cut-suite-home-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.cut-suite-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 120;
+  width: 268px;
+  padding: 10px;
+  border-radius: 12px;
+  background: #141720;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55);
+  color: #f1f5f9;
+}
+
+.cut-light .cut-suite-popover {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.14);
+  box-shadow: 0 14px 32px rgba(15, 23, 42, 0.16);
+  color: #0f172a;
+}
+
+.cut-suite-popover-head {
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  opacity: 0.58;
+  margin-bottom: 6px;
+  padding: 0 2px;
+}
+
+.cut-suite-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.cut-suite-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 8px 4px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.03);
+  color: inherit;
+  cursor: pointer;
+  font-size: 0.68rem;
+  font-weight: 600;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.cut-suite-tile:hover {
+  background: rgba(124, 92, 255, 0.16);
+  border-color: rgba(124, 92, 255, 0.42);
+}
+
+.cut-suite-tile.current {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.55);
+}
+
+.cut-suite-popover-sep {
+  height: 1px;
+  background: rgba(255, 255, 255, 0.08);
+  margin: 9px 0 8px;
+}
+
+.cut-light .cut-suite-popover-sep {
+  background: rgba(15, 23, 42, 0.1);
+}
+
+.cut-suite-ext-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.cut-suite-ext-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  color: inherit;
+  text-decoration: none;
+  font-size: 0.74rem;
+  font-weight: 500;
+}
+
+.cut-suite-ext-link:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.cut-light .cut-suite-ext-link:hover {
+  background: rgba(15, 23, 42, 0.06);
+}
+
+/* Collapsible Mini Suite Rail (collapsed by default) */
+.cut-mini-suite-rail {
+  width: 48px;
+  min-width: 48px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 8px 4px;
+  gap: 6px;
+  background: #0b0d12;
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  z-index: 20;
+}
+
+.cut-light .cut-mini-suite-rail {
+  background: #f1f5f9;
+  border-right-color: rgba(15, 23, 42, 0.1);
+}
+
+.cut-mini-suite-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  align-items: center;
+}
+
+.cut-mini-suite-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 40px;
+  padding: 5px 2px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: inherit;
+  text-decoration: none;
+  font-size: 0.56rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cut-mini-suite-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.cut-mini-suite-btn.active {
+  background: rgba(124, 92, 255, 0.28);
+  border-color: rgba(124, 92, 255, 0.6);
+  color: #fff;
+}
+
+.cut-mini-suite-sep {
+  width: 24px;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.12);
+  margin: 2px 0;
+}
+
+.cut-mini-suite-collapse {
+  margin-top: auto;
+  width: 30px;
+  height: 26px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+/* Proxy (720p) Header Pill */
+.cut-v2-proxy-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: inherit;
+  font-size: 0.7rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.cut-v2-proxy-pill.active {
+  background: rgba(16, 185, 129, 0.2);
+  border-color: rgba(16, 185, 129, 0.6);
+  color: #6ee7b7;
+}
+
+.cut-light .cut-v2-proxy-pill {
+  border-color: rgba(15, 23, 42, 0.15);
+  background: rgba(15, 23, 42, 0.04);
+}
+
+.cut-light .cut-v2-proxy-pill.active {
+  background: rgba(16, 185, 129, 0.16);
+  color: #047857;
+}
+
+/* Timeline Pro Trim Mode Strip, Compound Clips & Marker Popover */
+.cut-tl-sep {
+  width: 1px;
+  height: 16px;
+  background: rgba(255, 255, 255, 0.12);
+  margin: 0 2px;
+}
+
+.cut-trim-mode-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.cut-light .cut-trim-mode-strip {
+  background: rgba(15, 23, 42, 0.04);
+  border-color: rgba(15, 23, 42, 0.1);
+}
+
+.cut-compound-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 10px;
+  background: rgba(124, 92, 255, 0.14);
+  border-bottom: 1px solid rgba(124, 92, 255, 0.35);
+  font-size: 0.72rem;
+}
+
+.cut-compound-crumb-path {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cut-clip-compound {
+  border-color: rgba(167, 139, 250, 0.85) !important;
+  background: linear-gradient(135deg, rgba(91, 33, 182, 0.75), rgba(49, 46, 129, 0.85)) !important;
+}
+
+.cut-compound-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(167, 139, 250, 0.3);
+  color: #ede9fe;
+  font-size: 0.58rem;
+  font-weight: 700;
+}
+
+.cut-clip-ctx-menu {
+  min-width: 196px;
+  z-index: 160;
+}
+
+.cut-marker-popover {
+  position: absolute;
+  top: 42px;
+  left: 16px;
+  z-index: 140;
+  width: 230px;
+  padding: 9px;
+  border-radius: 10px;
+  background: #141720;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.5);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cut-light .cut-marker-popover {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.15);
+}
+
+.cut-marker-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+/* Live Video Scopes & Color Wheels in Right Rail Adjust */
+.cut-scope-tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
+.cut-scope-tabs .cut-micro-btn {
+  flex: 1;
+  justify-content: center;
+}
+
+.cut-live-scope-canvas {
+  width: 100%;
+  height: 116px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #06090f;
+  display: block;
+}
+
+.cut-inspector-wheels-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Audio Clip Live LUFS / Peak dB Meter & Open in /audio CTA */
+.cut-lufs-meter-box {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.cut-light .cut-lufs-meter-box {
+  background: rgba(15, 23, 42, 0.05);
+  border-color: rgba(15, 23, 42, 0.1);
+}
+
+.cut-lufs-readouts {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.66rem;
+  opacity: 0.85;
+}
+
+.cut-lufs-bar-track {
+  height: 6px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.cut-lufs-bar-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #10b981 0%, #38bdf8 70%, #f59e0b 92%);
+  transition: width 0.09s linear;
+}
+
+.cut-lufs-bar-fill.hot {
+  background: linear-gradient(90deg, #10b981 0%, #f59e0b 65%, #ef4444 95%);
+}
+
+.cut-open-audio-cta {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.22), rgba(14, 165, 233, 0.22)) !important;
+  border-color: rgba(45, 212, 191, 0.5) !important;
+  color: #5eead4 !important;
+}
+
+.cut-light .cut-open-audio-cta {
+  color: #0f766e !important;
+}

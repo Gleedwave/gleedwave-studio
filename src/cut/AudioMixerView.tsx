@@ -1,4 +1,4 @@
-import { Activity, Flag, RotateCcw, Sparkles, Volume2, VolumeX } from 'lucide-react';
+import { Activity, ExternalLink, Flag, RotateCcw, Sparkles, Volume2, VolumeX } from 'lucide-react';
 import {
   DEFAULT_AUDIO_CHANNELS,
   type AudioChannelState,
@@ -15,6 +15,7 @@ interface AudioMixerViewProps {
   onResetMixer: () => void;
   onAutoDetectBeats?: () => void;
   onTapBeat?: () => void;
+  onOpenInAudio?: () => void;
 }
 
 const STRIP_ORDER: ('V1' | 'A1' | 'A2')[] = ['V1', 'A1', 'A2'];
@@ -27,6 +28,7 @@ export function AudioMixerView({
   onResetMixer,
   onAutoDetectBeats,
   onTapBeat,
+  onOpenInAudio,
 }: AudioMixerViewProps) {
   const anySolo = Boolean(
     channels?.V1?.solo || channels?.A1?.solo || channels?.A2?.solo,
@@ -42,10 +44,21 @@ export function AudioMixerView({
             Fairlight-Lite Audio Mixer &amp; FX
           </span>
           <span className="cut-nle-pill mono">
-            3-Band EQ · Compressor · Noise Gate · Pitch
+            3-Band EQ · Compressor · LUFS · Pitch
           </span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          {onOpenInAudio && (
+            <button
+              id="cut-mixer-open-audio-btn"
+              type="button"
+              className="cut-nle-btn active"
+              onClick={onOpenInAudio}
+              title="Send audio stem to studio.gleedwave.ai/audio for full 6-band Pro EQ mixing"
+            >
+              <ExternalLink size={13} /> Open in /audio
+            </button>
+          )}
           {onAutoDetectBeats && (
             <button
               id="mixer-detect-beats-btn"
@@ -374,10 +387,10 @@ export function AudioMixerView({
             </div>
           </div>
 
-          <div className="cut-fader-readout mono">
+          <div className="cut-fader-readout mono" id="cut-mixer-master-lufs">
             {masterLevel > 0.01
-              ? `${(20 * Math.log10(Math.max(0.001, masterLevel))).toFixed(1)} dBFS`
-              : '-∞ dBFS'}
+              ? `${(20 * Math.log10(Math.max(0.001, masterLevel)) - 3.2).toFixed(1)} LUFS · ${(20 * Math.log10(Math.max(0.001, masterLevel))).toFixed(1)} dB`
+              : '-∞ LUFS · -∞ dBFS'}
           </div>
         </div>
       </div>

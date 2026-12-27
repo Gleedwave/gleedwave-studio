@@ -29,7 +29,7 @@ export const TRACK_HEIGHT_PRESETS: Record<TrackHeightPreset, Record<TrackId, num
 };
 export type OverlayPosition = 'top' | 'center' | 'bottom';
 export type CutPageTab = 'media' | 'edit' | 'color' | 'deliver';
-export type TimelineTool = 'select' | 'blade' | 'slip';
+export type TimelineTool = 'select' | 'blade' | 'ripple' | 'roll' | 'slip' | 'slide';
 export type ProxyQuality = 'full' | 'half' | 'quarter';
 export type TransitionKind =
   | 'none'
@@ -303,6 +303,17 @@ export interface MediaAsset {
   favorite?: boolean;
 }
 
+export interface CompoundClipData {
+  id: string;
+  name: string;
+  v1Clips: VideoClip[];
+  v2Clips: VideoClip[];
+  a1Clips: AudioClip[];
+  a2Clips: AudioClip[];
+  t1Clips: TextClip[];
+  o1Clips: OverlayClip[];
+}
+
 export interface VideoClip {
   id: string;
   track: 'V1' | 'V2';
@@ -343,6 +354,8 @@ export interface VideoClip {
   voiceEffect?: VoiceEffectId;
   colorPresetId?: string | null;
   colorPresetIntensity?: number;
+  /** Nested compound clip payload when this clip groups multiple child clips. */
+  compound?: CompoundClipData;
 }
 
 export interface AudioClip {
@@ -358,12 +371,18 @@ export interface AudioClip {
   sourceDuration: number;
   speed: number;
   volume: number;
+  pan?: number; // -1 .. 1
   muted?: boolean;
   noiseReduction?: boolean;
+  eqLow?: number; // -12 .. +12 dB
+  eqMid?: number; // -12 .. +12 dB
+  eqHigh?: number; // -12 .. +12 dB
+  compressor?: boolean;
   fadeIn: number;
   fadeOut: number;
   linkedGroupId?: string;
   voiceEffect?: VoiceEffectId;
+  keyframes?: Partial<Record<'volume', KeyframePoint[]>>;
 }
 
 export type ViewerZoomMode = 'fit' | '50' | '100';
@@ -457,6 +476,7 @@ export interface TimelineMarker {
   id: string;
   time: number;
   label: string;
+  note?: string;
   color: string;
 }
 

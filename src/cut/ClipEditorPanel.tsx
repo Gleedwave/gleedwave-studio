@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   ArrowLeft,
   Film,
@@ -16,14 +17,20 @@ import {
   Move,
   Sparkles,
   Trash2,
+  Activity,
+  ExternalLink,
+  Diamond,
 } from 'lucide-react';
 import {
   DEFAULT_TRANSFORM,
+  type AnimatableProp,
   type AudioClip,
   type ClipTransform,
+  type KeyframeEasing,
   type OverlayClip,
   type TextClip,
   type VideoClip,
+  makeId,
 } from './types';
 import type { BrandKit } from '../utils/brainStore';
 import type { TitlePresetItem } from './VnMediaLibrary';
@@ -42,6 +49,8 @@ interface ClipEditorPanelProps {
   titlePresets: TitlePresetItem[];
   transformMode: boolean;
   linkToggleState: 'unlink' | 'link' | 'disabled';
+  playhead?: number;
+  meterLevel?: number;
   onBack: () => void;
   onPatchV1: (id: string, patch: Partial<VideoClip>, record?: boolean) => void;
   onPatchV1Transform: (id: string, trPatch: Partial<ClipTransform>) => void;
@@ -53,6 +62,7 @@ interface ClipEditorPanelProps {
   onFreezeFrame: () => void;
   onSplitAtPlayhead: () => void;
   onDeleteSelected: () => void;
+  onOpenInAudio?: (clipId: string, track: 'V1' | 'V2' | 'A1' | 'A2') => void;
   onStatus: (msg: string) => void;
 }
 
@@ -65,6 +75,8 @@ export function ClipEditorPanel({
   titlePresets,
   transformMode,
   linkToggleState,
+  playhead = 0,
+  meterLevel = 0,
   onBack,
   onPatchV1,
   onPatchV1Transform,
@@ -76,8 +88,10 @@ export function ClipEditorPanel({
   onFreezeFrame,
   onSplitAtPlayhead,
   onDeleteSelected,
+  onOpenInAudio,
   onStatus,
 }: ClipEditorPanelProps) {
+  const [kfEasing, setKfEasing] = useState<KeyframeEasing>('bezier');
   const badge =
     selection.kind === 'video'
       ? selection.clip.kind === 'image'
@@ -358,13 +372,103 @@ export function ClipEditorPanel({
                     id="cut-clip-detach-audio-btn"
                     type="button"
                     className="cut-v2-action-btn"
-                    disabled={linkToggleState === 'disabled' && !clip.linkedGroupId}
+                    disabled={linkToggleState === 'disabled' && !clip.linkedGroupId && isImage}
                     onClick={onToggleLinkSelected}
                   >
                     {linkToggleState === 'link' ? <Link2 size={12} /> : <Unlink2 size={12} />}
-                    <span>{linkToggleState === 'link' ? 'Link Audio' : 'Detach Audio'}</span>
+                    <span>{linkToggleState === 'link' ? 'Link Audio' : 'Detach Audio (J/L)'}</span>
                   </button>
+                  {!isImage && onOpenInAudio && (
+                    <button
+                      id="cut-video-open-audio-btn"
+                      type="button"
+                      className="cut-v2-action-btn"
+                      onClick={() => onOpenInAudio(clip.id, selection.track)}
+                      title="Send clip audio stem to studio.gleedwave.ai/audio for 6-band Pro EQ"
+                    >
+                      <ExternalLink size={12} />
+                      <span>Open in /audio</span>
+                    </button>
+                  )}
                 </div>
+              </section>
+
+              {/* Motion Keyframes & Interpolation Curves */}
+              <section className="cut-v2-card-section" id="cut-keyframes-section">
+                <div className="cut-v2-card-head">
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <Diamond size={11} color="#a78bfa" />
+                    <span>Motion Keyframes</span>
+                  </span>
+                  <select
+                    id="cut-kf-easing-select"
+                    className="cut-v2-aspect-select"
+                    style={{ height: 22, fontSize: '0.68rem', padding: '0 6px' }}
+                    value={kfEasing}
+                    aria-label="Keyframe Interpolation Curve"
+                    onChange={(e) => setKfEasing(e.target.value as KeyframeEasing)}
+                  >
+                    <option value="bezier">Bezier</option>
+                    <option value="ease-in">Ease-In</option>
+                    <option value="ease-out">Ease-Out</option>
+                    <option value="linear">Linear</option>
+                  </select>
+                </div>
+                <div className="cut-v2-pill-row" style={{ flexWrap: 'wrap', gap: 4 }}>
+                  {(
+                    [
+                      ['posX', 'Pos X', tr.posX],
+                      ['posY', 'Pos Y', tr.posY],
+                      ['scale', 'Scale', tr.scale],
+                      ['rotation', 'Rot', tr.rotation],
+                      ['opacity', 'Opacity', clip.opacity],
+                      ['volume', 'Vol', clip.volume],
+                    ] as [AnimatableProp, string, number][]
+                  ).map(([prop, label, curVal]) => {
+                    const pts = clip.keyframes?.[prop] ?? [];
+                    const localTime = Number(Math.max(0, playhead - clip.start).toFixed(2));
+                    return (
+                      <button
+                        key={prop}
+                        id={`cut-kf-add-${prop}`}
+                        type="button"
+                        className={`cut-micro-btn ${pts.length > 0 ? 'active' : ''}`}
+                        title={`Add ${label} keyframe (${kfEasing}) at ${localTime.toFixed(2)}s`}
+                        onClick={() => {
+                          const existing = (clip.keyframes?.[prop] ?? []).filter(
+                            (p) => Math.abs(p.time - localTime) > 0.08,
+                          );
+                          const nextPts = [
+                            ...existing,
+                            { id: makeId('kf'), time: localTime, value: curVal, easing: kfEasing },
+                          ].sort((a, b) => a.time - b.time);
+                          onPatchV1(
+                            clip.id,
+                            { keyframes: { ...(clip.keyframes ?? {}), [prop]: nextPts } },
+                            true,
+                          );
+                          onStatus(`Added ${label} (${kfEasing}) keyframe at ${localTime.toFixed(2)}s.`);
+                        }}
+                      >
+                        ◆ {label}
+                        {pts.length > 0 ? ` (${pts.length})` : ''}
+                      </button>
+                    );
+                  })}
+                </div>
+                {Object.values(clip.keyframes ?? {}).some((l) => (l?.length ?? 0) > 0) && (
+                  <button
+                    type="button"
+                    className="cut-micro-btn"
+                    style={{ marginTop: 6, width: '100%' }}
+                    onClick={() => {
+                      onPatchV1(clip.id, { keyframes: {} }, true);
+                      onStatus('Cleared all motion keyframes on clip.');
+                    }}
+                  >
+                    Clear Keyframes
+                  </button>
+                )}
               </section>
             </div>
           );
@@ -373,11 +477,15 @@ export function ClipEditorPanel({
         {/* ================= AUDIO CLIP ================= */}
         {selection.kind === 'audio' && (() => {
           const { track, clip } = selection;
+          const activeLevel = clip.muted ? 0 : Math.min(1, Math.max(0, meterLevel * (clip.volume ?? 1)));
+          const peakDb = activeLevel > 0.005 ? 20 * Math.log10(activeLevel) : -60;
+          const approxLufs = Math.max(-60, peakDb - 3.2);
+          const meterPct = Math.round(activeLevel * 100);
           return (
             <div className="cut-v2-clip-sections">
               <section className="cut-v2-card-section">
                 <div className="cut-v2-card-head">
-                  <span>Volume &amp; Mute</span>
+                  <span>Volume, Pan &amp; LUFS</span>
                   <button
                     id="cut-audio-clip-mute-btn"
                     type="button"
@@ -409,6 +517,41 @@ export function ClipEditorPanel({
                   />
                   <span className="mono">{Math.round((clip.muted ? 0 : clip.volume) * 100)}%</span>
                 </label>
+                <label className="cut-v2-slider-row">
+                  <span>Pan</span>
+                  <input
+                    id="cut-audio-clip-pan-slider"
+                    type="range"
+                    min={-100}
+                    max={100}
+                    step={1}
+                    value={Math.round((clip.pan ?? 0) * 100)}
+                    onChange={(e) =>
+                      onPatchAudio(track, clip.id, { pan: Number(e.target.value) / 100 })
+                    }
+                  />
+                  <span className="mono">
+                    {Math.abs(clip.pan ?? 0) < 0.04
+                      ? 'C'
+                      : (clip.pan ?? 0) < 0
+                        ? `L${Math.abs(Math.round((clip.pan ?? 0) * 100))}`
+                        : `R${Math.round((clip.pan ?? 0) * 100)}`}
+                  </span>
+                </label>
+
+                {/* Live LUFS / Peak dB Meter */}
+                <div id="cut-audio-lufs-meter" className="cut-lufs-meter-box">
+                  <div className="cut-lufs-readouts mono">
+                    <span>{activeLevel > 0.005 ? `${approxLufs.toFixed(1)} LUFS` : '-∞ LUFS'}</span>
+                    <span>Peak {activeLevel > 0.005 ? `${peakDb.toFixed(1)} dB` : '-∞ dB'}</span>
+                  </div>
+                  <div className="cut-lufs-bar-track" role="meter" aria-label="Audio Peak Level" aria-valuenow={meterPct} aria-valuemin={0} aria-valuemax={100}>
+                    <div
+                      className={`cut-lufs-bar-fill ${meterPct > 90 ? 'hot' : ''}`}
+                      style={{ width: `${Math.max(2, meterPct)}%` }}
+                    />
+                  </div>
+                </div>
               </section>
 
               <section className="cut-v2-card-section">
@@ -445,9 +588,53 @@ export function ClipEditorPanel({
                 </label>
               </section>
 
+              {/* 3-Band EQ & Compressor */}
+              <section className="cut-v2-card-section" id="cut-audio-quick-eq">
+                <div className="cut-v2-card-head">
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <Activity size={11} color="#2dd4bf" />
+                    <span>3-Band EQ &amp; Compressor</span>
+                  </span>
+                  <button
+                    id="cut-audio-comp-toggle"
+                    type="button"
+                    className={`cut-micro-btn ${clip.compressor ? 'active' : ''}`}
+                    onClick={() => {
+                      const next = !clip.compressor;
+                      onPatchAudio(track, clip.id, { compressor: next });
+                      onStatus(next ? 'Enabled dynamics compressor.' : 'Disabled compressor.');
+                    }}
+                  >
+                    Comp {clip.compressor ? 'ON' : 'OFF'}
+                  </button>
+                </div>
+                {(
+                  [
+                    ['eqLow', 'Low', clip.eqLow ?? 0],
+                    ['eqMid', 'Mid', clip.eqMid ?? 0],
+                    ['eqHigh', 'High', clip.eqHigh ?? 0],
+                  ] as const
+                ).map(([field, label, val]) => (
+                  <label key={field} className="cut-v2-slider-row">
+                    <span>{label}</span>
+                    <input
+                      type="range"
+                      min={-12}
+                      max={12}
+                      step={1}
+                      value={val}
+                      onChange={(e) =>
+                        onPatchAudio(track, clip.id, { [field]: Number(e.target.value) })
+                      }
+                    />
+                    <span className="mono">{val > 0 ? `+${val}` : val}dB</span>
+                  </label>
+                ))}
+              </section>
+
               <section className="cut-v2-card-section">
                 <div className="cut-v2-card-head">
-                  <span>Speed &amp; Cleanup</span>
+                  <span>Speed, Cleanup &amp; /audio Bridge</span>
                 </div>
                 <label className="cut-v2-slider-row">
                   <span>Speed</span>
@@ -482,6 +669,18 @@ export function ClipEditorPanel({
                     }}
                   />
                 </label>
+                {onOpenInAudio && (
+                  <button
+                    id="cut-open-in-audio-btn"
+                    type="button"
+                    className="cut-v2-action-btn cut-open-audio-cta"
+                    style={{ marginTop: 8, width: '100%' }}
+                    onClick={() => onOpenInAudio(clip.id, track)}
+                  >
+                    <ExternalLink size={12} />
+                    <span>Open in /audio (6-Band Pro EQ)</span>
+                  </button>
+                )}
               </section>
             </div>
           );

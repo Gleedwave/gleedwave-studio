@@ -22,6 +22,7 @@ import {
   Eye,
   EyeOff,
   Link2,
+  Unlink2,
   Lock,
   Unlock,
   GripVertical,
@@ -32,6 +33,17 @@ import {
   Layers,
   Type,
   Music,
+  MousePointer2,
+  ArrowLeftRight,
+  MoveHorizontal,
+  Repeat2,
+  SlidersHorizontal,
+  Magnet,
+  Bookmark,
+  FolderOpen,
+  Copy,
+  ArrowLeft,
+  X,
 } from 'lucide-react';
 import {
   DEFAULT_TRACK_ORDER,
@@ -56,7 +68,18 @@ import {
   fmtTimecode,
 } from './types';
 
-export type ClipDragMode = 'move' | 'trim-left' | 'trim-right' | 'fade-in' | 'fade-out' | 'slip';
+export type ClipDragMode =
+  | 'move'
+  | 'trim-left'
+  | 'trim-right'
+  | 'fade-in'
+  | 'fade-out'
+  | 'slip'
+  | 'slide'
+  | 'ripple-left'
+  | 'ripple-right'
+  | 'roll-left'
+  | 'roll-right';
 
 interface ClipDragSession {
   track: TrackId;
@@ -193,6 +216,19 @@ interface MagneticTimelineProps {
     dragMode?: ClipDragMode,
   ) => void;
   onFinishClipDrag: (track: TrackId, moved: boolean, dragMode?: ClipDragMode) => void;
+  /** Compound / nested clip support */
+  activeCompoundName?: string | null;
+  onExitCompound?: () => void;
+  onCreateCompoundClip?: () => void;
+  onOpenCompoundClip?: (clipId: string) => void;
+  onUnpackCompoundClip?: (clipId: string) => void;
+  /** Marker editing support */
+  onUpdateMarker?: (id: string, patch: Partial<TimelineMarker>) => void;
+  onDeleteMarker?: (id: string) => void;
+  /** Pro trim modes: ripple, roll, slide */
+  onRippleTrim?: (track: TrackId, clipId: string, edge: 'left' | 'right', deltaSec: number) => void;
+  onRollTrim?: (track: TrackId, clipId: string, edge: 'left' | 'right', deltaSec: number) => void;
+  onSlideClip?: (track: TrackId, clipId: string, deltaSec: number) => void;
 }
 
 export function MagneticTimeline({
@@ -229,8 +265,10 @@ export function MagneticTimeline({
   channels,
   canUndo,
   canRedo,
+  linkToggleState = 'disabled',
   onUndo,
   onRedo,
+  onToggleLinkSelected,
   onSelectTool,
   onSetPlayhead,
   onSetZoom,
@@ -241,6 +279,7 @@ export function MagneticTimeline({
   onToggleLockTrack,
   onRippleDelete,
   onFitZoom,
+  onToggleSnap,
   onToggleV2Visible,
   onToggleT1Visible,
   onToggleO1Visible,
@@ -248,6 +287,8 @@ export function MagneticTimeline({
   onSelectKeys,
   onSplitAtTime,
   onDeleteSelected,
+  onDuplicateSelected,
+  onAddMarker,
   onAddQuickText,
   onAddQuickOverlay,
   onQuickAddVideo,
@@ -262,6 +303,16 @@ export function MagneticTimeline({
   onStartClipEditHistory,
   onUpdateClipTiming,
   onFinishClipDrag,
+  activeCompoundName = null,
+  onExitCompound,
+  onCreateCompoundClip,
+  onOpenCompoundClip,
+  onUnpackCompoundClip,
+  onUpdateMarker,
+  onDeleteMarker,
+  onRippleTrim,
+  onRollTrim,
+  onSlideClip,
 }: MagneticTimelineProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
@@ -270,6 +321,14 @@ export function MagneticTimeline({
 
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [snapGuide, setSnapGuide] = useState<SnapPoint | null>(null);
+  const [clipContextMenu, setClipContextMenu] = useState<{
+    x: number;
+    y: number;
+    track: TrackId;
+    clipId: string;
+    isCompound: boolean;
+  } | null>(null);
+  const [editingMarkerId, setEditingMarkerId] = useState<string | null>(null);
   const [trimTooltip, setTrimTooltip] = useState<{
     x: number;
     label: string;
@@ -506,13 +565,36 @@ export function MagneticTimeline({
     [zoom, totalDuration],
   );
 
+  const openClipContextMenu = (
+    e: React.MouseEvent,
+    track: TrackId,
+    clipId: string,
+    isCompound = false,
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const key = clipKey(track, clipId);
+    if (!safeSelected.includes(key)) {
+      onSelectKeys([key]);
+    }
+    setClipContextMenu({
+      x: Math.min(window.innerWidth - 220, e.clientX),
+      y: Math.min(window.innerHeight - 280, e.clientY),
+      track,
+      clipId,
+      isCompound,
+    });
+  };
+
   const handleClipPointerDown = (
     e: ReactPointerEvent<HTMLElement>,
     track: TrackId,
     clipId: string,
     mode: ClipDragMode,
   ) => {
+    if (e.button === 2) return; // handled by onContextMenu
     e.stopPropagation();
+    setClipContextMenu(null);
 
     if (lockedTracks?.[track]) {
       return;
@@ -525,8 +607,16 @@ export function MagneticTimeline({
       return;
     }
 
-    const effectiveMode: ClipDragMode =
-      tool === 'slip' && mode === 'move' ? 'slip' : mode;
+    let effectiveMode: ClipDragMode = mode;
+    if (tool === 'slip' && mode === 'move') {
+      effectiveMode = 'slip';
+    } else if (tool === 'slide' && mode === 'move') {
+      effectiveMode = 'slide';
+    } else if (tool === 'ripple' && (mode === 'trim-left' || mode === 'trim-right')) {
+      effectiveMode = mode === 'trim-left' ? 'ripple-left' : 'ripple-right';
+    } else if (tool === 'roll' && (mode === 'trim-left' || mode === 'trim-right')) {
+      effectiveMode = mode === 'trim-left' ? 'roll-left' : 'roll-right';
+    }
 
     const key = clipKey(track, clipId);
     if (e.shiftKey || e.metaKey || e.ctrlKey) {
@@ -595,6 +685,57 @@ export function MagneticTimeline({
           label: `Slip Src ${fmtShortTime(nextSrcStart)}`,
         });
       }
+      return;
+    }
+
+    if (drag.mode === 'slide') {
+      const snappedStart = applySnap(drag.origStart + deltaSec, drag.clipId);
+      const appliedDelta = Number((snappedStart - drag.origStart).toFixed(2));
+      if (onSlideClip) {
+        onSlideClip(drag.track, drag.clipId, appliedDelta);
+      } else {
+        onUpdateClipTiming(drag.track, drag.clipId, { start: snappedStart }, 'slide');
+      }
+      setTrimTooltip({
+        x: snappedStart * zoom,
+        label: `Slide ${appliedDelta >= 0 ? '+' : ''}${appliedDelta.toFixed(2)}s`,
+      });
+      return;
+    }
+
+    if (drag.mode === 'ripple-left' || drag.mode === 'ripple-right') {
+      const edge = drag.mode === 'ripple-left' ? 'left' : 'right';
+      const rawEdgeTime =
+        edge === 'left' ? drag.origStart + deltaSec : drag.origStart + drag.origDuration + deltaSec;
+      const snappedEdge = applySnap(rawEdgeTime, drag.clipId);
+      const appliedDelta = Number(
+        (snappedEdge - (edge === 'left' ? drag.origStart : drag.origStart + drag.origDuration)).toFixed(2),
+      );
+      if (onRippleTrim) {
+        onRippleTrim(drag.track, drag.clipId, edge, appliedDelta);
+      }
+      setTrimTooltip({
+        x: snappedEdge * zoom,
+        label: `Ripple ${edge === 'left' ? 'In' : 'Out'} ${appliedDelta >= 0 ? '+' : ''}${appliedDelta.toFixed(2)}s`,
+      });
+      return;
+    }
+
+    if (drag.mode === 'roll-left' || drag.mode === 'roll-right') {
+      const edge = drag.mode === 'roll-left' ? 'left' : 'right';
+      const rawEdgeTime =
+        edge === 'left' ? drag.origStart + deltaSec : drag.origStart + drag.origDuration + deltaSec;
+      const snappedEdge = applySnap(rawEdgeTime, drag.clipId);
+      const appliedDelta = Number(
+        (snappedEdge - (edge === 'left' ? drag.origStart : drag.origStart + drag.origDuration)).toFixed(2),
+      );
+      if (onRollTrim) {
+        onRollTrim(drag.track, drag.clipId, edge, appliedDelta);
+      }
+      setTrimTooltip({
+        x: snappedEdge * zoom,
+        label: `Roll Cut ${appliedDelta >= 0 ? '+' : ''}${appliedDelta.toFixed(2)}s`,
+      });
       return;
     }
 
@@ -790,6 +931,7 @@ export function MagneticTimeline({
             className={`cut-clip cut-clip-audio ${track === 'A2' ? 'a2-tint' : ''} ${isSel ? 'selected' : ''}`}
             style={{ left: `${clip.start * zoom}px`, width: `${clipW}px` }}
             onPointerDown={(e) => handleClipPointerDown(e, track, clip.id, 'move')}
+            onContextMenu={(e) => openClipContextMenu(e, track, clip.id, false)}
           >
             {peaks.length > 0 && (
               <div className="cut-clip-waveform">
@@ -1287,6 +1429,7 @@ export function MagneticTimeline({
                   width: `${Math.max(44, tClip.duration * zoom - 2)}px`,
                 }}
                 onPointerDown={(e) => handleClipPointerDown(e, 'T1', tClip.id, 'move')}
+                onContextMenu={(e) => openClipContextMenu(e, 'T1', tClip.id, false)}
               >
                 <div className="cut-clip-badge-bar">
                   <span className="cut-clip-label">{tClip.text || 'Title'}</span>
@@ -1478,9 +1621,16 @@ export function MagneticTimeline({
               <div
                 data-clip-track="V1"
                 data-clip-id={clip.id}
-                className={`cut-clip cut-clip-video ${isSel ? 'selected' : ''}`}
+                data-compound={clip.compound ? 'true' : undefined}
+                className={`cut-clip cut-clip-video ${clip.compound ? 'cut-clip-compound' : ''} ${isSel ? 'selected' : ''}`}
                 style={{ left: `${clip.start * zoom}px`, width: `${clipW}px` }}
                 onPointerDown={(e) => handleClipPointerDown(e, 'V1', clip.id, 'move')}
+                onContextMenu={(e) => openClipContextMenu(e, 'V1', clip.id, Boolean(clip.compound))}
+                onDoubleClick={() => {
+                  if (clip.compound && onOpenCompoundClip) {
+                    onOpenCompoundClip(clip.id);
+                  }
+                }}
               >
                 {thumbs.length > 0 && (
                   <div className="cut-clip-filmstrip">
@@ -1521,6 +1671,11 @@ export function MagneticTimeline({
                     className="cut-clip-label"
                     style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
                   >
+                    {clip.compound && (
+                      <span className="cut-compound-pill" title="Compound Clip (double-click to open)">
+                        <Layers size={9} /> NEST
+                      </span>
+                    )}
                     {clip.linkedGroupId && (
                       <Link2 size={10} style={{ flexShrink: 0, opacity: 0.92 }} />
                     )}
@@ -1582,9 +1737,34 @@ export function MagneticTimeline({
     );
   };
 
+  const editingMarker = editingMarkerId
+    ? safeMarkers.find((m) => m.id === editingMarkerId) ?? null
+    : null;
+
   return (
     <div className="cut-timeline-dock" style={{ height }}>
-      {/* Single Compact Timeline Top Row: Undo/Redo/Split/Delete/+Add Track | Timecode | Zoom Out/In/Fit + S|M|L */}
+      {/* Nested Compound Clip Breadcrumb Bar */}
+      {activeCompoundName && onExitCompound && (
+        <div id="cut-compound-breadcrumb" className="cut-compound-breadcrumb">
+          <button
+            id="cut-compound-back-btn"
+            type="button"
+            className="cut-micro-btn active"
+            onClick={onExitCompound}
+          >
+            <ArrowLeft size={11} />
+            <span>Back to Main Timeline</span>
+          </button>
+          <span className="cut-compound-crumb-path">
+            <Layers size={11} color="#a78bfa" />
+            <span>Main Timeline</span>
+            <span style={{ opacity: 0.45 }}>›</span>
+            <strong>{activeCompoundName}</strong>
+          </span>
+        </div>
+      )}
+
+      {/* Single Compact Timeline Top Row: Undo/Redo | Trim Modes (V/B/R/T/Y/U) | Snap/Marker/Delete/+Add Track | Timecode | Zoom + S|M|L */}
       <div
         id="vn-middle-toolbar"
         className="vn-middle-toolbar cut-v2-tl-bar"
@@ -1614,15 +1794,64 @@ export function MagneticTimeline({
           >
             <Redo2 size={14} />
           </button>
+
+          <span className="cut-tl-sep" aria-hidden="true" />
+
+          {/* Compact 6-Mode Trim Strip: Select (V), Blade (B), Ripple (R), Roll (T), Slip (Y), Slide (U) */}
+          <div className="cut-trim-mode-strip" role="group" aria-label="Trim Modes">
+            {(
+              [
+                ['select', 'Select (V)', MousePointer2],
+                ['blade', 'Blade / Split (B)', Scissors],
+                ['ripple', 'Ripple Trim (R)', ArrowLeftRight],
+                ['roll', 'Roll Trim (T)', SlidersHorizontal],
+                ['slip', 'Slip Clip (Y)', Repeat2],
+                ['slide', 'Slide Clip (U)', MoveHorizontal],
+              ] as [TimelineTool, string, typeof MousePointer2][]
+            ).map(([modeId, modeTitle, Icon]) => (
+              <button
+                key={modeId}
+                id={modeId === 'blade' ? 'cut-split-btn' : `cut-tool-${modeId}-btn`}
+                type="button"
+                className={`vn-tb-btn cut-trim-mode-btn ${tool === modeId ? 'active' : ''}`}
+                aria-pressed={tool === modeId}
+                title={modeTitle}
+                aria-label={modeTitle}
+                onClick={(e) => {
+                  if (modeId === 'blade') {
+                    handleBladeOrSplitClick(e);
+                  } else {
+                    onSelectTool(modeId);
+                  }
+                }}
+              >
+                <Icon size={13} />
+              </button>
+            ))}
+          </div>
+
+          <span className="cut-tl-sep" aria-hidden="true" />
+
           <button
-            id="cut-split-btn"
+            id="cut-snap-toggle-btn"
             type="button"
-            className={`vn-tb-btn ${tool === 'blade' ? 'active' : ''}`}
-            title="Split at playhead (Cmd/Ctrl+B)"
-            aria-label="Split clip"
-            onClick={handleBladeOrSplitClick}
+            className={`vn-tb-btn ${snapEnabled ? 'active' : ''}`}
+            aria-pressed={snapEnabled}
+            title={snapEnabled ? 'Magnetic Snapping ON (N)' : 'Magnetic Snapping OFF (N)'}
+            aria-label="Toggle Magnetic Snapping"
+            onClick={onToggleSnap}
           >
-            <Scissors size={14} />
+            <Magnet size={13} />
+          </button>
+          <button
+            id="cut-add-marker-btn"
+            type="button"
+            className="vn-tb-btn"
+            title="Drop Marker at Playhead (M)"
+            aria-label="Drop Timeline Marker"
+            onClick={onAddMarker}
+          >
+            <Bookmark size={13} />
           </button>
           <button
             id="cut-delete-btn"
@@ -1764,6 +1993,200 @@ export function MagneticTimeline({
         </>
       )}
 
+      {/* Right-Click Clip Context Menu (Compound Clips, J/L Detach Audio, Split, Ripple Delete) */}
+      {clipContextMenu && (
+        <>
+          <div
+            className="cut-add-track-scrim"
+            onPointerDown={() => setClipContextMenu(null)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setClipContextMenu(null);
+            }}
+          />
+          <div
+            id="cut-clip-context-menu"
+            className="cut-add-track-menu cut-clip-ctx-menu"
+            role="menu"
+            style={{ left: clipContextMenu.x, top: clipContextMenu.y }}
+          >
+            <button
+              id="cut-ctx-split-btn"
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onSplitAtTime(playhead, {
+                  track: clipContextMenu.track,
+                  id: clipContextMenu.clipId,
+                });
+                setClipContextMenu(null);
+              }}
+            >
+              <Scissors size={12} /> Split at Playhead
+            </button>
+            {(clipContextMenu.track === 'V1' || clipContextMenu.track === 'A1') &&
+              onToggleLinkSelected && (
+                <button
+                  id="cut-ctx-unlink-btn"
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onToggleLinkSelected();
+                    setClipContextMenu(null);
+                  }}
+                >
+                  {linkToggleState === 'link' ? <Link2 size={12} /> : <Unlink2 size={12} />}
+                  {linkToggleState === 'link'
+                    ? 'Link Audio & Video'
+                    : 'Detach / Unlink Audio (J/L Cut)'}
+                </button>
+              )}
+            {clipContextMenu.isCompound && onOpenCompoundClip && (
+              <button
+                id="cut-ctx-open-compound-btn"
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onOpenCompoundClip(clipContextMenu.clipId);
+                  setClipContextMenu(null);
+                }}
+              >
+                <FolderOpen size={12} /> Open Compound Clip
+              </button>
+            )}
+            {clipContextMenu.isCompound && onUnpackCompoundClip && (
+              <button
+                id="cut-ctx-unpack-compound-btn"
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onUnpackCompoundClip(clipContextMenu.clipId);
+                  setClipContextMenu(null);
+                }}
+              >
+                <Layers size={12} /> Unpack Compound Clip
+              </button>
+            )}
+            {!activeCompoundName && onCreateCompoundClip && (
+              <button
+                id="cut-ctx-create-compound-btn"
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onCreateCompoundClip();
+                  setClipContextMenu(null);
+                }}
+              >
+                <Layers size={12} /> Create Compound Clip
+              </button>
+            )}
+            <button
+              id="cut-ctx-duplicate-btn"
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onDuplicateSelected();
+                setClipContextMenu(null);
+              }}
+            >
+              <Copy size={12} /> Duplicate
+            </button>
+            {onRippleDelete && (
+              <button
+                id="cut-ctx-ripple-delete-btn"
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onRippleDelete();
+                  setClipContextMenu(null);
+                }}
+              >
+                <Trash2 size={12} /> Ripple Delete
+              </button>
+            )}
+            <button
+              id="cut-ctx-delete-btn"
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onDeleteSelected();
+                setClipContextMenu(null);
+              }}
+            >
+              <Trash2 size={12} /> Delete
+            </button>
+          </div>
+        </>
+      )}
+
+      {/* Marker Note Editor Popover */}
+      {editingMarker && (
+        <div id="cut-marker-popover" className="cut-marker-popover" role="dialog" aria-label="Edit Marker Note">
+          <div className="cut-marker-pop-head">
+            <span className="mono" style={{ fontSize: '0.7rem', opacity: 0.75 }}>
+              Marker · {fmtShortTime(editingMarker.time)}
+            </span>
+            <button
+              type="button"
+              className="cut-micro-btn"
+              aria-label="Close marker editor"
+              onClick={() => setEditingMarkerId(null)}
+            >
+              <X size={10} />
+            </button>
+          </div>
+          <input
+            id="cut-marker-label-input"
+            type="text"
+            className="cut-nle-input"
+            value={editingMarker.label}
+            placeholder="Marker label"
+            onChange={(e) => onUpdateMarker?.(editingMarker.id, { label: e.target.value })}
+          />
+          <input
+            id="cut-marker-note-input"
+            type="text"
+            className="cut-nle-input"
+            value={editingMarker.note ?? ''}
+            placeholder="Optional note..."
+            onChange={(e) => onUpdateMarker?.(editingMarker.id, { note: e.target.value })}
+          />
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}>
+            <div style={{ display: 'flex', gap: 4 }}>
+              {['#f59e0b', '#38bdf8', '#a855f7', '#10b981', '#ef4444'].map((col) => (
+                <button
+                  key={col}
+                  type="button"
+                  aria-label={`Set marker color ${col}`}
+                  style={{
+                    width: 16,
+                    height: 16,
+                    borderRadius: 99,
+                    background: col,
+                    border: editingMarker.color === col ? '2px solid #fff' : '1px solid rgba(255,255,255,0.2)',
+                    cursor: 'pointer',
+                  }}
+                  onClick={() => onUpdateMarker?.(editingMarker.id, { color: col })}
+                />
+              ))}
+            </div>
+            {onDeleteMarker && (
+              <button
+                id="cut-marker-delete-btn"
+                type="button"
+                className="cut-micro-btn danger"
+                onClick={() => {
+                  onDeleteMarker(editingMarker.id);
+                  setEditingMarkerId(null);
+                }}
+              >
+                <Trash2 size={10} /> Remove
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Multi-Track Viewport (Synchronized vertical scroll for headers & lanes) */}
       <div
         className="cut-timeline-viewport"
@@ -1831,7 +2254,7 @@ export function MagneticTimeline({
                   key={marker.id}
                   type="button"
                   className="cut-marker-flag"
-                  title={`${marker.label} (${fmtShortTime(marker.time)})`}
+                  title={`${marker.label}${marker.note ? ` — ${marker.note}` : ''} (${fmtShortTime(marker.time)}) · Click to edit`}
                   style={{
                     left: `${marker.time * zoom}px`,
                     background: marker.color || '#f59e0b',
@@ -1839,6 +2262,7 @@ export function MagneticTimeline({
                   onPointerDown={(e) => {
                     e.stopPropagation();
                     onSetPlayhead(marker.time);
+                    setEditingMarkerId((prev) => (prev === marker.id ? null : marker.id));
                   }}
                 />
               ))}
