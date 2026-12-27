@@ -1,11 +1,15 @@
 import {
   HSL_CHANNELS,
+  isColorGradingNeutral,
   isHslNeutral,
+  isLocalMaskAdjustmentsNeutral,
   isNeutralAdjustments as isNeutralAdjBase,
   isToneCurveNeutral,
   type BrandWatermarkConfig,
   type ColorAdjustments,
+  type ColorWheelValue,
   type HistogramData,
+  type PhotoLocalMask,
   type ToneCurveData,
   type ToneCurvePoint,
 } from './types';
@@ -396,8 +400,12 @@ export function applyColorGradingToImageData(
     }
   }
 
-  // 4. Clarity + Sharpen (3x3 unsharp mask)
-  const sharpTotal = (adj.clarity ?? 0) * 0.012 + (adj.sharpen ?? 0) * 0.022;
+  // 4. Texture + Clarity + Sharpen (3x3 unsharp mask)
+  const sharpTotal =
+    (adj.texture ?? 0) * 0.008 +
+    (adj.clarity ?? 0) * 0.012 +
+    (adj.sharpen ?? 0) * 0.022;
+  const sharpenMasking = (adj.sharpenMasking ?? 0) / 100;
   if (Math.abs(sharpTotal) > 0.001 && width >= 3 && height >= 3) {
     const srcCopy = new Uint8ClampedArray(data);
     const rowStride = width * 4;
@@ -420,14 +428,16 @@ export function applyColorGradingToImageData(
               srcCopy[idx + rowStride] * 2 +
               srcCopy[idx + rowStride + 4]) *
             0.0625;
-          data[idx] = clamp255(center + (center - avg) * sharpTotal);
+          const diff = center - avg;
+          if (sharpenMasking > 0.01 && Math.abs(diff) < sharpenMasking * 28) continue;
+          data[idx] = clamp255(center + diff * sharpTotal);
         }
       }
     }
   }
 
   const hasExposure = adj.exposure !== 0;
-  const expMult = hasExposure ? Math.pow(2, adj.exposure / 55) : 1;
+  const expMult = hasExposure ? Math.pow(2, adj.exposure / 20) : 1;
   const dehazeAmt = (adj.dehaze ?? 0) / 100;
   const effectiveContrast = adj.contrast + dehazeAmt * 38;
   const contrastFactor =
@@ -447,8 +457,12 @@ export function applyColorGradingToImageData(
   const vibAmt = adj.vibrance / 100 + dehazeAmt * 0.22;
   const satAmt = 1 + adj.saturation / 100;
   const fadeFloor = (adj.fade / 100) * 0.22;
-  const grainAmp = (adj.grain / 100) * 0.13;
+  const grainAmp = (adj.grain / 100) * 0.13 * (0.75 + ((adj.grainRoughness ?? 50) / 100) * 0.5);
+  const grainScale = Math.max(1, Math.round(1 + ((adj.grainSize ?? 25) / 100) * 2.5));
   const vigAmt = adj.vignette / 100;
+  const vigMid = 0.25 + ((adj.vignetteMidpoint ?? 50) / 100) * 0.65;
+  const vigFeather = Math.max(0.12, 0.2 + ((adj.vignetteFeather ?? 50) / 100) * 0.95);
+  const vigRound = (adj.vignetteRoundness ?? 0) / 100;
 
   const levelsBlack = (adj.levelsBlack ?? 0) / 255;
   const levelsWhite = Math.max(levelsBlack + 0.02, (adj.levelsWhite ?? 255) / 255);
@@ -462,6 +476,18 @@ export function applyColorGradingToImageData(
   const mCurveLut = hasCurve ? evaluateToneCurveLut(adj.toneCurve?.rgb) : null;
 
   const hasHsl = !isHslNeutral(adj.hsl);
+  const hasColorGrading = !isColorGradingNeutral(adj.colorGrading);
+  const wheelToRgbOffset = (w?: ColorWheelValue): [number, number, number, number] => {
+    if (!w) return [0, 0, 0, 0];
+    const [wr, wg, wb] = hslToRgb(w.hue, 1, 0.5);
+    const s = (w.sat / 100) * 0.26;
+    return [(wr - 0.5) * s, (wg - 0.5) * s, (wb - 0.5) * s, (w.lum / 100) * 0.18];
+  };
+  const cgSh = wheelToRgbOffset(adj.colorGrading?.shadows);
+  const cgMid = wheelToRgbOffset(adj.colorGrading?.midtones);
+  const cgHi = wheelToRgbOffset(adj.colorGrading?.highlights);
+  const cgBalance = ((adj.colorGrading?.balance ?? 0) / 100) * 0.25;
+  const cgBlend = 0.22 + ((adj.colorGrading?.blending ?? 50) / 100) * 0.45;
   const glowAmt = (adj.glow ?? 0) / 100;
   const sepiaAmt = (adj.sepia ?? 0) / 100;
   const grayAmt = (adj.grayscale ?? 0) / 100;
@@ -581,6 +607,17 @@ export function applyColorGradingToImageData(
         }
       }
 
+      // 3-Way Color Grading (Shadows / Midtones / Highlights)
+      if (hasColorGrading) {
+        const lum = clamp01(0.2126 * r + 0.7152 * g + 0.0722 * b + cgBalance);
+        const wSh = 1 - smoothstep(0.0, 0.5 + cgBlend * 0.4, lum);
+        const wHi = smoothstep(0.5 - cgBlend * 0.4, 1.0, lum);
+        const wMid = clamp01(1 - Math.abs(lum - 0.5) * (2.2 - cgBlend * 0.8));
+        r += cgSh[0] * wSh + cgMid[0] * wMid + cgHi[0] * wHi + cgSh[3] * wSh + cgMid[3] * wMid + cgHi[3] * wHi;
+        g += cgSh[1] * wSh + cgMid[1] * wMid + cgHi[1] * wHi + cgSh[3] * wSh + cgMid[3] * wMid + cgHi[3] * wHi;
+        b += cgSh[2] * wSh + cgMid[2] * wMid + cgHi[2] * wHi + cgSh[3] * wSh + cgMid[3] * wMid + cgHi[3] * wHi;
+      }
+
       // Vibrance
       if (vibAmt !== 0) {
         const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
@@ -666,20 +703,24 @@ export function applyColorGradingToImageData(
         b = fadeFloor + b * (1 - fadeFloor);
       }
 
-      // Vignette
+      // Vignette (Amount, Midpoint, Roundness, Feather)
       if (vigAmt !== 0) {
         const nx = x * invW - 1;
-        const dist = Math.sqrt(nx * nx + ny2);
-        const mask = smoothstep(0.52, 1.42, dist);
-        const factor = 1 - mask * vigAmt * 0.78;
+        const radial = Math.sqrt(nx * nx + ny2);
+        const boxDist = Math.max(Math.abs(nx), Math.abs(ny));
+        const dist = vigRound < 0 ? radial + (boxDist - radial) * (-vigRound) : radial * (1 + vigRound * 0.15);
+        const mask = smoothstep(vigMid, vigMid + vigFeather, dist);
+        const factor = Math.max(0.06, Math.min(1.5, 1 - mask * vigAmt * 0.82));
         r *= factor;
         g *= factor;
         b *= factor;
       }
 
-      // Film grain
+      // Film grain (Amount, Size, Roughness)
       if (grainAmp !== 0) {
-        const n = pixelNoise(pixelIndex) * grainAmp;
+        const gx = Math.floor(x / grainScale);
+        const gy = Math.floor(y / grainScale);
+        const n = pixelNoise(gy * 4099 + gx) * grainAmp;
         r += n;
         g += n;
         b += n;
@@ -877,6 +918,230 @@ export function computeHistogramFromSource(
   }
 }
 
+export function computeWhiteBalanceFromSampleRgb(
+  r255: number,
+  g255: number,
+  b255: number,
+): { temperature: number; tint: number } {
+  const r = Math.max(8, r255);
+  const g = Math.max(8, g255);
+  const b = Math.max(8, b255);
+  const avg = (r + g + b) / 3;
+  // If blue > red, neutralize by warming (+temperature); if red > blue, cool (-temperature)
+  const tempRaw = ((b - r) / Math.max(24, avg)) * 110;
+  // If green > avg(r,b), neutralize with +tint (magenta); if magenta, neutralize with -tint (green)
+  const tintRaw = ((g - (r + b) * 0.5) / Math.max(24, avg)) * 110;
+  return {
+    temperature: Math.max(-100, Math.min(100, Math.round(tempRaw))),
+    tint: Math.max(-100, Math.min(100, Math.round(tintRaw))),
+  };
+}
+
+export function computeAutoWhiteBalanceFromSource(
+  source: HTMLImageElement | HTMLCanvasElement,
+): { temperature: number; tint: number } {
+  const w = source instanceof HTMLImageElement ? source.naturalWidth || source.width : source.width;
+  const h = source instanceof HTMLImageElement ? source.naturalHeight || source.height : source.height;
+  const sw = Math.min(128, Math.max(8, w));
+  const sh = Math.min(128, Math.max(8, h));
+  const c = document.createElement('canvas');
+  c.width = sw;
+  c.height = sh;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return { temperature: 0, tint: 0 };
+  ctx.drawImage(source, 0, 0, sw, sh);
+  try {
+    const { data } = ctx.getImageData(0, 0, sw, sh);
+    let sr = 0;
+    let sg = 0;
+    let sb = 0;
+    let count = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] < 16) continue;
+      sr += data[i];
+      sg += data[i + 1];
+      sb += data[i + 2];
+      count++;
+    }
+    if (count === 0) return { temperature: 0, tint: 0 };
+    return computeWhiteBalanceFromSampleRgb(sr / count, sg / count, sb / count);
+  } catch {
+    return { temperature: 0, tint: 0 };
+  }
+}
+
+export function evaluateLocalMaskWeight(
+  mask: PhotoLocalMask,
+  u: number,
+  v: number,
+  r: number,
+  g: number,
+  b: number,
+): number {
+  let w = 0;
+  const feather = Math.max(0.02, mask.feather / 100);
+
+  if (mask.kind === 'radial') {
+    const dx0 = u - mask.cx;
+    const dy0 = v - mask.cy;
+    const rad = (-mask.rotation * Math.PI) / 180;
+    const cosA = Math.cos(rad);
+    const sinA = Math.sin(rad);
+    const rx = Math.max(0.02, mask.rx);
+    const ry = Math.max(0.02, mask.ry);
+    const lx = (dx0 * cosA - dy0 * sinA) / rx;
+    const ly = (dx0 * sinA + dy0 * cosA) / ry;
+    const d = Math.hypot(lx, ly);
+    const inner = Math.max(0, 1 - feather);
+    w = 1 - smoothstep(inner, 1 + feather * 0.35, d);
+  } else if (mask.kind === 'linear') {
+    const vx = mask.x2 - mask.x1;
+    const vy = mask.y2 - mask.y1;
+    const lenSq = Math.max(0.0004, vx * vx + vy * vy);
+    const t = ((u - mask.x1) * vx + (v - mask.y1) * vy) / lenSq;
+    w = 1 - smoothstep(0, 1, t);
+  } else if (mask.kind === 'sky') {
+    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    const vert = 1 - smoothstep(0.18, 0.68, v);
+    const brightCool = smoothstep(0.25, 0.75, lum + (b - r) * 0.35);
+    w = clamp01(vert * (0.55 + 0.45 * brightCool));
+  } else if (mask.kind === 'subject' || mask.kind === 'background') {
+    const dx = (u - 0.5) / 0.32;
+    const dy = (v - 0.5) / 0.38;
+    const d = Math.hypot(dx, dy);
+    const subj = 1 - smoothstep(0.45, 1.12, d);
+    w = mask.kind === 'background' ? 1 - subj : subj;
+  } else if (mask.kind === 'luminance') {
+    const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) * 100;
+    const f = Math.max(3, mask.feather * 0.35);
+    const lo = smoothstep(mask.lumaMin - f, mask.lumaMin + f * 0.5, lum);
+    const hi = 1 - smoothstep(mask.lumaMax - f * 0.5, mask.lumaMax + f, lum);
+    w = clamp01(lo * hi);
+  } else if (mask.kind === 'color') {
+    const [tr, tg, tb] = mask.targetColor;
+    const dist = Math.hypot(r - tr, g - tg, b - tb);
+    const tol = Math.max(0.06, (mask.colorRange / 100) * 0.85);
+    w = 1 - smoothstep(tol * 0.35, tol, dist);
+  } else if (mask.kind === 'brush') {
+    const strokes = mask.strokes ?? [];
+    for (let s = 0; s < strokes.length; s++) {
+      const st = strokes[s];
+      const d = Math.hypot(u - st.x, v - st.y) / Math.max(0.008, st.r);
+      const sw = 1 - smoothstep(Math.max(0, 1 - feather), 1, d);
+      if (st.erase) {
+        w = Math.max(0, w - sw);
+      } else {
+        w = Math.max(w, sw);
+      }
+    }
+  }
+
+  if (mask.inverted) w = 1 - w;
+  if (mask.mode === 'subtract') w = 1 - w;
+  return clamp01(w);
+}
+
+export function applyLocalMasksToImageData(
+  imageData: ImageData,
+  localMasks?: PhotoLocalMask[],
+): void {
+  if (!localMasks || localMasks.length === 0) return;
+  const active = localMasks.filter((m) => m.visible && !isLocalMaskAdjustmentsNeutral(m.adjustments));
+  if (active.length === 0) return;
+
+  const { data, width, height } = imageData;
+  const invW = width > 1 ? 1 / (width - 1) : 0;
+  const invH = height > 1 ? 1 / (height - 1) : 0;
+
+  for (let y = 0; y < height; y++) {
+    const v = y * invH;
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      if (data[i + 3] === 0) continue;
+      const u = x * invW;
+      let r = data[i] / 255;
+      let g = data[i + 1] / 255;
+      let b = data[i + 2] / 255;
+
+      for (let mIdx = 0; mIdx < active.length; mIdx++) {
+        const mask = active[mIdx];
+        const w = evaluateLocalMaskWeight(mask, u, v, r, g, b);
+        if (w <= 0.002) continue;
+
+        const a = mask.adjustments;
+        let nr = r;
+        let ng = g;
+        let nb = b;
+
+        if (Math.abs(a.exposure) > 0.001) {
+          const mult = Math.pow(2, a.exposure);
+          nr *= mult;
+          ng *= mult;
+          nb *= mult;
+        }
+        if (a.dehaze !== 0) {
+          const dh = a.dehaze / 100;
+          nr -= dh * 0.06;
+          ng -= dh * 0.06;
+          nb -= dh * 0.06;
+        }
+        if (a.temperature !== 0 || a.tint !== 0) {
+          const tR = (a.temperature / 100) * 0.16;
+          const tG = -(a.tint / 100) * 0.12;
+          const tRB = (a.tint / 100) * 0.06;
+          nr += tR + tRB;
+          ng += tG;
+          nb += -tR + tRB;
+        }
+        if (a.highlights !== 0 || a.shadows !== 0 || a.whites !== 0 || a.blacks !== 0) {
+          const lum = clamp01(0.2126 * nr + 0.7152 * ng + 0.0722 * nb);
+          let delta = 0;
+          if (a.highlights !== 0) delta += smoothstep(0.45, 1, lum) * (a.highlights / 100) * 0.35;
+          if (a.shadows !== 0) delta += (1 - smoothstep(0, 0.55, lum)) * (a.shadows / 100) * 0.35;
+          if (a.whites !== 0) delta += smoothstep(0.7, 1, lum) * (a.whites / 100) * 0.25;
+          if (a.blacks !== 0) delta += (1 - smoothstep(0, 0.3, lum)) * (a.blacks / 100) * 0.25;
+          nr += delta;
+          ng += delta;
+          nb += delta;
+        }
+        const effC = a.contrast + a.dehaze * 0.35 + a.clarity * 0.2 + a.texture * 0.12 + a.sharpness * 0.12;
+        if (Math.abs(effC) > 0.1) {
+          const cf = (259 * (effC * 1.35 + 255)) / (255 * Math.max(12, 259 - effC * 1.35));
+          nr = (nr - 0.5) * cf + 0.5;
+          ng = (ng - 0.5) * cf + 0.5;
+          nb = (nb - 0.5) * cf + 0.5;
+        }
+        nr = clamp01(nr);
+        ng = clamp01(ng);
+        nb = clamp01(nb);
+
+        if (a.hue !== 0) {
+          const [hh, ss, ll] = rgbToHsl(nr, ng, nb);
+          const [hr, hg, hb] = hslToRgb(hh + a.hue, ss, ll);
+          nr = hr;
+          ng = hg;
+          nb = hb;
+        }
+        if (a.saturation !== 0) {
+          const lum = 0.2126 * nr + 0.7152 * ng + 0.0722 * nb;
+          const sm = Math.max(0, 1 + a.saturation / 100);
+          nr = lum + (nr - lum) * sm;
+          ng = lum + (ng - lum) * sm;
+          nb = lum + (nb - lum) * sm;
+        }
+
+        r = r + (clamp01(nr) - r) * w;
+        g = g + (clamp01(ng) - g) * w;
+        b = b + (clamp01(nb) - b) * w;
+      }
+
+      data[i] = clamp255(r * 255);
+      data[i + 1] = clamp255(g * 255);
+      data[i + 2] = clamp255(b * 255);
+    }
+  }
+}
+
 export function drawHistogramToCanvas(
   canvas: HTMLCanvasElement,
   hist: HistogramData | null,
@@ -888,11 +1153,11 @@ export function drawHistogramToCanvas(
   const h = canvas.height;
   ctx.clearRect(0, 0, w, h);
 
-  ctx.fillStyle = theme === 'dark' ? '#0b0f17' : '#f1f5f9';
+  ctx.fillStyle = theme === 'dark' ? '#18181A' : '#f1f5f9';
   ctx.fillRect(0, 0, w, h);
 
   ctx.strokeStyle =
-    theme === 'dark' ? 'rgba(148, 163, 184, 0.14)' : 'rgba(15, 23, 42, 0.08)';
+    theme === 'dark' ? 'rgba(255, 255, 255, 0.07)' : 'rgba(15, 23, 42, 0.08)';
   ctx.lineWidth = 1;
   for (let q = 1; q <= 3; q++) {
     const gx = Math.round((w * q) / 4) + 0.5;
@@ -918,7 +1183,7 @@ export function drawHistogramToCanvas(
     ctx.fillStyle = fill;
     ctx.fill();
     ctx.strokeStyle = stroke;
-    ctx.lineWidth = 1;
+    ctx.lineWidth = 1.1;
     ctx.stroke();
   };
 
@@ -926,11 +1191,11 @@ export function drawHistogramToCanvas(
   ctx.globalCompositeOperation = theme === 'dark' ? 'screen' : 'source-over';
   drawChannel(
     hist.luma,
-    theme === 'dark' ? 'rgba(203, 213, 225, 0.16)' : 'rgba(100, 116, 139, 0.15)',
-    theme === 'dark' ? 'rgba(226, 232, 240, 0.35)' : 'rgba(71, 85, 105, 0.35)',
+    theme === 'dark' ? 'rgba(180, 185, 195, 0.22)' : 'rgba(100, 116, 139, 0.15)',
+    theme === 'dark' ? 'rgba(220, 224, 232, 0.42)' : 'rgba(71, 85, 105, 0.35)',
   );
-  drawChannel(hist.r, 'rgba(239, 68, 68, 0.34)', 'rgba(248, 113, 113, 0.85)');
-  drawChannel(hist.g, 'rgba(34, 197, 94, 0.32)', 'rgba(74, 222, 128, 0.85)');
-  drawChannel(hist.b, 'rgba(59, 130, 246, 0.36)', 'rgba(96, 165, 250, 0.9)');
+  drawChannel(hist.r, 'rgba(239, 68, 68, 0.28)', 'rgba(248, 113, 113, 0.88)');
+  drawChannel(hist.g, 'rgba(34, 197, 94, 0.26)', 'rgba(74, 222, 128, 0.88)');
+  drawChannel(hist.b, 'rgba(59, 130, 246, 0.32)', 'rgba(96, 165, 250, 0.92)');
   ctx.restore();
 }

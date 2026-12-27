@@ -12,12 +12,14 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   DEFAULT_ADJUSTMENTS,
+  hasActiveLocalMasks,
   isNeutralAdjustments,
   type ActiveLutState,
   type ColorAdjustments,
   type LayerMaskData,
+  type PhotoLocalMask,
 } from './types';
-import { applyColorGradingToImageData } from './colorEngine';
+import { applyColorGradingToImageData, applyLocalMasksToImageData } from './colorEngine';
 import { applyCubeLutToImageData, webgl2AdjustmentRenderer } from './webglAdjustments';
 
 export interface ColorGradingProcessor {
@@ -29,6 +31,7 @@ export interface ColorGradingProcessor {
     adjustments: ColorAdjustments,
     targetCanvas?: HTMLCanvasElement,
     activeLut?: ActiveLutState | null,
+    localMasks?: PhotoLocalMask[],
   ): HTMLCanvasElement;
   dispose?(): void;
 }
@@ -74,6 +77,7 @@ export class Canvas2DColorGradingProcessor implements ColorGradingProcessor {
     adjustments: ColorAdjustments,
     targetCanvas?: HTMLCanvasElement,
     activeLut?: ActiveLutState | null,
+    localMasks?: PhotoLocalMask[],
   ): HTMLCanvasElement {
     const { width, height } = getSourceSize(source);
     const out = targetCanvas ?? document.createElement('canvas');
@@ -90,11 +94,15 @@ export class Canvas2DColorGradingProcessor implements ColorGradingProcessor {
     const nonBlurAdjustments: ColorAdjustments = { ...adjustments, blur: 0 };
     const hasAdj = !isNeutralAdjustments(nonBlurAdjustments);
     const hasLut = Boolean(activeLut?.cubeLut && activeLut.intensity > 0);
-    if (hasAdj || hasLut) {
+    const hasMasks = hasActiveLocalMasks(localMasks);
+    if (hasAdj || hasLut || hasMasks) {
       try {
         const imgData = ctx.getImageData(0, 0, width, height);
         if (hasAdj) {
           applyColorGradingToImageData(imgData, nonBlurAdjustments);
+        }
+        if (hasMasks) {
+          applyLocalMasksToImageData(imgData, localMasks);
         }
         if (hasLut && activeLut?.cubeLut) {
           applyCubeLutToImageData(
@@ -200,6 +208,8 @@ export function mergeAdjustments(
   const g = { ...DEFAULT_ADJUSTMENTS, ...globalAdj };
   return {
     ...g,
+    profile: layerAdj.profile ?? g.profile,
+    whiteBalance: layerAdj.whiteBalance ?? g.whiteBalance,
     exposure: clamp(g.exposure + (layerAdj.exposure ?? 0), -100, 100),
     contrast: clamp(g.contrast + (layerAdj.contrast ?? 0), -100, 100),
     highlights: clamp(g.highlights + (layerAdj.highlights ?? 0), -100, 100),
@@ -210,16 +220,25 @@ export function mergeAdjustments(
     tint: clamp(g.tint + (layerAdj.tint ?? 0), -100, 100),
     vibrance: clamp(g.vibrance + (layerAdj.vibrance ?? 0), -100, 100),
     saturation: clamp(g.saturation + (layerAdj.saturation ?? 0), -100, 100),
+    texture: clamp((g.texture ?? 0) + (layerAdj.texture ?? 0), -100, 100),
     clarity: clamp(g.clarity + (layerAdj.clarity ?? 0), -100, 100),
     sharpen: clamp((g.sharpen ?? 0) + (layerAdj.sharpen ?? 0), 0, 100),
     sharpenRadius: clamp(layerAdj.sharpenRadius ?? g.sharpenRadius ?? 1.5, 0.5, 5),
+    sharpenDetail: clamp(layerAdj.sharpenDetail ?? g.sharpenDetail ?? 25, 0, 100),
+    sharpenMasking: clamp(layerAdj.sharpenMasking ?? g.sharpenMasking ?? 0, 0, 100),
     noiseReduction: clamp((g.noiseReduction ?? 0) + (layerAdj.noiseReduction ?? 0), 0, 100),
+    colorNoiseReduction: clamp(
+      (g.colorNoiseReduction ?? 0) + (layerAdj.colorNoiseReduction ?? 0),
+      0,
+      100,
+    ),
     dehaze: clamp((g.dehaze ?? 0) + (layerAdj.dehaze ?? 0), -100, 100),
     levelsBlack: clamp(layerAdj.levelsBlack ?? g.levelsBlack ?? 0, 0, 240),
     levelsMid: clamp(layerAdj.levelsMid ?? g.levelsMid ?? 1, 0.2, 3),
     levelsWhite: clamp(layerAdj.levelsWhite ?? g.levelsWhite ?? 255, 15, 255),
     toneCurve: layerAdj.toneCurve ?? g.toneCurve,
     hsl: layerAdj.hsl ?? g.hsl,
+    colorGrading: layerAdj.colorGrading ?? g.colorGrading,
     blur: clamp(g.blur + (layerAdj.blur ?? 0), 0, 20),
     motionBlur: clamp((g.motionBlur ?? 0) + (layerAdj.motionBlur ?? 0), 0, 40),
     glow: clamp((g.glow ?? 0) + (layerAdj.glow ?? 0), 0, 100),
@@ -237,7 +256,12 @@ export function mergeAdjustments(
       100,
     ),
     vignette: clamp(g.vignette + (layerAdj.vignette ?? 0), -100, 100),
+    vignetteMidpoint: clamp(layerAdj.vignetteMidpoint ?? g.vignetteMidpoint ?? 50, 0, 100),
+    vignetteRoundness: clamp(layerAdj.vignetteRoundness ?? g.vignetteRoundness ?? 0, -100, 100),
+    vignetteFeather: clamp(layerAdj.vignetteFeather ?? g.vignetteFeather ?? 50, 0, 100),
     grain: clamp(g.grain + (layerAdj.grain ?? 0), 0, 100),
+    grainSize: clamp(layerAdj.grainSize ?? g.grainSize ?? 25, 0, 100),
+    grainRoughness: clamp(layerAdj.grainRoughness ?? g.grainRoughness ?? 50, 0, 100),
     fade: clamp(g.fade + (layerAdj.fade ?? 0), 0, 100),
   };
 }
@@ -266,7 +290,7 @@ export function loadHtmlImage(src: string): Promise<HTMLImageElement> {
 
 /**
  * Loads an image layer's source and runs it non-destructively through the active
- * WebGL2 ColorGradingProcessor (with .cube LUT support) and PixelMaskProcessor.
+ * WebGL2 ColorGradingProcessor (with .cube LUT + Local Masks support) and PixelMaskProcessor.
  * Passing bypassAdjustments=true instantly returns the ungraded source for Before/After comparison.
  */
 export function useProcessedLayerImage(
@@ -276,6 +300,7 @@ export function useProcessedLayerImage(
   mask?: LayerMaskData | null,
   activeLut?: ActiveLutState | null,
   bypassAdjustments = false,
+  localMasks?: PhotoLocalMask[],
 ): HTMLImageElement | HTMLCanvasElement | null {
   const [baseImage, setBaseImage] = useState<HTMLImageElement | null>(() => {
     const cached = loadedImageCache.get(src);
@@ -335,6 +360,7 @@ export function useProcessedLayerImage(
   const maskKey = mask
     ? `${mask.enabled}:${mask.inverted}:${mask.feather}:${mask.maskDataUrl ?? ''}`
     : 'none';
+  const localMasksKey = localMasks && localMasks.length > 0 ? JSON.stringify(localMasks) : 'none';
 
   useEffect(() => {
     if (!baseImage) {
@@ -343,7 +369,9 @@ export function useProcessedLayerImage(
     }
 
     const hasLut = Boolean(activeLut?.cubeLut && activeLut.intensity > 0);
-    const needsGrading = !bypassAdjustments && (!isNeutralAdjustments(effectiveAdj) || hasLut);
+    const hasLocal = hasActiveLocalMasks(localMasks);
+    const needsGrading =
+      !bypassAdjustments && (!isNeutralAdjustments(effectiveAdj) || hasLut || hasLocal);
     const needsMask = Boolean(mask?.enabled && maskImage);
 
     if (!needsGrading && !needsMask) {
@@ -364,6 +392,7 @@ export function useProcessedLayerImage(
           effectiveAdj,
           gradeCanvasRef.current,
           activeLut,
+          localMasks,
         );
       }
       if (needsMask && mask) {
@@ -377,7 +406,6 @@ export function useProcessedLayerImage(
           maskCanvasRef.current,
         );
       }
-      // Clone a shallow reference or new canvas reference if needed so KonvaImage detects canvas redraw
       const displayCanvas = document.createElement('canvas');
       const w = current instanceof HTMLImageElement ? current.naturalWidth : current.width;
       const h = current instanceof HTMLImageElement ? current.naturalHeight : current.height;
@@ -390,7 +418,7 @@ export function useProcessedLayerImage(
 
     return () => window.cancelAnimationFrame(rafId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [baseImage, maskImage, adjKey, lutKey, maskKey, bypassAdjustments]);
+  }, [baseImage, maskImage, adjKey, lutKey, maskKey, localMasksKey, bypassAdjustments]);
 
   return surface;
 }

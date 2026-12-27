@@ -50,6 +50,7 @@ import {
   type ExportMime,
   type ImageLayer,
   type PhotoLayer,
+  type PhotoLocalMask,
   type RetouchBrushSettings,
   type RetouchTool,
   type ShapeLayer,
@@ -68,6 +69,7 @@ import {
   type MagicWandSelection,
   type Point2D,
 } from './retouchEngine';
+import { MaskCanvasOverlay } from './MaskCanvasOverlay';
 
 export interface KonvaStageHandle {
   exportImage: (options: {
@@ -76,6 +78,7 @@ export interface KonvaStageHandle {
     pixelRatio?: number;
   }) => string | null;
   fitToScreen: (targetW?: number, targetH?: number) => void;
+  setZoomPreset: (preset: 'fit' | 'fill' | number) => void;
   getViewportCenter: () => { x: number; y: number };
 }
 
@@ -105,6 +108,13 @@ interface KonvaStageProps {
   onApplyCrop: () => void;
   onCancelCrop: () => void;
   straightenPreviewDeg?: number;
+  activeLocalMask?: PhotoLocalMask | null;
+  showMaskOverlay?: boolean;
+  maskBrushRadius?: number;
+  onUpdateLocalMask?: (id: string, patch: Partial<PhotoLocalMask>, recordHistory?: boolean) => void;
+  onSampleWhiteBalance?: (r: number, g: number, b: number) => void;
+  onSampleMaskColor?: (r01: number, g01: number, b01: number) => void;
+  onPaintMaskBrushDab?: (u: number, v: number, r: number) => void;
   onToggleSnap: () => void;
   onToggleGrid: () => void;
   onTogglePanTool: () => void;
@@ -204,6 +214,7 @@ function ImageLayerContent({
     layer.mask,
     layer.activeLut,
     bypassAdjustments,
+    layer.localMasks,
   );
 
   const imageSource = liveRetouchCanvas ?? surface ?? undefined;
@@ -617,6 +628,13 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
     onApplyCrop,
     onCancelCrop,
     straightenPreviewDeg = 0,
+    activeLocalMask = null,
+    showMaskOverlay = true,
+    maskBrushRadius = 0.08,
+    onUpdateLocalMask,
+    onSampleWhiteBalance,
+    onSampleMaskColor,
+    onPaintMaskBrushDab,
     onToggleSnap,
     onToggleGrid,
     onTogglePanTool,
@@ -840,6 +858,23 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
     ref,
     () => ({
       fitToScreen,
+      setZoomPreset: (preset) => {
+        if (preset === 'fit') {
+          fitToScreen();
+          return;
+        }
+        if (preset === 'fill') {
+          const pad = 16;
+          const availW = Math.max(120, viewportSize.width - pad * 2);
+          const availH = Math.max(120, viewportSize.height - pad * 2);
+          const fillZoom = Math.max(availW / Math.max(1, docWidth), availH / Math.max(1, docHeight));
+          setZoom(Math.max(0.1, Math.min(4, Number(fillZoom.toFixed(3)))));
+          setPan({ x: 0, y: 0 });
+          return;
+        }
+        setZoom(Math.max(0.1, Math.min(4, preset)));
+        setPan({ x: 0, y: 0 });
+      },
       getViewportCenter: () => {
         const cx = (viewportSize.width / 2 - artboardX) / Math.max(0.05, zoom);
         const cy = (viewportSize.height / 2 - artboardY) / Math.max(0.05, zoom);
@@ -1038,6 +1073,17 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
         return;
       }
 
+      // Mask brush painting (non-destructive normalized dabs)
+      if (activeTool === 'mask-brush' && onPaintMaskBrushDab) {
+        const u = Math.max(0, Math.min(1, pt.x / Math.max(1, targetImageLayer.naturalWidth)));
+        const v = Math.max(0, Math.min(1, pt.y / Math.max(1, targetImageLayer.naturalHeight)));
+        onBeginInteraction();
+        onPaintMaskBrushDab(u, v, maskBrushRadius);
+        retouchLayerIdRef.current = targetImageLayer.id;
+        retouchLastPtRef.current = pt;
+        return;
+      }
+
       const img = await loadHtmlImage(targetImageLayer.src);
       const workCanvas = document.createElement('canvas');
       workCanvas.width = Math.max(1, img.naturalWidth || targetImageLayer.naturalWidth);
@@ -1045,6 +1091,30 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
       const wctx = workCanvas.getContext('2d', { willReadFrequently: true });
       if (!wctx) return;
       wctx.drawImage(img, 0, 0, workCanvas.width, workCanvas.height);
+
+      if (activeTool === 'wb-eyedropper' && onSampleWhiteBalance) {
+        const sx = Math.max(0, Math.min(workCanvas.width - 1, Math.round(pt.x)));
+        const sy = Math.max(0, Math.min(workCanvas.height - 1, Math.round(pt.y)));
+        try {
+          const px = wctx.getImageData(sx, sy, 1, 1).data;
+          onSampleWhiteBalance(px[0], px[1], px[2]);
+        } catch {
+          // ignore tainted fallback
+        }
+        return;
+      }
+
+      if (activeTool === 'mask-color-picker' && onSampleMaskColor) {
+        const sx = Math.max(0, Math.min(workCanvas.width - 1, Math.round(pt.x)));
+        const sy = Math.max(0, Math.min(workCanvas.height - 1, Math.round(pt.y)));
+        try {
+          const px = wctx.getImageData(sx, sy, 1, 1).data;
+          onSampleMaskColor(px[0] / 255, px[1] / 255, px[2] / 255);
+        } catch {
+          // ignore tainted fallback
+        }
+        return;
+      }
 
       if (activeTool === 'magic-wand') {
         const sel = computeMagicWandSelection(
@@ -1100,11 +1170,25 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
       brushSettings,
       onMagicSelectionChange,
       cloneSource,
+      onPaintMaskBrushDab,
+      onBeginInteraction,
+      maskBrushRadius,
+      onSampleWhiteBalance,
+      onSampleMaskColor,
     ],
   );
 
   const moveRetouchAt = useCallback(
     (clientX: number, clientY: number) => {
+      if (activeTool === 'mask-brush' && onPaintMaskBrushDab && targetImageLayer && retouchLayerIdRef.current) {
+        const pt = clientToLayerPixel(clientX, clientY, targetImageLayer);
+        if (!pt) return;
+        const u = Math.max(0, Math.min(1, pt.x / Math.max(1, targetImageLayer.naturalWidth)));
+        const v = Math.max(0, Math.min(1, pt.y / Math.max(1, targetImageLayer.naturalHeight)));
+        onPaintMaskBrushDab(u, v, maskBrushRadius);
+        return;
+      }
+
       const workCanvas = retouchCanvasRef.current;
       const layerId = retouchLayerIdRef.current;
       const lastPt = retouchLastPtRef.current;
@@ -1138,10 +1222,15 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
         tick: Date.now(),
       });
     },
-    [targetImageLayer, clientToLayerPixel, brushSettings, activeTool],
+    [targetImageLayer, clientToLayerPixel, brushSettings, activeTool, onPaintMaskBrushDab, maskBrushRadius],
   );
 
   const finishRetouch = useCallback(() => {
+    if (activeTool === 'mask-brush') {
+      retouchLayerIdRef.current = null;
+      retouchLastPtRef.current = null;
+      return;
+    }
     const workCanvas = retouchCanvasRef.current;
     const layerId = retouchLayerIdRef.current;
     if (!workCanvas || !layerId) return;
@@ -1152,7 +1241,7 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
     const dataUrl = workCanvas.toDataURL('image/png');
     setLiveRetouchState(null);
     onCommitRetouchImage(layerId, dataUrl, workCanvas.width, workCanvas.height);
-  }, [onCommitRetouchImage]);
+  }, [activeTool, onCommitRetouchImage]);
 
   // Crop overlay pointer move/up
   useEffect(() => {
@@ -1585,6 +1674,19 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
           })}
         </KonvaLayer>
       </Stage>
+
+      {/* Interactive On-Canvas Local Mask Overlay (Red Rubylith + Draggable Pins) */}
+      {activeLocalMask && showMaskOverlay && targetImageLayer && onUpdateLocalMask && !cropRect && (
+        <MaskCanvasOverlay
+          mask={activeLocalMask}
+          left={artboardX + targetImageLayer.x * zoom}
+          top={artboardY + targetImageLayer.y * zoom}
+          width={targetImageLayer.width * zoom}
+          height={targetImageLayer.height * zoom}
+          onBeginEdit={onBeginInteraction}
+          onUpdateMask={onUpdateLocalMask}
+        />
+      )}
 
       {/* Interactive On-Canvas Crop Box Overlay */}
       {cropRect && (

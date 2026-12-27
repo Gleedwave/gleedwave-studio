@@ -8,6 +8,7 @@ import {
   Check,
   ChevronLeft,
   Circle,
+  CircleDashed,
   Copy,
   Crop,
   Eraser,
@@ -60,14 +61,22 @@ import {
   type FrameMaskKind,
   type ImageLayer,
   type LayerBlendMode,
+  type LibraryCollection,
+  type LibraryViewMode,
+  type LocalMaskAdjustments,
+  type LocalMaskKind,
+  type PhotoAlbum,
   type PhotoLayer,
   type PhotoLeftTab,
+  type PhotoLocalMask,
+  type PhotoMeta,
   type RetouchBrushSettings,
   type RetouchTool,
   type ShapeKind,
 } from './types';
 import { CANVAS_SIZE_PRESETS } from './templates';
 import { AdjustmentsPanel } from './AdjustmentsPanel';
+import { MaskingPanel } from './MaskingPanel';
 import { EffectsPanel } from './EffectsPanel';
 import { ImagesPanel } from './ImagesPanel';
 import type { MagicWandSelection } from './retouchEngine';
@@ -123,17 +132,36 @@ interface LeftRailProps {
   colorPresets: SharedColorPreset[];
   showBefore: boolean;
   onToggleBeforeAfter: () => void;
+  onToggleWbPicker: () => void;
   onBeginAdjustment: () => void;
   onChangeAdjustment: <K extends keyof ColorAdjustments>(
     key: K,
     value: ColorAdjustments[K],
   ) => void;
+  onPatchAdjustments: (patch: Partial<ColorAdjustments>) => void;
   onApplyColorPreset: (preset: SharedColorPreset) => void;
   onChangeLutIntensity: (intensity: number) => void;
   onClearActiveLut: () => void;
   onImportCubeFile: (file: File) => void;
   onDeleteCustomPreset: (id: string) => void;
   onResetAdjustments: () => void;
+  // Local Masking
+  selectedMaskId: string | null;
+  showMaskOverlay: boolean;
+  maskBrushRadius: number;
+  onSelectMask: (id: string | null) => void;
+  onToggleMaskOverlay: () => void;
+  onCreateMask: (kind: LocalMaskKind) => void;
+  onUpdateMask: (id: string, patch: Partial<PhotoLocalMask>, recordHistory?: boolean) => void;
+  onUpdateMaskAdjustment: <K extends keyof LocalMaskAdjustments>(
+    id: string,
+    key: K,
+    value: LocalMaskAdjustments[K],
+  ) => void;
+  onResetMaskAdjustments: (id: string) => void;
+  onDeleteMask: (id: string) => void;
+  onChangeMaskBrushRadius: (r: number) => void;
+  onToggleMaskColorPick: () => void;
   // Layers
   layers: PhotoLayer[];
   selectedLayerId: string | null;
@@ -156,6 +184,15 @@ interface LeftRailProps {
   importedPhotos: FilmstripPhotoItem[];
   favoriteIds: Set<string>;
   activePhotoId: string | null;
+  photoMetaMap: Record<string, PhotoMeta>;
+  albums: PhotoAlbum[];
+  activeCollection: LibraryCollection;
+  libraryViewMode: LibraryViewMode;
+  onChangeCollection: (col: LibraryCollection) => void;
+  onChangeLibraryViewMode: (mode: LibraryViewMode) => void;
+  onCreateAlbum: (name: string) => void;
+  onAddPhotoToAlbum: (albumId: string, photoId: string) => void;
+  onRestoreDeletedPhoto: (id: string) => void;
   onToggleFavorite: (id: string) => void;
   onOpenStockAsBase: (item: PhotoLibraryItem) => void;
   onAddStockAsLayer: (item: PhotoLibraryItem) => void;
@@ -164,10 +201,11 @@ interface LeftRailProps {
 }
 
 const RAIL_TABS: { id: PhotoLeftTab; label: string; title: string; Icon: typeof Crop }[] = [
-  { id: 'images', label: 'Images', title: 'Images & Stock 100', Icon: ImageIcon },
-  { id: 'transform', label: 'Edit', title: 'Transform & Edit', Icon: Crop },
-  { id: 'adjust', label: 'Adjust', title: 'Tone, Light & Color', Icon: SlidersHorizontal },
-  { id: 'effects', label: 'Effects', title: 'Filters, LUTs & Effects', Icon: Sparkles },
+  { id: 'images', label: 'Photos', title: 'My Photos & Stock 100', Icon: ImageIcon },
+  { id: 'adjust', label: 'Edit', title: 'Edit (Light, Color, Effects, Detail)', Icon: SlidersHorizontal },
+  { id: 'masking', label: 'Masking', title: 'Local Adjustment Masks', Icon: CircleDashed },
+  { id: 'transform', label: 'Crop', title: 'Crop, Rotate & Resize', Icon: Crop },
+  { id: 'effects', label: 'LUTs', title: 'Filters, Presets & 3D LUTs', Icon: Sparkles },
   { id: 'retouch', label: 'Retouch', title: 'Brush, Heal & Cutout', Icon: Brush },
   { id: 'text', label: 'Text', title: 'Text & 105 Presets', Icon: Type },
   { id: 'shapes', label: 'Shapes', title: 'Vector Shapes', Icon: Shapes },
@@ -260,14 +298,28 @@ export function LeftRail({
   colorPresets,
   showBefore,
   onToggleBeforeAfter,
+  onToggleWbPicker,
   onBeginAdjustment,
   onChangeAdjustment,
+  onPatchAdjustments,
   onApplyColorPreset,
   onChangeLutIntensity,
   onClearActiveLut,
   onImportCubeFile,
   onDeleteCustomPreset,
   onResetAdjustments,
+  selectedMaskId,
+  showMaskOverlay,
+  maskBrushRadius,
+  onSelectMask,
+  onToggleMaskOverlay,
+  onCreateMask,
+  onUpdateMask,
+  onUpdateMaskAdjustment,
+  onResetMaskAdjustments,
+  onDeleteMask,
+  onChangeMaskBrushRadius,
+  onToggleMaskColorPick,
   layers,
   selectedLayerId,
   selectedLayer,
@@ -288,6 +340,15 @@ export function LeftRail({
   importedPhotos,
   favoriteIds,
   activePhotoId,
+  photoMetaMap,
+  albums,
+  activeCollection,
+  libraryViewMode,
+  onChangeCollection,
+  onChangeLibraryViewMode,
+  onCreateAlbum,
+  onAddPhotoToAlbum,
+  onRestoreDeletedPhoto,
   onToggleFavorite,
   onOpenStockAsBase,
   onAddStockAsLayer,
@@ -383,12 +444,21 @@ export function LeftRail({
           </div>
 
           <div className="photo-drawer-body">
-            {/* 0. IMAGES LIBRARY (100 Curated R2 Stock Photos + Imported Photos) */}
+            {/* 0. IMAGES LIBRARY (My Photos + 100 Curated R2 Stock Photos + Albums) */}
             {activeTab === 'images' && (
               <ImagesPanel
                 importedPhotos={importedPhotos}
                 favoriteIds={favoriteIds}
                 activePhotoId={activePhotoId}
+                photoMetaMap={photoMetaMap}
+                albums={albums}
+                activeCollection={activeCollection}
+                libraryViewMode={libraryViewMode}
+                onChangeCollection={onChangeCollection}
+                onChangeLibraryViewMode={onChangeLibraryViewMode}
+                onCreateAlbum={onCreateAlbum}
+                onAddPhotoToAlbum={onAddPhotoToAlbum}
+                onRestoreDeletedPhoto={onRestoreDeletedPhoto}
                 onToggleFavorite={onToggleFavorite}
                 onUploadClick={onUploadImageClick}
                 onOpenStockAsBase={onOpenStockAsBase}
@@ -685,16 +755,45 @@ export function LeftRail({
               </>
             )}
 
-            {/* 2. ADJUST (All Tone, Light, Color, Curve, Levels, HSL, Detail) */}
+            {/* 2. ADJUST / EDIT (Lightcraft / Lightroom Edit Panel in the Left Bar) */}
             {activeTab === 'adjust' && (
               <AdjustmentsPanel
                 targetLayer={targetImageLayer}
                 theme={theme}
                 showBefore={showBefore}
+                wbPickerActive={activeTool === 'wb-eyedropper'}
+                colorPresets={colorPresets}
                 onToggleBeforeAfter={onToggleBeforeAfter}
+                onToggleWbPicker={onToggleWbPicker}
+                onAutoFix={onAutoFix}
                 onBeginEdit={onBeginAdjustment}
                 onChangeAdjustment={onChangeAdjustment}
+                onPatchAdjustments={onPatchAdjustments}
+                onApplyColorPreset={onApplyColorPreset}
+                onClearActiveLut={onClearActiveLut}
+                onImportCubeFile={onImportCubeFile}
                 onResetAdjustments={onResetAdjustments}
+              />
+            )}
+
+            {/* 2b. MASKING (Create New Mask 2x4 Grid, Active Masks, Ops & Per-Mask Sliders) */}
+            {activeTab === 'masking' && (
+              <MaskingPanel
+                targetLayer={targetImageLayer}
+                selectedMaskId={selectedMaskId}
+                showMaskOverlay={showMaskOverlay}
+                maskBrushRadius={maskBrushRadius}
+                maskColorPickActive={activeTool === 'mask-color-picker'}
+                onSelectMask={onSelectMask}
+                onToggleMaskOverlay={onToggleMaskOverlay}
+                onCreateMask={onCreateMask}
+                onUpdateMask={onUpdateMask}
+                onUpdateMaskAdjustment={onUpdateMaskAdjustment}
+                onResetMaskAdjustments={onResetMaskAdjustments}
+                onDeleteMask={onDeleteMask}
+                onChangeMaskBrushRadius={onChangeMaskBrushRadius}
+                onToggleMaskColorPick={onToggleMaskColorPick}
+                onBeginEdit={onBeginAdjustment}
               />
             )}
 

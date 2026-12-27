@@ -1109,20 +1109,30 @@
    2. /photo — Sleek Dark Slate Photo Editor (blue active underline)
    ============================================================================ */
 .photo-v2-slate.dark {
-  --ph-bg: #12151c;
-  --ph-panel: #1a1e28;
-  --ph-surface: #232836;
-  --ph-border: rgba(255, 255, 255, 0.08);
-  --ph-ink: #f1f5f9;
-  --ph-muted: #94a3b8;
+  --ph-bg: #18181A;
+  --ph-stage: #18181A;
+  --ph-rail: #1C1C1F;
+  --ph-panel: #222225;
+  --ph-panel-elev: #28282C;
+  --ph-surface: #2E2E33;
+  --ph-input-bg: #2E2E33;
+  --ph-border: #2E2E33;
+  --ph-border-strong: #3C3C42;
+  --ph-ink: #f4f4f5;
+  --ph-muted: #a1a1aa;
   --ph-accent: #3b82f6;
 }
 
 .photo-v2-slate.light {
   --ph-bg: #f1f5f9;
+  --ph-stage: #e6ebf2;
+  --ph-rail: #f4f6fa;
   --ph-panel: #ffffff;
-  --ph-surface: #f8fafc;
-  --ph-border: rgba(15, 23, 42, 0.1);
+  --ph-panel-elev: #f8fafc;
+  --ph-surface: #f1f5f9;
+  --ph-input-bg: #ffffff;
+  --ph-border: rgba(15, 23, 42, 0.11);
+  --ph-border-strong: rgba(15, 23, 42, 0.22);
   --ph-ink: #0f172a;
   --ph-muted: #64748b;
   --ph-accent: #2563eb;

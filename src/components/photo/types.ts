@@ -6,6 +6,7 @@ export type PhotoLeftTab =
   | 'images'
   | 'transform'
   | 'adjust'
+  | 'masking'
   | 'effects'
   | 'retouch'
   | 'text'
@@ -20,7 +21,10 @@ export type RetouchTool =
   | 'clone-stamp'
   | 'brush'
   | 'eraser'
-  | 'magic-wand';
+  | 'magic-wand'
+  | 'wb-eyedropper'
+  | 'mask-brush'
+  | 'mask-color-picker';
 
 export interface RetouchBrushSettings {
   size: number; // 2..200 px
@@ -208,6 +212,8 @@ export interface ImageLayer extends BaseLayer {
   adjustments?: Partial<ColorAdjustments>;
   /** Active preset or imported .cube LUT stored directly in layer JSON state */
   activeLut?: ActiveLutState | null;
+  /** Non-destructive Lightroom-style local adjustment masks (Radial, Linear, Sky, Subject, Brush, etc.) */
+  localMasks?: PhotoLocalMask[];
   /** Optional photo frame mask shape that clips the image */
   frameMask?: FrameMaskKind;
 }
@@ -332,14 +338,290 @@ export function createDefaultToneCurve(): ToneCurveData {
   };
 }
 
+export type WhiteBalancePreset =
+  | 'as-shot'
+  | 'auto'
+  | 'daylight'
+  | 'cloudy'
+  | 'shade'
+  | 'tungsten'
+  | 'fluorescent'
+  | 'flash'
+  | 'custom';
+
+export const WHITE_BALANCE_PRESETS: {
+  id: WhiteBalancePreset;
+  label: string;
+  temp: number;
+  tint: number;
+}[] = [
+  { id: 'as-shot', label: 'As Shot', temp: 0, tint: 0 },
+  { id: 'auto', label: 'Auto', temp: 0, tint: 0 },
+  { id: 'daylight', label: 'Daylight', temp: 6, tint: 2 },
+  { id: 'cloudy', label: 'Cloudy', temp: 18, tint: 4 },
+  { id: 'shade', label: 'Shade', temp: 30, tint: 6 },
+  { id: 'tungsten', label: 'Tungsten', temp: -34, tint: -4 },
+  { id: 'fluorescent', label: 'Fluorescent', temp: -14, tint: 16 },
+  { id: 'flash', label: 'Flash', temp: 10, tint: 0 },
+  { id: 'custom', label: 'Custom', temp: 0, tint: 0 },
+];
+
+export type BuiltinEditProfileId =
+  | 'color'
+  | 'portrait'
+  | 'landscape'
+  | 'vivid'
+  | 'neutral'
+  | 'monochrome';
+
+export const BUILTIN_EDIT_PROFILES: {
+  id: BuiltinEditProfileId;
+  label: string;
+  adjustments: Partial<ColorAdjustments>;
+}[] = [
+  { id: 'color', label: 'Color', adjustments: { grayscale: 0 } },
+  {
+    id: 'portrait',
+    label: 'Portrait',
+    adjustments: {
+      contrast: -6,
+      highlights: -10,
+      shadows: 12,
+      temperature: 6,
+      vibrance: 10,
+      saturation: -4,
+      clarity: -6,
+      grayscale: 0,
+    },
+  },
+  {
+    id: 'landscape',
+    label: 'Landscape',
+    adjustments: {
+      contrast: 12,
+      highlights: -14,
+      shadows: 10,
+      vibrance: 24,
+      saturation: 8,
+      clarity: 14,
+      dehaze: 10,
+      grayscale: 0,
+    },
+  },
+  {
+    id: 'vivid',
+    label: 'Vivid',
+    adjustments: {
+      contrast: 18,
+      vibrance: 32,
+      saturation: 18,
+      clarity: 10,
+      grayscale: 0,
+    },
+  },
+  {
+    id: 'neutral',
+    label: 'Neutral',
+    adjustments: {
+      contrast: -8,
+      saturation: -10,
+      vibrance: -6,
+      grayscale: 0,
+    },
+  },
+  {
+    id: 'monochrome',
+    label: 'Monochrome / B&W',
+    adjustments: {
+      grayscale: 100,
+      contrast: 14,
+    },
+  },
+];
+
+export interface ColorWheelValue {
+  hue: number; // 0..360 deg
+  sat: number; // 0..100
+  lum: number; // -100..100
+}
+
+export interface ColorGradingConfig {
+  shadows: ColorWheelValue;
+  midtones: ColorWheelValue;
+  highlights: ColorWheelValue;
+  blending: number; // 0..100 (default 50)
+  balance: number; // -100..100 (default 0)
+}
+
+export function createDefaultColorGrading(): ColorGradingConfig {
+  return {
+    shadows: { hue: 0, sat: 0, lum: 0 },
+    midtones: { hue: 0, sat: 0, lum: 0 },
+    highlights: { hue: 0, sat: 0, lum: 0 },
+    blending: 50,
+    balance: 0,
+  };
+}
+
+export function isColorGradingNeutral(cg?: ColorGradingConfig): boolean {
+  if (!cg) return true;
+  const wheelNeutral = (w?: ColorWheelValue) => !w || (w.sat === 0 && w.lum === 0);
+  return wheelNeutral(cg.shadows) && wheelNeutral(cg.midtones) && wheelNeutral(cg.highlights);
+}
+
+export type LocalMaskKind =
+  | 'subject'
+  | 'sky'
+  | 'background'
+  | 'brush'
+  | 'linear'
+  | 'radial'
+  | 'luminance'
+  | 'color';
+
+export interface LocalMaskBrushStroke {
+  x: number; // 0..1 normalized
+  y: number; // 0..1 normalized
+  r: number; // 0.01..0.35 normalized radius
+  erase?: boolean;
+}
+
+export interface LocalMaskAdjustments {
+  temperature: number; // -100..100
+  tint: number; // -100..100
+  exposure: number; // -5..5 EV
+  contrast: number; // -100..100
+  highlights: number; // -100..100
+  shadows: number; // -100..100
+  whites: number; // -100..100
+  blacks: number; // -100..100
+  texture: number; // -100..100
+  clarity: number; // -100..100
+  dehaze: number; // -100..100
+  hue: number; // -180..180
+  saturation: number; // -100..100
+  sharpness: number; // 0..100
+}
+
+export const DEFAULT_LOCAL_MASK_ADJUSTMENTS: LocalMaskAdjustments = {
+  temperature: 0,
+  tint: 0,
+  exposure: 0,
+  contrast: 0,
+  highlights: 0,
+  shadows: 0,
+  whites: 0,
+  blacks: 0,
+  texture: 0,
+  clarity: 0,
+  dehaze: 0,
+  hue: 0,
+  saturation: 0,
+  sharpness: 0,
+};
+
+export interface PhotoLocalMask {
+  id: string;
+  name: string;
+  kind: LocalMaskKind;
+  visible: boolean;
+  inverted: boolean;
+  mode: 'add' | 'subtract';
+  // Geometry (normalized 0..1 relative to image)
+  cx: number;
+  cy: number;
+  rx: number;
+  ry: number;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  rotation: number; // degrees
+  feather: number; // 0..100
+  // Range controls (luminance / color)
+  lumaMin: number; // 0..100
+  lumaMax: number; // 0..100
+  targetColor: [number, number, number]; // 0..1 RGB
+  colorRange: number; // 5..100
+  // Brush strokes (when kind === 'brush')
+  strokes?: LocalMaskBrushStroke[];
+  // Per-mask local adjustments
+  adjustments: LocalMaskAdjustments;
+}
+
+export function createDefaultLocalMask(kind: LocalMaskKind, index = 1): PhotoLocalMask {
+  const defaultNames: Record<LocalMaskKind, string> = {
+    subject: 'Subject',
+    sky: 'Sky',
+    background: 'Background',
+    brush: `Brush ${index}`,
+    linear: `Linear Gradient ${index}`,
+    radial: `Radial Gradient ${index}`,
+    luminance: `Luminance Range ${index}`,
+    color: `Color Range ${index}`,
+  };
+  return {
+    id: createLayerId('mask'),
+    name: defaultNames[kind],
+    kind,
+    visible: true,
+    inverted: false,
+    mode: 'add',
+    cx: 0.5,
+    cy: 0.45,
+    rx: 0.28,
+    ry: 0.24,
+    x1: 0.5,
+    y1: 0.15,
+    x2: 0.5,
+    y2: 0.65,
+    rotation: 0,
+    feather: 50,
+    lumaMin: 40,
+    lumaMax: 100,
+    targetColor: [0.22, 0.52, 0.92],
+    colorRange: 38,
+    strokes: [],
+    adjustments: { ...DEFAULT_LOCAL_MASK_ADJUSTMENTS },
+  };
+}
+
+export function isLocalMaskAdjustmentsNeutral(adj?: Partial<LocalMaskAdjustments>): boolean {
+  if (!adj) return true;
+  return (
+    (adj.temperature ?? 0) === 0 &&
+    (adj.tint ?? 0) === 0 &&
+    Math.abs(adj.exposure ?? 0) < 0.001 &&
+    (adj.contrast ?? 0) === 0 &&
+    (adj.highlights ?? 0) === 0 &&
+    (adj.shadows ?? 0) === 0 &&
+    (adj.whites ?? 0) === 0 &&
+    (adj.blacks ?? 0) === 0 &&
+    (adj.texture ?? 0) === 0 &&
+    (adj.clarity ?? 0) === 0 &&
+    (adj.dehaze ?? 0) === 0 &&
+    (adj.hue ?? 0) === 0 &&
+    (adj.saturation ?? 0) === 0 &&
+    (adj.sharpness ?? 0) === 0
+  );
+}
+
+export function hasActiveLocalMasks(masks?: PhotoLocalMask[]): boolean {
+  if (!masks || masks.length === 0) return false;
+  return masks.some((m) => m.visible && !isLocalMaskAdjustmentsNeutral(m.adjustments));
+}
+
 /**
  * Shared Lightroom-style color adjustment parameters.
  * Preserved identically for compatibility with src/lib/colorPresets.ts
- * and extended for PhotoCraft-grade WebGL2 & Canvas2D grading.
+ * and extended for Lightcraft / Lightroom WebGL2 & Canvas2D grading.
  */
 export interface ColorAdjustments {
+  // Profile & WB
+  profile?: string;
+  whiteBalance?: WhiteBalancePreset;
   // Light
-  exposure: number; // -100..100
+  exposure: number; // -100..100 (mapped to -5.00..+5.00 EV as exposure/20)
   contrast: number; // -100..100
   highlights: number; // -100..100
   shadows: number; // -100..100
@@ -350,19 +632,24 @@ export interface ColorAdjustments {
   tint: number; // -100..100
   vibrance: number; // -100..100
   saturation: number; // -100..100
-  // Detail
+  // Detail & Effects
+  texture?: number; // -100..100
   clarity: number; // -100..100
   sharpen?: number; // 0..100
   sharpenRadius?: number; // 0.5..5
+  sharpenDetail?: number; // 0..100
+  sharpenMasking?: number; // 0..100
   noiseReduction?: number; // 0..100
+  colorNoiseReduction?: number; // 0..100
   dehaze?: number; // -100..100
   // Levels
   levelsBlack?: number; // 0..240
   levelsMid?: number; // 0.2..3.0 (default 1.0)
   levelsWhite?: number; // 15..255 (default 255)
-  // Tone Curve & HSL Mixer
+  // Tone Curve, HSL Mixer & 3-Way Color Grading
   toneCurve?: ToneCurveData;
   hsl?: Partial<HslMixerMap>;
+  colorGrading?: ColorGradingConfig;
   // Optics & Effects
   blur: number; // 0..20
   motionBlur?: number; // 0..40
@@ -377,11 +664,18 @@ export interface ColorAdjustments {
   grayscale?: number; // 0..100
   chromaticAberration?: number; // 0..100
   vignette: number; // -100..100
+  vignetteMidpoint?: number; // 0..100
+  vignetteRoundness?: number; // -100..100
+  vignetteFeather?: number; // 0..100
   grain: number; // 0..100
+  grainSize?: number; // 0..100
+  grainRoughness?: number; // 0..100
   fade: number; // 0..100
 }
 
 export const DEFAULT_ADJUSTMENTS: ColorAdjustments = {
+  profile: 'color',
+  whiteBalance: 'as-shot',
   exposure: 0,
   contrast: 0,
   highlights: 0,
@@ -392,10 +686,14 @@ export const DEFAULT_ADJUSTMENTS: ColorAdjustments = {
   tint: 0,
   vibrance: 0,
   saturation: 0,
+  texture: 0,
   clarity: 0,
   sharpen: 0,
   sharpenRadius: 1.5,
+  sharpenDetail: 25,
+  sharpenMasking: 0,
   noiseReduction: 0,
+  colorNoiseReduction: 0,
   dehaze: 0,
   levelsBlack: 0,
   levelsMid: 1,
@@ -413,7 +711,12 @@ export const DEFAULT_ADJUSTMENTS: ColorAdjustments = {
   grayscale: 0,
   chromaticAberration: 0,
   vignette: 0,
+  vignetteMidpoint: 50,
+  vignetteRoundness: 0,
+  vignetteFeather: 50,
   grain: 0,
+  grainSize: 25,
+  grainRoughness: 50,
   fade: 0,
 };
 
@@ -458,7 +761,32 @@ export interface PhotoProjectState extends PhotoDocumentSnapshot {
 
 export type FilmstripSource = 'project' | 'imported' | 'stock';
 
-export type FilmstripFilter = 'all' | 'project' | 'imported' | 'favorites' | 'stock';
+export type FilmstripFilter = 'all' | 'project' | 'imported' | 'favorites' | 'picks' | 'stock';
+
+export type PhotoFlag = 'none' | 'pick' | 'reject';
+
+export type LibraryViewMode = 'filmstrip' | 'grid' | 'masonry';
+
+export type LibraryCollection =
+  | 'all'
+  | 'recent'
+  | 'picks'
+  | 'by-date'
+  | 'deleted'
+  | `album:${string}`;
+
+export interface PhotoAlbum {
+  id: string;
+  name: string;
+  photoIds: string[];
+}
+
+export interface PhotoMeta {
+  rating: number; // 0..5
+  flag: PhotoFlag;
+  deleted?: boolean;
+  addedAt?: number;
+}
 
 export interface FilmstripPhotoItem {
   id: string;
@@ -476,6 +804,7 @@ export interface FilmstripPhotoItem {
 export interface CopiedPhotoEdits {
   adjustments: Partial<ColorAdjustments>;
   activeLut: ActiveLutState | null;
+  localMasks?: PhotoLocalMask[];
   sourceTitle: string;
 }
 
@@ -547,9 +876,11 @@ export function isNeutralAdjustments(adj: Partial<ColorAdjustments> | undefined)
     (adj.tint ?? 0) === 0 &&
     (adj.vibrance ?? 0) === 0 &&
     (adj.saturation ?? 0) === 0 &&
+    (adj.texture ?? 0) === 0 &&
     (adj.clarity ?? 0) === 0 &&
     (adj.sharpen ?? 0) === 0 &&
     (adj.noiseReduction ?? 0) === 0 &&
+    (adj.colorNoiseReduction ?? 0) === 0 &&
     (adj.dehaze ?? 0) === 0 &&
     (adj.levelsBlack ?? 0) === 0 &&
     Math.abs((adj.levelsMid ?? 1) - 1) < 0.005 &&
@@ -568,7 +899,8 @@ export function isNeutralAdjustments(adj: Partial<ColorAdjustments> | undefined)
     (adj.grain ?? 0) === 0 &&
     (adj.fade ?? 0) === 0 &&
     isToneCurveNeutral(adj.toneCurve) &&
-    isHslNeutral(adj.hsl)
+    isHslNeutral(adj.hsl) &&
+    isColorGradingNeutral(adj.colorGrading)
   );
 }
 

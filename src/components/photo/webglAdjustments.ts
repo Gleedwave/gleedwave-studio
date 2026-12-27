@@ -13,22 +13,29 @@
 import { sampleCubeLutRgb, type CubeLutData } from '../../lib/colorPresets';
 import {
   applyColorGradingToImageData,
+  applyLocalMasksToImageData,
   buildToneCurveTextureBytes,
   hexToRgb01,
 } from './colorEngine';
 import {
   DEFAULT_ADJUSTMENTS,
   HSL_CHANNELS,
+  hasActiveLocalMasks,
+  isColorGradingNeutral,
   isHslNeutral,
+  isLocalMaskAdjustmentsNeutral,
   isNeutralAdjustments,
   isToneCurveNeutral,
   type ActiveLutState,
   type ColorAdjustments,
+  type ColorWheelValue,
+  type PhotoLocalMask,
 } from './types';
 
 export interface GradeRenderOptions {
   adjustments: ColorAdjustments;
   activeLut?: ActiveLutState | null;
+  localMasks?: PhotoLocalMask[];
 }
 
 const VERTEX_SHADER_SRC = `#version 300 es
@@ -53,6 +60,7 @@ out vec4 outColor;
 uniform sampler2D u_image;
 uniform sampler3D u_lut;
 uniform sampler2D u_curveLut;
+uniform sampler2D u_brushMaskTex;
 uniform vec2 u_texelSize;
 uniform vec2 u_resolution;
 
@@ -63,6 +71,7 @@ uniform vec3 u_lutDomainMin;
 uniform vec3 u_lutDomainMax;
 uniform int u_hasCurve;
 uniform int u_hasHsl;
+uniform int u_hasColorGrading;
 
 // Light & Color
 uniform float u_exposure;
@@ -78,11 +87,15 @@ uniform float u_saturation;
 uniform float u_fade;
 uniform float u_dehaze;
 
-// Detail
+// Detail & Effects
+uniform float u_texture;
 uniform float u_clarity;
 uniform float u_sharpen;
 uniform float u_sharpenRadius;
+uniform float u_sharpenDetail;
+uniform float u_sharpenMasking;
 uniform float u_noiseReduction;
+uniform float u_colorNoiseReduction;
 
 // Levels
 uniform float u_levelsBlack;
@@ -92,9 +105,17 @@ uniform float u_levelsWhite;
 // 8-channel HSL mixer: (h, s, l) normalized
 uniform vec3 u_hsl[8];
 
+// 3-Way Color Grading: (rOffset, gOffset, bOffset, lumOffset)
+uniform vec4 u_cgShadows;
+uniform vec4 u_cgMidtones;
+uniform vec4 u_cgHighlights;
+uniform vec2 u_cgBlendBalance; // x=blending (0..1), y=balance (-0.25..0.25)
+
 // Creative effects
 uniform float u_vignette;
+uniform vec3 u_vignetteParams; // x=midpoint, y=roundness, z=feather
 uniform float u_grain;
+uniform vec2 u_grainParams; // x=size, y=roughness
 uniform float u_motionBlur;
 uniform float u_glow;
 uniform float u_duotone;
@@ -106,6 +127,23 @@ uniform float u_pixelate;
 uniform float u_invert;
 uniform float u_grayscale;
 uniform float u_chromaticAberration;
+
+// Non-destructive Local Adjustment Masks (up to 8)
+// u_maskMeta[i]: x=kind (0=radial,1=linear,2=sky,3=subject,4=bg,5=luma,6=color,7=brush), y=inverted(0/1), z=subtract(0/1), w=feather(0..1)
+// u_maskGeomA[i]: radial=(cx,cy,rx,ry) | linear=(x1,y1,x2,y2) | luma=(min,max,0,0) | color=(r,g,b,range) | brush=(channelIdx,0,0,0)
+// u_maskGeomB[i]: x=rotationRad, y=0, z=0, w=0
+// u_maskAdjA[i]: (temp, tint, exposureEV, contrast)
+// u_maskAdjB[i]: (highlights, shadows, whites, blacks)
+// u_maskAdjC[i]: (texture, clarity, dehaze, sharpness)
+// u_maskAdjD[i]: (hueDeg, saturation, 0, 0)
+uniform int u_maskCount;
+uniform vec4 u_maskMeta[8];
+uniform vec4 u_maskGeomA[8];
+uniform vec4 u_maskGeomB[8];
+uniform vec4 u_maskAdjA[8];
+uniform vec4 u_maskAdjB[8];
+uniform vec4 u_maskAdjC[8];
+uniform vec4 u_maskAdjD[8];
 
 const float HSL_CENTERS[8] = float[8](0.0, 30.0, 60.0, 120.0, 180.0, 230.0, 275.0, 320.0);
 
@@ -152,6 +190,68 @@ vec3 hsl2rgb(vec3 hsl) {
   );
 }
 
+float computeLocalMaskWeight(int idx, vec2 uv, vec3 rgb) {
+  vec4 meta = u_maskMeta[idx];
+  vec4 gA = u_maskGeomA[idx];
+  vec4 gB = u_maskGeomB[idx];
+  int kind = int(meta.x + 0.5);
+  float feather = max(0.02, meta.w);
+  float w = 0.0;
+
+  if (kind == 0) {
+    // Radial gradient
+    vec2 d0 = uv - gA.xy;
+    float cA = cos(-gB.x);
+    float sA = sin(-gB.x);
+    vec2 rot = vec2(d0.x * cA - d0.y * sA, d0.x * sA + d0.y * cA);
+    vec2 norm = rot / max(vec2(0.02), gA.zw);
+    float dist = length(norm);
+    float inner = max(0.0, 1.0 - feather);
+    w = 1.0 - smoothstep(inner, 1.0 + feather * 0.35, dist);
+  } else if (kind == 1) {
+    // Linear gradient
+    vec2 v = gA.zw - gA.xy;
+    float lenSq = max(0.0004, dot(v, v));
+    float t = dot(uv - gA.xy, v) / lenSq;
+    w = 1.0 - smoothstep(0.0, 1.0, t);
+  } else if (kind == 2) {
+    // Sky heuristic
+    float lum = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+    float vert = 1.0 - smoothstep(0.18, 0.68, uv.y);
+    float brightCool = smoothstep(0.25, 0.75, lum + (rgb.b - rgb.r) * 0.35);
+    w = clamp(vert * (0.55 + 0.45 * brightCool), 0.0, 1.0);
+  } else if (kind == 3 || kind == 4) {
+    // Subject / Background
+    vec2 d = (uv - vec2(0.5)) / vec2(0.32, 0.38);
+    float subj = 1.0 - smoothstep(0.45, 1.12, length(d));
+    w = kind == 4 ? (1.0 - subj) : subj;
+  } else if (kind == 5) {
+    // Luminance range
+    float lum = dot(rgb, vec3(0.2126, 0.7152, 0.0722)) * 100.0;
+    float f = max(3.0, feather * 35.0);
+    float lo = smoothstep(gA.x - f, gA.x + f * 0.5, lum);
+    float hi = 1.0 - smoothstep(gA.y - f * 0.5, gA.y + f, lum);
+    w = clamp(lo * hi, 0.0, 1.0);
+  } else if (kind == 6) {
+    // Color range
+    float dist = length(rgb - gA.rgb);
+    float tol = max(0.06, gA.w * 0.85);
+    w = 1.0 - smoothstep(tol * 0.35, tol, dist);
+  } else if (kind == 7) {
+    // Brush mask sampled from u_brushMaskTex
+    vec4 bTex = texture(u_brushMaskTex, uv);
+    int ch = int(gA.x + 0.5);
+    if (ch == 0) w = bTex.r;
+    else if (ch == 1) w = bTex.g;
+    else if (ch == 2) w = bTex.b;
+    else w = bTex.a;
+  }
+
+  if (meta.y > 0.5) w = 1.0 - w;
+  if (meta.z > 0.5) w = 1.0 - w;
+  return clamp(w, 0.0, 1.0);
+}
+
 void main() {
   vec2 uv = v_uv;
 
@@ -184,8 +284,14 @@ void main() {
     rgb = acc / 9.0;
   }
 
-  // 3. Noise Reduction & Sharpen / Clarity (3x3 neighborhood)
-  if (u_noiseReduction > 0.001 || abs(u_clarity) > 0.001 || u_sharpen > 0.001) {
+  // 3. Noise Reduction, Color NR & Texture / Clarity / Sharpen (3x3 neighborhood)
+  if (
+    u_noiseReduction > 0.001 ||
+    u_colorNoiseReduction > 0.001 ||
+    abs(u_texture) > 0.001 ||
+    abs(u_clarity) > 0.001 ||
+    u_sharpen > 0.001
+  ) {
     vec2 rad = u_texelSize * max(1.0, u_sharpenRadius);
     vec3 n1 = texture(u_image, uv + vec2(-rad.x, 0.0)).rgb;
     vec3 n2 = texture(u_image, uv + vec2(rad.x, 0.0)).rgb;
@@ -198,15 +304,25 @@ void main() {
       rgb = mix(rgb, avg, u_noiseReduction * 0.72 * edge);
     }
 
-    float sharpAmt = u_clarity * 1.15 + u_sharpen * 2.1;
+    if (u_colorNoiseReduction > 0.001) {
+      float lumC = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+      float lumA = dot(avg, vec3(0.2126, 0.7152, 0.0722));
+      vec3 chromaSmooth = avg - vec3(lumA) + vec3(lumC);
+      rgb = mix(rgb, chromaSmooth, u_colorNoiseReduction * 0.78);
+    }
+
+    float detailBoost = 0.75 + u_sharpenDetail * 0.55;
+    float sharpAmt = u_texture * 0.85 + u_clarity * 1.15 + u_sharpen * 2.1 * detailBoost;
     if (abs(sharpAmt) > 0.001) {
-      rgb = rgb + (rgb - avg) * sharpAmt;
+      vec3 diff = rgb - avg;
+      float edgeMask = u_sharpenMasking > 0.005 ? smoothstep(u_sharpenMasking * 0.14, u_sharpenMasking * 0.14 + 0.06, length(diff)) : 1.0;
+      rgb = rgb + diff * sharpAmt * edgeMask;
     }
   }
 
-  // 4. Exposure
+  // 4. Exposure (-5.00 to +5.00 EV mapped from u_exposure in -1..1 -> exp2(u_exposure * 5.0))
   if (abs(u_exposure) > 0.0001) {
-    rgb *= exp2(u_exposure * 1.85);
+    rgb *= exp2(u_exposure * 5.0);
   }
 
   // 5. Dehaze
@@ -282,6 +398,18 @@ void main() {
     }
   }
 
+  // 11b. 3-Way Color Grading (Shadows / Midtones / Highlights)
+  if (u_hasColorGrading == 1) {
+    float lum = clamp(dot(rgb, vec3(0.2126, 0.7152, 0.0722)) + u_cgBlendBalance.y, 0.0, 1.0);
+    float b = u_cgBlendBalance.x;
+    float wSh = 1.0 - smoothstep(0.0, 0.5 + b * 0.4, lum);
+    float wHi = smoothstep(0.5 - b * 0.4, 1.0, lum);
+    float wMid = clamp(1.0 - abs(lum - 0.5) * (2.2 - b * 0.8), 0.0, 1.0);
+    rgb += u_cgShadows.rgb * wSh + u_cgMidtones.rgb * wMid + u_cgHighlights.rgb * wHi;
+    rgb += vec3(u_cgShadows.a * wSh + u_cgMidtones.a * wMid + u_cgHighlights.a * wHi);
+    rgb = clamp(rgb, 0.0, 1.0);
+  }
+
   // 12. Vibrance (+ Dehaze vibrancy)
   float effVib = u_vibrance + u_dehaze * 0.22;
   if (abs(effVib) > 0.0001) {
@@ -296,6 +424,54 @@ void main() {
   if (abs(u_saturation) > 0.0001) {
     float lum = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
     rgb = mix(vec3(lum), rgb, max(0.0, 1.0 + u_saturation));
+  }
+
+  // 13b. Non-destructive Local Adjustment Masks (Radial, Linear, Sky, Subject, Background, Luminance, Color, Brush)
+  if (u_maskCount > 0) {
+    for (int i = 0; i < 8; i++) {
+      if (i >= u_maskCount) break;
+      float mw = computeLocalMaskWeight(i, uv, clamp(rgb, 0.0, 1.0));
+      if (mw <= 0.002) continue;
+      vec4 aA = u_maskAdjA[i]; // temp, tint, exposureEV, contrast
+      vec4 aB = u_maskAdjB[i]; // highlights, shadows, whites, blacks
+      vec4 aC = u_maskAdjC[i]; // texture, clarity, dehaze, sharpness
+      vec4 aD = u_maskAdjD[i]; // hueDeg, saturation, 0, 0
+      vec3 mRgb = rgb;
+
+      if (abs(aA.z) > 0.001) {
+        mRgb *= exp2(aA.z);
+      }
+      if (abs(aC.z) > 0.001) {
+        mRgb -= aC.z * 0.06;
+      }
+      if (abs(aA.x) > 0.001 || abs(aA.y) > 0.001) {
+        mRgb.r += aA.x * 0.16 + aA.y * 0.06;
+        mRgb.g -= aA.y * 0.12;
+        mRgb.b -= aA.x * 0.16 - aA.y * 0.06;
+      }
+      float mlum = dot(clamp(mRgb, 0.0, 1.0), vec3(0.2126, 0.7152, 0.0722));
+      mRgb += aB.x * 0.35 * smoothstep(0.45, 1.0, mlum);
+      mRgb += aB.y * 0.35 * (1.0 - smoothstep(0.0, 0.55, mlum));
+      mRgb += aB.z * 0.25 * smoothstep(0.7, 1.0, mlum);
+      mRgb += aB.w * 0.25 * (1.0 - smoothstep(0.0, 0.3, mlum));
+
+      float mContrast = aA.w + aC.z * 0.35 + aC.y * 0.2 + aC.x * 0.12 + aC.w * 0.12;
+      if (abs(mContrast) > 0.001) {
+        float c = mContrast * 1.35;
+        float cf = (1.0 + c) / max(0.05, 1.0 - c * 0.55);
+        mRgb = (mRgb - 0.5) * cf + 0.5;
+      }
+      mRgb = clamp(mRgb, 0.0, 1.0);
+      if (abs(aD.x) > 0.1) {
+        vec3 mHsl = rgb2hsl(mRgb);
+        mRgb = hsl2rgb(vec3(mHsl.x + aD.x, mHsl.y, mHsl.z));
+      }
+      if (abs(aD.y) > 0.001) {
+        float l2 = dot(mRgb, vec3(0.2126, 0.7152, 0.0722));
+        mRgb = mix(vec3(l2), mRgb, max(0.0, 1.0 + aD.y));
+      }
+      rgb = mix(rgb, clamp(mRgb, 0.0, 1.0), mw);
+    }
   }
 
   // 14. Glow / Bloom
@@ -347,17 +523,25 @@ void main() {
     rgb = rgb * (1.0 - floorVal) + floorVal;
   }
 
-  // 21. Vignette
+  // 21. Vignette (Amount, Midpoint, Roundness, Feather)
   if (abs(u_vignette) > 0.0001) {
     vec2 centered = v_uv * 2.0 - 1.0;
-    float distSq = dot(centered, centered);
-    float vig = smoothstep(0.32, 1.65, distSq) * u_vignette * 0.85;
+    float radial = length(centered);
+    float boxD = max(abs(centered.x), abs(centered.y));
+    float roundness = u_vignetteParams.y;
+    float dist = roundness < 0.0 ? mix(radial, boxD, -roundness) : radial * (1.0 + roundness * 0.15);
+    float mid = u_vignetteParams.x;
+    float feather = max(0.12, u_vignetteParams.z);
+    float vig = smoothstep(mid, mid + feather, dist) * u_vignette * 0.85;
     rgb *= clamp(1.0 - vig, 0.08, 1.45);
   }
 
-  // 22. Film Grain
+  // 22. Film Grain (Amount, Size, Roughness)
   if (u_grain > 0.0001) {
-    rgb += hash12(gl_FragCoord.xy) * u_grain * 0.12;
+    float gSize = max(1.0, u_grainParams.x);
+    float gRough = 0.75 + u_grainParams.y * 0.5;
+    vec2 gCoord = floor(gl_FragCoord.xy / gSize);
+    rgb += hash12(gCoord) * u_grain * 0.12 * gRough;
   }
 
   rgb = clamp(rgb, 0.0, 1.0);
@@ -418,8 +602,79 @@ function packCubeLutToUint8(lut: CubeLutData): Uint8Array {
   return bytes;
 }
 
+function wheelToVec4(w?: ColorWheelValue): [number, number, number, number] {
+  if (!w || (w.sat === 0 && w.lum === 0)) return [0, 0, 0, 0];
+  const h = (((w.hue % 360) + 360) % 360) / 360;
+  const hue2rgb = (p: number, q: number, t: number) => {
+    let tt = t;
+    if (tt < 0) tt += 1;
+    if (tt > 1) tt -= 1;
+    if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+    if (tt < 1 / 2) return q;
+    if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+    return p;
+  };
+  const r = hue2rgb(0, 1, h + 1 / 3);
+  const g = hue2rgb(0, 1, h);
+  const b = hue2rgb(0, 1, h - 1 / 3);
+  const s = (w.sat / 100) * 0.26;
+  return [(r - 0.5) * s, (g - 0.5) * s, (b - 0.5) * s, (w.lum / 100) * 0.18];
+}
+
+function maskKindToInt(kind: PhotoLocalMask['kind']): number {
+  switch (kind) {
+    case 'radial':
+      return 0;
+    case 'linear':
+      return 1;
+    case 'sky':
+      return 2;
+    case 'subject':
+      return 3;
+    case 'background':
+      return 4;
+    case 'luminance':
+      return 5;
+    case 'color':
+      return 6;
+    case 'brush':
+      return 7;
+  }
+}
+
+function rasterizeBrushMasksToRgba(brushMasks: PhotoLocalMask[], size = 256): Uint8Array {
+  const bytes = new Uint8Array(size * size * 4);
+  if (brushMasks.length === 0) return bytes;
+  const count = Math.min(4, brushMasks.length);
+  for (let ch = 0; ch < count; ch++) {
+    const mask = brushMasks[ch];
+    const strokes = mask.strokes ?? [];
+    if (strokes.length === 0) continue;
+    const feather = Math.max(0.05, mask.feather / 100);
+    const inner = Math.max(0, 1 - feather);
+    for (let y = 0; y < size; y++) {
+      const v = y / (size - 1);
+      for (let x = 0; x < size; x++) {
+        const u = x / (size - 1);
+        let w = 0;
+        for (let s = 0; s < strokes.length; s++) {
+          const st = strokes[s];
+          const d = Math.hypot(u - st.x, v - st.y) / Math.max(0.008, st.r);
+          if (d >= 1) continue;
+          const t = Math.max(0, Math.min(1, (d - inner) / Math.max(0.001, 1 - inner)));
+          const sw = 1 - t * t * (3 - 2 * t);
+          if (st.erase) w = Math.max(0, w - sw);
+          else w = Math.max(w, sw);
+        }
+        bytes[(y * size + x) * 4 + ch] = Math.round(Math.max(0, Math.min(1, w)) * 255);
+      }
+    }
+  }
+  return bytes;
+}
+
 export class WebGL2AdjustmentRenderer {
-  readonly id = 'webgl2-photocraft-shader';
+  readonly id = 'webgl2-lightcraft-shader';
   readonly backend = 'webgl2' as const;
 
   private canvas: HTMLCanvasElement | null = null;
@@ -428,8 +683,10 @@ export class WebGL2AdjustmentRenderer {
   private imageTexture: WebGLTexture | null = null;
   private lutTexture: WebGLTexture | null = null;
   private curveTexture: WebGLTexture | null = null;
+  private brushMaskTexture: WebGLTexture | null = null;
   private uploadedLutKey: string | null = null;
   private uploadedCurveKey: string | null = null;
+  private uploadedBrushKey: string | null = null;
   private uniforms: Record<string, WebGLUniformLocation | null> = {};
   private initialized = false;
   private supported: boolean | null = null;
@@ -490,7 +747,8 @@ export class WebGL2AdjustmentRenderer {
       const imageTexture = gl.createTexture();
       const lutTexture = gl.createTexture();
       const curveTexture = gl.createTexture();
-      if (!imageTexture || !lutTexture || !curveTexture) {
+      const brushMaskTexture = gl.createTexture();
+      if (!imageTexture || !lutTexture || !curveTexture || !brushMaskTexture) {
         this.supported = false;
         return false;
       }
@@ -519,6 +777,24 @@ export class WebGL2AdjustmentRenderer {
         gl.RGBA,
         gl.UNSIGNED_BYTE,
         identityCurve,
+      );
+
+      // Brush mask texture (2x2 empty placeholder)
+      gl.bindTexture(gl.TEXTURE_2D, brushMaskTexture);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.RGBA,
+        2,
+        2,
+        0,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        new Uint8Array(16),
       );
 
       // Dummy 2x2x2 identity 3D LUT texture
@@ -552,6 +828,7 @@ export class WebGL2AdjustmentRenderer {
         'u_image',
         'u_lut',
         'u_curveLut',
+        'u_brushMaskTex',
         'u_texelSize',
         'u_resolution',
         'u_hasLut',
@@ -561,6 +838,7 @@ export class WebGL2AdjustmentRenderer {
         'u_lutDomainMax',
         'u_hasCurve',
         'u_hasHsl',
+        'u_hasColorGrading',
         'u_exposure',
         'u_contrast',
         'u_highlights',
@@ -573,16 +851,26 @@ export class WebGL2AdjustmentRenderer {
         'u_saturation',
         'u_fade',
         'u_dehaze',
+        'u_texture',
         'u_clarity',
         'u_sharpen',
         'u_sharpenRadius',
+        'u_sharpenDetail',
+        'u_sharpenMasking',
         'u_noiseReduction',
+        'u_colorNoiseReduction',
         'u_levelsBlack',
         'u_levelsMid',
         'u_levelsWhite',
         'u_hsl',
+        'u_cgShadows',
+        'u_cgMidtones',
+        'u_cgHighlights',
+        'u_cgBlendBalance',
         'u_vignette',
+        'u_vignetteParams',
         'u_grain',
+        'u_grainParams',
         'u_motionBlur',
         'u_glow',
         'u_duotone',
@@ -594,6 +882,14 @@ export class WebGL2AdjustmentRenderer {
         'u_invert',
         'u_grayscale',
         'u_chromaticAberration',
+        'u_maskCount',
+        'u_maskMeta',
+        'u_maskGeomA',
+        'u_maskGeomB',
+        'u_maskAdjA',
+        'u_maskAdjB',
+        'u_maskAdjC',
+        'u_maskAdjD',
       ];
       for (const name of uniformNames) {
         this.uniforms[name] = gl.getUniformLocation(program, name);
@@ -605,6 +901,7 @@ export class WebGL2AdjustmentRenderer {
       this.imageTexture = imageTexture;
       this.lutTexture = lutTexture;
       this.curveTexture = curveTexture;
+      this.brushMaskTexture = brushMaskTexture;
       this.supported = true;
       return true;
     } catch {
@@ -640,6 +937,7 @@ export class WebGL2AdjustmentRenderer {
     adjustments: ColorAdjustments,
     targetCanvas?: HTMLCanvasElement,
     activeLut?: ActiveLutState | null,
+    localMasks?: PhotoLocalMask[],
   ): HTMLCanvasElement {
     const { width, height } = getSourceDimensions(source);
     const out = targetCanvas ?? document.createElement('canvas');
@@ -657,9 +955,10 @@ export class WebGL2AdjustmentRenderer {
       !this.program ||
       !this.imageTexture ||
       !this.lutTexture ||
-      !this.curveTexture
+      !this.curveTexture ||
+      !this.brushMaskTexture
     ) {
-      return renderCanvas2DFallback(source, adj, cubeLut, lutIntensity, out);
+      return renderCanvas2DFallback(source, adj, cubeLut, lutIntensity, out, localMasks);
     }
 
     const gl = this.gl;
@@ -714,6 +1013,27 @@ export class WebGL2AdjustmentRenderer {
         }
       }
 
+      // TEXTURE3: Brush local masks
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, this.brushMaskTexture);
+      gl.uniform1i(this.uniforms.u_brushMaskTex, 3);
+
+      const activeMasks = (localMasks ?? [])
+        .filter((m) => m.visible && !isLocalMaskAdjustmentsNeutral(m.adjustments))
+        .slice(0, 8);
+      const brushMasks = activeMasks.filter((m) => m.kind === 'brush').slice(0, 4);
+      if (brushMasks.length > 0) {
+        const brushKey = JSON.stringify(
+          brushMasks.map((m) => [m.id, m.feather, m.strokes?.length ?? 0, m.strokes?.slice(-1)]),
+        );
+        if (brushKey !== this.uploadedBrushKey) {
+          const bytes = rasterizeBrushMasksToRgba(brushMasks, 256);
+          gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 256, 0, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+          this.uploadedBrushKey = brushKey;
+        }
+      }
+
       // 8-Channel HSL uniform array
       const hasHsl = !isHslNeutral(adj.hsl);
       gl.uniform1i(this.uniforms.u_hasHsl, hasHsl ? 1 : 0);
@@ -726,6 +1046,95 @@ export class WebGL2AdjustmentRenderer {
           flat[idx * 3 + 2] = (v?.l ?? 0) / 100;
         });
         gl.uniform3fv(this.uniforms.u_hsl, flat);
+      }
+
+      // 3-Way Color Grading uniforms
+      const hasCg = !isColorGradingNeutral(adj.colorGrading);
+      gl.uniform1i(this.uniforms.u_hasColorGrading, hasCg ? 1 : 0);
+      if (hasCg && adj.colorGrading) {
+        const sh = wheelToVec4(adj.colorGrading.shadows);
+        const mid = wheelToVec4(adj.colorGrading.midtones);
+        const hi = wheelToVec4(adj.colorGrading.highlights);
+        gl.uniform4f(this.uniforms.u_cgShadows, sh[0], sh[1], sh[2], sh[3]);
+        gl.uniform4f(this.uniforms.u_cgMidtones, mid[0], mid[1], mid[2], mid[3]);
+        gl.uniform4f(this.uniforms.u_cgHighlights, hi[0], hi[1], hi[2], hi[3]);
+        gl.uniform2f(
+          this.uniforms.u_cgBlendBalance,
+          0.22 + ((adj.colorGrading.blending ?? 50) / 100) * 0.45,
+          ((adj.colorGrading.balance ?? 0) / 100) * 0.25,
+        );
+      }
+
+      // Local Masks uniforms (up to 8)
+      gl.uniform1i(this.uniforms.u_maskCount, activeMasks.length);
+      if (activeMasks.length > 0) {
+        const meta = new Float32Array(32);
+        const geomA = new Float32Array(32);
+        const geomB = new Float32Array(32);
+        const adjA = new Float32Array(32);
+        const adjB = new Float32Array(32);
+        const adjC = new Float32Array(32);
+        const adjD = new Float32Array(32);
+
+        activeMasks.forEach((m, idx) => {
+          const o = idx * 4;
+          meta[o] = maskKindToInt(m.kind);
+          meta[o + 1] = m.inverted ? 1 : 0;
+          meta[o + 2] = m.mode === 'subtract' ? 1 : 0;
+          meta[o + 3] = m.feather / 100;
+
+          if (m.kind === 'radial') {
+            geomA[o] = m.cx;
+            geomA[o + 1] = m.cy;
+            geomA[o + 2] = Math.max(0.02, m.rx);
+            geomA[o + 3] = Math.max(0.02, m.ry);
+          } else if (m.kind === 'linear') {
+            geomA[o] = m.x1;
+            geomA[o + 1] = m.y1;
+            geomA[o + 2] = m.x2;
+            geomA[o + 3] = m.y2;
+          } else if (m.kind === 'luminance') {
+            geomA[o] = m.lumaMin;
+            geomA[o + 1] = m.lumaMax;
+          } else if (m.kind === 'color') {
+            geomA[o] = m.targetColor[0];
+            geomA[o + 1] = m.targetColor[1];
+            geomA[o + 2] = m.targetColor[2];
+            geomA[o + 3] = m.colorRange / 100;
+          } else if (m.kind === 'brush') {
+            const chIdx = brushMasks.findIndex((bm) => bm.id === m.id);
+            geomA[o] = Math.max(0, chIdx);
+          }
+
+          geomB[o] = (m.rotation * Math.PI) / 180;
+
+          const ma = m.adjustments;
+          adjA[o] = ma.temperature / 100;
+          adjA[o + 1] = ma.tint / 100;
+          adjA[o + 2] = ma.exposure;
+          adjA[o + 3] = ma.contrast / 100;
+
+          adjB[o] = ma.highlights / 100;
+          adjB[o + 1] = ma.shadows / 100;
+          adjB[o + 2] = ma.whites / 100;
+          adjB[o + 3] = ma.blacks / 100;
+
+          adjC[o] = ma.texture / 100;
+          adjC[o + 1] = ma.clarity / 100;
+          adjC[o + 2] = ma.dehaze / 100;
+          adjC[o + 3] = ma.sharpness / 100;
+
+          adjD[o] = ma.hue;
+          adjD[o + 1] = ma.saturation / 100;
+        });
+
+        gl.uniform4fv(this.uniforms.u_maskMeta, meta);
+        gl.uniform4fv(this.uniforms.u_maskGeomA, geomA);
+        gl.uniform4fv(this.uniforms.u_maskGeomB, geomB);
+        gl.uniform4fv(this.uniforms.u_maskAdjA, adjA);
+        gl.uniform4fv(this.uniforms.u_maskAdjB, adjB);
+        gl.uniform4fv(this.uniforms.u_maskAdjC, adjC);
+        gl.uniform4fv(this.uniforms.u_maskAdjD, adjD);
       }
 
       gl.uniform2f(this.uniforms.u_texelSize, 1 / width, 1 / height);
@@ -744,17 +1153,32 @@ export class WebGL2AdjustmentRenderer {
       gl.uniform1f(this.uniforms.u_fade, adj.fade / 100);
       gl.uniform1f(this.uniforms.u_dehaze, (adj.dehaze ?? 0) / 100);
 
+      gl.uniform1f(this.uniforms.u_texture, (adj.texture ?? 0) / 100);
       gl.uniform1f(this.uniforms.u_clarity, (adj.clarity ?? 0) / 100);
       gl.uniform1f(this.uniforms.u_sharpen, (adj.sharpen ?? 0) / 100);
       gl.uniform1f(this.uniforms.u_sharpenRadius, adj.sharpenRadius ?? 1.5);
+      gl.uniform1f(this.uniforms.u_sharpenDetail, (adj.sharpenDetail ?? 25) / 100);
+      gl.uniform1f(this.uniforms.u_sharpenMasking, (adj.sharpenMasking ?? 0) / 100);
       gl.uniform1f(this.uniforms.u_noiseReduction, (adj.noiseReduction ?? 0) / 100);
+      gl.uniform1f(this.uniforms.u_colorNoiseReduction, (adj.colorNoiseReduction ?? 0) / 100);
 
       gl.uniform1f(this.uniforms.u_levelsBlack, (adj.levelsBlack ?? 0) / 255);
       gl.uniform1f(this.uniforms.u_levelsMid, adj.levelsMid ?? 1);
       gl.uniform1f(this.uniforms.u_levelsWhite, (adj.levelsWhite ?? 255) / 255);
 
       gl.uniform1f(this.uniforms.u_vignette, adj.vignette / 100);
+      gl.uniform3f(
+        this.uniforms.u_vignetteParams,
+        0.25 + ((adj.vignetteMidpoint ?? 50) / 100) * 0.65,
+        (adj.vignetteRoundness ?? 0) / 100,
+        0.2 + ((adj.vignetteFeather ?? 50) / 100) * 0.95,
+      );
       gl.uniform1f(this.uniforms.u_grain, adj.grain / 100);
+      gl.uniform2f(
+        this.uniforms.u_grainParams,
+        1 + ((adj.grainSize ?? 25) / 100) * 2.5,
+        (adj.grainRoughness ?? 50) / 100,
+      );
       gl.uniform1f(this.uniforms.u_motionBlur, adj.motionBlur ?? 0);
       gl.uniform1f(this.uniforms.u_glow, (adj.glow ?? 0) / 100);
       gl.uniform1f(this.uniforms.u_duotone, (adj.duotone ?? 0) / 100);
@@ -782,7 +1206,7 @@ export class WebGL2AdjustmentRenderer {
       }
       return out;
     } catch {
-      return renderCanvas2DFallback(source, adj, cubeLut, lutIntensity, out);
+      return renderCanvas2DFallback(source, adj, cubeLut, lutIntensity, out, localMasks);
     }
   }
 
@@ -791,15 +1215,18 @@ export class WebGL2AdjustmentRenderer {
     if (this.imageTexture) this.gl.deleteTexture(this.imageTexture);
     if (this.lutTexture) this.gl.deleteTexture(this.lutTexture);
     if (this.curveTexture) this.gl.deleteTexture(this.curveTexture);
+    if (this.brushMaskTexture) this.gl.deleteTexture(this.brushMaskTexture);
     if (this.program) this.gl.deleteProgram(this.program);
     this.imageTexture = null;
     this.lutTexture = null;
     this.curveTexture = null;
+    this.brushMaskTexture = null;
     this.program = null;
     this.gl = null;
     this.canvas = null;
     this.uploadedLutKey = null;
     this.uploadedCurveKey = null;
+    this.uploadedBrushKey = null;
     this.initialized = false;
   }
 }
@@ -832,6 +1259,7 @@ function renderCanvas2DFallback(
   cubeLut: CubeLutData | null,
   lutIntensity: number,
   out: HTMLCanvasElement,
+  localMasks?: PhotoLocalMask[],
 ): HTMLCanvasElement {
   const { width, height } = getSourceDimensions(source);
   const ctx = out.getContext('2d', { willReadFrequently: true });
@@ -844,10 +1272,12 @@ function renderCanvas2DFallback(
   const nonBlur: ColorAdjustments = { ...adjustments, blur: 0 };
   const hasAdj = !isNeutralAdjustments(nonBlur);
   const hasLut = Boolean(cubeLut && lutIntensity > 0.0001);
-  if (hasAdj || hasLut) {
+  const hasMasks = hasActiveLocalMasks(localMasks);
+  if (hasAdj || hasLut || hasMasks) {
     try {
       const imgData = ctx.getImageData(0, 0, width, height);
       if (hasAdj) applyColorGradingToImageData(imgData, nonBlur);
+      if (hasMasks) applyLocalMasksToImageData(imgData, localMasks);
       if (hasLut && cubeLut) {
         applyCubeLutToImageData(imgData, cubeLut, lutIntensity);
       }

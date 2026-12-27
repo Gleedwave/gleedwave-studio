@@ -36,8 +36,11 @@ import { removeBackgroundClientSide } from '../utils/backgroundRemoval';
 import {
   DEFAULT_ADJUSTMENTS,
   DEFAULT_DOCUMENT_BORDER,
+  DEFAULT_LOCAL_MASK_ADJUSTMENTS,
   DEFAULT_RETOUCH_SETTINGS,
+  createDefaultLocalMask,
   createLayerId,
+  hasActiveLocalMasks,
   isNeutralAdjustments,
   type ActiveLutState,
   type AdjustmentLayer,
@@ -51,9 +54,17 @@ import {
   type FilmstripPhotoItem,
   type FrameMaskKind,
   type ImageLayer,
+  type LibraryCollection,
+  type LibraryViewMode,
+  type LocalMaskAdjustments,
+  type LocalMaskKind,
+  type PhotoAlbum,
   type PhotoDocumentSnapshot,
+  type PhotoFlag,
   type PhotoLayer,
   type PhotoLeftTab,
+  type PhotoLocalMask,
+  type PhotoMeta,
   type PhotoProjectState,
   type PhotoTemplatePreset,
   type RetouchBrushSettings,
@@ -76,7 +87,11 @@ import { LeftRail } from '../components/photo/LeftRail';
 import { PropertiesPanel } from '../components/photo/PropertiesPanel';
 import { PhotoExportModal } from '../components/photo/PhotoExportModal';
 import { PhotoFilmstrip } from '../components/photo/PhotoFilmstrip';
-import { computeAutoFixAdjustments } from '../components/photo/colorEngine';
+import { LibraryGalleryStage } from '../components/photo/LibraryGalleryStage';
+import {
+  computeAutoFixAdjustments,
+  computeWhiteBalanceFromSampleRgb,
+} from '../components/photo/colorEngine';
 import { loadHtmlImage } from '../components/photo/renderPipeline';
 import {
   deleteMagicWandSelection,
@@ -94,6 +109,45 @@ import '../components/photo/photoEditor.css';
 const MAX_HISTORY = 50;
 const FILMSTRIP_COLLAPSED_KEY = 'gleedwave.photo.filmstrip.collapsed.v1';
 const PHOTO_FAVORITES_KEY = 'gleedwave.photo.favorites.v1';
+const PHOTO_META_KEY = 'gleedwave.photo.meta.v1';
+const PHOTO_ALBUMS_KEY = 'gleedwave.photo.albums.v1';
+
+function readStoredPhotoMeta(): Record<string, PhotoMeta> {
+  try {
+    const raw = window.localStorage.getItem(PHOTO_META_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') return parsed as Record<string, PhotoMeta>;
+  } catch {
+    // ignore storage errors
+  }
+  return {};
+}
+
+function buildDefaultAlbums(): PhotoAlbum[] {
+  const byCategory = (cat: string) =>
+    PHOTO_STARTER_LIBRARY.filter((s) => s.category === cat)
+      .slice(0, 8)
+      .map((s) => s.id);
+  return [
+    { id: 'album-landscapes', name: 'Landscapes', photoIds: byCategory('Landscape') },
+    { id: 'album-portraits', name: 'Portraits', photoIds: byCategory('Portrait') },
+    { id: 'album-street', name: 'Street & City', photoIds: byCategory('Street & City') },
+  ];
+}
+
+function readStoredAlbums(): PhotoAlbum[] {
+  try {
+    const raw = window.localStorage.getItem(PHOTO_ALBUMS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed as PhotoAlbum[];
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return buildDefaultAlbums();
+}
 
 const FALLBACK_CANVAS_THUMB =
   'data:image/svg+xml;utf8,' +
@@ -109,6 +163,7 @@ function isSnapshotEdited(snap: PhotoDocumentSnapshot): boolean {
     if (l.kind === 'image') {
       if (!isNeutralAdjustments(l.adjustments)) return true;
       if (l.activeLut) return true;
+      if (hasActiveLocalMasks(l.localMasks)) return true;
       if (l.rotation !== 0 || l.flipX || l.flipY) return true;
       if (l.frameMask && l.frameMask !== 'none') return true;
     } else {
@@ -287,9 +342,9 @@ export default function PhotoPage() {
 
   const navigate = useNavigate();
   const [topNavMode, setTopNavMode] = useState<'new' | 'library' | 'edit' | 'export'>('edit');
-  const [leftTab, setLeftTab] = useState<PhotoLeftTab>('images');
+  const [leftTab, setLeftTab] = useState<PhotoLeftTab>('adjust');
   const [leftCollapsed, setLeftCollapsed] = useState(false);
-  const [rightCollapsed, setRightCollapsed] = useState(false);
+  const [rightCollapsed, setRightCollapsed] = useState(true);
   const [showBefore, setShowBefore] = useState(false);
   const [past, setPast] = useState<PhotoDocumentSnapshot[]>([]);
   const [future, setFuture] = useState<PhotoDocumentSnapshot[]>([]);
@@ -298,14 +353,23 @@ export default function PhotoPage() {
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [newProjectModalOpen, setNewProjectModalOpen] = useState(false);
 
-  // Lightroom-style Bottom Photos Filmstrip & Multi-Photo State
+  // Lightroom-style Bottom Photos Filmstrip, Library, Ratings & Albums State
   const [filmstripCollapsed, setFilmstripCollapsed] = useState<boolean>(
     readStoredFilmstripCollapsed,
   );
   const [filmstripFilter, setFilmstripFilter] = useState<FilmstripFilter>('all');
   const [favoriteIds, setFavoriteIds] = useState<Set<string>>(readStoredFavorites);
+  const [photoMetaMap, setPhotoMetaMap] = useState<Record<string, PhotoMeta>>(readStoredPhotoMeta);
+  const [albums, setAlbums] = useState<PhotoAlbum[]>(readStoredAlbums);
+  const [activeCollection, setActiveCollection] = useState<LibraryCollection>('all');
+  const [libraryViewMode, setLibraryViewMode] = useState<LibraryViewMode>('filmstrip');
   const [copiedEdits, setCopiedEdits] = useState<CopiedPhotoEdits | null>(null);
   const [activePhotoId, setActivePhotoId] = useState<string>('project-main');
+
+  // Local Masking state
+  const [selectedMaskId, setSelectedMaskId] = useState<string | null>(null);
+  const [showMaskOverlay, setShowMaskOverlay] = useState<boolean>(true);
+  const [maskBrushRadius, setMaskBrushRadius] = useState<number>(0.08);
   const [projectPhotos, setProjectPhotos] = useState<FilmstripPhotoItem[]>(() => {
     const snap = extractSnapshot(state);
     return [
@@ -1705,6 +1769,281 @@ export default function PhotoPage() {
     [targetImageLayer, setProjectState],
   );
 
+  const handlePatchAdjustments = useCallback(
+    (patch: Partial<ColorAdjustments>) => {
+      if (!targetImageLayer) return;
+      const targetId = targetImageLayer.id;
+      setProjectState((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) => {
+          if (l.id !== targetId || l.kind !== 'image') return l;
+          return {
+            ...l,
+            adjustments: { ...(l.adjustments ?? {}), ...patch },
+          };
+        }),
+      }));
+    },
+    [targetImageLayer, setProjectState],
+  );
+
+  const handleSampleWhiteBalance = useCallback(
+    (r: number, g: number, b: number) => {
+      const wb = computeWhiteBalanceFromSampleRgb(r, g, b);
+      beginInteraction();
+      handlePatchAdjustments({
+        whiteBalance: 'custom',
+        temperature: wb.temperature,
+        tint: wb.tint,
+      });
+      commitInteraction();
+      setActiveTool('select');
+      showToast(`White Balance sampled (Temp ${wb.temperature >= 0 ? '+' : ''}${wb.temperature}, Tint ${wb.tint >= 0 ? '+' : ''}${wb.tint}).`);
+    },
+    [beginInteraction, handlePatchAdjustments, commitInteraction, showToast],
+  );
+
+  // ============================================================
+  // Non-Destructive Local Masking Handlers (Radial, Linear, Sky, Subject, Brush, etc.)
+  // ============================================================
+
+  const activeLocalMask = useMemo<PhotoLocalMask | null>(() => {
+    const masks = targetImageLayer?.localMasks;
+    if (!masks || masks.length === 0) return null;
+    if (selectedMaskId) {
+      const found = masks.find((m) => m.id === selectedMaskId);
+      if (found) return found;
+    }
+    return masks[0] ?? null;
+  }, [targetImageLayer?.localMasks, selectedMaskId]);
+
+  const handleCreateLocalMask = useCallback(
+    (kind: LocalMaskKind) => {
+      if (!targetImageLayer) return;
+      const targetId = targetImageLayer.id;
+      const existing = targetImageLayer.localMasks ?? [];
+      const mask = createDefaultLocalMask(kind, existing.length + 1);
+      commitDocChange((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) =>
+          l.id === targetId && l.kind === 'image'
+            ? { ...l, localMasks: [...(l.localMasks ?? []), mask] }
+            : l,
+        ),
+      }));
+      setSelectedMaskId(mask.id);
+      setShowMaskOverlay(true);
+      if (kind === 'brush') {
+        setActiveTool('mask-brush');
+      } else if (kind === 'color') {
+        setActiveTool('mask-color-picker');
+      } else if (activeTool === 'mask-brush' || activeTool === 'mask-color-picker') {
+        setActiveTool('select');
+      }
+      showToast(`Created ${mask.name} mask.`);
+    },
+    [targetImageLayer, commitDocChange, activeTool, showToast],
+  );
+
+  const handleUpdateLocalMask = useCallback(
+    (maskId: string, patch: Partial<PhotoLocalMask>, recordHistory = false) => {
+      if (!targetImageLayer) return;
+      const targetId = targetImageLayer.id;
+      commitDocChange(
+        (prev) => ({
+          ...prev,
+          layers: prev.layers.map((l) =>
+            l.id === targetId && l.kind === 'image'
+              ? {
+                  ...l,
+                  localMasks: (l.localMasks ?? []).map((m) =>
+                    m.id === maskId ? { ...m, ...patch } : m,
+                  ),
+                }
+              : l,
+          ),
+        }),
+        recordHistory,
+      );
+    },
+    [targetImageLayer, commitDocChange],
+  );
+
+  const handleUpdateLocalMaskAdjustment = useCallback(
+    <K extends keyof LocalMaskAdjustments>(
+      maskId: string,
+      key: K,
+      value: LocalMaskAdjustments[K],
+    ) => {
+      if (!targetImageLayer) return;
+      const targetId = targetImageLayer.id;
+      setProjectState((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) =>
+          l.id === targetId && l.kind === 'image'
+            ? {
+                ...l,
+                localMasks: (l.localMasks ?? []).map((m) =>
+                  m.id === maskId
+                    ? { ...m, adjustments: { ...m.adjustments, [key]: value } }
+                    : m,
+                ),
+              }
+            : l,
+        ),
+      }));
+    },
+    [targetImageLayer, setProjectState],
+  );
+
+  const handleResetLocalMaskAdjustments = useCallback(
+    (maskId: string) => {
+      handleUpdateLocalMask(maskId, { adjustments: { ...DEFAULT_LOCAL_MASK_ADJUSTMENTS } }, true);
+      showToast('Reset mask sliders.');
+    },
+    [handleUpdateLocalMask, showToast],
+  );
+
+  const handleDeleteLocalMask = useCallback(
+    (maskId: string) => {
+      if (!targetImageLayer) return;
+      const targetId = targetImageLayer.id;
+      commitDocChange((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) => {
+          if (l.id !== targetId || l.kind !== 'image') return l;
+          const next = (l.localMasks ?? []).filter((m) => m.id !== maskId);
+          return { ...l, localMasks: next };
+        }),
+      }));
+      setSelectedMaskId((cur) => (cur === maskId ? null : cur));
+      if (activeTool === 'mask-brush' || activeTool === 'mask-color-picker') {
+        setActiveTool('select');
+      }
+      showToast('Deleted mask.');
+    },
+    [targetImageLayer, commitDocChange, activeTool, showToast],
+  );
+
+  const handlePaintMaskBrushDab = useCallback(
+    (u: number, v: number, r: number) => {
+      if (!targetImageLayer || !activeLocalMask || activeLocalMask.kind !== 'brush') return;
+      const targetId = targetImageLayer.id;
+      const maskId = activeLocalMask.id;
+      setProjectState((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) => {
+          if (l.id !== targetId || l.kind !== 'image') return l;
+          return {
+            ...l,
+            localMasks: (l.localMasks ?? []).map((m) =>
+              m.id === maskId
+                ? {
+                    ...m,
+                    strokes: [...(m.strokes ?? []).slice(-180), { x: u, y: v, r }],
+                  }
+                : m,
+            ),
+          };
+        }),
+      }));
+    },
+    [targetImageLayer, activeLocalMask, setProjectState],
+  );
+
+  const handleSampleMaskColor = useCallback(
+    (r01: number, g01: number, b01: number) => {
+      if (!activeLocalMask || activeLocalMask.kind !== 'color') return;
+      handleUpdateLocalMask(activeLocalMask.id, { targetColor: [r01, g01, b01] }, true);
+      setActiveTool('select');
+      showToast('Sampled target color for Color Range mask.');
+    },
+    [activeLocalMask, handleUpdateLocalMask, showToast],
+  );
+
+  // ============================================================
+  // Library Ratings (1-5★), Pick/Reject Flags (P/X), Albums & Soft Delete
+  // ============================================================
+
+  const updatePhotoMeta = useCallback(
+    (id: string, updater: (prev: PhotoMeta) => PhotoMeta) => {
+      setPhotoMetaMap((prev) => {
+        const cur: PhotoMeta = prev[id] ?? { rating: 0, flag: 'none' };
+        const next = { ...prev, [id]: updater(cur) };
+        try {
+          window.localStorage.setItem(PHOTO_META_KEY, JSON.stringify(next));
+        } catch {
+          // ignore storage errors
+        }
+        return next;
+      });
+    },
+    [],
+  );
+
+  const handleSetPhotoRating = useCallback(
+    (id: string, rating: number) => {
+      const clamped = Math.max(0, Math.min(5, Math.round(rating)));
+      updatePhotoMeta(id, (cur) => ({ ...cur, rating: clamped }));
+    },
+    [updatePhotoMeta],
+  );
+
+  const handleSetPhotoFlag = useCallback(
+    (id: string, flag: PhotoFlag) => {
+      updatePhotoMeta(id, (cur) => ({ ...cur, flag }));
+      if (flag === 'pick') showToast('Flagged as Pick (P).');
+      else if (flag === 'reject') showToast('Flagged as Reject (X).');
+    },
+    [updatePhotoMeta, showToast],
+  );
+
+  const handleRestoreDeletedPhoto = useCallback(
+    (id: string) => {
+      updatePhotoMeta(id, (cur) => ({ ...cur, deleted: false }));
+      showToast('Restored photo.');
+    },
+    [updatePhotoMeta, showToast],
+  );
+
+  const handleCreateAlbum = useCallback(
+    (name: string) => {
+      const id = createLayerId('album');
+      setAlbums((prev) => {
+        const next = [...prev, { id, name, photoIds: activePhotoId ? [activePhotoId] : [] }];
+        try {
+          window.localStorage.setItem(PHOTO_ALBUMS_KEY, JSON.stringify(next));
+        } catch {
+          // ignore storage errors
+        }
+        return next;
+      });
+      setActiveCollection(`album:${id}`);
+      showToast(`Created album "${name}".`);
+    },
+    [activePhotoId, showToast],
+  );
+
+  const handleAddPhotoToAlbum = useCallback(
+    (albumId: string, photoId: string) => {
+      setAlbums((prev) => {
+        const next = prev.map((a) =>
+          a.id === albumId && !a.photoIds.includes(photoId)
+            ? { ...a, photoIds: [...a.photoIds, photoId] }
+            : a,
+        );
+        try {
+          window.localStorage.setItem(PHOTO_ALBUMS_KEY, JSON.stringify(next));
+        } catch {
+          // ignore storage errors
+        }
+        return next;
+      });
+      showToast('Added photo to album.');
+    },
+    [showToast],
+  );
+
   const handleApplyColorPreset = useCallback(
     (preset: SharedColorPreset) => {
       if (!targetImageLayer) return;
@@ -1806,11 +2145,12 @@ export default function PhotoPage() {
       adjustments: { ...DEFAULT_ADJUSTMENTS },
       layers: prev.layers.map((l) =>
         l.id === targetId && l.kind === 'image'
-          ? { ...l, adjustments: { ...DEFAULT_ADJUSTMENTS }, activeLut: null }
+          ? { ...l, adjustments: { ...DEFAULT_ADJUSTMENTS }, activeLut: null, localMasks: [] }
           : l,
       ),
     }));
-    showToast(`Reset adjustments on ${targetImageLayer.name}.`);
+    setSelectedMaskId(null);
+    showToast(`Reset adjustments & masks on ${targetImageLayer.name}.`);
   }, [targetImageLayer, commitDocChange, showToast]);
 
   const handleSaveJson = useCallback(() => {
@@ -1922,6 +2262,26 @@ export default function PhotoPage() {
         stageRef.current?.fitToScreen();
         return;
       }
+      if (['1', '2', '3', '4', '5'].includes(key) && activePhotoId) {
+        e.preventDefault();
+        handleSetPhotoRating(activePhotoId, Number(key));
+        return;
+      }
+      if (key === 'p' && activePhotoId) {
+        e.preventDefault();
+        handleSetPhotoFlag(activePhotoId, 'pick');
+        return;
+      }
+      if (key === 'x' && activePhotoId) {
+        e.preventDefault();
+        handleSetPhotoFlag(activePhotoId, 'reject');
+        return;
+      }
+      if (key === 'u' && activePhotoId) {
+        e.preventDefault();
+        handleSetPhotoFlag(activePhotoId, 'none');
+        return;
+      }
       if (
         selectedLayer &&
         selectedLayer.kind !== 'adjustment' &&
@@ -1945,12 +2305,15 @@ export default function PhotoPage() {
     selectedLayer,
     cropRect,
     activeTool,
+    activePhotoId,
     handleUndo,
     handleRedo,
     handleDuplicateLayer,
     handleDeleteLayer,
     handleSaveJson,
     handleUpdateLayer,
+    handleSetPhotoRating,
+    handleSetPhotoFlag,
     setProjectState,
   ]);
 
@@ -2126,7 +2489,16 @@ export default function PhotoPage() {
           onSelectTab={(tab) => {
             setLeftTab(tab);
             setLeftCollapsed(false);
-            if (tab !== 'retouch' && activeTool !== 'select' && activeTool !== 'pan') {
+            if (tab === 'adjust' || tab === 'masking') {
+              setLibraryViewMode('filmstrip');
+            }
+            if (
+              tab !== 'retouch' &&
+              tab !== 'masking' &&
+              tab !== 'adjust' &&
+              activeTool !== 'select' &&
+              activeTool !== 'pan'
+            ) {
               setActiveTool('select');
             }
           }}
@@ -2174,8 +2546,12 @@ export default function PhotoPage() {
           colorPresets={colorPresets}
           showBefore={showBefore}
           onToggleBeforeAfter={() => setShowBefore((v) => !v)}
+          onToggleWbPicker={() =>
+            setActiveTool((cur) => (cur === 'wb-eyedropper' ? 'select' : 'wb-eyedropper'))
+          }
           onBeginAdjustment={beginInteraction}
           onChangeAdjustment={handleChangeAdjustment}
+          onPatchAdjustments={handlePatchAdjustments}
           onApplyColorPreset={handleApplyColorPreset}
           onChangeLutIntensity={handleChangeLutIntensity}
           onClearActiveLut={handleClearActiveLut}
@@ -2187,6 +2563,29 @@ export default function PhotoPage() {
             }
           }}
           onResetAdjustments={handleResetAdjustments}
+          selectedMaskId={activeLocalMask?.id ?? null}
+          showMaskOverlay={showMaskOverlay}
+          maskBrushRadius={maskBrushRadius}
+          onSelectMask={(id) => {
+            setSelectedMaskId(id);
+            const found = targetImageLayer?.localMasks?.find((m) => m.id === id);
+            if (found?.kind === 'brush') setActiveTool('mask-brush');
+            else if (activeTool === 'mask-brush' || activeTool === 'mask-color-picker') {
+              setActiveTool('select');
+            }
+          }}
+          onToggleMaskOverlay={() => setShowMaskOverlay((v) => !v)}
+          onCreateMask={handleCreateLocalMask}
+          onUpdateMask={handleUpdateLocalMask}
+          onUpdateMaskAdjustment={handleUpdateLocalMaskAdjustment}
+          onResetMaskAdjustments={handleResetLocalMaskAdjustments}
+          onDeleteMask={handleDeleteLocalMask}
+          onChangeMaskBrushRadius={setMaskBrushRadius}
+          onToggleMaskColorPick={() =>
+            setActiveTool((cur) =>
+              cur === 'mask-color-picker' ? 'select' : 'mask-color-picker',
+            )
+          }
           layers={state.layers}
           selectedLayerId={state.selectedLayerId}
           selectedLayer={selectedLayer}
@@ -2218,71 +2617,115 @@ export default function PhotoPage() {
           importedPhotos={importedPhotos}
           favoriteIds={favoriteIds}
           activePhotoId={activePhotoId}
+          photoMetaMap={photoMetaMap}
+          albums={albums}
+          activeCollection={activeCollection}
+          libraryViewMode={libraryViewMode}
+          onChangeCollection={setActiveCollection}
+          onChangeLibraryViewMode={setLibraryViewMode}
+          onCreateAlbum={handleCreateAlbum}
+          onAddPhotoToAlbum={handleAddPhotoToAlbum}
+          onRestoreDeletedPhoto={handleRestoreDeletedPhoto}
           onToggleFavorite={handleToggleFavorite}
-          onOpenStockAsBase={handleOpenStockAsBase}
+          onOpenStockAsBase={(item) => {
+            handleOpenStockAsBase(item);
+            setLibraryViewMode('filmstrip');
+          }}
           onAddStockAsLayer={handleAddStockAsLayer}
-          onOpenImportedAsBase={handleOpenImportedAsBase}
+          onOpenImportedAsBase={(item) => {
+            handleOpenImportedAsBase(item);
+            setLibraryViewMode('filmstrip');
+          }}
           onAddImportedAsLayer={handleAddImportedAsLayer}
         />
 
-        <KonvaStage
-          ref={stageRef}
-          docWidth={state.docWidth}
-          docHeight={state.docHeight}
-          backgroundColor={state.backgroundColor}
-          transparentBackground={state.transparentBackground}
-          backgroundGradient={state.backgroundGradient}
-          border={state.border}
-          layers={state.layers}
-          selectedLayerId={state.selectedLayerId}
-          adjustments={state.adjustments}
-          bypassAdjustments={showBefore}
-          theme={state.theme}
-          snapEnabled={state.snapEnabled}
-          showGrid={state.showGrid}
-          activeTool={activeTool}
-          brushSettings={brushSettings}
-          cloneSourcePickMode={cloneSourcePickMode}
-          onCloneSourcePicked={() => {
-            setCloneSourcePickMode(false);
-            showToast('Clone Stamp source set. Paint on canvas to clone.');
-          }}
-          magicSelection={magicSelection}
-          onMagicSelectionChange={setMagicSelection}
-          cropRect={cropRect}
-          cropAspect={cropAspect}
-          onCropRectChange={setCropRect}
-          onApplyCrop={handleApplyCrop}
-          onCancelCrop={() => setCropRect(null)}
-          straightenPreviewDeg={straightenDeg}
-          onToggleSnap={() =>
-            setProjectState((prev) => ({ ...prev, snapEnabled: !prev.snapEnabled }))
-          }
-          onToggleGrid={() =>
-            setProjectState((prev) => ({ ...prev, showGrid: !prev.showGrid }))
-          }
-          onTogglePanTool={() =>
-            setActiveTool((cur) => (cur === 'pan' ? 'select' : 'pan'))
-          }
-          onOpenResize={() => {
-            setLeftTab('transform');
-            setLeftCollapsed(false);
-          }}
-          onSelectLayer={(id) =>
-            setProjectState((prev) => ({ ...prev, selectedLayerId: id }))
-          }
-          onBeginInteraction={beginInteraction}
-          onUpdateLayerLive={(id, patch) => handleUpdateLayer(id, patch, false)}
-          onCommitInteraction={commitInteraction}
-          onCommitLayerPatch={(id, patch) => handleUpdateLayer(id, patch, true)}
-          onCommitRetouchImage={handleCommitRetouchImage}
-          onDropFiles={(files) => void importImageFiles(files, false)}
-          onUploadImageClick={() => imageInputRef.current?.click()}
-          onOpenStockPhotos={() => {
-            setLeftTab('images');
-            setLeftCollapsed(false);
-          }}
-        />
+        {libraryViewMode !== 'filmstrip' ? (
+          <LibraryGalleryStage
+            viewMode={libraryViewMode}
+            activeCollection={activeCollection}
+            projectPhotos={projectPhotos}
+            activePhotoId={activePhotoId}
+            photoMetaMap={photoMetaMap}
+            albums={albums}
+            onSelectPhoto={(entry) => {
+              if (entry.projectItem) handleSelectProjectPhoto(entry.id);
+              else if (entry.stockItem) handleOpenStockAsBase(entry.stockItem);
+            }}
+            onEditPhoto={(entry) => {
+              if (entry.projectItem) handleSelectProjectPhoto(entry.id);
+              else if (entry.stockItem) handleOpenStockAsBase(entry.stockItem);
+              setLibraryViewMode('filmstrip');
+              setLeftTab('adjust');
+            }}
+            onRestoreDeletedPhoto={handleRestoreDeletedPhoto}
+          />
+        ) : (
+          <KonvaStage
+            ref={stageRef}
+            docWidth={state.docWidth}
+            docHeight={state.docHeight}
+            backgroundColor={state.backgroundColor}
+            transparentBackground={state.transparentBackground}
+            backgroundGradient={state.backgroundGradient}
+            border={state.border}
+            layers={state.layers}
+            selectedLayerId={state.selectedLayerId}
+            adjustments={state.adjustments}
+            bypassAdjustments={showBefore}
+            theme={state.theme}
+            snapEnabled={state.snapEnabled}
+            showGrid={state.showGrid}
+            activeTool={activeTool}
+            brushSettings={brushSettings}
+            cloneSourcePickMode={cloneSourcePickMode}
+            onCloneSourcePicked={() => {
+              setCloneSourcePickMode(false);
+              showToast('Clone Stamp source set. Paint on canvas to clone.');
+            }}
+            magicSelection={magicSelection}
+            onMagicSelectionChange={setMagicSelection}
+            cropRect={cropRect}
+            cropAspect={cropAspect}
+            onCropRectChange={setCropRect}
+            onApplyCrop={handleApplyCrop}
+            onCancelCrop={() => setCropRect(null)}
+            straightenPreviewDeg={straightenDeg}
+            activeLocalMask={leftTab === 'masking' ? activeLocalMask : null}
+            showMaskOverlay={showMaskOverlay}
+            maskBrushRadius={maskBrushRadius}
+            onUpdateLocalMask={handleUpdateLocalMask}
+            onSampleWhiteBalance={handleSampleWhiteBalance}
+            onSampleMaskColor={handleSampleMaskColor}
+            onPaintMaskBrushDab={handlePaintMaskBrushDab}
+            onToggleSnap={() =>
+              setProjectState((prev) => ({ ...prev, snapEnabled: !prev.snapEnabled }))
+            }
+            onToggleGrid={() =>
+              setProjectState((prev) => ({ ...prev, showGrid: !prev.showGrid }))
+            }
+            onTogglePanTool={() =>
+              setActiveTool((cur) => (cur === 'pan' ? 'select' : 'pan'))
+            }
+            onOpenResize={() => {
+              setLeftTab('transform');
+              setLeftCollapsed(false);
+            }}
+            onSelectLayer={(id) =>
+              setProjectState((prev) => ({ ...prev, selectedLayerId: id }))
+            }
+            onBeginInteraction={beginInteraction}
+            onUpdateLayerLive={(id, patch) => handleUpdateLayer(id, patch, false)}
+            onCommitInteraction={commitInteraction}
+            onCommitLayerPatch={(id, patch) => handleUpdateLayer(id, patch, true)}
+            onCommitRetouchImage={handleCommitRetouchImage}
+            onDropFiles={(files) => void importImageFiles(files, false)}
+            onUploadImageClick={() => imageInputRef.current?.click()}
+            onOpenStockPhotos={() => {
+              setLeftTab('images');
+              setLeftCollapsed(false);
+            }}
+          />
+        )}
 
         <PropertiesPanel
           collapsed={rightCollapsed}
@@ -2322,16 +2765,24 @@ export default function PhotoPage() {
         />
       </div>
 
-      {/* Lightroom-style Bottom Photos Filmstrip */}
+      {/* Lightroom-style Bottom Photos Filmstrip & Action Bar */}
       <PhotoFilmstrip
         collapsed={filmstripCollapsed}
         onToggleCollapsed={handleToggleFilmstripCollapsed}
         filter={filmstripFilter}
         onChangeFilter={setFilmstripFilter}
+        libraryViewMode={libraryViewMode}
+        onChangeLibraryViewMode={setLibraryViewMode}
         projectPhotos={projectPhotos}
         activePhotoId={activePhotoId}
         favoriteIds={favoriteIds}
+        photoMetaMap={photoMetaMap}
         copiedEdits={copiedEdits}
+        showBefore={showBefore}
+        onToggleBeforeAfter={() => setShowBefore((v) => !v)}
+        onSetZoomPreset={(preset) => stageRef.current?.setZoomPreset(preset)}
+        onSetPhotoRating={handleSetPhotoRating}
+        onSetPhotoFlag={handleSetPhotoFlag}
         onSelectProjectPhoto={handleSelectProjectPhoto}
         onSelectStockPhoto={handleOpenStockAsBase}
         onImportPhotosClick={() => filmstripInputRef.current?.click()}
