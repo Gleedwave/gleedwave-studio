@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
@@ -48,6 +49,7 @@ import {
   fmtTimecode,
 } from './types';
 import { buildLiveGradeCss } from './colorUtils';
+import { drawTextClip, ensureClipFontLoaded, measureTextClip, textScaleForWidth } from './textEngine';
 import { evaluateClipMotionAtTime } from './keyframeEngine';
 
 interface ProgramViewerProps {
@@ -110,6 +112,7 @@ interface ProgramViewerProps {
   onToggleSafeGuides: () => void;
   onDragTextOverlay: (clipId: string, posX: number, posY: number) => void;
   onResizeTextOverlay?: (clipId: string, fontSize: number) => void;
+  onRotateTextOverlay?: (clipId: string, rotation: number) => void;
   onEditTextOverlay?: (clipId: string, text: string) => void;
   onSelectTextOverlay: (clipId: string) => void;
   onSelectOverlayElement?: (clipId: string) => void;
@@ -123,10 +126,12 @@ type CanvasInteraction =
   | {
       kind: 'title-resize';
       clipId: string;
-      startClientX: number;
-      startClientY: number;
+      centerX: number;
+      centerY: number;
+      startDist: number;
       origFontSize: number;
     }
+  | { kind: 'title-rotate'; clipId: string; centerX: number; centerY: number }
   | {
       kind: 'v1-move';
       clipId: string;
@@ -212,6 +217,7 @@ export function ProgramViewer({
   onToggleSafeGuides,
   onDragTextOverlay,
   onResizeTextOverlay,
+  onRotateTextOverlay,
   onEditTextOverlay,
   onSelectTextOverlay,
   onSelectOverlayElement,
@@ -225,6 +231,65 @@ export function ProgramViewer({
   const [editingDraft, setEditingDraft] = useState('');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [reframePopoverOpen, setReframePopoverOpen] = useState(false);
+
+  const textCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [stageSize, setStageSize] = useState({ w: 0, h: 0 });
+  const [fontTick, setFontTick] = useState(0);
+  const fontKey = activeT1Clips
+    .map((c) => `${c.id}|${c.fontFamily ?? ''}|${c.fontWeight ?? 700}|${c.italic ? 1 : 0}|${c.text}`)
+    .join('~');
+  const t1ClipsRef = useRef(activeT1Clips);
+  useEffect(() => {
+    t1ClipsRef.current = activeT1Clips;
+  });
+
+  useEffect(() => {
+    const el = stageBoxRef.current;
+    if (!el) return;
+    const update = () => setStageSize({ w: el.clientWidth, h: el.clientHeight });
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    void Promise.all(t1ClipsRef.current.map((c) => ensureClipFontLoaded(c))).then(
+      () => {
+        if (alive) setFontTick((t) => t + 1);
+      },
+    );
+    const onFonts = () => setFontTick((t) => t + 1);
+    document.fonts?.addEventListener?.('loadingdone', onFonts);
+    return () => {
+      alive = false;
+      document.fonts?.removeEventListener?.('loadingdone', onFonts);
+    };
+  }, [fontKey]);
+
+  useEffect(() => {
+    const canvas = textCanvasRef.current;
+    if (!canvas || stageSize.w <= 0 || stageSize.h <= 0) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const bw = Math.round(stageSize.w * dpr);
+    const bh = Math.round(stageSize.h * dpr);
+    if (canvas.width !== bw) canvas.width = bw;
+    if (canvas.height !== bh) canvas.height = bh;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, stageSize.w, stageSize.h);
+    for (const c of activeT1Clips) {
+      if (c.id === editingTitleId) continue;
+      drawTextClip(ctx, c, {
+        width: stageSize.w,
+        height: stageSize.h,
+        scale: textScaleForWidth(stageSize.w),
+        time: playhead,
+      });
+    }
+  }, [activeT1Clips, playhead, stageSize, fontTick, editingTitleId]);
 
   const isPlaying = shuttleRate !== 0;
 
@@ -621,13 +686,22 @@ export function ProgramViewer({
     }
 
     if (inter.kind === 'title-resize' && onResizeTextOverlay) {
-      const dx = e.clientX - inter.startClientX;
-      const dy = e.clientY - inter.startClientY;
-      const delta = (dx + dy) * 0.22;
+      const dist = Math.hypot(e.clientX - inter.centerX, e.clientY - inter.centerY);
       const nextSize = Math.round(
-        Math.max(14, Math.min(72, inter.origFontSize + delta)),
+        Math.max(12, Math.min(72, inter.origFontSize * (dist / Math.max(12, inter.startDist)))),
       );
       onResizeTextOverlay(inter.clipId, nextSize);
+      return;
+    }
+
+    if (inter.kind === 'title-rotate' && onRotateTextOverlay) {
+      let deg =
+        (Math.atan2(e.clientY - inter.centerY, e.clientX - inter.centerX) * 180) /
+          Math.PI +
+        90;
+      deg = ((deg + 540) % 360) - 180;
+      if (Math.abs(deg) < 4) deg = 0;
+      onRotateTextOverlay(inter.clipId, Math.round(deg));
       return;
     }
 
@@ -1246,163 +1320,132 @@ export function ProgramViewer({
               );
             })}
 
-            {/* Draggable + Resizable + Inline-Editable Live T1 Titles (z-index: 12) */}
-            {(activeT1Clips ?? []).map((tClip) => {
-              const localT = Math.max(0, playhead - tClip.start);
-              const fade = computeFadeMultiplier(
-                localT,
-                tClip.duration,
-                tClip.fadeIn,
-                tClip.fadeOut,
-              );
-              const isSelected = selectedT1Id === tClip.id;
-              const isEditing = editingTitleId === tClip.id;
-              const usePill = tClip.pillBg !== false;
-              const useShadow = tClip.textShadow !== false;
-              const anim = tClip.animation ?? 'none';
-              const animDur = Math.min(0.45, Math.max(0.18, tClip.duration * 0.25));
-              const animP = Math.max(0, Math.min(1, localT / animDur));
-
-              let animTransform = 'translate(-50%, -50%)';
-              let animOpacity = 1;
-              let displayText = tClip.text;
-
-              if (anim === 'fade') {
-                animOpacity = animP;
-              } else if (anim === 'pop') {
-                const sc = 0.65 + 0.35 * (1 - Math.pow(1 - animP, 3));
-                animTransform = `translate(-50%, -50%) scale(${sc.toFixed(3)})`;
-                animOpacity = Math.min(1, animP * 1.6);
-              } else if (anim === 'slide') {
-                const dy = (1 - animP) * 26;
-                animTransform = `translate(-50%, calc(-50% + ${dy.toFixed(1)}px))`;
-                animOpacity = animP;
-              } else if (anim === 'typewriter' && !isEditing) {
-                const charCount = Math.max(
-                  1,
-                  Math.ceil(tClip.text.length * Math.min(1, localT / Math.max(0.6, tClip.duration * 0.55))),
-                );
-                displayText = tClip.text.slice(0, charCount);
-              } else if (anim === 'glitch' && animP < 1) {
-                const jitter = Math.sin(localT * 60) * (1 - animP) * 6;
-                animTransform = `translate(calc(-50% + ${jitter.toFixed(1)}px), -50%)`;
-              }
-
-              const strokeW = tClip.strokeWidth ?? 0;
-
-              return (
-                <div
-                  key={tClip.id}
-                  id={`cut-viewer-title-${tClip.id}`}
-                  dir={tClip.textDirection ?? 'auto'}
-                  className={`cut-draggable-title ${isSelected ? 'selected' : ''}`}
-                  title="Drag to move · Drag corner to scale · Double-click to edit text"
-                  onPointerDown={(e) => {
-                    if (isEditing) return;
-                    e.stopPropagation();
-                    onSelectTextOverlay(tClip.id);
-                    interactionRef.current = { kind: 'title-move', clipId: tClip.id };
-                    e.currentTarget.setPointerCapture(e.pointerId);
-                  }}
-                  onDoubleClick={(e) => {
-                    e.stopPropagation();
-                    onSelectTextOverlay(tClip.id);
-                    setEditingTitleId(tClip.id);
-                    setEditingDraft(tClip.text);
-                  }}
-                  style={{
-                    left: `${tClip.posX}%`,
-                    top: `${tClip.posY}%`,
-                    transform: animTransform,
-                    color: tClip.color,
-                    background: usePill ? tClip.bgColor : 'transparent',
-                    textShadow: useShadow
-                      ? '0 2px 10px rgba(0, 0, 0, 0.72)'
-                      : 'none',
-                    WebkitTextStroke:
-                      strokeW > 0
-                        ? `${strokeW}px ${tClip.strokeColor || '#020617'}`
-                        : undefined,
-                    letterSpacing:
-                      typeof tClip.letterSpacing === 'number' && tClip.letterSpacing !== 0
-                        ? `${tClip.letterSpacing}px`
-                        : undefined,
-                    lineHeight: tClip.lineHeight ?? 1.2,
-                    fontFamily: tClip.fontFamily || undefined,
-                    fontSize: `${tClip.fontSize}px`,
-                    direction:
-                      tClip.textDirection === 'rtl' || tClip.textDirection === 'ltr'
-                        ? tClip.textDirection
-                        : undefined,
-                    unicodeBidi:
-                      !tClip.textDirection || tClip.textDirection === 'auto'
-                        ? 'plaintext'
-                        : 'embed',
-                    opacity: Math.max(0, Math.min(1, tClip.opacity * fade * animOpacity)),
-                  }}
-                >
-                  {isEditing ? (
-                    <input
-                      id="cut-inline-title-input"
-                      type="text"
-                      dir={tClip.textDirection ?? 'auto'}
-                      autoFocus
-                      value={editingDraft}
-                      onChange={(e) => setEditingDraft(e.target.value)}
-                      onBlur={commitInlineEdit}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          commitInlineEdit();
-                        } else if (e.key === 'Escape') {
-                          e.preventDefault();
-                          setEditingTitleId(null);
-                        }
-                      }}
-                      className="cut-inline-title-input"
-                      style={{
-                        color: tClip.color,
-                        fontFamily: tClip.fontFamily || undefined,
-                        fontSize: `${tClip.fontSize}px`,
-                      }}
-                    />
-                  ) : (
-                    <div dir={tClip.textDirection ?? 'auto'}>{displayText}</div>
-                  )}
-                  {tClip.subtitle && (
-                    <div
-                      dir={tClip.textDirection ?? 'auto'}
-                      style={{
-                        fontSize: `${Math.max(12, Math.round(tClip.fontSize * 0.56))}px`,
-                        fontWeight: 500,
-                        opacity: 0.88,
-                        marginTop: 2,
-                      }}
-                    >
-                      {tClip.subtitle}
-                    </div>
-                  )}
-
-                  {isSelected && onResizeTextOverlay && !isEditing && (
-                    <span
-                      className="cut-title-resize-handle"
-                      title="Drag to scale title size"
-                      onPointerDown={(e) => {
-                        e.stopPropagation();
-                        e.currentTarget.setPointerCapture(e.pointerId);
-                        interactionRef.current = {
+            {/* Live T1 titles: one Canvas 2D layer (shared textEngine) + transparent hit-boxes */}
+            <canvas
+              ref={textCanvasRef}
+              className="cut-text-canvas-layer"
+              aria-hidden="true"
+              style={{ width: stageSize.w, height: stageSize.h }}
+            />
+            {stageSize.w > 0 &&
+              (activeT1Clips ?? []).map((tClip) => {
+                const isSelected = selectedT1Id === tClip.id;
+                const isEditing = editingTitleId === tClip.id;
+                const scale = textScaleForWidth(stageSize.w);
+                const m = measureTextClip(tClip, {
+                  width: stageSize.w,
+                  height: stageSize.h,
+                  scale,
+                });
+                const pad = 4;
+                const startHandle = (
+                  e: ReactPointerEvent<HTMLElement>,
+                  kind: 'resize' | 'rotate',
+                ) => {
+                  e.stopPropagation();
+                  const rect = stageBoxRef.current?.getBoundingClientRect();
+                  if (!rect) return;
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  const centerX = rect.left + m.cx;
+                  const centerY = rect.top + m.cy;
+                  interactionRef.current =
+                    kind === 'resize'
+                      ? {
                           kind: 'title-resize',
                           clipId: tClip.id,
-                          startClientX: e.clientX,
-                          startClientY: e.clientY,
+                          centerX,
+                          centerY,
+                          startDist: Math.hypot(e.clientX - centerX, e.clientY - centerY),
                           origFontSize: tClip.fontSize,
-                        };
-                      }}
-                    />
-                  )}
-                </div>
-              );
-            })}
+                        }
+                      : { kind: 'title-rotate', clipId: tClip.id, centerX, centerY };
+                };
+                return (
+                  <div
+                    key={tClip.id}
+                    id={`cut-viewer-title-${tClip.id}`}
+                    className={`cut-text-hitbox ${isSelected ? 'selected' : ''}`}
+                    title="Drag to move · Drag corners to scale · Double-click to edit text"
+                    style={{
+                      left: m.cx - m.w / 2 - pad,
+                      top: m.cy - m.h / 2 - pad,
+                      width: m.w + pad * 2,
+                      height: m.h + pad * 2,
+                      transform: m.rotation ? `rotate(${m.rotation}deg)` : undefined,
+                    }}
+                    onPointerDown={(e) => {
+                      if (isEditing) return;
+                      e.stopPropagation();
+                      onSelectTextOverlay(tClip.id);
+                      interactionRef.current = { kind: 'title-move', clipId: tClip.id };
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                    }}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      onSelectTextOverlay(tClip.id);
+                      setEditingTitleId(tClip.id);
+                      setEditingDraft(tClip.text);
+                    }}
+                  >
+                    {isEditing && (
+                      <textarea
+                        id="cut-inline-title-input"
+                        className="cut-inline-title-input cut-inline-title-textarea"
+                        dir={tClip.textDirection ?? 'auto'}
+                        autoFocus
+                        value={editingDraft}
+                        onChange={(e) => setEditingDraft(e.target.value)}
+                        onBlur={commitInlineEdit}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                            e.preventDefault();
+                            commitInlineEdit();
+                          } else if (e.key === 'Escape') {
+                            e.preventDefault();
+                            setEditingTitleId(null);
+                          }
+                        }}
+                        style={{
+                          color: tClip.color,
+                          fontFamily: tClip.fontFamily || undefined,
+                          fontWeight: tClip.fontWeight ?? 700,
+                          fontStyle: tClip.italic ? 'italic' : undefined,
+                          fontSize: `${tClip.fontSize * scale}px`,
+                          lineHeight: tClip.lineHeight ?? 1.2,
+                          textAlign: tClip.align ?? 'center',
+                        }}
+                      />
+                    )}
+                    {isSelected && !isEditing && (
+                      <>
+                        {(['tl', 'tr', 'bl', 'br'] as const).map((corner) => (
+                          <span
+                            key={corner}
+                            className={`cut-text-handle cut-text-handle-${corner}`}
+                            title="Drag to scale text"
+                            onPointerDown={
+                              onResizeTextOverlay
+                                ? (e) => startHandle(e, 'resize')
+                                : undefined
+                            }
+                          />
+                        ))}
+                        {onRotateTextOverlay && (
+                          <>
+                            <span className="cut-text-rotate-stem" />
+                            <span
+                              className="cut-text-handle cut-text-rotate-handle"
+                              title="Drag to rotate"
+                              onPointerDown={(e) => startHandle(e, 'rotate')}
+                            />
+                          </>
+                        )}
+                      </>
+                    )}
+                  </div>
+                );
+              })}
 
             {/* Live Playhead-Synced SRT Caption Overlay */}
             {activeCaptions.length > 0 && (

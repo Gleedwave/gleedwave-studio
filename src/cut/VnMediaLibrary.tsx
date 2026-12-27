@@ -36,35 +36,27 @@ import {
   type ClipColorGrade,
   type MediaAsset,
   type OverlayClip,
-  type SampleClipId,
   type TextClip,
   type TransitionKind,
   type VideoClip,
   type VideoEffectId,
   fmtBadgeDuration,
 } from './types';
-import { SAMPLE_CLIP_CATALOG, renderSamplePreviewDataUrl } from './mediaUtils';
+import { STOCK_4K_CLIPS, stock4kBadge, type Stock4kClip } from './stock4kCatalog';
 import { BUILTIN_SFX_PRESETS, type BuiltinSfxId } from './sfxGenerator';
 import {
   RESOLVE_EFFECT_CATALOG,
   RESOLVE_FILTER_PRESETS,
-  RESOLVE_TITLE_PRESETS,
   RESOLVE_TRANSITION_CATALOG,
   buildFilterCardCss,
   type ResolveFilterPreset,
   type VideoEffectCategory,
 } from './libraryCatalog';
-import { loadGoogleFontCoepSafe } from '../lib/googleFonts';
 import type { BrandKit } from '../utils/brainStore';
 import type { StockPhoto } from '../lib/stockPhotos';
 import { LazyStockPhotoPicker } from '../components/LazyStockPhotoPicker';
 import { CaptionsPanel } from './CaptionsPanel';
-import { TextPresetsPanel } from '../components/TextPresetsPanel';
-import {
-  getPresetPlainText,
-  getPresetPrimaryLine,
-  type TextPreset,
-} from '../lib/textPresets';
+import { TextPresetGallery } from './TextPresetGallery';
 
 export type VnLibraryTab = 'media' | 'photos' | 'elements' | 'text' | 'audio';
 
@@ -96,7 +88,8 @@ interface VnMediaLibraryProps {
   onChangeTab: (tab: VnLibraryTab) => void;
   mediaBin: MediaAsset[];
   importingMedia: boolean;
-  generatingSampleId: SampleClipId | null;
+  loadingStockId?: string | null;
+  onAddStockClip?: (clip: Stock4kClip) => void;
   generatingSfxId?: BuiltinSfxId | null;
   activeTargetV1: VideoClip | null;
   activeBrandKit: BrandKit;
@@ -119,7 +112,6 @@ interface VnMediaLibraryProps {
   onOpenRecorder: () => void;
   onOpenStockPhotos?: () => void;
   onTriggerImport: () => void;
-  onGenerateSample: (sampleId: SampleClipId, targetTrack?: 'V1' | 'V2') => void;
   onGenerateSfx: (sfxId: BuiltinSfxId) => void;
   onAddAssetToTimeline: (
     asset: MediaAsset,
@@ -173,7 +165,8 @@ export function VnMediaLibrary({
   onChangeTab,
   mediaBin = [],
   importingMedia,
-  generatingSampleId,
+  loadingStockId,
+  onAddStockClip,
   generatingSfxId = null,
   activeTargetV1,
   activeBrandKit,
@@ -196,7 +189,6 @@ export function VnMediaLibrary({
   onOpenRecorder,
   onOpenStockPhotos,
   onTriggerImport,
-  onGenerateSample,
   onGenerateSfx,
   onAddAssetToTimeline,
   onPreviewSourceAsset,
@@ -217,10 +209,7 @@ export function VnMediaLibrary({
   const [textSection, setTextSection] = useState<TextSidebarId>('all');
   const [audioSection, setAudioSection] = useState<AudioSidebarId>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [favoriteIds, setFavoriteIds] = useState<string[]>([
-    'stock:warm-sunset',
-    'stock:dark-studio-grid',
-  ]);
+  const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
 
   // Sync sub-section when parent requests a specific sub-tab (e.g. SRT captions or Transitions)
   useEffect(() => {
@@ -253,14 +242,6 @@ export function VnMediaLibrary({
     }
   }, [activeTab, requestedSubTab]);
 
-  const sampleThumbMap = useMemo(() => {
-    const map: Record<string, string> = {};
-    for (const s of SAMPLE_CLIP_CATALOG) {
-      map[s.id] = renderSamplePreviewDataUrl(s.id);
-    }
-    return map;
-  }, []);
-
   const toggleFavorite = (id: string) => {
     setFavoriteIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
@@ -289,26 +270,24 @@ export function VnMediaLibrary({
     return list;
   }, [mediaBin, mediaSection, mediaKindFilter, mediaSort, favoriteIds, q]);
 
-  // Filtered & sorted default procedural sample clips
-  const filteredSampleClips = useMemo(() => {
+  // Filtered & sorted 4K stock clips (R2-hosted catalog)
+  const filteredStockClips = useMemo(() => {
     if (mediaSection === 'uploads') return [];
-    let list = [...SAMPLE_CLIP_CATALOG];
+    let list = [...STOCK_4K_CLIPS];
     if (mediaSection === 'favorites') {
       list = list.filter((s) => favoriteIds.includes(`stock:${s.id}`));
     }
-    if (mediaKindFilter === 'image') {
-      return [];
-    } else if (mediaKindFilter !== 'all') {
-      list = list.filter((s) => s.kind === mediaKindFilter);
-    }
+    if (mediaKindFilter !== 'all' && mediaKindFilter !== 'video') return [];
     if (q) {
       list = list.filter(
         (s) =>
-          s.label.toLowerCase().includes(q) || s.tagline.toLowerCase().includes(q),
+          s.title.toLowerCase().includes(q) ||
+          s.category.toLowerCase().includes(q) ||
+          s.author.toLowerCase().includes(q),
       );
     }
     if (mediaSort === 'name') {
-      list.sort((a, b) => a.label.localeCompare(b.label));
+      list.sort((a, b) => a.title.localeCompare(b.title));
     } else if (mediaSort === 'duration') {
       list.sort((a, b) => b.duration - a.duration);
     }
@@ -339,25 +318,6 @@ export function VnMediaLibrary({
       (t) => t.label.toLowerCase().includes(q) || t.desc.toLowerCase().includes(q),
     );
   }, [q]);
-
-  // Text presets (no Font browser section here — FontPicker stays in Inspector)
-  const filteredTitles = useMemo(() => {
-    let list = RESOLVE_TITLE_PRESETS;
-    if (textSection !== 'all' && textSection !== 'srt') {
-      list = list.filter((t) =>
-        t.category.toLowerCase().includes(textSection.toLowerCase()),
-      );
-    }
-    if (q) {
-      list = list.filter(
-        (t) =>
-          t.label.toLowerCase().includes(q) ||
-          t.category.toLowerCase().includes(q) ||
-          t.desc.toLowerCase().includes(q),
-      );
-    }
-    return list;
-  }, [textSection, q]);
 
   // Audio sub-sections
   const filteredAudioAssets = useMemo(() => {
@@ -402,8 +362,8 @@ export function VnMediaLibrary({
     const firstV1Thumb = (mediaBin ?? []).find(
       (m) => (m.thumbnails ?? []).length > 0,
     )?.thumbnails?.[0];
-    return firstV1Thumb || sampleThumbMap['warm-sunset'] || '';
-  }, [mediaBin, sampleThumbMap]);
+    return firstV1Thumb || STOCK_4K_CLIPS[0]?.posterUrl || '';
+  }, [mediaBin]);
 
   const cycleSort = () => {
     const next: Record<MediaSortMode, MediaSortMode> = {
@@ -431,60 +391,6 @@ export function VnMediaLibrary({
       style={{ width }}
       aria-label="Media and Asset Browser"
     >
-      {/* Segmented [ Library | Media ] Toggle */}
-      <div className="cut-v2-drawer-segment" role="tablist" aria-label="Source Mode">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab !== 'media' || mediaSection !== 'uploads'}
-          className={`cut-v2-seg-btn ${activeTab !== 'media' || mediaSection !== 'uploads' ? 'active' : ''}`}
-          onClick={() => {
-            if (activeTab === 'media') setMediaSection('default');
-          }}
-        >
-          Library
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'media' && mediaSection === 'uploads'}
-          className={`cut-v2-seg-btn ${activeTab === 'media' && mediaSection === 'uploads' ? 'active' : ''}`}
-          onClick={() => {
-            onChangeTab('media');
-            setMediaSection('uploads');
-          }}
-        >
-          Media
-        </button>
-      </div>
-
-      {/* Top Compact Icon Tabs (Media | Photos | Elements | Text | Audio) */}
-      <div className="vn-lib-tabs nle-top-icon-tabs" role="tablist" aria-label="Media Library Categories">
-        {(
-          [
-            ['media', 'Media', Film],
-            ['photos', 'Photos', ImageIcon],
-            ['elements', 'Elements', Shapes],
-            ['text', 'Text', Type],
-            ['audio', 'Audio', Music],
-          ] as const
-        ).map(([id, label, Icon]) => (
-          <button
-            key={id}
-            id={`cut-lib-tab-${id}`}
-            type="button"
-            role="tab"
-            aria-selected={activeTab === id}
-            className={`vn-lib-tab ${activeTab === id ? 'active' : ''}`}
-            onClick={() => onChangeTab(id)}
-            title={label}
-          >
-            <Icon size={15} />
-            <span>{label}</span>
-          </button>
-        ))}
-      </div>
-
       {/* ====================================================================
           1. MEDIA TAB — Sub-Sidebar (Favorites / Default / My Stocks) + 3-Col Grid
           ==================================================================== */}
@@ -568,6 +474,26 @@ export function VnMediaLibrary({
                   <span>{label}</span>
                 </button>
               ))}
+              <button
+                id="cut-media-sub-photos"
+                type="button"
+                className="nle-sub-nav-btn"
+                onClick={() => onChangeTab('photos')}
+                title="Stock Photos"
+              >
+                <ImageIcon size={12} />
+                <span>Photos</span>
+              </button>
+              <button
+                id="cut-media-sub-audio"
+                type="button"
+                className="nle-sub-nav-btn"
+                onClick={() => onChangeTab('audio')}
+                title="Audio, Music & SFX"
+              >
+                <Music size={12} />
+                <span>Audio</span>
+              </button>
               {mediaKindFilter !== 'all' && (
                 <button
                   type="button"
@@ -657,47 +583,45 @@ export function VnMediaLibrary({
                 </div>
               )}
 
-              {filteredSampleClips.length > 0 && (
+              {filteredStockClips.length > 0 && (
                 <div className="vn-lib-section">
                   <div className="vn-lib-section-label">
-                    <span>Starter Clips</span>
-                    <span className="mono">{filteredSampleClips.length}</span>
+                    <span>4K Stock Library</span>
+                    <span className="mono">{filteredStockClips.length}</span>
                   </div>
                   <div className="vn-media-grid-3">
-                    {filteredSampleClips.map((sample) => {
-                      const favKey = `stock:${sample.id}`;
+                    {filteredStockClips.map((clip) => {
+                      const favKey = `stock:${clip.id}`;
                       const isFav = favoriteIds.includes(favKey);
-                      const isBusy = generatingSampleId === sample.id;
-                      const thumb = sampleThumbMap[sample.id];
+                      const isBusy = loadingStockId === clip.id;
                       return (
                         <div
-                          key={sample.id}
-                          id={`cut-sample-${sample.id}`}
+                          key={clip.id}
+                          id={`cut-stock4k-${clip.id}`}
                           className={`vn-media-tile stock ${isBusy ? 'busy' : ''}`}
+                          draggable
+                          onDragStart={(e) =>
+                            e.dataTransfer.setData('text/gleedwave-stock4k-id', clip.id)
+                          }
                           onClick={() => {
-                            if (generatingSampleId === null) {
-                              onGenerateSample(sample.id, 'V1');
-                            }
+                            if (!loadingStockId) onAddStockClip?.(clip);
                           }}
-                          title={`${sample.label} · ${sample.tagline} (Click to insert onto V1)`}
+                          title={`${clip.title} · ${clip.width}×${clip.height} · ${clip.license} — ${clip.attribution} (Click to insert onto V1)`}
                         >
                           <div className="vn-media-thumb">
-                            {thumb ? (
-                              <img src={thumb} alt={sample.label} draggable={false} />
-                            ) : (
-                              <div
-                                style={{
-                                  width: '100%',
-                                  height: '100%',
-                                  background: sample.swatch,
-                                }}
-                              />
-                            )}
+                            <img
+                              src={clip.posterUrl}
+                              alt={clip.title}
+                              loading="lazy"
+                              crossOrigin="anonymous"
+                              draggable={false}
+                            />
                             {isBusy && (
                               <div className="vn-stock-center-icon busy-bg">
                                 <Loader2 size={14} className="spin" color="#ffffff" />
                               </div>
                             )}
+                            <span className="vn-tile-4k-badge">{stock4kBadge(clip)}</span>
                             <button
                               type="button"
                               className={`vn-tile-fav ${isFav ? 'active' : ''}`}
@@ -710,14 +634,14 @@ export function VnMediaLibrary({
                               <Star size={8} fill={isFav ? 'currentColor' : 'none'} />
                             </button>
                             <span className="vn-tile-dur mono">
-                              {fmtBadgeDuration(sample.duration)}
+                              {fmtBadgeDuration(clip.duration)}
                             </span>
                             <span className="vn-tile-add-badge">
                               <Plus size={9} />
                             </span>
                           </div>
                           <div className="vn-tile-name">
-                            <span>{sample.label}</span>
+                            <span>{clip.title}</span>
                           </div>
                         </div>
                       );
@@ -726,7 +650,7 @@ export function VnMediaLibrary({
                 </div>
               )}
 
-              {filteredUserAssets.length === 0 && filteredSampleClips.length === 0 && (
+              {filteredUserAssets.length === 0 && filteredStockClips.length === 0 && (
                 <div className="nle-empty-bin">
                   <FolderOpen size={20} />
                   <span>
@@ -1049,34 +973,17 @@ export function VnMediaLibrary({
           ==================================================================== */}
       {activeTab === 'text' && (
         <div className="nle-browser-body" id="edit-text-browser">
-          <div className="nle-media-controls-bar">
-            <div className="nle-search-pill full">
-              <Search size={11} />
-              <input
-                id="edit-text-search-input"
-                type="text"
-                placeholder="Search titles…"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                aria-label="Search title presets"
-              />
-            </div>
-          </div>
-
           <div className="nle-split-browser">
             <nav className="nle-sub-sidebar" aria-label="Text Categories">
               {(
                 [
-                  ['all', 'All', Type],
-                  ['Cinematic', 'Cinema', Film],
-                  ['Lower Third', 'Lower 3rd', RectangleHorizontal],
-                  ['Social', 'Social', Sparkles],
+                  ['all', 'Presets', Type],
                   ['srt', 'Captions', Subtitles],
                 ] as const
               ).map(([id, label, Icon]) => (
                 <button
                   key={id}
-                  id={`edit-text-sub-${id.toLowerCase().replace(/\s+/g, '-')}`}
+                  id={`edit-text-sub-${id}`}
                   type="button"
                   className={`nle-sub-nav-btn ${textSection === id ? 'active' : ''}`}
                   onClick={() => setTextSection(id)}
@@ -1139,64 +1046,7 @@ export function VnMediaLibrary({
                       </button>
                     </div>
                   </div>
-
-                  <TextPresetsPanel
-                    surface="dark"
-                    addButtonLabel="Add a text box"
-                    onAddTextBox={() => {
-                      const fallback = filteredTitles[0];
-                      if (fallback) {
-                        onAddTitlePreset(fallback.clip, fallback.label);
-                      } else {
-                        onAddTitlePreset(
-                          {
-                            text: 'New Title',
-                            fontFamily: '"Space Grotesk", sans-serif',
-                            fontSize: 56,
-                            color: '#ffffff',
-                            bgColor: 'transparent',
-                            textShadow: true,
-                            position: 'center',
-                            posX: 50,
-                            posY: 50,
-                            opacity: 1,
-                            fadeIn: 0.2,
-                            fadeOut: 0.2,
-                            animation: 'fade',
-                            duration: 4,
-                          },
-                          'New Title',
-                        );
-                      }
-                    }}
-                    onSelectPreset={(preset: TextPreset) => {
-                      const primary = getPresetPrimaryLine(preset);
-                      void loadGoogleFontCoepSafe(primary.fontFamily);
-                      onAddTitlePreset(
-                        {
-                          text: getPresetPlainText(preset),
-                          fontFamily: primary.fontFamily,
-                          fontSize: Math.max(32, Math.min(84, primary.fontSize)),
-                          color: primary.color,
-                          bgColor: primary.backgroundColor ?? 'transparent',
-                          pillBg: Boolean(primary.backgroundColor),
-                          textShadow: Boolean(primary.shadowColor),
-                          strokeColor: primary.strokeColor,
-                          strokeWidth: primary.strokeWidth,
-                          letterSpacing: primary.letterSpacing,
-                          position: 'center',
-                          posX: 50,
-                          posY: 50,
-                          opacity: 1,
-                          fadeIn: 0.2,
-                          fadeOut: 0.2,
-                          animation: preset.effect === 'neon' ? 'pop' : 'fade',
-                          duration: 4,
-                        },
-                        preset.name,
-                      );
-                    }}
-                  />
+                  <TextPresetGallery onAddTitlePreset={onAddTitlePreset} />
                 </div>
               )}
             </div>

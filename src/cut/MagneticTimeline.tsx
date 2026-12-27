@@ -41,6 +41,7 @@ import {
   GripVertical,
   ChevronUp,
   ChevronDown,
+  ChevronsUpDown,
   Film,
   Layers,
   Type,
@@ -50,6 +51,10 @@ import {
 import {
   DEFAULT_TRACK_ORDER,
   TRACK_HEIGHT_PRESETS,
+  EXTRA_TRACK_PREFIX,
+  type ExtraTrack,
+  type ExtraTrackKind,
+  type LaneId,
   type AudioChannelState,
   type AudioClip,
   type InspectorTabId,
@@ -104,9 +109,14 @@ interface MagneticTimelineProps {
   totalDuration: number;
   zoom: number;
   trackHeight?: number;
-  trackOrder?: TrackId[];
-  trackHeights?: Partial<Record<TrackId, number>>;
-  lockedTracks?: Partial<Record<TrackId, boolean>>;
+  trackOrder?: LaneId[];
+  trackHeights?: Partial<Record<LaneId, number>>;
+  lockedTracks?: Partial<Record<LaneId, boolean>>;
+  extraTracks?: ExtraTrack[];
+  hiddenTracks?: Partial<Record<LaneId, boolean>>;
+  onAddTrack?: (kind: ExtraTrackKind) => void;
+  onRemoveTrack?: (id: LaneId) => void;
+  onToggleExtraTrackHidden?: (id: LaneId) => void;
   trackColors?: Partial<Record<TrackId, string>>;
   inPoint?: number | null;
   outPoint?: number | null;
@@ -136,11 +146,11 @@ interface MagneticTimelineProps {
   onSetPlayhead: (time: number) => void;
   onSetZoom: (zoom: number) => void;
   onSetTrackHeight?: (px: number) => void;
-  onReorderTracks?: (nextOrder: TrackId[]) => void;
-  onSetTrackRowHeight?: (track: TrackId, px: number) => void;
+  onReorderTracks?: (nextOrder: LaneId[]) => void;
+  onSetTrackRowHeight?: (track: LaneId, px: number) => void;
   onApplyTrackHeightPreset?: (preset: TrackHeightPreset) => void;
   onOpenTransitions?: () => void;
-  onToggleLockTrack?: (track: TrackId) => void;
+  onToggleLockTrack?: (track: LaneId) => void;
   onSetInPoint?: () => void;
   onSetOutPoint?: () => void;
   onClearInOut?: () => void;
@@ -206,6 +216,11 @@ export function MagneticTimeline({
   trackOrder,
   trackHeights,
   lockedTracks = {},
+  extraTracks,
+  hiddenTracks = {},
+  onAddTrack,
+  onRemoveTrack,
+  onToggleExtraTrackHidden,
   trackColors = {},
   inPoint = null,
   outPoint = null,
@@ -279,31 +294,43 @@ export function MagneticTimeline({
     x: number;
     label: string;
   } | null>(null);
-  const [draggingTrackId, setDraggingTrackId] = useState<TrackId | null>(null);
+  const [draggingTrackId, setDraggingTrackId] = useState<LaneId | null>(null);
+  const [addMenu, setAddMenu] = useState<{ x: number; y: number } | null>(null);
   const [trackDropIndicator, setTrackDropIndicator] = useState<{
-    trackId: TrackId;
+    trackId: LaneId;
     position: 'before' | 'after';
   } | null>(null);
 
-  const orderedTracks: TrackId[] = useMemo(() => {
-    const base = trackOrder && trackOrder.length > 0 ? trackOrder : DEFAULT_TRACK_ORDER;
-    const unique: TrackId[] = [];
+  const extraById = useMemo(() => {
+    const m = new Map<LaneId, ExtraTrack>();
+    for (const x of extraTracks ?? []) m.set(x.id, x);
+    return m;
+  }, [extraTracks]);
+
+  const orderedTracks: LaneId[] = useMemo(() => {
+    const base: LaneId[] = trackOrder && trackOrder.length > 0 ? trackOrder : DEFAULT_TRACK_ORDER;
+    const unique: LaneId[] = [];
+    const known = (id: LaneId) =>
+      (DEFAULT_TRACK_ORDER as string[]).includes(id) || extraById.has(id);
     for (const id of base) {
-      if (!unique.includes(id)) unique.push(id);
+      if (known(id) && !unique.includes(id)) unique.push(id);
     }
     for (const id of DEFAULT_TRACK_ORDER) {
       if (!unique.includes(id)) unique.push(id);
     }
+    for (const id of extraById.keys()) {
+      if (!unique.includes(id)) unique.unshift(id);
+    }
     return unique;
-  }, [trackOrder]);
+  }, [trackOrder, extraById]);
 
   const getTrackRowHeight = useCallback(
-    (trackId: TrackId): number => {
+    (trackId: LaneId): number => {
       const explicit = trackHeights?.[trackId];
       if (typeof explicit === 'number' && Number.isFinite(explicit)) {
         return Math.max(24, Math.min(128, Math.round(explicit)));
       }
-      return TRACK_HEIGHT_PRESETS.M[trackId];
+      return (TRACK_HEIGHT_PRESETS.M as Record<string, number>)[trackId] ?? 36;
     },
     [trackHeights],
   );
@@ -319,7 +346,7 @@ export function MagneticTimeline({
   }, [getTrackRowHeight]);
 
   const handleMoveTrack = useCallback(
-    (trackId: TrackId, direction: -1 | 1) => {
+    (trackId: LaneId, direction: -1 | 1) => {
       if (!onReorderTracks) return;
       const idx = orderedTracks.indexOf(trackId);
       if (idx === -1) return;
@@ -334,7 +361,7 @@ export function MagneticTimeline({
   );
 
   const handleTrackDropOnHeader = useCallback(
-    (sourceId: TrackId, targetId: TrackId, position: 'before' | 'after') => {
+    (sourceId: LaneId, targetId: LaneId, position: 'before' | 'after') => {
       if (!onReorderTracks || sourceId === targetId) return;
       const next = orderedTracks.filter((id) => id !== sourceId);
       const targetIdx = next.indexOf(targetId);
@@ -347,7 +374,7 @@ export function MagneticTimeline({
   );
 
   const startTrackHeightResize = useCallback(
-    (e: ReactPointerEvent<HTMLDivElement>, trackId: TrackId) => {
+    (e: ReactPointerEvent<HTMLDivElement>, trackId: LaneId) => {
       e.preventDefault();
       e.stopPropagation();
       const startY = e.clientY;
@@ -857,7 +884,7 @@ export function MagneticTimeline({
     </div>
   );
 
-  const renderTrackHeader = (trackId: TrackId, index: number) => {
+  const renderTrackHeader = (trackId: LaneId, index: number) => {
     const rowH = getTrackRowHeight(trackId);
     const isLocked = Boolean(lockedTracks?.[trackId]);
     const isDragging = draggingTrackId === trackId;
@@ -977,7 +1004,68 @@ export function MagneticTimeline({
       },
     };
 
-    const info = meta[trackId];
+    const extra = extraById.get(trackId);
+    const extraHidden = Boolean(hiddenTracks?.[trackId]);
+    const extraInfo = extra
+      ? {
+          code: trackId,
+          short:
+            extra.kind === 'video'
+              ? 'Video'
+              : extra.kind === 'text'
+                ? 'Text'
+                : extra.kind === 'overlay'
+                  ? 'Elem'
+                  : extra.kind === 'audio'
+                    ? 'Audio'
+                    : 'SFX',
+          cls:
+            extra.kind === 'video'
+              ? 'v2'
+              : extra.kind === 'text'
+                ? 't1'
+                : extra.kind === 'overlay'
+                  ? 'o1'
+                  : 'a1',
+          color:
+            extra.kind === 'video'
+              ? '#8b5cf6'
+              : extra.kind === 'text'
+                ? '#f59e0b'
+                : extra.kind === 'overlay'
+                  ? '#ec4899'
+                  : extra.kind === 'audio'
+                    ? '#10b981'
+                    : '#06b6d4',
+          count: 0,
+          icon:
+            extra.kind === 'video' ? (
+              <Layers size={11} />
+            ) : extra.kind === 'text' ? (
+              <Type size={11} />
+            ) : extra.kind === 'overlay' ? (
+              <Sparkles size={11} />
+            ) : (
+              <Music size={11} />
+            ),
+          addTitle: '',
+          addId: undefined as string | undefined,
+          onAdd: undefined as (() => void) | undefined,
+          toggleTitle: `Toggle ${trackId} ${extra.kind === 'audio' || extra.kind === 'sfx' ? 'mute' : 'visibility'}`,
+          toggleId: undefined as string | undefined,
+          isMutedOrHidden: extraHidden,
+          isEyeToggle: extra.kind !== 'audio' && extra.kind !== 'sfx',
+          onToggle: () => onToggleExtraTrackHidden?.(trackId),
+        }
+      : null;
+    const info = extraInfo ?? meta[trackId as TrackId];
+    if (!info) return null;
+    const collapsed = rowH <= 28;
+    const toggleExpand = () => {
+      const m = (TRACK_HEIGHT_PRESETS.M as Record<string, number>)[trackId] ?? 36;
+      const l = (TRACK_HEIGHT_PRESETS.L as Record<string, number>)[trackId] ?? 64;
+      onSetTrackRowHeight?.(trackId, rowH < l - 2 ? Math.max(l, m + 20) : 24);
+    };
     return (
       <div
         key={trackId}
@@ -1002,7 +1090,7 @@ export function MagneticTimeline({
         onDrop={(e) => {
           e.preventDefault();
           const src =
-            (e.dataTransfer.getData('text/gleedwave-track-reorder') as TrackId) ||
+            (e.dataTransfer.getData('text/gleedwave-track-reorder') as LaneId) ||
             draggingTrackId;
           if (src && src !== trackId) {
             const rect = e.currentTarget.getBoundingClientRect();
@@ -1074,6 +1162,20 @@ export function MagneticTimeline({
               </button>
             </div>
           )}
+          <button
+            id={`cut-track-expand-${trackId}`}
+            type="button"
+            className={`cut-track-action ${collapsed ? '' : 'expanded-btn'}`}
+            aria-pressed={!collapsed}
+            onClick={(e) => {
+              e.stopPropagation();
+              toggleExpand();
+            }}
+            title={`${collapsed ? 'Expand' : 'Collapse'} ${info.code} track`}
+            aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${info.code} track`}
+          >
+            <ChevronsUpDown size={10} />
+          </button>
           {info.onAdd && (
             <button
               id={info.addId}
@@ -1088,9 +1190,11 @@ export function MagneticTimeline({
           )}
           {info.onToggle && (
             <button
-              id={info.toggleId}
+              id={`cut-track-vis-${trackId}`}
+              data-legacy-id={info.toggleId}
               type="button"
               className={`cut-track-action ${info.isMutedOrHidden ? 'muted' : ''}`}
+              aria-pressed={info.isMutedOrHidden}
               onClick={info.onToggle}
               title={info.toggleTitle}
               aria-label={info.toggleTitle}
@@ -1110,14 +1214,27 @@ export function MagneticTimeline({
           )}
           {onToggleLockTrack && (
             <button
-              id={`cut-lock-${trackId.toLowerCase()}-btn`}
+              id={`cut-track-lock-${trackId}`}
               type="button"
+              aria-pressed={isLocked}
               className={`cut-track-action ${isLocked ? 'locked-btn' : ''}`}
               onClick={() => onToggleLockTrack(trackId)}
               title={isLocked ? `Unlock ${info.code}` : `Lock ${info.code}`}
               aria-label={isLocked ? `Unlock ${info.code}` : `Lock ${info.code}`}
             >
               {isLocked ? <Lock size={10} /> : <Unlock size={10} />}
+            </button>
+          )}
+          {extra && onRemoveTrack && (
+            <button
+              id={`cut-track-remove-${trackId}`}
+              type="button"
+              className="cut-track-action"
+              onClick={() => onRemoveTrack(trackId)}
+              title={`Remove ${info.code} track`}
+              aria-label={`Remove ${info.code} track`}
+            >
+              <Trash2 size={10} />
             </button>
           )}
         </div>
@@ -1135,15 +1252,38 @@ export function MagneticTimeline({
           onPointerDown={(e) => startTrackHeightResize(e, trackId)}
           onDoubleClick={(e) => {
             e.stopPropagation();
-            onSetTrackRowHeight?.(trackId, TRACK_HEIGHT_PRESETS.M[trackId]);
+            onSetTrackRowHeight?.(
+              trackId,
+              (TRACK_HEIGHT_PRESETS.M as Record<string, number>)[trackId] ?? 36,
+            );
           }}
         />
       </div>
     );
   };
 
-  const renderTrackLane = (trackId: TrackId) => {
+  const renderTrackLane = (trackId: LaneId) => {
     const rowH = getTrackRowHeight(trackId);
+    const extra = extraById.get(trackId);
+    if (extra) {
+      return (
+        <div
+          key={trackId}
+          data-track-lane={trackId}
+          data-lane-kind={extra.kind}
+          className={`cut-lane extra-lane ${extra.kind} ${hiddenTracks?.[trackId] ? 'muted-lane' : ''} ${lockedTracks?.[trackId] ? 'locked-lane' : ''}`}
+          style={{ height: `${rowH}px`, minHeight: `${rowH}px` }}
+          onPointerDown={(e) => {
+            if (e.target === e.currentTarget) {
+              onSelectKeys([]);
+              onSetPlayhead(clientXToTime(e.clientX));
+            }
+          }}
+        >
+          <span className="cut-lane-empty-hint">{trackId} · empty lane</span>
+        </div>
+      );
+    }
     if (trackId === 'A1') return renderAudioLane('A1', safeA1, a1Muted, rowH);
     if (trackId === 'A2') return renderAudioLane('A2', safeA2, a2Muted, rowH);
 
@@ -1764,6 +1904,42 @@ export function MagneticTimeline({
         </div>
       </div>
 
+      {addMenu && onAddTrack && (
+        <>
+          <div className="cut-add-track-scrim" onPointerDown={() => setAddMenu(null)} />
+          <div
+            id="cut-add-track-menu"
+            className="cut-add-track-menu"
+            role="menu"
+            style={{ left: addMenu.x, top: addMenu.y }}
+          >
+            {(
+              [
+                ['video', 'Video / PIP'],
+                ['text', 'Text'],
+                ['overlay', 'Overlay / Elem'],
+                ['audio', 'Audio'],
+                ['sfx', 'SFX'],
+              ] as [ExtraTrackKind, string][]
+            ).map(([kind, label]) => (
+              <button
+                key={kind}
+                id={`cut-add-track-${kind}`}
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onAddTrack(kind);
+                  setAddMenu(null);
+                }}
+              >
+                <span className="cut-add-track-code">{EXTRA_TRACK_PREFIX[kind]}</span>
+                {label}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+
       {/* Multi-Track Viewport (Synchronized vertical scroll for headers & lanes) */}
       <div
         className="cut-timeline-viewport"
@@ -1775,7 +1951,21 @@ export function MagneticTimeline({
       >
         <div className="cut-track-headers">
           <div className="cut-ruler-corner">
-            <span>Tracks</span>
+            <span className="cut-tracks-title">TRACKS</span>
+            <button
+              id="cut-add-track-btn"
+              type="button"
+              className="cut-add-track-pill"
+              aria-haspopup="menu"
+              aria-expanded={addMenu !== null}
+              aria-label="Add Track"
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                setAddMenu((prev) => (prev ? null : { x: r.left, y: r.bottom + 4 }));
+              }}
+            >
+              <Plus size={10} /> Add Track
+            </button>
             <div
               className="cut-track-size-presets"
               role="group"

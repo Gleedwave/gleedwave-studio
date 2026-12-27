@@ -1104,3 +1104,249 @@ export function buildFilterCardCss(gradePatch: Partial<ClipColorGrade>): string 
   const full = makeLutGrade(gradePatch);
   return buildLiveGradeCss(full).filter;
 }
+
+/* ============================================================================
+   5. 105 STYLED TEXT PRESETS (21 × Titles / Captions / Neon / Social / Stickers)
+   Rendered by the shared Canvas 2D textEngine for both preview and export.
+   ============================================================================ */
+
+export type TextPresetCategory =
+  | 'Titles'
+  | 'Captions'
+  | 'Neon'
+  | 'Social'
+  | 'Stickers';
+
+export const TEXT_PRESET_CATEGORIES: TextPresetCategory[] = [
+  'Titles',
+  'Captions',
+  'Neon',
+  'Social',
+  'Stickers',
+];
+
+export type StyledTextPresetClip = Omit<TextClip, 'id' | 'track' | 'start'>;
+
+export interface StyledTextPreset {
+  id: string;
+  label: string;
+  category: TextPresetCategory;
+  clip: StyledTextPresetClip;
+}
+
+interface PresetFont {
+  name: string;
+  stack: string;
+  weight: number;
+}
+
+const stackOf = (name: string, fallback: string) => `"${name}", ${fallback}`;
+
+const TITLE_FONTS: PresetFont[] = [
+  { name: 'Playfair Display', stack: stackOf('Playfair Display', 'serif'), weight: 700 },
+  { name: 'Cinzel', stack: stackOf('Cinzel', 'serif'), weight: 700 },
+  { name: 'Bebas Neue', stack: stackOf('Bebas Neue', 'sans-serif'), weight: 400 },
+  { name: 'Abril Fatface', stack: stackOf('Abril Fatface', 'serif'), weight: 400 },
+  { name: 'Oswald', stack: stackOf('Oswald', 'sans-serif'), weight: 600 },
+  { name: 'DM Serif Display', stack: stackOf('DM Serif Display', 'serif'), weight: 400 },
+  { name: 'Space Grotesk', stack: stackOf('Space Grotesk', 'sans-serif'), weight: 700 },
+];
+const CAPTION_FONTS: PresetFont[] = [
+  { name: 'Inter', stack: stackOf('Inter', 'system-ui, sans-serif'), weight: 700 },
+  { name: 'Poppins', stack: stackOf('Poppins', 'sans-serif'), weight: 600 },
+  { name: 'Montserrat', stack: stackOf('Montserrat', 'sans-serif'), weight: 700 },
+  { name: 'Roboto Condensed', stack: stackOf('Roboto Condensed', 'sans-serif'), weight: 700 },
+  { name: 'Raleway', stack: stackOf('Raleway', 'sans-serif'), weight: 600 },
+  { name: 'Archivo Black', stack: stackOf('Archivo Black', 'sans-serif'), weight: 400 },
+  { name: 'Noto Sans Myanmar', stack: stackOf('Noto Sans Myanmar', 'sans-serif'), weight: 700 },
+];
+const NEON_FONTS: PresetFont[] = [
+  { name: 'Orbitron', stack: stackOf('Orbitron', 'sans-serif'), weight: 700 },
+  { name: 'Monoton', stack: stackOf('Monoton', 'cursive'), weight: 400 },
+  { name: 'Righteous', stack: stackOf('Righteous', 'sans-serif'), weight: 400 },
+  { name: 'Pacifico', stack: stackOf('Pacifico', 'cursive'), weight: 400 },
+  { name: 'Russo One', stack: stackOf('Russo One', 'sans-serif'), weight: 400 },
+  { name: 'Lobster', stack: stackOf('Lobster', 'cursive'), weight: 400 },
+  { name: 'Space Grotesk', stack: stackOf('Space Grotesk', 'sans-serif'), weight: 700 },
+];
+const SOCIAL_FONTS: PresetFont[] = [
+  { name: 'Anton', stack: stackOf('Anton', 'sans-serif'), weight: 400 },
+  { name: 'Poppins', stack: stackOf('Poppins', 'sans-serif'), weight: 800 },
+  { name: 'Montserrat', stack: stackOf('Montserrat', 'sans-serif'), weight: 800 },
+  { name: 'Lilita One', stack: stackOf('Lilita One', 'sans-serif'), weight: 400 },
+  { name: 'Archivo Black', stack: stackOf('Archivo Black', 'sans-serif'), weight: 400 },
+  { name: 'Caveat', stack: stackOf('Caveat', 'cursive'), weight: 700 },
+  { name: 'Inter', stack: stackOf('Inter', 'system-ui, sans-serif'), weight: 800 },
+];
+const STICKER_FONTS: PresetFont[] = [
+  { name: 'Bangers', stack: stackOf('Bangers', 'cursive'), weight: 400 },
+  { name: 'Luckiest Guy', stack: stackOf('Luckiest Guy', 'cursive'), weight: 400 },
+  { name: 'Permanent Marker', stack: stackOf('Permanent Marker', 'cursive'), weight: 400 },
+  { name: 'Fredoka', stack: stackOf('Fredoka', 'sans-serif'), weight: 700 },
+  { name: 'Lilita One', stack: stackOf('Lilita One', 'sans-serif'), weight: 400 },
+  { name: 'Baloo 2', stack: stackOf('Baloo 2', 'sans-serif'), weight: 800 },
+  { name: 'Press Start 2P', stack: stackOf('Press Start 2P', 'monospace'), weight: 400 },
+];
+
+interface PresetPalette {
+  name: string;
+  main: string;
+  accent: string;
+  dark: string;
+}
+
+const PALETTES: PresetPalette[] = [
+  { name: 'Ivory', main: '#fafaf9', accent: '#f59e0b', dark: '#0f172a' },
+  { name: 'Gold', main: '#facc15', accent: '#b45309', dark: '#1c1917' },
+  { name: 'Crimson', main: '#fb7185', accent: '#be123c', dark: '#1f0a12' },
+];
+const NEON_PALETTES: PresetPalette[] = [
+  { name: 'Cyan', main: '#e0fbff', accent: '#22d3ee', dark: '#06222b' },
+  { name: 'Magenta', main: '#ffe4fb', accent: '#e879f9', dark: '#2a0a2e' },
+  { name: 'Lime', main: '#f3ffd9', accent: '#a3e635', dark: '#142206' },
+];
+const SOCIAL_PALETTES: PresetPalette[] = [
+  { name: 'Sunset', main: '#ffffff', accent: '#f97316', dark: '#7c2d12' },
+  { name: 'Violet', main: '#ffffff', accent: '#8b5cf6', dark: '#2e1065' },
+  { name: 'Mint', main: '#052e16', accent: '#34d399', dark: '#ecfdf5' },
+];
+const STICKER_PALETTES: PresetPalette[] = [
+  { name: 'Pop Yellow', main: '#fde047', accent: '#111827', dark: '#ffffff' },
+  { name: 'Hot Pink', main: '#ffffff', accent: '#ec4899', dark: '#500724' },
+  { name: 'Sky', main: '#ffffff', accent: '#0ea5e9', dark: '#082f49' },
+];
+
+const SAMPLE_TEXT: Record<TextPresetCategory, string[]> = {
+  Titles: ['Your Title', 'MAIN EVENT', 'Chapter One', 'The Journey', 'Golden Hour', 'Opening Night', 'Behind the Scenes'],
+  Captions: ['Add your caption here', 'Subtitles that pop', 'Speak your story', 'Clear & readable', 'Watch closely', 'Line one\nLine two', 'မင်္ဂလာပါ'],
+  Neon: ['NEON NIGHTS', 'After Dark', 'Open 24/7', 'Glow Up', 'Synthwave', 'Electric', 'LIVE'],
+  Social: ['Follow Me', 'NEW VIDEO', 'Like & Subscribe', 'Link in bio', 'Part 1', 'Trending', 'POV:'],
+  Stickers: ['WOW!', 'BOOM', 'Love it', 'OMG!', 'Level Up', 'Cool!', 'Yes!'],
+};
+
+function buildCategoryPresets(
+  category: TextPresetCategory,
+  fonts: PresetFont[],
+  palettes: PresetPalette[],
+): StyledTextPreset[] {
+  const out: StyledTextPreset[] = [];
+  for (let i = 0; i < 21; i += 1) {
+    const font = fonts[i % fonts.length];
+    const pal = palettes[Math.floor(i / fonts.length) % palettes.length];
+    const text = SAMPLE_TEXT[category][i % SAMPLE_TEXT[category].length];
+    const alt = i % 2 === 1;
+    const base: StyledTextPresetClip = {
+      text,
+      duration: 4,
+      color: pal.main,
+      bgColor: 'transparent',
+      pillBg: false,
+      textShadow: false,
+      fontFamily: font.stack,
+      fontWeight: font.weight,
+      fontSize: 40,
+      position: 'center',
+      posX: 50,
+      posY: 50,
+      opacity: 1,
+      fadeIn: 0.2,
+      fadeOut: 0.2,
+      animation: 'fade',
+      align: 'center',
+    };
+    let clip: StyledTextPresetClip;
+    switch (category) {
+      case 'Titles':
+        clip = {
+          ...base,
+          fontSize: 48 + (i % 3) * 4,
+          letterSpacing: alt ? 4 : 1,
+          textCase: i % 3 === 0 ? 'upper' : 'none',
+          italic: i % 7 === 3,
+          shadow: { color: '#000000', opacity: 0.55, blur: 14, distance: 3 },
+          strokeWidth: i % 5 === 0 ? 1 : 0,
+          strokeColor: pal.accent,
+          underline: i % 9 === 4,
+          animation: i % 4 === 0 ? 'slide' : i % 4 === 1 ? 'fade' : i % 4 === 2 ? 'pop' : 'typewriter',
+        };
+        break;
+      case 'Captions':
+        clip = {
+          ...base,
+          fontSize: 28 + (i % 3) * 2,
+          position: 'bottom',
+          posY: 84,
+          color: alt ? '#ffffff' : pal.main,
+          strokeWidth: alt ? 0 : 3,
+          strokeColor: '#000000',
+          background: alt
+            ? { enabled: true, color: pal.dark, opacity: 0.55 + (i % 4) * 0.1, radius: 6 + (i % 5) * 4 }
+            : { enabled: false, color: pal.dark, opacity: 0.7, radius: 8 },
+          shadow: { color: '#000000', opacity: 0.6, blur: 6, distance: 2 },
+          lineHeight: 1.25,
+          animation: 'fade',
+        };
+        break;
+      case 'Neon':
+        clip = {
+          ...base,
+          fontSize: 46,
+          color: pal.main,
+          strokeWidth: 1,
+          strokeColor: pal.accent,
+          letterSpacing: alt ? 5 : 2,
+          shadow: { color: pal.accent, opacity: 1, blur: 14 + (i % 3) * 6, distance: 0 },
+          background: i % 6 === 5
+            ? { enabled: true, color: pal.dark, opacity: 0.85, radius: 14 }
+            : { enabled: false, color: pal.dark, opacity: 0.8, radius: 12 },
+          textCase: i % 3 === 0 ? 'upper' : 'none',
+          animation: i % 3 === 0 ? 'pop' : 'fade',
+        };
+        break;
+      case 'Social':
+        clip = {
+          ...base,
+          fontSize: 38 + (i % 3) * 3,
+          color: pal.main,
+          textCase: i % 2 === 0 ? 'upper' : 'none',
+          background: {
+            enabled: true,
+            color: pal.accent,
+            opacity: 1,
+            radius: i % 3 === 0 ? 4 : i % 3 === 1 ? 14 : 40,
+          },
+          shadow: { color: pal.dark, opacity: 0.35, blur: 10, distance: 4 },
+          rotation: i % 4 === 3 ? -3 : 0,
+          animation: i % 3 === 0 ? 'slide' : 'pop',
+        };
+        break;
+      default:
+        clip = {
+          ...base,
+          fontSize: 52,
+          color: pal.main,
+          strokeWidth: 4,
+          strokeColor: pal.accent,
+          shadow: { color: pal.dark, opacity: 0.9, blur: 0, distance: 4 + (i % 3) * 2 },
+          rotation: [-6, 5, -3, 4, -8, 6, 0][i % 7],
+          textCase: 'upper',
+          animation: 'pop',
+        };
+    }
+    out.push({
+      id: `${category.toLowerCase()}-${String(i + 1).padStart(2, '0')}`,
+      label: `${font.name} · ${pal.name}`,
+      category,
+      clip,
+    });
+  }
+  return out;
+}
+
+export const STYLED_TEXT_PRESETS: StyledTextPreset[] = [
+  ...buildCategoryPresets('Titles', TITLE_FONTS, PALETTES),
+  ...buildCategoryPresets('Captions', CAPTION_FONTS, PALETTES),
+  ...buildCategoryPresets('Neon', NEON_FONTS, NEON_PALETTES),
+  ...buildCategoryPresets('Social', SOCIAL_FONTS, SOCIAL_PALETTES),
+  ...buildCategoryPresets('Stickers', STICKER_FONTS, STICKER_PALETTES),
+];

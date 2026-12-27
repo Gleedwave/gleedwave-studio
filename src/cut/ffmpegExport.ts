@@ -3,7 +3,7 @@ import { fetchFile } from '@ffmpeg/util';
 import { getColorPresetById } from '../lib/colorPresets';
 import { loadGoogleFontCoepSafe } from '../lib/googleFonts';
 import { resolveEffectiveTextDirection } from '../lib/multilingualFonts';
-import { waitForFontsReady } from '../utils/fontLibrary';
+import { drawTextClip, ensureClipFontLoaded, textScaleForWidth } from './textEngine';
 import {
   type AudioChannelState,
   type AudioClip,
@@ -152,94 +152,29 @@ export async function loadSelfHostedFfmpeg(
 }
 
 /**
- * Renders a T1 title / lower-third to a crisp transparent PNG matching the exact
- * Deliver output dimensions so FFmpeg's built-in `overlay` filter composites it
- * reliably with zero external font files required.
+ * Renders a T1 title / lower-third to a transparent PNG at the exact Deliver
+ * output size using the shared `drawTextClip` engine (identical to the live
+ * preview; scale = outputWidth / 720 reference frame).
  */
 async function renderTextOverlayPng(
   clip: TextClip,
   width: number,
   height: number,
 ): Promise<Uint8Array> {
-  const fontStack =
-    clip.fontFamily || '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-  if (clip.fontFamily) {
-    await loadGoogleFontCoepSafe(clip.fontFamily);
-    await waitForFontsReady([{ fontFamily: clip.fontFamily, fontWeight: 700 }]);
-  }
+  await ensureClipFontLoaded(clip);
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d');
   if (!ctx) return new Uint8Array();
-
   ctx.clearRect(0, 0, width, height);
-  ctx.save();
-  ctx.globalAlpha = clip.opacity;
-
-  const scaleFactor = width / 720;
-  const fontSize = Math.max(20, Math.round(clip.fontSize * scaleFactor));
-  const subSize = Math.max(14, Math.round(fontSize * 0.56));
-  const text = clip.text.trim() || 'Title';
-  const sub = clip.subtitle?.trim() || '';
-
-  ctx.font = `700 ${fontSize}px ${fontStack}`;
-  const mainWidth = ctx.measureText(text).width;
-  ctx.font = `500 ${subSize}px ${fontStack}`;
-  const subWidth = sub ? ctx.measureText(sub).width : 0;
-
-  const padX = Math.round(28 * scaleFactor);
-  const padY = Math.round(14 * scaleFactor);
-  const boxW = Math.min(width * 0.9, Math.max(mainWidth, subWidth) + padX * 2);
-  const boxH = Math.ceil(fontSize * 1.25 + (sub ? subSize * 1.4 : 0) + padY * 2);
-
-  const cx = (clip.posX / 100) * width;
-  const cy = (clip.posY / 100) * height;
-  const bx = Math.max(12, Math.min(width - boxW - 12, cx - boxW / 2));
-  const by = Math.max(12, Math.min(height - boxH - 12, cy - boxH / 2));
-
-  if (clip.pillBg !== false) {
-    ctx.fillStyle = clip.bgColor;
-    ctx.beginPath();
-    ctx.roundRect(bx, by, boxW, boxH, Math.round(14 * scaleFactor));
-    ctx.fill();
-  }
-
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.direction = resolveEffectiveTextDirection(
-    text,
-    clip.textDirection,
-    clip.fontFamily,
-  );
-  ctx.fillStyle = clip.color;
-  if (clip.textShadow !== false) {
-    ctx.shadowColor = 'rgba(0,0,0,0.6)';
-    ctx.shadowBlur = 12;
-  } else {
-    ctx.shadowColor = 'transparent';
-    ctx.shadowBlur = 0;
-  }
-  ctx.font = `700 ${fontSize}px ${fontStack}`;
-  ctx.fillText(
-    text,
-    bx + boxW / 2,
-    sub ? by + padY + fontSize * 0.62 : by + boxH / 2,
-    boxW - padX,
-  );
-
-  if (sub) {
-    ctx.globalAlpha = clip.opacity * 0.85;
-    ctx.font = `500 ${subSize}px ${fontStack}`;
-    ctx.fillText(
-      sub,
-      bx + boxW / 2,
-      by + boxH - padY - subSize * 0.55,
-      boxW - padX,
-    );
-  }
-  ctx.restore();
-
+  // Steady-state frame (after intro animation / before fades).
+  drawTextClip(ctx, { ...clip, animation: 'none', fadeIn: 0, fadeOut: 0 }, {
+    width,
+    height,
+    scale: textScaleForWidth(width),
+    time: clip.start + clip.duration / 2,
+  });
   const blob = await new Promise<Blob | null>((resolve) =>
     canvas.toBlob((b) => resolve(b), 'image/png'),
   );
@@ -708,6 +643,11 @@ export async function runDeliverExport({
       settings.burnTextOverlays && t1Visible
         ? (t1Clips ?? []).filter((t) => t.text.trim().length > 0)
         : [];
+
+    if (typeof document !== 'undefined' && 'fonts' in document) {
+      await document.fonts.ready;
+    }
+    for (const c of activeOverlays) await ensureClipFontLoaded(c);
 
     for (let i = 0; i < activeOverlays.length; i += 1) {
       const tClip = activeOverlays[i];

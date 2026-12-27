@@ -51,7 +51,6 @@ import {
   type OverlayClip,
   type SpeedRampPresetId,
   type TextClip,
-  type TitleAnimationId,
   type VideoBlendMode,
   type VideoClip,
   type VideoEffectId,
@@ -61,9 +60,9 @@ import {
 import { VOICE_EFFECT_PRESETS, getVoiceEffectPreset } from './voiceEffects';
 import { RESOLVE_EFFECT_CATALOG } from './libraryCatalog';
 import type { TitlePresetItem } from './VnMediaLibrary';
+import { TextInspector } from './TextInspector';
 import type { SharedColorPreset } from '../lib/colorPresets';
 import type { BrandKit } from '../utils/brainStore';
-import { FontPicker } from '../components/FontPicker';
 import {
   ANIMATABLE_PROP_META,
   SPEED_RAMP_PRESETS,
@@ -1896,282 +1895,13 @@ export function VnInspectorPanel({
             {activeTab === 'text' && (
               <section className="inspector-section">
                 {selectedT1 ? (
-                  <>
-                    <label className="control-row">
-                      <span className="control-label-row">Headline</span>
-                      <input
-                        id="cut-t1-text-input"
-                        type="text"
-                        dir={selectedT1.textDirection ?? 'auto'}
-                        className="cut-nle-input"
-                        value={selectedT1.text}
-                        onChange={(e) =>
-                          onPatchT1(selectedT1.id, { text: e.target.value })
-                        }
-                      />
-                    </label>
-                    <label className="control-row">
-                      <span className="control-label-row">Subtitle</span>
-                      <input
-                        type="text"
-                        dir={selectedT1.textDirection ?? 'auto'}
-                        className="cut-nle-input"
-                        value={selectedT1.subtitle ?? ''}
-                        onChange={(e) =>
-                          onPatchT1(selectedT1.id, { subtitle: e.target.value })
-                        }
-                      />
-                    </label>
-                    <div className="control-row">
-                      <span className="control-label-row">Font Family</span>
-                      <FontPicker
-                        id="cut-t1-font-picker"
-                        compact
-                        align="right"
-                        value={
-                          selectedT1.fontFamily ||
-                          'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
-                        }
-                        brandFonts={activeBrandKit.fonts}
-                        ariaLabel="Title font family"
-                        onChange={(cssFamily, displayName, meta) => {
-                          onPatchT1(selectedT1.id, {
-                            fontFamily: cssFamily,
-                            ...(meta?.rtl ? { textDirection: 'rtl' } : {}),
-                          });
-                          onStatus(`Applied font "${displayName}".`);
-                        }}
-                      />
-                    </div>
-
-                    <div className="cut-title-style-grid">
-                      {titlePresets.map((preset) => (
-                        <button
-                          key={preset.id}
-                          id={`insp-t1-preset-${preset.id}`}
-                          type="button"
-                          className="cut-title-style-chip"
-                          title={preset.desc}
-                          onClick={() => {
-                            onPatchT1(selectedT1.id, {
-                              color: preset.clip.color,
-                              bgColor: preset.clip.bgColor,
-                              pillBg: preset.clip.pillBg,
-                              textShadow: preset.clip.textShadow,
-                              fontSize: preset.clip.fontSize,
-                              position: preset.clip.position,
-                              posX: preset.clip.posX,
-                              posY: preset.clip.posY,
-                              opacity: preset.clip.opacity,
-                            });
-                            onStatus(`Applied "${preset.label}" style.`);
-                          }}
-                        >
-                          {preset.label}
-                        </button>
-                      ))}
-                    </div>
-
-                    <div style={{ display: 'flex', gap: 10, fontSize: '0.72rem', alignItems: 'center', flexWrap: 'wrap' }}>
-                      <label className="vn-check-row">
-                        <input
-                          id="insp-t1-pill-bg"
-                          type="checkbox"
-                          checked={selectedT1.pillBg !== false}
-                          onChange={(e) =>
-                            onPatchT1(selectedT1.id, { pillBg: e.target.checked })
-                          }
-                        />
-                        <span>Bg Pill</span>
-                      </label>
-                      <label className="vn-check-row">
-                        <input
-                          id="insp-t1-shadow"
-                          type="checkbox"
-                          checked={selectedT1.textShadow !== false}
-                          onChange={(e) =>
-                            onPatchT1(selectedT1.id, { textShadow: e.target.checked })
-                          }
-                        />
-                        <span>Shadow</span>
-                      </label>
-                      <button
-                        id="insp-t1-rtl"
-                        type="button"
-                        className={`rtl-dir-toggle-btn ${selectedT1.textDirection === 'rtl' ? 'active' : ''}`}
-                        aria-pressed={selectedT1.textDirection === 'rtl'}
-                        title={
-                          selectedT1.textDirection === 'rtl'
-                            ? 'Right-to-Left active (click for Auto)'
-                            : 'Text direction: Auto (click for RTL / Arabic)'
-                        }
-                        onClick={() =>
-                          onPatchT1(selectedT1.id, {
-                            textDirection:
-                              selectedT1.textDirection === 'rtl' ? 'auto' : 'rtl',
-                          })
-                        }
-                      >
-                        RTL
-                      </button>
-                    </div>
-
-                    {/* Pinned Brand Kit Colors */}
-                    <div className="cut-brand-swatches-bar">
-                      <span style={{ fontSize: '0.66rem', opacity: 0.72 }}>Brand</span>
-                      {[
-                        activeBrandKit.primaryColor,
-                        activeBrandKit.accentColor,
-                        activeBrandKit.secondaryColor,
-                        '#ffffff',
-                        '#facc15',
-                      ].map((hex, i) => (
-                        <button
-                          key={`${hex}-${i}`}
-                          type="button"
-                          title={`Apply ${hex}`}
-                          onClick={() => onPatchT1(selectedT1.id, { color: hex })}
-                          style={{
-                            width: 18,
-                            height: 18,
-                            borderRadius: 5,
-                            background: hex,
-                            border:
-                              selectedT1.color.toLowerCase() === hex.toLowerCase()
-                                ? '2px solid #38bdf8'
-                                : '1px solid rgba(148,163,184,0.4)',
-                            cursor: 'pointer',
-                          }}
-                        />
-                      ))}
-                    </div>
-
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.72rem' }}>
-                        <span>Ink</span>
-                        <input
-                          type="color"
-                          value={selectedT1.color}
-                          onChange={(e) =>
-                            onPatchT1(selectedT1.id, { color: e.target.value })
-                          }
-                        />
-                      </label>
-                      <label className="control-row" style={{ flex: 1 }}>
-                        <span className="control-label-row">
-                          <span>Size</span>
-                          <span className="mono">{selectedT1.fontSize}px</span>
-                        </span>
-                        <input
-                          type="range"
-                          min={14}
-                          max={72}
-                          value={selectedT1.fontSize}
-                          onChange={(e) =>
-                            onPatchT1(selectedT1.id, { fontSize: Number(e.target.value) })
-                          }
-                          className="range-input"
-                        />
-                      </label>
-                    </div>
-
-                    {/* Stroke, Letter Spacing & Line Height */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.72rem' }}>
-                        <span>Stroke</span>
-                        <input
-                          type="color"
-                          value={selectedT1.strokeColor ?? '#020617'}
-                          onChange={(e) =>
-                            onPatchT1(selectedT1.id, { strokeColor: e.target.value })
-                          }
-                        />
-                      </label>
-                      <label className="control-row" style={{ flex: 1 }}>
-                        <span className="control-label-row">
-                          <span>Width</span>
-                          <span className="mono">{selectedT1.strokeWidth ?? 0}px</span>
-                        </span>
-                        <input
-                          type="range"
-                          min={0}
-                          max={6}
-                          step={0.5}
-                          value={selectedT1.strokeWidth ?? 0}
-                          onChange={(e) =>
-                            onPatchT1(selectedT1.id, { strokeWidth: Number(e.target.value) })
-                          }
-                          className="range-input"
-                        />
-                      </label>
-                    </div>
-
-                    <div className="segmented-grid">
-                      <label className="control-row">
-                        <span className="control-label-row">
-                          <span>Tracking</span>
-                          <span className="mono">{selectedT1.letterSpacing ?? 0}px</span>
-                        </span>
-                        <input
-                          type="range"
-                          min={-2}
-                          max={10}
-                          step={0.5}
-                          value={selectedT1.letterSpacing ?? 0}
-                          onChange={(e) =>
-                            onPatchT1(selectedT1.id, { letterSpacing: Number(e.target.value) })
-                          }
-                          className="range-input"
-                        />
-                      </label>
-                      <label className="control-row">
-                        <span className="control-label-row">
-                          <span>Line H</span>
-                          <span className="mono">{(selectedT1.lineHeight ?? 1.2).toFixed(1)}</span>
-                        </span>
-                        <input
-                          type="range"
-                          min={0.9}
-                          max={1.9}
-                          step={0.1}
-                          value={selectedT1.lineHeight ?? 1.2}
-                          onChange={(e) =>
-                            onPatchT1(selectedT1.id, { lineHeight: Number(e.target.value) })
-                          }
-                          className="range-input"
-                        />
-                      </label>
-                    </div>
-
-                    {/* Title Intro / Outro Animations */}
-                    <div className="control-row">
-                      <span className="control-label-row">Animation</span>
-                      <div className="cut-speed-ramp-presets">
-                        {(
-                          [
-                            ['none', 'None'],
-                            ['fade', 'Fade'],
-                            ['pop', 'Pop'],
-                            ['slide', 'Slide'],
-                            ['typewriter', 'Typewriter'],
-                            ['glitch', 'Glitch'],
-                          ] as [TitleAnimationId, string][]
-                        ).map(([animId, label]) => (
-                          <button
-                            key={animId}
-                            id={`insp-t1-anim-${animId}`}
-                            type="button"
-                            className={`cut-micro-btn ${(selectedT1.animation ?? 'none') === animId ? 'active' : ''}`}
-                            onClick={() =>
-                              onPatchT1(selectedT1.id, { animation: animId })
-                            }
-                          >
-                            {label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </>
+                  <TextInspector
+                    clip={selectedT1}
+                    brandKit={activeBrandKit}
+                    titlePresets={titlePresets}
+                    onPatch={onPatchT1}
+                    onStatus={onStatus}
+                  />
                 ) : selectedO1 ? (
                   <>
                     <div className="vn-subcaption">Overlay Element · O1</div>

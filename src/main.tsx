@@ -4,6 +4,7 @@ import './index.css';
 import './styles/studioWorkspace.css';
 import './styles/studioFeatures.css';
 import './styles/studioRedesign.css';
+import './styles/cutShell.css';
 import './styles/studioHome3Col.css';
 import './utils/bundledFonts';
 import App from './App';

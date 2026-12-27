@@ -7,6 +7,20 @@ import {
 export type MediaKind = 'video' | 'audio' | 'image';
 export type TrackId = 'V2' | 'V1' | 'A1' | 'A2' | 'T1' | 'O1';
 export type TrackHeightPreset = 'S' | 'M' | 'L';
+/** Lane id: a core TrackId or a user-added lane such as 'V3', 'T2', 'O2', 'A3', 'S1'. */
+export type LaneId = string;
+export type ExtraTrackKind = 'video' | 'text' | 'overlay' | 'audio' | 'sfx';
+export interface ExtraTrack {
+  id: LaneId;
+  kind: ExtraTrackKind;
+}
+export const EXTRA_TRACK_PREFIX: Record<ExtraTrackKind, string> = {
+  video: 'V',
+  text: 'T',
+  overlay: 'O',
+  audio: 'A',
+  sfx: 'S',
+};
 export const DEFAULT_TRACK_ORDER: TrackId[] = ['T1', 'O1', 'V2', 'V1', 'A1', 'A2'];
 export const TRACK_HEIGHT_PRESETS: Record<TrackHeightPreset, Record<TrackId, number>> = {
   S: { T1: 26, O1: 26, V2: 34, V1: 40, A1: 30, A2: 28 },
@@ -191,21 +205,7 @@ export interface ClipTransform {
   cropRight: number; // 0 .. 45 (%)
 }
 
-export type SampleClipId =
-  | 'warm-sunset'
-  | 'dark-studio-grid'
-  | 'abstract-motion-waves'
-  | 'neon-light-leaks'
-  | 'film-grain-overlay'
-  | 'color-bars-tone'
-  | 'countdown-leader'
-  | 'talking-head-card'
-  | 'split-screen-bg'
-  | 'matte-solid'
-  | 'windy-horizon'
-  | 'neon-city-grid'
-  | 'minimal-title-card'
-  | 'stereo-synth-loop';
+export type SampleClipId = 'stereo-synth-loop';
 
 export type VideoEffectId =
   | 'gaussian-blur'
@@ -373,12 +373,36 @@ export interface TextClip {
   letterSpacing?: number; // -2 .. 12 px
   lineHeight?: number; // 0.9 .. 2.0
   animation?: TitleAnimationId;
+  fontWeight?: number; // 100 .. 900
+  italic?: boolean;
+  underline?: boolean;
+  strikethrough?: boolean;
+  textCase?: TextCase;
+  align?: TextAlign;
+  rotation?: number; // deg
+  shadow?: TextShadowSpec;
+  background?: TextBackgroundSpec;
   position: OverlayPosition;
   posX: number; // 5 .. 95 (%)
   posY: number; // 5 .. 95 (%)
   opacity: number;
   fadeIn: number;
   fadeOut: number;
+}
+
+export type TextCase = 'none' | 'upper' | 'lower' | 'title';
+export type TextAlign = 'left' | 'center' | 'right';
+export interface TextShadowSpec {
+  color: string;
+  opacity: number; // 0 .. 1
+  blur: number; // px at preview scale
+  distance: number; // px at preview scale
+}
+export interface TextBackgroundSpec {
+  enabled: boolean;
+  color: string;
+  opacity: number; // 0 .. 1
+  radius: number; // px
 }
 
 export interface OverlayClip {
@@ -472,9 +496,13 @@ export interface CutPersistedState {
   darkMode: boolean;
   zoom: number;
   trackHeight?: number; // 36 .. 80 px
-  trackOrder?: TrackId[];
-  trackHeights?: Partial<Record<TrackId, number>>;
-  lockedTracks?: Partial<Record<TrackId, boolean>>;
+  trackOrder?: LaneId[];
+  trackHeights?: Partial<Record<LaneId, number>>;
+  lockedTracks?: Partial<Record<LaneId, boolean>>;
+  /** User-added lanes beyond the core six. */
+  extraTracks?: ExtraTrack[];
+  /** Hidden/muted state for extra lanes (core lanes use their dedicated flags). */
+  hiddenTracks?: Partial<Record<LaneId, boolean>>;
   trackColors?: Partial<Record<TrackId, string>>;
   snapEnabled: boolean;
   magneticRipple: boolean;
@@ -844,6 +872,8 @@ export const DEFAULT_CUT_PERSISTED_STATE: CutPersistedState = {
   zoom: 95,
   trackHeight: 56,
   trackOrder: [...DEFAULT_TRACK_ORDER],
+  extraTracks: [],
+  hiddenTracks: {},
   trackHeights: { ...TRACK_HEIGHT_PRESETS.M },
   lockedTracks: {},
   trackColors: {
@@ -930,6 +960,28 @@ function normalizeCaptionStyle(raw: unknown): CaptionStyle {
   };
 }
 
+function normalizeTextShadow(raw: unknown): TextShadowSpec | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  return {
+    color: typeof r.color === 'string' && r.color ? r.color : '#000000',
+    opacity: Math.max(0, Math.min(1, asFiniteNumber(r.opacity, 0.6))),
+    blur: Math.max(0, Math.min(60, asFiniteNumber(r.blur, 6))),
+    distance: Math.max(0, Math.min(60, asFiniteNumber(r.distance, 2))),
+  };
+}
+
+function normalizeTextBackground(raw: unknown): TextBackgroundSpec | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  return {
+    enabled: asBoolean(r.enabled, false),
+    color: typeof r.color === 'string' && r.color ? r.color : '#0f172a',
+    opacity: Math.max(0, Math.min(1, asFiniteNumber(r.opacity, 0.8))),
+    radius: Math.max(0, Math.min(80, asFiniteNumber(r.radius, 12))),
+  };
+}
+
 function normalizeTextClip(raw: unknown, idx: number): TextClip | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
@@ -975,6 +1027,21 @@ function normalizeTextClip(raw: unknown, idx: number): TextClip | null {
     letterSpacing: Math.max(-2, Math.min(12, asFiniteNumber(r.letterSpacing, 0))),
     lineHeight: Math.max(0.9, Math.min(2, asFiniteNumber(r.lineHeight, 1.2))),
     animation,
+    fontWeight: Math.max(100, Math.min(900, asFiniteNumber(r.fontWeight, 700))),
+    italic: asBoolean(r.italic, false),
+    underline: asBoolean(r.underline, false),
+    strikethrough: asBoolean(r.strikethrough, false),
+    textCase:
+      r.textCase === 'upper' || r.textCase === 'lower' || r.textCase === 'title'
+        ? r.textCase
+        : 'none',
+    align:
+      r.align === 'left' || r.align === 'right' || r.align === 'center'
+        ? r.align
+        : 'center',
+    rotation: Math.max(-360, Math.min(360, asFiniteNumber(r.rotation, 0))),
+    shadow: normalizeTextShadow(r.shadow),
+    background: normalizeTextBackground(r.background),
     position,
     posX: Math.max(5, Math.min(95, asFiniteNumber(r.posX, 50))),
     posY: Math.max(5, Math.min(95, asFiniteNumber(r.posY, defaultPosY))),
@@ -1188,14 +1255,34 @@ export function normalizeCutPersistedState(raw: unknown): CutPersistedState {
       : 'full';
 
   const rawTrackOrder = Array.isArray(r.trackOrder) ? r.trackOrder : [];
-  const validTrackOrder: TrackId[] = [];
+  const validTrackOrder: LaneId[] = [];
+  const extraTracks: ExtraTrack[] = [];
+  if (Array.isArray(r.extraTracks)) {
+    for (const e of r.extraTracks as unknown[]) {
+      const o = e as { id?: unknown; kind?: unknown } | null;
+      if (
+        o &&
+        typeof o.id === 'string' &&
+        /^[VTOAS][0-9]{1,2}$/.test(o.id) &&
+        (o.kind === 'video' || o.kind === 'text' || o.kind === 'overlay' || o.kind === 'audio' || o.kind === 'sfx') &&
+        !extraTracks.some((x) => x.id === o.id) &&
+        !(DEFAULT_TRACK_ORDER as string[]).includes(o.id)
+      ) {
+        extraTracks.push({ id: o.id, kind: o.kind });
+      }
+    }
+  }
   for (const t of rawTrackOrder) {
     if (
-      (t === 'T1' || t === 'O1' || t === 'V2' || t === 'V1' || t === 'A1' || t === 'A2') &&
+      typeof t === 'string' &&
+      ((DEFAULT_TRACK_ORDER as string[]).includes(t) || extraTracks.some((x) => x.id === t)) &&
       !validTrackOrder.includes(t)
     ) {
       validTrackOrder.push(t);
     }
+  }
+  for (const x of extraTracks) {
+    if (!validTrackOrder.includes(x.id)) validTrackOrder.unshift(x.id);
   }
   for (const t of DEFAULT_TRACK_ORDER) {
     if (!validTrackOrder.includes(t)) validTrackOrder.push(t);
@@ -1205,10 +1292,10 @@ export function normalizeCutPersistedState(raw: unknown): CutPersistedState {
     r.trackHeights && typeof r.trackHeights === 'object'
       ? (r.trackHeights as Record<string, unknown>)
       : {};
-  const normalizedTrackHeights: Partial<Record<TrackId, number>> = {
+  const normalizedTrackHeights: Partial<Record<LaneId, number>> = {
     ...TRACK_HEIGHT_PRESETS.M,
   };
-  for (const t of DEFAULT_TRACK_ORDER) {
+  for (const t of [...DEFAULT_TRACK_ORDER, ...extraTracks.map((x) => x.id)]) {
     const val = rawTrackHeights[t];
     if (typeof val === 'number' && Number.isFinite(val)) {
       normalizedTrackHeights[t] = Math.max(24, Math.min(128, Math.round(val)));
@@ -1220,10 +1307,15 @@ export function normalizeCutPersistedState(raw: unknown): CutPersistedState {
     zoom: Math.max(30, Math.min(220, asFiniteNumber(r.zoom, DEFAULT_CUT_PERSISTED_STATE.zoom))),
     trackHeight: Math.max(36, Math.min(88, asFiniteNumber(r.trackHeight, 56))),
     trackOrder: validTrackOrder,
+    extraTracks,
+    hiddenTracks:
+      r.hiddenTracks && typeof r.hiddenTracks === 'object'
+        ? (r.hiddenTracks as Partial<Record<LaneId, boolean>>)
+        : {},
     trackHeights: normalizedTrackHeights,
     lockedTracks:
       r.lockedTracks && typeof r.lockedTracks === 'object'
-        ? (r.lockedTracks as Partial<Record<TrackId, boolean>>)
+        ? (r.lockedTracks as Partial<Record<LaneId, boolean>>)
         : {},
     trackColors:
       r.trackColors && typeof r.trackColors === 'object'
