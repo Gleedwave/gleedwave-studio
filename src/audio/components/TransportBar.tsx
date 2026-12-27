@@ -1,206 +1,235 @@
-import { useEffect, useRef } from 'react';
 import {
-  Mic,
+  AudioWaveform,
+  Metronome,
   Pause,
-  Piano,
   Play,
   Repeat,
   SkipBack,
-  Timer,
-  Volume2,
+  SkipForward,
 } from 'lucide-react';
-import { formatTimecode } from '../types';
+import {
+  MUSICAL_KEYS,
+  formatTimecode,
+  type MusicalKey,
+} from '../types';
 
 interface TransportBarProps {
+  sessionTitle: string;
+  trackCount: number;
   isPlaying: boolean;
   isRecording: boolean;
   currentTimeSec: number;
   totalDurationSec: number;
-  bpm: number;
   loopEnabled: boolean;
   metronomeEnabled: boolean;
+  zoomPxPerSec: number;
+  bpm: number;
+  musicalKey: MusicalKey;
   masterVolumeDb: number;
-  dockOpen: boolean;
-  getMasterLevel: () => number;
-  onSkipStart: () => void;
+  masterLevel: number; // 0..1
   onTogglePlay: () => void;
-  onToggleRecord: () => void;
+  onSkipStart: () => void;
+  onSkipEnd: () => void;
   onToggleLoop: () => void;
   onToggleMetronome: () => void;
-  onMasterVolumeChange: (db: number) => void;
-  onToggleDock: () => void;
+  onChangeZoom: (pxPerSec: number) => void;
+  onChangeBpm: (bpm: number) => void;
+  onChangeKey: (key: MusicalKey) => void;
+  onChangeMasterVolumeDb: (db: number) => void;
 }
 
 export function TransportBar({
+  sessionTitle,
+  trackCount,
   isPlaying,
   isRecording,
   currentTimeSec,
   totalDurationSec,
-  bpm,
   loopEnabled,
   metronomeEnabled,
+  zoomPxPerSec,
+  bpm,
+  musicalKey,
   masterVolumeDb,
-  dockOpen,
-  getMasterLevel,
-  onSkipStart,
+  masterLevel,
   onTogglePlay,
-  onToggleRecord,
+  onSkipStart,
+  onSkipEnd,
   onToggleLoop,
   onToggleMetronome,
-  onMasterVolumeChange,
-  onToggleDock,
+  onChangeZoom,
+  onChangeBpm,
+  onChangeKey,
+  onChangeMasterVolumeDb,
 }: TransportBarProps) {
-  const meterCanvasRef = useRef<HTMLCanvasElement | null>(null);
-
-  useEffect(() => {
-    let rafId = 0;
-    const draw = () => {
-      const canvas = meterCanvasRef.current;
-      if (canvas) {
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          const { width, height } = canvas;
-          ctx.clearRect(0, 0, width, height);
-          const lvl = isPlaying ? Math.max(0.06, getMasterLevel()) : getMasterLevel();
-          const bars = 22;
-          const gap = 2;
-          const barW = Math.max(2, (width - gap * (bars - 1)) / bars);
-          const lit = Math.round(lvl * bars);
-          for (let i = 0; i < bars; i += 1) {
-            const x = i * (barW + gap);
-            const isLit = i < lit;
-            if (!isLit) {
-              ctx.fillStyle = 'rgba(148, 163, 184, 0.22)';
-            } else if (i > bars * 0.82) {
-              ctx.fillStyle = '#ef4444';
-            } else if (i > bars * 0.62) {
-              ctx.fillStyle = '#f59e0b';
-            } else {
-              ctx.fillStyle = '#10b981';
-            }
-            ctx.beginPath();
-            ctx.roundRect(x, 3, barW, height - 6, 1.5);
-            ctx.fill();
-          }
-        }
-      }
-      rafId = requestAnimationFrame(draw);
-    };
-    rafId = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(rafId);
-  }, [isPlaying, getMasterLevel]);
-
-  const beatFloat = (currentTimeSec * Math.max(40, bpm)) / 60;
-  const barNum = Math.floor(beatFloat / 4) + 1;
-  const beatNum = Math.floor(beatFloat % 4) + 1;
+  const zoomPct = Math.round((zoomPxPerSec / 18) * 100);
+  const meterPct = Math.round(Math.min(100, Math.max(0, masterLevel * 100)));
 
   return (
-    <footer className="as-transport-bar" aria-label="Playback Transport">
-      <div className="as-transport-left">
-        <button
-          id="audio-transport-skip-start"
-          type="button"
-          className="as-icon-btn"
-          onClick={onSkipStart}
-          title="Skip to start (Home)"
-          aria-label="Skip to start"
-        >
-          <SkipBack size={15} />
-        </button>
-
-        <button
-          id="audio-transport-play-btn"
-          type="button"
-          className={`as-play-btn ${isPlaying ? 'playing' : ''}`}
-          onClick={onTogglePlay}
-          title="Play / Pause (Space)"
-          aria-label={isPlaying ? 'Pause' : 'Play'}
-        >
-          {isPlaying ? <Pause size={16} /> : <Play size={16} />}
-        </button>
-
-        <button
-          id="audio-transport-record-btn"
-          type="button"
-          className={`as-icon-btn as-rec-btn ${isRecording ? 'recording' : ''}`}
-          onClick={onToggleRecord}
-          title="Record Microphone to active track"
-          aria-pressed={isRecording}
-        >
-          <Mic size={15} />
-        </button>
-
-        <button
-          id="audio-transport-loop-btn"
-          type="button"
-          className={`as-icon-btn ${loopEnabled ? 'active' : ''}`}
-          onClick={onToggleLoop}
-          title="Toggle Loop Region"
-          aria-pressed={loopEnabled}
-        >
-          <Repeat size={14} />
-        </button>
-
-        <button
-          id="audio-transport-metronome-btn"
-          type="button"
-          className={`as-icon-btn ${metronomeEnabled ? 'active' : ''}`}
-          onClick={onToggleMetronome}
-          title="Toggle Metronome Click"
-          aria-pressed={metronomeEnabled}
-        >
-          <Timer size={14} />
-        </button>
-      </div>
-
-      <div className="as-transport-center">
-        <div className="as-timecode-display mono" aria-label="Timecode">
-          <span className="as-tc-main">{formatTimecode(currentTimeSec)}</span>
-          <span className="as-tc-sep">/</span>
-          <span className="as-tc-total">{formatTimecode(totalDurationSec)}</span>
-          <span className="as-tc-bar">
-            Bar {barNum}.{beatNum}
-          </span>
+    <footer className="audio-transport-bar" aria-label="Playback transport">
+      {/* Left: Session info */}
+      <div className="audio-transport-left">
+        <span className="audio-transport-badge" aria-hidden="true">
+          <AudioWaveform size={15} />
+        </span>
+        <div className="audio-transport-meta">
+          <div className="audio-transport-title">{sessionTitle || 'Untitled Session'}</div>
+          <div className="audio-transport-sub">
+            {trackCount} {trackCount === 1 ? 'track' : 'tracks'} ·{' '}
+            {isRecording ? 'Recording' : isPlaying ? 'Playing' : 'Ready'}
+          </div>
         </div>
       </div>
 
-      <div className="as-transport-right">
-        <div className="as-master-meter-wrap" title="Master output level">
-          <Volume2 size={14} className="as-muted-icon" />
+      {/* Center: Transport buttons + crisp timecode */}
+      <div className="audio-transport-center">
+        <div className="audio-transport-controls">
+          <button
+            id="audio-transport-loop"
+            type="button"
+            className={`audio-transport-icon-btn ${loopEnabled ? 'active' : ''}`}
+            onClick={onToggleLoop}
+            title="Toggle Loop"
+            aria-label="Toggle Loop"
+            aria-pressed={loopEnabled}
+          >
+            <Repeat size={15} />
+          </button>
+
+          <button
+            id="audio-transport-skip-start"
+            type="button"
+            className="audio-transport-icon-btn"
+            onClick={onSkipStart}
+            title="Skip to start"
+            aria-label="Skip to start"
+          >
+            <SkipBack size={15} />
+          </button>
+
+          <button
+            id="audio-transport-play"
+            type="button"
+            className={`audio-play-btn ${isPlaying ? 'playing' : ''}`}
+            onClick={onTogglePlay}
+            title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
+            aria-label={isPlaying ? 'Pause' : 'Play'}
+          >
+            {isPlaying ? <Pause size={17} /> : <Play size={17} fill="currentColor" />}
+          </button>
+
+          <button
+            id="audio-transport-skip-end"
+            type="button"
+            className="audio-transport-icon-btn"
+            onClick={onSkipEnd}
+            title="Skip to end"
+            aria-label="Skip to end"
+          >
+            <SkipForward size={15} />
+          </button>
+
+          <button
+            id="audio-transport-metronome"
+            type="button"
+            className={`audio-transport-icon-btn ${metronomeEnabled ? 'active' : ''}`}
+            onClick={onToggleMetronome}
+            title="Toggle Metronome"
+            aria-label="Toggle Metronome"
+            aria-pressed={metronomeEnabled}
+          >
+            <Metronome size={15} />
+          </button>
+        </div>
+
+        <div id="audio-timecode" className="audio-timecode mono">
+          <span>{formatTimecode(currentTimeSec)}</span>
+          <span className="audio-timecode-sep">/</span>
+          <span className="audio-timecode-total">{formatTimecode(totalDurationSec)}</span>
+        </div>
+      </div>
+
+      {/* Right: Zoom, Tempo, Key, Master Meter + dB */}
+      <div className="audio-transport-right">
+        <div className="audio-transport-zoom">
           <input
-            id="audio-master-volume"
+            id="audio-transport-zoom-slider"
+            type="range"
+            min={10}
+            max={90}
+            step={1}
+            value={zoomPxPerSec}
+            onChange={(e) => onChangeZoom(Number(e.target.value))}
+            className="audio-range compact"
+            aria-label="Timeline zoom"
+          />
+          <span className="mono audio-zoom-readout">{zoomPct}%</span>
+        </div>
+
+        <div className="audio-transport-stat">
+          <span className="audio-stat-label">TEMPO</span>
+          <label className="audio-tempo-input-wrap">
+            <input
+              id="audio-bpm-input"
+              type="number"
+              min={40}
+              max={240}
+              value={bpm}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                if (Number.isFinite(v)) onChangeBpm(Math.max(40, Math.min(240, Math.round(v))));
+              }}
+              aria-label="Tempo BPM"
+            />
+            <span>BPM</span>
+          </label>
+        </div>
+
+        <div className="audio-transport-stat">
+          <span className="audio-stat-label">KEY</span>
+          <select
+            id="audio-key-select"
+            className="audio-key-select"
+            value={musicalKey}
+            onChange={(e) => onChangeKey(e.target.value as MusicalKey)}
+            aria-label="Musical key"
+          >
+            {MUSICAL_KEYS.map((k) => (
+              <option key={k} value={k}>
+                {k}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="audio-master-meter-group">
+          <div className="audio-master-meter-bars" aria-hidden="true">
+            <div className="audio-master-meter-bar">
+              <div
+                className="audio-master-meter-fill"
+                style={{ width: `${Math.max(isPlaying ? 18 : 0, meterPct)}%` }}
+              />
+            </div>
+            <div className="audio-master-meter-bar">
+              <div
+                className="audio-master-meter-fill"
+                style={{ width: `${Math.max(isPlaying ? 14 : 0, Math.round(meterPct * 0.92))}%` }}
+              />
+            </div>
+          </div>
+          <input
+            id="audio-master-vol-slider"
             type="range"
             min={-36}
             max={6}
             step={0.5}
             value={masterVolumeDb}
-            onChange={(e) => onMasterVolumeChange(Number(e.target.value))}
-            className="as-range as-range-sm"
-            aria-label="Master Volume dB"
+            onChange={(e) => onChangeMasterVolumeDb(Number(e.target.value))}
+            className="audio-range compact audio-master-slider"
+            aria-label="Master Volume"
           />
-          <span className="as-db-readout mono">
-            {masterVolumeDb > 0 ? `+${masterVolumeDb}` : masterVolumeDb}dB
-          </span>
-          <canvas
-            ref={meterCanvasRef}
-            width={118}
-            height={18}
-            className="as-meter-canvas"
-            aria-label="Master volume meter"
-          />
+          <span className="mono audio-master-db">{masterVolumeDb.toFixed(1)} dB</span>
         </div>
-
-        <button
-          id="audio-toggle-instruments-dock"
-          type="button"
-          className={`as-btn as-btn-subtle ${dockOpen ? 'active' : ''}`}
-          onClick={onToggleDock}
-          aria-expanded={dockOpen}
-          title="Toggle Playable Synth Keyboard, 16-Step Drum Machine & Mic Recorder"
-        >
-          <Piano size={14} />
-          <span>Synth &amp; Drums</span>
-        </button>
       </div>
     </footer>
   );

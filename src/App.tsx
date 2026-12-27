@@ -49,6 +49,14 @@ export function App() {
             </Suspense>
           }
         />
+        <Route
+          path="audio"
+          element={
+            <Suspense fallback={<RouteLoading />}>
+              <AudioPage />
+            </Suspense>
+          }
+        />
         <Route element={<StudioLayout />}>
           <Route index element={<StudioHome />} />
           <Route
@@ -134,14 +142,6 @@ export function App() {
             element={
               <Suspense fallback={<RouteLoading />}>
                 <PhotoPage />
-              </Suspense>
-            }
-          />
-          <Route
-            path="audio"
-            element={
-              <Suspense fallback={<RouteLoading />}>
-                <AudioPage />
               </Suspense>
             }
           />

@@ -1,242 +1,111 @@
-export type WorkspaceView = 'create' | 'timeline' | 'lyrics';
-export type LeftRailTab = 'library' | 'ai' | 'tracks';
-export type BottomDockTab = 'synth' | 'drums' | 'mic';
+export type AudioRailTab = 'tracks' | 'library' | 'record' | 'eq' | 'effects' | 'mixer';
+
+export type TrackKind =
+  | 'audio'
+  | 'vocal'
+  | 'instrument'
+  | 'drums'
+  | 'bass'
+  | 'synth'
+  | 'keys';
+
+export const TRACK_KIND_META: Record<
+  TrackKind,
+  { label: string; typeLabel: string; color: string; defaultName: string }
+> = {
+  vocal: { label: 'Vocal', typeLabel: 'Audio', color: '#7c6ff7', defaultName: 'Vocal Take' },
+  instrument: { label: 'Instrument', typeLabel: 'Instrument', color: '#22d3ee', defaultName: 'Guitar' },
+  drums: { label: 'Drums', typeLabel: 'Drum Kit', color: '#a855f7', defaultName: 'Drums' },
+  bass: { label: 'Bass', typeLabel: 'Bass', color: '#3b82f6', defaultName: 'Bass' },
+  synth: { label: 'Synth', typeLabel: 'Instrument', color: '#eab308', defaultName: 'Synth' },
+  keys: { label: 'Keys', typeLabel: 'Instrument', color: '#10b981', defaultName: 'Keys' },
+  audio: { label: 'Audio', typeLabel: 'Audio', color: '#06b6d4', defaultName: 'Audio Track' },
+};
 
 export type MusicalKey =
+  | 'B Minor'
   | 'C Major'
   | 'A Minor'
   | 'G Major'
   | 'E Minor'
   | 'D Major'
-  | 'B Minor'
   | 'F Major'
   | 'D Minor'
+  | 'Eb Minor'
+  | 'F# Minor'
   | 'Bb Major'
-  | 'Eb Major'
-  | 'Ab Major'
-  | 'F# Minor';
+  | 'Ab Major';
 
 export const MUSICAL_KEYS: MusicalKey[] = [
+  'B Minor',
   'C Major',
   'A Minor',
   'G Major',
   'E Minor',
   'D Major',
-  'B Minor',
   'F Major',
   'D Minor',
-  'Bb Major',
-  'Eb Major',
-  'Ab Major',
+  'Eb Minor',
   'F# Minor',
+  'Bb Major',
+  'Ab Major',
 ];
 
-export type TimeSignature = '4/4' | '3/4' | '6/8';
-export const TIME_SIGNATURES: TimeSignature[] = ['4/4', '3/4', '6/8'];
+export type EqFilterType = 'lowcut' | 'lowshelf' | 'bell' | 'highshelf' | 'highcut';
+export type EqMidSideMode = 'mid' | 'stereo' | 'side';
+export type EqPresetId =
+  | 'default'
+  | 'vocal-clarity'
+  | 'warm-bass'
+  | 'podcast-voice'
+  | 'bright-air'
+  | 'low-cut-cleanup'
+  | 'reset';
 
-export type SectionType =
-  | 'intro'
-  | 'verse'
-  | 'pre-chorus'
-  | 'chorus'
-  | 'bridge'
-  | 'outro';
-
-export interface SectionBlock {
-  id: string;
-  type: SectionType;
-  label: string;
-  startSec: number;
-  endSec: number;
-  color: string;
-}
-
-export const SECTION_COLORS: Record<SectionType, string> = {
-  intro: '#0ea5e9',
-  verse: '#6366f1',
-  'pre-chorus': '#f59e0b',
-  chorus: '#ec4899',
-  bridge: '#14b8a6',
-  outro: '#8b5cf6',
-};
-
-export const SECTION_TAGS: { type: SectionType; tag: string; label: string }[] = [
-  { type: 'intro', tag: '[Intro]', label: 'Intro' },
-  { type: 'verse', tag: '[Verse]', label: 'Verse' },
-  { type: 'pre-chorus', tag: '[Pre-Chorus]', label: 'Pre-Chorus' },
-  { type: 'chorus', tag: '[Chorus]', label: 'Chorus' },
-  { type: 'bridge', tag: '[Bridge]', label: 'Bridge' },
-  { type: 'outro', tag: '[Outro]', label: 'Outro' },
-];
-
-export type TrackKind = 'audio' | 'instrument' | 'drums' | 'vocal';
-
-export type SynthPresetId =
-  | 'electric-piano'
-  | 'warm-pad'
-  | 'pluck'
-  | 'bass'
-  | 'saw-lead';
-
-export const SYNTH_PRESETS: { id: SynthPresetId; label: string; desc: string }[] = [
-  { id: 'electric-piano', label: 'Electric Piano', desc: 'Warm Rhodes bell tine' },
-  { id: 'warm-pad', label: 'Warm Pad', desc: 'Lush stereo analog swell' },
-  { id: 'pluck', label: 'Pluck', desc: 'Crisp resonant synth pluck' },
-  { id: 'bass', label: 'Bass', desc: 'Deep sub + punchy saw' },
-  { id: 'saw-lead', label: 'Saw Lead', desc: 'Bright detuned supersaw' },
-];
-
-export type DrumLaneId = 'kick' | 'snare' | 'clap' | 'hihat' | 'openhat' | 'perc';
-
-export const DRUM_LANES: { id: DrumLaneId; label: string; short: string; color: string }[] = [
-  { id: 'kick', label: 'Kick', short: 'KK', color: '#ef4444' },
-  { id: 'snare', label: 'Snare', short: 'SN', color: '#f59e0b' },
-  { id: 'clap', label: 'Clap', short: 'CP', color: '#ec4899' },
-  { id: 'hihat', label: 'Hi-Hat', short: 'HH', color: '#06b6d4' },
-  { id: 'openhat', label: 'Open Hat', short: 'OH', color: '#3b82f6' },
-  { id: 'perc', label: 'Perc', short: 'PC', color: '#8b5cf6' },
-];
-
-export interface DrumPattern {
+export interface EqBand {
+  id: number; // 1..6
   enabled: boolean;
-  swing: number; // 0..0.5
-  steps: Record<DrumLaneId, number[]>; // 16 steps of velocity 0..1
+  freq: number; // 20..20000 Hz
+  gainDb: number; // -12..+12 dB
+  q: number; // 0.2..12
+  type: EqFilterType;
 }
 
-export type FxPresetId =
-  | 'flat'
-  | 'clean-vocal'
-  | 'radio'
-  | 'warm-lofi'
-  | 'wide-master'
-  | 'punchy-drums';
+export interface ProEqConfig {
+  enabled: boolean;
+  preset: EqPresetId;
+  mode: EqMidSideMode;
+  gainMatch: boolean;
+  liveAnalyzer: boolean;
+  bands: EqBand[];
+  dynamicsEnabled: boolean;
+  dynamicsThreshold: number; // -48..0 dB
+  dynamicsRatio: number; // 1..20
+  dynamicsAttack: number; // 0.001..0.2 s
+  dynamicsRelease: number; // 0.02..1.0 s
+  bassCompEnabled: boolean;
+  bassCompFreq: number; // 40..300 Hz
+  bassCompAmount: number; // 0..100 %
+  monoFreq: number; // 0..400 Hz
+  stereoWidth: number; // 0..200 %
+  hfCompEnabled: boolean;
+  hfCompFreq: number; // 2000..16000 Hz
+  hfCompAmount: number; // 0..100 %
+  limiterEnabled: boolean;
+}
 
 export interface TrackFxConfig {
-  preset: FxPresetId;
-  eqLowDb: number; // -12..+12
-  eqMidDb: number; // -12..+12
-  eqHighDb: number; // -12..+12
-  compEnabled: boolean;
-  compThreshold: number; // -40..0 dB
-  compRatio: number; // 1..12
   reverbMix: number; // 0..1
   delayMix: number; // 0..1
-  delayTime: number; // 0.06..0.75 s
-  saturation: number; // 0..1
+  delayTime: number; // 0.05..0.85 s
+  compAmount: number; // 0..1
+  compThreshold: number; // -42..0 dB
+  compRatio: number; // 1..12
   chorusMix: number; // 0..1
-}
-
-export const FX_PRESET_MAP: Record<FxPresetId, { label: string; config: TrackFxConfig }> = {
-  flat: {
-    label: 'Bypass',
-    config: {
-      preset: 'flat',
-      eqLowDb: 0,
-      eqMidDb: 0,
-      eqHighDb: 0,
-      compEnabled: false,
-      compThreshold: -18,
-      compRatio: 3,
-      reverbMix: 0,
-      delayMix: 0,
-      delayTime: 0.25,
-      saturation: 0,
-      chorusMix: 0,
-    },
-  },
-  'clean-vocal': {
-    label: 'Clean Vocal',
-    config: {
-      preset: 'clean-vocal',
-      eqLowDb: -3,
-      eqMidDb: 2.5,
-      eqHighDb: 3.5,
-      compEnabled: true,
-      compThreshold: -22,
-      compRatio: 4,
-      reverbMix: 0.18,
-      delayMix: 0.08,
-      delayTime: 0.24,
-      saturation: 0.08,
-      chorusMix: 0.06,
-    },
-  },
-  radio: {
-    label: 'Radio',
-    config: {
-      preset: 'radio',
-      eqLowDb: -8,
-      eqMidDb: 6,
-      eqHighDb: -5,
-      compEnabled: true,
-      compThreshold: -28,
-      compRatio: 8,
-      reverbMix: 0.05,
-      delayMix: 0.04,
-      delayTime: 0.16,
-      saturation: 0.45,
-      chorusMix: 0,
-    },
-  },
-  'warm-lofi': {
-    label: 'Warm Lo-Fi',
-    config: {
-      preset: 'warm-lofi',
-      eqLowDb: 3.5,
-      eqMidDb: -1.5,
-      eqHighDb: -5.5,
-      compEnabled: true,
-      compThreshold: -20,
-      compRatio: 3.5,
-      reverbMix: 0.34,
-      delayMix: 0.16,
-      delayTime: 0.375,
-      saturation: 0.38,
-      chorusMix: 0.28,
-    },
-  },
-  'wide-master': {
-    label: 'Wide Master',
-    config: {
-      preset: 'wide-master',
-      eqLowDb: 1.5,
-      eqMidDb: 0.5,
-      eqHighDb: 2.2,
-      compEnabled: true,
-      compThreshold: -16,
-      compRatio: 2.5,
-      reverbMix: 0.12,
-      delayMix: 0.05,
-      delayTime: 0.25,
-      saturation: 0.12,
-      chorusMix: 0.35,
-    },
-  },
-  'punchy-drums': {
-    label: 'Punchy Drums',
-    config: {
-      preset: 'punchy-drums',
-      eqLowDb: 4.5,
-      eqMidDb: -2,
-      eqHighDb: 3,
-      compEnabled: true,
-      compThreshold: -24,
-      compRatio: 6,
-      reverbMix: 0.08,
-      delayMix: 0,
-      delayTime: 0.2,
-      saturation: 0.28,
-      chorusMix: 0,
-    },
-  },
-};
-
-export interface MidiNote {
-  id: string;
-  pitch: number; // MIDI note number (e.g. 60 = C4)
-  startBeat: number;
-  durationBeats: number;
-  velocity: number; // 0..1
+  limiterEnabled: boolean;
+  limiterCeiling: number; // -12..0 dB
+  noiseGateEnabled: boolean;
+  noiseGateThreshold: number; // -80..-10 dB
 }
 
 export interface AudioClip {
@@ -248,15 +117,9 @@ export interface AudioClip {
   durationSec: number;
   trimOffsetSec: number;
   sourceDurationSec: number;
-  fadeInSec: number;
-  fadeOutSec: number;
-  gainDb: number; // -24..+12
-  pitchSemitones: number; // -12..+12
-  playbackRate: number; // 0.5..2.0
-  reversed: boolean;
+  gainDb: number;
   color: string;
   peaks: number[];
-  midiNotes?: MidiNote[];
 }
 
 export interface DawTrack {
@@ -264,108 +127,179 @@ export interface DawTrack {
   name: string;
   kind: TrackKind;
   color: string;
-  volumeDb: number; // -36..+6
+  volumeDb: number; // -60..+12
   pan: number; // -1..+1
   muted: boolean;
   solo: boolean;
-  recordArmed: boolean;
-  locked: boolean;
-  synthPreset?: SynthPresetId;
+  armed: boolean;
+  sampleRate: number;
+  bitDepth: string;
   fx: TrackFxConfig;
+  eq: ProEqConfig;
 }
 
-export interface LyricLine {
+export interface LibraryAssetItem {
   id: string;
-  text: string;
-  sectionTag?: string;
-  startSec: number | null;
-  endSec: number | null;
-}
-
-export interface LibraryTrackItem {
-  id: string;
-  assetId: string;
   name: string;
-  category: string;
-  source: 'upload' | 'recorded' | 'procedural' | 'drive' | 'ai';
+  assetId: string;
+  category: 'Imported' | 'Recorded' | 'Loops' | 'Drums' | 'Chords' | 'Melody' | 'SFX';
   durationSec: number;
   bpm: number;
-  musicalKey?: MusicalKey;
-  starred: boolean;
+  color: string;
   peaks: number[];
   createdAt: number;
-  mime?: string;
 }
-
-export interface StyleConsistencyPreset {
-  id: string;
-  label: string;
-  tags: string;
-  vocalStyle: string;
-}
-
-export const DEFAULT_STYLE_PRESETS: StyleConsistencyPreset[] = [
-  {
-    id: 'indie-pop',
-    label: 'Warm Indie Pop',
-    tags: 'dreamy guitars, analog synth, intimate vocals, crisp snare',
-    vocalStyle: 'Airy Indie Lead',
-  },
-  {
-    id: 'lofi-tape',
-    label: 'Lo-Fi Dusty Tape',
-    tags: 'rhodes chords, vinyl warmth, boom bap drums, chill 85-120bpm',
-    vocalStyle: 'Soft Whisper Hook',
-  },
-  {
-    id: 'synthwave',
-    label: 'Synthwave Neon',
-    tags: 'arpeggiated Juno bass, gated reverb snare, retro pads',
-    vocalStyle: 'Vocoder + Falsetto',
-  },
-  {
-    id: 'cinematic',
-    label: 'Cinematic Pulse',
-    tags: 'wide strings, braaam sub, pulsing ostinato, trailer dynamics',
-    vocalStyle: 'Ethereal Choir',
-  },
-  {
-    id: 'modern-trap',
-    label: 'Modern 808 Trap',
-    tags: 'sliding 808 sub, crisp hi-hat rolls, dark bell melody',
-    vocalStyle: 'Melodic Rap Flow',
-  },
-  {
-    id: 'acoustic-folk',
-    label: 'Acoustic Folk',
-    tags: 'fingerpicked guitar, warm room mic, subtle brush drums',
-    vocalStyle: 'Close Studio Vocal',
-  },
-];
 
 export interface AudioStudioProjectState {
-  schemaVersion: number;
+  schemaVersion: 3;
   bpm: number;
   musicalKey: MusicalKey;
-  timeSignature: TimeSignature;
-  masterVolumeDb: number;
+  zoomPxPerSec: number; // 10..120
+  snapEnabled: boolean;
   loopEnabled: boolean;
   loopStartSec: number;
   loopEndSec: number;
   metronomeEnabled: boolean;
-  snapEnabled: boolean;
-  activeView: WorkspaceView;
+  masterVolumeDb: number;
+  masterEq: ProEqConfig;
   tracks: DawTrack[];
   clips: AudioClip[];
-  sections: SectionBlock[];
-  drumPattern: DrumPattern;
-  lyrics: LyricLine[];
-  libraryItems: LibraryTrackItem[];
-  customStylePresets: StyleConsistencyPreset[];
+  library: LibraryAssetItem[];
+}
+
+export const EQ_PRESET_LABELS: Record<EqPresetId, string> = {
+  default: 'Default',
+  'vocal-clarity': 'Vocal Clarity',
+  'warm-bass': 'Warm Bass',
+  'podcast-voice': 'Podcast Voice',
+  'bright-air': 'Bright Air',
+  'low-cut-cleanup': 'Low-Cut Cleanup',
+  reset: 'Reset (Flat)',
+};
+
+export function createDefaultEqBands(): EqBand[] {
+  return [
+    { id: 1, enabled: true, freq: 72, gainDb: 1.8, q: 0.9, type: 'lowshelf' },
+    { id: 2, enabled: true, freq: 210, gainDb: -2.4, q: 1.4, type: 'bell' },
+    { id: 3, enabled: true, freq: 580, gainDb: 1.6, q: 1.1, type: 'bell' },
+    { id: 4, enabled: true, freq: 1850, gainDb: 2.2, q: 1.2, type: 'bell' },
+    { id: 5, enabled: true, freq: 4200, gainDb: 0.6, q: 1.4, type: 'bell' },
+    { id: 6, enabled: true, freq: 9800, gainDb: 2.0, q: 0.85, type: 'highshelf' },
+  ];
+}
+
+export function createFlatEqBands(): EqBand[] {
+  return [
+    { id: 1, enabled: true, freq: 65, gainDb: 0, q: 0.85, type: 'lowshelf' },
+    { id: 2, enabled: true, freq: 200, gainDb: 0, q: 1.2, type: 'bell' },
+    { id: 3, enabled: true, freq: 600, gainDb: 0, q: 1.2, type: 'bell' },
+    { id: 4, enabled: true, freq: 2000, gainDb: 0, q: 1.2, type: 'bell' },
+    { id: 5, enabled: true, freq: 5000, gainDb: 0, q: 1.2, type: 'bell' },
+    { id: 6, enabled: true, freq: 10000, gainDb: 0, q: 0.85, type: 'highshelf' },
+  ];
+}
+
+export function createDefaultProEq(preset: EqPresetId = 'default'): ProEqConfig {
+  const base: ProEqConfig = {
+    enabled: true,
+    preset,
+    mode: 'stereo',
+    gainMatch: false,
+    liveAnalyzer: true,
+    bands: createDefaultEqBands(),
+    dynamicsEnabled: false,
+    dynamicsThreshold: -18,
+    dynamicsRatio: 4,
+    dynamicsAttack: 0.01,
+    dynamicsRelease: 0.16,
+    bassCompEnabled: false,
+    bassCompFreq: 158,
+    bassCompAmount: 25,
+    monoFreq: 115,
+    stereoWidth: 100,
+    hfCompEnabled: false,
+    hfCompFreq: 5200,
+    hfCompAmount: 20,
+    limiterEnabled: true,
+  };
+  return applyEqPreset(base, preset);
+}
+
+export function applyEqPreset(eq: ProEqConfig, preset: EqPresetId): ProEqConfig {
+  const map: Record<EqPresetId, EqBand[]> = {
+    default: createDefaultEqBands(),
+    reset: createFlatEqBands(),
+    'vocal-clarity': [
+      { id: 1, enabled: true, freq: 85, gainDb: -4.5, q: 0.9, type: 'lowcut' },
+      { id: 2, enabled: true, freq: 220, gainDb: -2.8, q: 1.6, type: 'bell' },
+      { id: 3, enabled: true, freq: 950, gainDb: 1.0, q: 1.1, type: 'bell' },
+      { id: 4, enabled: true, freq: 2800, gainDb: 3.6, q: 1.3, type: 'bell' },
+      { id: 5, enabled: true, freq: 6200, gainDb: 2.2, q: 1.5, type: 'bell' },
+      { id: 6, enabled: true, freq: 11500, gainDb: 3.0, q: 0.8, type: 'highshelf' },
+    ],
+    'warm-bass': [
+      { id: 1, enabled: true, freq: 55, gainDb: 4.5, q: 0.85, type: 'lowshelf' },
+      { id: 2, enabled: true, freq: 130, gainDb: 3.2, q: 1.1, type: 'bell' },
+      { id: 3, enabled: true, freq: 420, gainDb: -2.4, q: 1.4, type: 'bell' },
+      { id: 4, enabled: true, freq: 1600, gainDb: -1.0, q: 1.2, type: 'bell' },
+      { id: 5, enabled: true, freq: 4500, gainDb: -2.0, q: 1.0, type: 'bell' },
+      { id: 6, enabled: true, freq: 10000, gainDb: -3.2, q: 0.8, type: 'highshelf' },
+    ],
+    'podcast-voice': [
+      { id: 1, enabled: true, freq: 95, gainDb: -6.0, q: 0.9, type: 'lowcut' },
+      { id: 2, enabled: true, freq: 185, gainDb: 2.0, q: 1.3, type: 'bell' },
+      { id: 3, enabled: true, freq: 480, gainDb: -2.6, q: 1.8, type: 'bell' },
+      { id: 4, enabled: true, freq: 2400, gainDb: 3.2, q: 1.2, type: 'bell' },
+      { id: 5, enabled: true, freq: 5800, gainDb: 1.8, q: 1.4, type: 'bell' },
+      { id: 6, enabled: true, freq: 12000, gainDb: 1.2, q: 0.9, type: 'highshelf' },
+    ],
+    'bright-air': [
+      { id: 1, enabled: true, freq: 70, gainDb: -1.5, q: 0.85, type: 'lowshelf' },
+      { id: 2, enabled: true, freq: 250, gainDb: -1.2, q: 1.3, type: 'bell' },
+      { id: 3, enabled: true, freq: 1000, gainDb: 0.5, q: 1.1, type: 'bell' },
+      { id: 4, enabled: true, freq: 3400, gainDb: 2.8, q: 1.1, type: 'bell' },
+      { id: 5, enabled: true, freq: 7200, gainDb: 4.0, q: 1.0, type: 'bell' },
+      { id: 6, enabled: true, freq: 13000, gainDb: 5.2, q: 0.75, type: 'highshelf' },
+    ],
+    'low-cut-cleanup': [
+      { id: 1, enabled: true, freq: 110, gainDb: -9.0, q: 0.9, type: 'lowcut' },
+      { id: 2, enabled: true, freq: 240, gainDb: -3.2, q: 1.5, type: 'bell' },
+      { id: 3, enabled: true, freq: 750, gainDb: 0, q: 1.2, type: 'bell' },
+      { id: 4, enabled: true, freq: 2200, gainDb: 0.8, q: 1.2, type: 'bell' },
+      { id: 5, enabled: true, freq: 5500, gainDb: 0.4, q: 1.2, type: 'bell' },
+      { id: 6, enabled: true, freq: 14000, gainDb: 0, q: 0.85, type: 'highshelf' },
+    ],
+  };
+
+  return {
+    ...eq,
+    preset,
+    bands: (map[preset] ?? createFlatEqBands()).map((b) => ({ ...b })),
+  };
+}
+
+export function createDefaultFx(overrides?: Partial<TrackFxConfig>): TrackFxConfig {
+  return {
+    reverbMix: 0,
+    delayMix: 0,
+    delayTime: 0.25,
+    compAmount: 0,
+    compThreshold: -18,
+    compRatio: 3.5,
+    chorusMix: 0,
+    limiterEnabled: false,
+    limiterCeiling: -1.0,
+    noiseGateEnabled: false,
+    noiseGateThreshold: -48,
+    ...overrides,
+  };
 }
 
 export function createId(prefix: string): string {
-  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
+  }
+  return `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
 export function dbToLinear(db: number): number {
@@ -373,282 +307,350 @@ export function dbToLinear(db: number): number {
   return Math.pow(10, db / 20);
 }
 
-export function formatTimecode(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds < 0) return '00:00.00';
-  const mins = Math.floor(seconds / 60);
-  const secs = Math.floor(seconds % 60);
-  const cs = Math.floor((seconds % 1) * 100);
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
+export function formatTimecode(sec: number): string {
+  const safe = Math.max(0, Number.isFinite(sec) ? sec : 0);
+  const mins = Math.floor(safe / 60);
+  const rem = safe - mins * 60;
+  const wholeSecs = Math.floor(rem);
+  const ms = Math.floor((rem - wholeSecs) * 1000);
+  return `${String(mins).padStart(2, '0')}:${String(wholeSecs).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
 }
 
-export function createDefaultDrumPattern(): DrumPattern {
-  return {
-    enabled: false,
-    swing: 0.08,
-    steps: {
-      kick: [1, 0, 0, 0, 0, 0, 0.85, 0, 1, 0, 0, 0, 0, 0, 0.7, 0],
-      snare: [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0],
-      clap: [0, 0, 0, 0, 0.85, 0, 0, 0, 0, 0, 0, 0, 0.9, 0, 0, 0.45],
-      hihat: [0.8, 0, 0.65, 0, 0.8, 0, 0.65, 0.4, 0.8, 0, 0.65, 0, 0.8, 0, 0.6, 0.5],
-      openhat: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.75, 0],
-      perc: [0, 0, 0, 0.5, 0, 0, 0, 0, 0, 0, 0.6, 0, 0, 0.4, 0, 0],
-    },
+export function formatShortTime(sec: number): string {
+  const safe = Math.max(0, Number.isFinite(sec) ? sec : 0);
+  const mins = Math.floor(safe / 60);
+  const wholeSecs = Math.floor(safe % 60);
+  return `${mins}:${String(wholeSecs).padStart(2, '0')}`;
+}
+
+export function generateSeededPeaks(seed: number, count = 96, style: 'vocal' | 'steady' | 'drums' | 'bass' | 'pad' | 'keys' = 'steady'): number[] {
+  const out: number[] = [];
+  let s = seed % 2147483647;
+  if (s <= 0) s += 2147483646;
+  const rand = () => {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
   };
-}
-
-export function createDefaultLyrics(): LyricLine[] {
-  return [
-    { id: 'lyr-1', text: '[Intro]', sectionTag: '[Intro]', startSec: 0, endSec: 2 },
-    { id: 'lyr-2', text: 'Midnight glow across the studio glass', startSec: 2, endSec: 5.5 },
-    { id: 'lyr-3', text: 'Chasing waveforms while the city sleeps', startSec: 5.5, endSec: 9 },
-    { id: 'lyr-4', text: '[Chorus]', sectionTag: '[Chorus]', startSec: 9, endSec: 10 },
-    { id: 'lyr-5', text: 'Turn the tempo up and let the rhythm breathe', startSec: 10, endSec: 13.5 },
-    { id: 'lyr-6', text: 'Every frequency is shining back at me', startSec: 13.5, endSec: 16 },
-  ];
-}
-
-export function createDefaultSections(): SectionBlock[] {
-  return [
-    { id: 'sec-intro', type: 'intro', label: 'Intro', startSec: 0, endSec: 4, color: SECTION_COLORS.intro },
-    { id: 'sec-verse', type: 'verse', label: 'Verse 1', startSec: 4, endSec: 10, color: SECTION_COLORS.verse },
-    { id: 'sec-chorus', type: 'chorus', label: 'Chorus', startSec: 10, endSec: 16, color: SECTION_COLORS.chorus },
-    { id: 'sec-outro', type: 'outro', label: 'Outro', startSec: 16, endSec: 20, color: SECTION_COLORS.outro },
-  ];
+  for (let i = 0; i < count; i += 1) {
+    const t = i / count;
+    let v = 0.35;
+    if (style === 'vocal') {
+      const phrase = Math.sin(t * Math.PI * 6) * 0.5 + 0.5;
+      v = (0.14 + phrase * 0.65) * (0.45 + rand() * 0.55);
+    } else if (style === 'drums') {
+      const hit = i % 6 === 0 ? 0.95 : i % 3 === 0 ? 0.62 : 0.16;
+      v = hit * (0.75 + rand() * 0.25);
+    } else if (style === 'bass') {
+      const groove = Math.sin(t * Math.PI * 10) * 0.35 + 0.55;
+      v = groove * (0.5 + rand() * 0.45);
+    } else if (style === 'pad') {
+      const swell = Math.sin(t * Math.PI * 2) * 0.3 + 0.52;
+      v = swell * (0.7 + rand() * 0.25);
+    } else if (style === 'keys') {
+      const arp = Math.abs(Math.sin(t * Math.PI * 14));
+      v = (0.2 + arp * 0.65) * (0.65 + rand() * 0.35);
+    } else {
+      v = (0.25 + Math.abs(Math.sin(t * Math.PI * 8)) * 0.55) * (0.6 + rand() * 0.4);
+    }
+    out.push(Number(Math.max(0.08, Math.min(1, v)).toFixed(3)));
+  }
+  return out;
 }
 
 export function createDefaultAudioProjectState(): AudioStudioProjectState {
+  const tracks: DawTrack[] = [
+    {
+      id: 'trk-vocal',
+      name: 'Vocal Take 1',
+      kind: 'vocal',
+      color: '#7c6ff7',
+      volumeDb: -2.4,
+      pan: 0,
+      muted: false,
+      solo: false,
+      armed: false,
+      sampleRate: 48000,
+      bitDepth: '32-bit float',
+      fx: createDefaultFx({ reverbMix: 0.2, delayMix: 0, compAmount: 0.35, chorusMix: 0 }),
+      eq: createDefaultProEq('vocal-clarity'),
+    },
+    {
+      id: 'trk-guitar',
+      name: 'Guitar',
+      kind: 'instrument',
+      color: '#22d3ee',
+      volumeDb: -4.1,
+      pan: -0.18,
+      muted: false,
+      solo: false,
+      armed: false,
+      sampleRate: 48000,
+      bitDepth: '32-bit float',
+      fx: createDefaultFx({ reverbMix: 0.16, delayMix: 0.14, compAmount: 0.2, chorusMix: 0.12 }),
+      eq: createDefaultProEq('default'),
+    },
+    {
+      id: 'trk-drums',
+      name: 'Drums',
+      kind: 'drums',
+      color: '#a855f7',
+      volumeDb: -6.0,
+      pan: 0,
+      muted: false,
+      solo: false,
+      armed: false,
+      sampleRate: 48000,
+      bitDepth: '32-bit float',
+      fx: createDefaultFx({ reverbMix: 0.08, delayMix: 0, compAmount: 0.45, chorusMix: 0 }),
+      eq: createDefaultProEq('default'),
+    },
+    {
+      id: 'trk-bass',
+      name: 'Bass',
+      kind: 'bass',
+      color: '#3b82f6',
+      volumeDb: -5.6,
+      pan: 0,
+      muted: false,
+      solo: false,
+      armed: false,
+      sampleRate: 48000,
+      bitDepth: '32-bit float',
+      fx: createDefaultFx({ reverbMix: 0, delayMix: 0, compAmount: 0.4, chorusMix: 0 }),
+      eq: createDefaultProEq('warm-bass'),
+    },
+    {
+      id: 'trk-synth',
+      name: 'Synth',
+      kind: 'synth',
+      color: '#eab308',
+      volumeDb: -4.8,
+      pan: 0.22,
+      muted: false,
+      solo: false,
+      armed: false,
+      sampleRate: 48000,
+      bitDepth: '32-bit float',
+      fx: createDefaultFx({ reverbMix: 0.28, delayMix: 0.2, compAmount: 0.15, chorusMix: 0.25 }),
+      eq: createDefaultProEq('bright-air'),
+    },
+    {
+      id: 'trk-keys',
+      name: 'Keys',
+      kind: 'keys',
+      color: '#10b981',
+      volumeDb: -3.2,
+      pan: -0.1,
+      muted: false,
+      solo: false,
+      armed: false,
+      sampleRate: 48000,
+      bitDepth: '32-bit float',
+      fx: createDefaultFx({ reverbMix: 0.22, delayMix: 0.08, compAmount: 0.2, chorusMix: 0.15 }),
+      eq: createDefaultProEq('default'),
+    },
+  ];
+
+  const clips: AudioClip[] = [
+    {
+      id: 'clip-vocal-1',
+      trackId: 'trk-vocal',
+      name: 'Vocal_Take1.wav',
+      assetId: 'proc-melody-pluck',
+      startSec: 0,
+      durationSec: 28,
+      trimOffsetSec: 0,
+      sourceDurationSec: 28,
+      gainDb: 0,
+      color: '#7c6ff7',
+      peaks: generateSeededPeaks(101, 96, 'vocal'),
+    },
+    {
+      id: 'clip-vocal-2',
+      trackId: 'trk-vocal',
+      name: 'Vocal_Take2.wav',
+      assetId: 'proc-melody-pluck',
+      startSec: 30,
+      durationSec: 26,
+      trimOffsetSec: 0,
+      sourceDurationSec: 26,
+      gainDb: 0,
+      color: '#7c6ff7',
+      peaks: generateSeededPeaks(202, 88, 'vocal'),
+    },
+    {
+      id: 'clip-guitar-1',
+      trackId: 'trk-guitar',
+      name: 'Guitar_1.wav',
+      assetId: 'proc-chord-rhodes',
+      startSec: 0,
+      durationSec: 52,
+      trimOffsetSec: 0,
+      sourceDurationSec: 52,
+      gainDb: 0,
+      color: '#22d3ee',
+      peaks: generateSeededPeaks(303, 120, 'steady'),
+    },
+    {
+      id: 'clip-drums-1',
+      trackId: 'trk-drums',
+      name: 'Drum_1.wav',
+      assetId: 'proc-drum-boombap',
+      startSec: 6,
+      durationSec: 48,
+      trimOffsetSec: 0,
+      sourceDurationSec: 48,
+      gainDb: 0,
+      color: '#a855f7',
+      peaks: generateSeededPeaks(404, 120, 'drums'),
+    },
+    {
+      id: 'clip-bass-1',
+      trackId: 'trk-bass',
+      name: 'Bass_1.wav',
+      assetId: 'proc-bass-sub',
+      startSec: 12,
+      durationSec: 42,
+      trimOffsetSec: 0,
+      sourceDurationSec: 42,
+      gainDb: 0,
+      color: '#3b82f6',
+      peaks: generateSeededPeaks(505, 110, 'bass'),
+    },
+    {
+      id: 'clip-synth-1',
+      trackId: 'trk-synth',
+      name: 'Synth_1.wav',
+      assetId: 'proc-chord-pad',
+      startSec: 0,
+      durationSec: 54,
+      trimOffsetSec: 0,
+      sourceDurationSec: 54,
+      gainDb: 0,
+      color: '#eab308',
+      peaks: generateSeededPeaks(606, 120, 'pad'),
+    },
+    {
+      id: 'clip-keys-1',
+      trackId: 'trk-keys',
+      name: 'Keys_1.wav',
+      assetId: 'proc-chord-rhodes',
+      startSec: 0,
+      durationSec: 54,
+      trimOffsetSec: 0,
+      sourceDurationSec: 54,
+      gainDb: 0,
+      color: '#10b981',
+      peaks: generateSeededPeaks(707, 120, 'keys'),
+    },
+  ];
+
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     bpm: 120,
-    musicalKey: 'C Major',
-    timeSignature: '4/4',
-    masterVolumeDb: 0,
+    musicalKey: 'B Minor',
+    zoomPxPerSec: 18,
+    snapEnabled: true,
     loopEnabled: false,
     loopStartSec: 0,
-    loopEndSec: 16,
+    loopEndSec: 56,
     metronomeEnabled: false,
-    snapEnabled: true,
-    activeView: 'timeline',
-    tracks: [
-      {
-        id: 'trk-drums',
-        name: 'Drum Kit',
-        kind: 'drums',
-        color: '#ef4444',
-        volumeDb: -1.5,
-        pan: 0,
-        muted: false,
-        solo: false,
-        recordArmed: false,
-        locked: false,
-        fx: { ...FX_PRESET_MAP['punchy-drums'].config },
-      },
-      {
-        id: 'trk-chords',
-        name: 'Warm Rhodes',
-        kind: 'instrument',
-        color: '#3b82f6',
-        volumeDb: -2.0,
-        pan: -0.1,
-        muted: false,
-        solo: false,
-        recordArmed: false,
-        locked: false,
-        synthPreset: 'electric-piano',
-        fx: { ...FX_PRESET_MAP['warm-lofi'].config },
-      },
-      {
-        id: 'trk-lead',
-        name: 'Lead / Vocal',
-        kind: 'vocal',
-        color: '#14b8a6',
-        volumeDb: 0,
-        pan: 0.08,
-        muted: false,
-        solo: false,
-        recordArmed: true,
-        locked: false,
-        synthPreset: 'pluck',
-        fx: { ...FX_PRESET_MAP['clean-vocal'].config },
-      },
-    ],
-    clips: [
-      {
-        id: 'clip-starter-drums',
-        trackId: 'trk-drums',
-        name: 'Boom Bap Groove 120',
-        assetId: 'proc-drum-boombap',
-        startSec: 0,
-        durationSec: 8,
-        trimOffsetSec: 0,
-        sourceDurationSec: 8,
-        fadeInSec: 0.02,
-        fadeOutSec: 0.1,
-        gainDb: 0,
-        pitchSemitones: 0,
-        playbackRate: 1,
-        reversed: false,
-        color: '#ef4444',
-        peaks: [0.92, 0.35, 0.55, 0.25, 0.88, 0.4, 0.65, 0.3, 0.94, 0.3, 0.58, 0.28, 0.9, 0.38, 0.72, 0.32, 0.92, 0.35, 0.55, 0.25, 0.88, 0.4, 0.65, 0.3, 0.94, 0.3, 0.58, 0.28, 0.9, 0.38, 0.72, 0.32],
-      },
-      {
-        id: 'clip-starter-drums-2',
-        trackId: 'trk-drums',
-        name: 'Boom Bap Groove 120',
-        assetId: 'proc-drum-boombap',
-        startSec: 8,
-        durationSec: 8,
-        trimOffsetSec: 0,
-        sourceDurationSec: 8,
-        fadeInSec: 0.02,
-        fadeOutSec: 0.2,
-        gainDb: 0,
-        pitchSemitones: 0,
-        playbackRate: 1,
-        reversed: false,
-        color: '#ef4444',
-        peaks: [0.92, 0.35, 0.55, 0.25, 0.88, 0.4, 0.65, 0.3, 0.94, 0.3, 0.58, 0.28, 0.9, 0.38, 0.72, 0.32, 0.92, 0.35, 0.55, 0.25, 0.88, 0.4, 0.65, 0.3, 0.94, 0.3, 0.58, 0.28, 0.9, 0.38, 0.72, 0.32],
-      },
-      {
-        id: 'clip-starter-chords',
-        trackId: 'trk-chords',
-        name: 'Neo-Soul Rhodes Cmaj9',
-        assetId: 'proc-chord-rhodes',
-        startSec: 0,
-        durationSec: 16,
-        trimOffsetSec: 0,
-        sourceDurationSec: 16,
-        fadeInSec: 0.25,
-        fadeOutSec: 0.6,
-        gainDb: 0,
-        pitchSemitones: 0,
-        playbackRate: 1,
-        reversed: false,
-        color: '#3b82f6',
-        peaks: [0.6, 0.72, 0.65, 0.52, 0.48, 0.68, 0.74, 0.58, 0.64, 0.76, 0.62, 0.54, 0.7, 0.78, 0.66, 0.42, 0.6, 0.72, 0.65, 0.52, 0.48, 0.68, 0.74, 0.58, 0.64, 0.76, 0.62, 0.54, 0.7, 0.78, 0.66, 0.42],
-      },
-      {
-        id: 'clip-starter-pluck',
-        trackId: 'trk-lead',
-        name: 'Shimmer Pluck Hook',
-        assetId: 'proc-melody-pluck',
-        startSec: 4,
-        durationSec: 12,
-        trimOffsetSec: 0,
-        sourceDurationSec: 12,
-        fadeInSec: 0.08,
-        fadeOutSec: 0.4,
-        gainDb: -1,
-        pitchSemitones: 0,
-        playbackRate: 1,
-        reversed: false,
-        color: '#14b8a6',
-        peaks: [0.45, 0.78, 0.32, 0.66, 0.84, 0.4, 0.55, 0.72, 0.35, 0.88, 0.48, 0.62, 0.45, 0.78, 0.32, 0.66, 0.84, 0.4, 0.55, 0.72, 0.35, 0.88, 0.48, 0.62],
-      },
-    ],
-    sections: createDefaultSections(),
-    drumPattern: createDefaultDrumPattern(),
-    lyrics: createDefaultLyrics(),
-    libraryItems: [],
-    customStylePresets: [],
+    masterVolumeDb: -6.0,
+    masterEq: createDefaultProEq('default'),
+    tracks,
+    clips,
+    library: [],
   };
 }
 
 export function normalizeAudioProjectState(raw: unknown): AudioStudioProjectState {
-  const def = createDefaultAudioProjectState();
-  if (!raw || typeof raw !== 'object') return def;
-  const r = raw as Record<string, unknown>;
-  // Gracefully migrate legacy AudioPage state (schemaVersion absent) into v2 DAW state
-  if (typeof r.schemaVersion !== 'number' || r.schemaVersion < 2 || !Array.isArray(r.tracks)) {
-    return def;
+  const fallback = createDefaultAudioProjectState();
+  if (!raw || typeof raw !== 'object') return fallback;
+  const r = raw as Partial<AudioStudioProjectState>;
+  if (r.schemaVersion !== 3 || !Array.isArray(r.tracks) || r.tracks.length === 0) {
+    return fallback;
   }
 
-  const bpm =
-    typeof r.bpm === 'number' && Number.isFinite(r.bpm)
-      ? Math.max(40, Math.min(240, Math.round(r.bpm)))
-      : def.bpm;
+  const tracks: DawTrack[] = r.tracks.map((t, idx) => {
+    const kind: TrackKind =
+      t.kind && t.kind in TRACK_KIND_META ? t.kind : 'audio';
+    const meta = TRACK_KIND_META[kind];
+    const eq: ProEqConfig =
+      t.eq && Array.isArray(t.eq.bands) && t.eq.bands.length === 6
+        ? {
+            ...createDefaultProEq('default'),
+            ...t.eq,
+            bands: t.eq.bands.map((b, bi) => ({
+              id: bi + 1,
+              enabled: b.enabled ?? true,
+              freq: Math.max(20, Math.min(20000, Number(b.freq) || 1000)),
+              gainDb: Math.max(-12, Math.min(12, Number(b.gainDb) || 0)),
+              q: Math.max(0.2, Math.min(12, Number(b.q) || 1.2)),
+              type: b.type ?? 'bell',
+            })),
+          }
+        : createDefaultProEq('default');
+    return {
+      id: t.id || `trk-${idx + 1}`,
+      name: t.name || meta.defaultName,
+      kind,
+      color: t.color || meta.color,
+      volumeDb: typeof t.volumeDb === 'number' ? t.volumeDb : -3,
+      pan: typeof t.pan === 'number' ? Math.max(-1, Math.min(1, t.pan)) : 0,
+      muted: Boolean(t.muted),
+      solo: Boolean(t.solo),
+      armed: Boolean(t.armed),
+      sampleRate: typeof t.sampleRate === 'number' ? t.sampleRate : 48000,
+      bitDepth: typeof t.bitDepth === 'string' ? t.bitDepth : '32-bit float',
+      fx: createDefaultFx(t.fx),
+      eq,
+    };
+  });
 
-  const musicalKey = MUSICAL_KEYS.includes(r.musicalKey as MusicalKey)
-    ? (r.musicalKey as MusicalKey)
-    : def.musicalKey;
-
-  const timeSignature = TIME_SIGNATURES.includes(r.timeSignature as TimeSignature)
-    ? (r.timeSignature as TimeSignature)
-    : def.timeSignature;
-
-  const activeView: WorkspaceView =
-    r.activeView === 'create' || r.activeView === 'timeline' || r.activeView === 'lyrics'
-      ? r.activeView
-      : 'timeline';
-
-  const tracks = Array.isArray(r.tracks) && r.tracks.length > 0
-    ? (r.tracks as DawTrack[]).map((t) => ({
-        ...t,
-        fx: {
-          ...FX_PRESET_MAP.flat.config,
-          ...(t.fx ?? {}),
-        },
+  const clips: AudioClip[] = Array.isArray(r.clips)
+    ? r.clips.map((c, idx) => ({
+        id: c.id || `clip-${idx + 1}`,
+        trackId: c.trackId || tracks[0].id,
+        name: c.name || `Clip_${idx + 1}.wav`,
+        assetId: c.assetId || 'proc-chord-rhodes',
+        startSec: Math.max(0, Number(c.startSec) || 0),
+        durationSec: Math.max(0.5, Number(c.durationSec) || 8),
+        trimOffsetSec: Math.max(0, Number(c.trimOffsetSec) || 0),
+        sourceDurationSec: Math.max(0.5, Number(c.sourceDurationSec) || Number(c.durationSec) || 8),
+        gainDb: typeof c.gainDb === 'number' ? c.gainDb : 0,
+        color: c.color || '#22d3ee',
+        peaks: Array.isArray(c.peaks) && c.peaks.length >= 8 ? c.peaks : generateSeededPeaks(idx + 17, 64),
       }))
-    : def.tracks;
+    : fallback.clips;
 
-  const clips = Array.isArray(r.clips) ? (r.clips as AudioClip[]) : def.clips;
-  const sections =
-    Array.isArray(r.sections) && r.sections.length > 0
-      ? (r.sections as SectionBlock[])
-      : def.sections;
-  const lyrics = Array.isArray(r.lyrics) ? (r.lyrics as LyricLine[]) : def.lyrics;
-  const libraryItems = Array.isArray(r.libraryItems)
-    ? (r.libraryItems as LibraryTrackItem[])
-    : [];
-  const customStylePresets = Array.isArray(r.customStylePresets)
-    ? (r.customStylePresets as StyleConsistencyPreset[])
-    : [];
-
-  const drumRaw = r.drumPattern as Partial<DrumPattern> | undefined;
-  const defaultDrums = createDefaultDrumPattern();
-  const drumPattern: DrumPattern = {
-    enabled: typeof drumRaw?.enabled === 'boolean' ? drumRaw.enabled : defaultDrums.enabled,
-    swing:
-      typeof drumRaw?.swing === 'number' && Number.isFinite(drumRaw.swing)
-        ? Math.max(0, Math.min(0.5, drumRaw.swing))
-        : defaultDrums.swing,
-    steps: {
-      kick: Array.isArray(drumRaw?.steps?.kick) ? drumRaw.steps.kick : defaultDrums.steps.kick,
-      snare: Array.isArray(drumRaw?.steps?.snare) ? drumRaw.steps.snare : defaultDrums.steps.snare,
-      clap: Array.isArray(drumRaw?.steps?.clap) ? drumRaw.steps.clap : defaultDrums.steps.clap,
-      hihat: Array.isArray(drumRaw?.steps?.hihat) ? drumRaw.steps.hihat : defaultDrums.steps.hihat,
-      openhat: Array.isArray(drumRaw?.steps?.openhat) ? drumRaw.steps.openhat : defaultDrums.steps.openhat,
-      perc: Array.isArray(drumRaw?.steps?.perc) ? drumRaw.steps.perc : defaultDrums.steps.perc,
-    },
-  };
+  const masterEq: ProEqConfig =
+    r.masterEq && Array.isArray(r.masterEq.bands) && r.masterEq.bands.length === 6
+      ? { ...createDefaultProEq('default'), ...r.masterEq }
+      : createDefaultProEq('default');
 
   return {
-    schemaVersion: 2,
-    bpm,
-    musicalKey,
-    timeSignature,
+    schemaVersion: 3,
+    bpm: typeof r.bpm === 'number' ? Math.max(40, Math.min(240, r.bpm)) : fallback.bpm,
+    musicalKey:
+      r.musicalKey && MUSICAL_KEYS.includes(r.musicalKey)
+        ? r.musicalKey
+        : fallback.musicalKey,
+    zoomPxPerSec:
+      typeof r.zoomPxPerSec === 'number'
+        ? Math.max(10, Math.min(120, r.zoomPxPerSec))
+        : fallback.zoomPxPerSec,
+    snapEnabled: r.snapEnabled ?? true,
+    loopEnabled: Boolean(r.loopEnabled),
+    loopStartSec: Math.max(0, Number(r.loopStartSec) || 0),
+    loopEndSec: Math.max(4, Number(r.loopEndSec) || 56),
+    metronomeEnabled: Boolean(r.metronomeEnabled),
     masterVolumeDb:
-      typeof r.masterVolumeDb === 'number' && Number.isFinite(r.masterVolumeDb)
-        ? Math.max(-36, Math.min(6, r.masterVolumeDb))
-        : def.masterVolumeDb,
-    loopEnabled: typeof r.loopEnabled === 'boolean' ? r.loopEnabled : false,
-    loopStartSec:
-      typeof r.loopStartSec === 'number' && Number.isFinite(r.loopStartSec)
-        ? Math.max(0, r.loopStartSec)
-        : def.loopStartSec,
-    loopEndSec:
-      typeof r.loopEndSec === 'number' && Number.isFinite(r.loopEndSec)
-        ? Math.max(1, r.loopEndSec)
-        : def.loopEndSec,
-    metronomeEnabled: typeof r.metronomeEnabled === 'boolean' ? r.metronomeEnabled : false,
-    snapEnabled: typeof r.snapEnabled === 'boolean' ? r.snapEnabled : true,
-    activeView,
+      typeof r.masterVolumeDb === 'number'
+        ? Math.max(-60, Math.min(6, r.masterVolumeDb))
+        : -6.0,
+    masterEq,
     tracks,
     clips,
-    sections,
-    drumPattern,
-    lyrics,
-    libraryItems,
-    customStylePresets,
+    library: Array.isArray(r.library) ? r.library : [],
   };
 }

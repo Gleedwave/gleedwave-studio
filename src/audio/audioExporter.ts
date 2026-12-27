@@ -1,13 +1,17 @@
-import { encodeAudioBufferToWav } from '../lib/audioCleanup';
-import {
-  serializeLyricsToLrc,
-  serializeLyricsToSrt,
-  serializeLyricsToVtt,
-} from './lyricsUtils';
 import type { AudioStudioProjectState } from './types';
 import { renderMixdownAudioBuffer } from './webAudioEngine';
 
-export function slugifyFilename(name: string, fallback = 'gleedwave-track'): string {
+export type ExportAudioFormat = 'wav' | 'mp3' | 'flac' | 'ogg';
+export type ExportSampleRate = 44100 | 48000;
+export type ExportBitDepth = 16 | 24 | 32;
+
+export interface AudioExportOptions {
+  format: ExportAudioFormat;
+  sampleRate: ExportSampleRate;
+  bitDepth: ExportBitDepth;
+}
+
+export function slugifyFilename(name: string, fallback = 'gleedwave-session'): string {
   return (
     name
       .trim()
@@ -22,60 +26,139 @@ export function triggerDownloadBlob(blob: Blob, filename: string): void {
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
+  a.style.display = 'none';
+  document.body.appendChild(a);
   a.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1200);
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 2500);
+}
+
+function writeAscii(view: DataView, offset: number, text: string): void {
+  for (let i = 0; i < text.length; i += 1) {
+    view.setUint8(offset + i, text.charCodeAt(i));
+  }
 }
 
 /**
- * Renders project mixdown to a lossless 16-bit PCM WAV Blob.
+ * Encodes an AudioBuffer to a standards-compliant WAV Blob at 16-bit PCM,
+ * 24-bit PCM, or 32-bit IEEE Float.
  */
-export async function exportMixdownWav(
-  state: AudioStudioProjectState,
-  onProgress?: (pct: number, msg: string) => void,
-): Promise<Blob> {
-  onProgress?.(20, 'Rendering multi-track FX mixdown via OfflineAudioContext…');
-  const buf = await renderMixdownAudioBuffer(state);
-  onProgress?.(80, 'Encoding 16-bit PCM WAV…');
-  const wav = encodeAudioBufferToWav(buf);
-  onProgress?.(100, 'WAV mixdown ready.');
-  return wav;
+export function encodeAudioBufferToWavBitDepth(
+  buffer: AudioBuffer,
+  bitDepth: ExportBitDepth = 16,
+): Blob {
+  const numChannels = Math.min(2, Math.max(1, buffer.numberOfChannels));
+  const sampleRate = buffer.sampleRate;
+  const numFrames = buffer.length;
+  const bytesPerSample = bitDepth / 8;
+  const blockAlign = numChannels * bytesPerSample;
+  const dataSize = numFrames * blockAlign;
+  const arrayBuffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(arrayBuffer);
+
+  // RIFF header
+  writeAscii(view, 0, 'RIFF');
+  view.setUint32(4, 36 + dataSize, true);
+  writeAscii(view, 8, 'WAVE');
+
+  // fmt chunk
+  writeAscii(view, 12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM / IEEE Float chunk size
+  view.setUint16(20, bitDepth === 32 ? 3 : 1, true); // 3 = IEEE float, 1 = PCM
+  view.setUint16(22, numChannels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * blockAlign, true);
+  view.setUint16(32, blockAlign, true);
+  view.setUint16(34, bitDepth, true);
+
+  // data chunk
+  writeAscii(view, 36, 'data');
+  view.setUint32(40, dataSize, true);
+
+  const channels: Float32Array[] = [];
+  for (let ch = 0; ch < numChannels; ch += 1) {
+    channels.push(buffer.getChannelData(ch));
+  }
+
+  let offset = 44;
+  if (bitDepth === 32) {
+    for (let i = 0; i < numFrames; i += 1) {
+      for (let ch = 0; ch < numChannels; ch += 1) {
+        const s = Math.max(-1, Math.min(1, channels[ch][i]));
+        view.setFloat32(offset, s, true);
+        offset += 4;
+      }
+    }
+  } else if (bitDepth === 24) {
+    for (let i = 0; i < numFrames; i += 1) {
+      for (let ch = 0; ch < numChannels; ch += 1) {
+        const s = Math.max(-1, Math.min(1, channels[ch][i]));
+        const val = s < 0 ? Math.round(s * 0x800000) : Math.round(s * 0x7fffff);
+        view.setUint8(offset, val & 0xff);
+        view.setUint8(offset + 1, (val >> 8) & 0xff);
+        view.setUint8(offset + 2, (val >> 16) & 0xff);
+        offset += 3;
+      }
+    }
+  } else {
+    for (let i = 0; i < numFrames; i += 1) {
+      for (let ch = 0; ch < numChannels; ch += 1) {
+        const s = Math.max(-1, Math.min(1, channels[ch][i]));
+        const val = s < 0 ? Math.round(s * 0x8000) : Math.round(s * 0x7fff);
+        view.setInt16(offset, val, true);
+        offset += 2;
+      }
+    }
+  }
+
+  return new Blob([arrayBuffer], { type: 'audio/wav' });
 }
 
-/**
- * Transcodes project mixdown to MP3 or WebM using the existing self-hosted chunked ffmpeg.wasm
- * (dynamically imported so initial bundle stays lean and under 25 MiB per asset).
- */
-export async function exportMixdownEncoded(
+export async function exportSessionAudio(
   state: AudioStudioProjectState,
-  format: 'mp3' | 'webm',
+  options: AudioExportOptions,
   onProgress?: (pct: number, msg: string) => void,
-): Promise<Blob> {
-  onProgress?.(12, 'Rendering master WAV mixdown…');
-  const wavBlob = await exportMixdownWav(state);
+): Promise<{ blob: Blob; ext: string }> {
+  onProgress?.(18, `Rendering multi-track mixdown (${options.sampleRate / 1000} kHz)…`);
+  const buffer = await renderMixdownAudioBuffer(state, options.sampleRate);
 
-  onProgress?.(32, 'Loading self-hosted ffmpeg.wasm…');
+  if (options.format === 'wav') {
+    onProgress?.(78, `Encoding ${options.bitDepth}-bit ${options.bitDepth === 32 ? 'float ' : ''}WAV…`);
+    const wavBlob = encodeAudioBufferToWavBitDepth(buffer, options.bitDepth);
+    onProgress?.(100, 'WAV export complete.');
+    return { blob: wavBlob, ext: 'wav' };
+  }
+
+  // Transcode via lazy-loaded self-hosted ffmpeg.wasm
+  onProgress?.(36, 'Encoding master PCM buffer…');
+  const masterWav = encodeAudioBufferToWavBitDepth(buffer, 16);
+
+  onProgress?.(48, 'Loading local audio encoder…');
   const [{ loadSelfHostedFfmpeg }, { fetchFile }] = await Promise.all([
     import('../cut/ffmpegExport'),
     import('@ffmpeg/util'),
   ]);
 
   const ffmpeg = await loadSelfHostedFfmpeg(
-    (status) => onProgress?.(48, status),
-    (pct) => onProgress?.(Math.min(72, 32 + Math.round(pct * 0.4)), 'Preparing encoder…'),
+    (status) => onProgress?.(58, status),
+    (pct) => onProgress?.(Math.min(72, 48 + Math.round(pct * 0.24)), 'Preparing encoder…'),
     () => {},
   );
 
-  onProgress?.(76, `Encoding ${format.toUpperCase()} locally in browser…`);
-  await ffmpeg.writeFile('input.wav', await fetchFile(wavBlob));
-  const outName = format === 'mp3' ? 'output.mp3' : 'output.webm';
+  const ext = options.format;
+  const outName = `output.${ext}`;
   const args =
-    format === 'mp3'
-      ? ['-i', 'input.wav', '-c:a', 'libmp3lame', '-b:a', '192k', outName]
-      : ['-i', 'input.wav', '-c:a', 'libopus', '-b:a', '160k', outName];
+    options.format === 'mp3'
+      ? ['-i', 'input.wav', '-ar', String(options.sampleRate), '-c:a', 'libmp3lame', '-b:a', '256k', outName]
+      : options.format === 'flac'
+        ? ['-i', 'input.wav', '-ar', String(options.sampleRate), '-c:a', 'flac', outName]
+        : ['-i', 'input.wav', '-ar', String(options.sampleRate), '-c:a', 'libvorbis', '-q:a', '6', outName];
 
+  onProgress?.(78, `Encoding ${options.format.toUpperCase()}…`);
+  await ffmpeg.writeFile('input.wav', await fetchFile(masterWav));
   const code = await ffmpeg.exec(args);
   if (code !== 0) {
-    throw new Error(`ffmpeg.wasm exited with code ${code} while encoding ${format.toUpperCase()}.`);
+    throw new Error(`Encoder exited with code ${code} while creating ${options.format.toUpperCase()}.`);
   }
 
   const raw = await ffmpeg.readFile(outName);
@@ -93,148 +176,18 @@ export async function exportMixdownEncoded(
     await ffmpeg.deleteFile('input.wav');
     await ffmpeg.deleteFile(outName);
   } catch {
-    // Ignore virtual FS cleanup errors
+    // ignore cleanup errors
   }
 
-  onProgress?.(100, `${format.toUpperCase()} export complete.`);
-  return new Blob([bytes], {
-    type: format === 'mp3' ? 'audio/mpeg' : 'audio/webm',
-  });
-}
+  const mimeMap: Record<Exclude<ExportAudioFormat, 'wav'>, string> = {
+    mp3: 'audio/mpeg',
+    flac: 'audio/flac',
+    ogg: 'audio/ogg',
+  };
 
-/**
- * Renders every track with clips individually through its FX rack and packs all WAV stems into a .zip via fflate.
- */
-export async function exportStemsZip(
-  state: AudioStudioProjectState,
-  projectName: string,
-  onProgress?: (pct: number, msg: string) => void,
-): Promise<Blob> {
-  onProgress?.(10, 'Loading ZIP bundler…');
-  const { zipSync } = await import('fflate');
-  const files: Record<string, Uint8Array> = {};
-  const slug = slugifyFilename(projectName);
-
-  const activeTracks = state.tracks.filter((t) =>
-    state.clips.some((c) => c.trackId === t.id),
-  );
-
-  if (activeTracks.length === 0) {
-    const masterWav = await exportMixdownWav(state);
-    files[`${slug}-master.wav`] = new Uint8Array(await masterWav.arrayBuffer());
-  } else {
-    for (let i = 0; i < activeTracks.length; i += 1) {
-      const track = activeTracks[i];
-      const pct = Math.round(15 + ((i + 1) / activeTracks.length) * 70);
-      onProgress?.(pct, `Rendering stem ${i + 1}/${activeTracks.length}: ${track.name}…`);
-      const buf = await renderMixdownAudioBuffer(state, track.id);
-      const wavBlob = encodeAudioBufferToWav(buf);
-      const trackSlug = slugifyFilename(track.name, `track-${i + 1}`);
-      files[`${String(i + 1).padStart(2, '0')}-${trackSlug}.wav`] = new Uint8Array(
-        await wavBlob.arrayBuffer(),
-      );
-    }
-  }
-
-  if (state.lyrics.length > 0) {
-    const srt = serializeLyricsToSrt(state.lyrics);
-    files[`${slug}-lyrics.srt`] = new TextEncoder().encode(srt);
-  }
-
-  onProgress?.(92, 'Compressing Stems .zip archive…');
-  const zipped = zipSync(files, { level: 1 });
-  onProgress?.(100, 'Stems .zip ready.');
-  const safeZip = new Uint8Array(zipped.byteLength);
-  safeZip.set(zipped);
-  return new Blob([safeZip], { type: 'application/zip' });
-}
-
-export function downloadLyricsFormat(
-  state: AudioStudioProjectState,
-  projectName: string,
-  format: 'lrc' | 'srt' | 'vtt',
-): void {
-  const slug = slugifyFilename(projectName, 'gleedwave-lyrics');
-  if (format === 'lrc') {
-    const text = serializeLyricsToLrc(state.lyrics, projectName);
-    triggerDownloadBlob(new Blob([text], { type: 'text/plain;charset=utf-8' }), `${slug}.lrc`);
-    return;
-  }
-  if (format === 'vtt') {
-    const text = serializeLyricsToVtt(state.lyrics);
-    triggerDownloadBlob(new Blob([text], { type: 'text/vtt;charset=utf-8' }), `${slug}.vtt`);
-    return;
-  }
-  const text = serializeLyricsToSrt(state.lyrics);
-  triggerDownloadBlob(
-    new Blob([text], { type: 'application/x-subrip;charset=utf-8' }),
-    `${slug}.srt`,
-  );
-}
-
-/**
- * Generates a crisp 1080x1080 square Cover Art starter PNG (incorporating Brand Kit accent if available)
- * for one-click handoff to Gleedwave Design / Canvas.
- */
-export async function renderCoverArtStarterBlob(
-  title: string,
-  subtitle: string,
-  peaks: number[],
-  brandPrimary = '#2563eb',
-  brandSecondary = '#0ea5e9',
-): Promise<Blob> {
-  const size = 1080;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    return new Blob([], { type: 'image/png' });
-  }
-
-  const grad = ctx.createLinearGradient(0, 0, size, size);
-  grad.addColorStop(0, '#0b1020');
-  grad.addColorStop(0.52, brandPrimary);
-  grad.addColorStop(1, brandSecondary);
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, size, size);
-
-  // Ambient glow orbs
-  const orb = ctx.createRadialGradient(size * 0.72, size * 0.28, 30, size * 0.72, size * 0.28, 420);
-  orb.addColorStop(0, 'rgba(255,255,255,0.28)');
-  orb.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = orb;
-  ctx.fillRect(0, 0, size, size);
-
-  // Waveform silhouette
-  const bars = peaks.length >= 16 ? peaks.slice(0, 48) : Array.from({ length: 40 }, (_, i) => 0.25 + 0.65 * Math.abs(Math.sin(i * 0.45)));
-  const barGap = 8;
-  const totalW = size - 160;
-  const barW = Math.max(6, (totalW - barGap * (bars.length - 1)) / bars.length);
-  ctx.fillStyle = 'rgba(255,255,255,0.88)';
-  bars.forEach((p, idx) => {
-    const h = Math.max(22, p * 280);
-    const x = 80 + idx * (barW + barGap);
-    const y = size * 0.52 - h / 2;
-    ctx.beginPath();
-    ctx.roundRect(x, y, barW, h, barW / 2);
-    ctx.fill();
-  });
-
-  // Title & Metadata
-  ctx.fillStyle = 'rgba(255,255,255,0.72)';
-  ctx.font = '600 28px Inter, system-ui, sans-serif';
-  ctx.fillText('GLEEDWAVE AUDIO STUDIO', 80, 128);
-
-  ctx.fillStyle = '#ffffff';
-  ctx.font = '800 72px Inter, system-ui, sans-serif';
-  ctx.fillText((title || 'Untitled Track').slice(0, 26), 80, size - 150);
-
-  ctx.fillStyle = 'rgba(255,255,255,0.82)';
-  ctx.font = '500 32px Inter, system-ui, sans-serif';
-  ctx.fillText(subtitle, 80, size - 96);
-
-  return new Promise<Blob>((resolve) => {
-    canvas.toBlob((blob) => resolve(blob ?? new Blob([], { type: 'image/png' })), 'image/png');
-  });
+  onProgress?.(100, `${options.format.toUpperCase()} export complete.`);
+  return {
+    blob: new Blob([bytes], { type: mimeMap[options.format] }),
+    ext,
+  };
 }

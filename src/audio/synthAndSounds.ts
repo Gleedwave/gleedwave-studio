@@ -5,7 +5,13 @@ import {
   saveAudioAsset,
   setCachedAudioBuffer,
 } from './audioAssetStore';
-import type { DrumLaneId, DrumPattern, SynthPresetId } from './types';
+export type DrumLaneId = 'kick' | 'snare' | 'clap' | 'hihat' | 'openhat' | 'perc';
+export type SynthPresetId = 'electric-piano' | 'warm-pad' | 'pluck' | 'bass' | 'saw-lead';
+export interface DrumPattern {
+  enabled: boolean;
+  swing: number;
+  steps: Record<DrumLaneId, number[]>;
+}
 
 export interface ProceduralSoundMeta {
   id: string;
