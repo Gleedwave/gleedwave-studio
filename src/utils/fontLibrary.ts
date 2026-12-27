@@ -369,11 +369,8 @@ export async function ensureFontLoaded(
   const key = `${family.toLowerCase()}@${w}`;
   if (loadedFontKeys.has(key)) return true;
 
-  // 1. Instant offline hit for bundled @fontsource fallback weights
-  if (
-    BUNDLED_OFFLINE_FONT_FAMILIES.has(family.toLowerCase()) &&
-    (w === 400 || (w === 700 && family.toLowerCase() !== 'bebas neue'))
-  ) {
+  // 1. Instant offline hit for bundled @fontsource families (any weight)
+  if (BUNDLED_OFFLINE_FONT_FAMILIES.has(family.toLowerCase())) {
     try {
       await document.fonts.load(`${w} 16px "${family}"`);
     } catch {
@@ -415,7 +412,11 @@ export async function ensureFontLoaded(
         return true;
       }
 
-      // 3. COEP-safe Google Fonts CSS2 fetch (Worker proxy if set, else direct CORS fetch)
+      // 3. COEP-safe Google Fonts CSS2 fetch (only when Worker proxy is configured)
+      if (!STUDIO_API_URL) {
+        loadedFontKeys.add(key);
+        return false;
+      }
       const hasMultipleWeights = (entry?.weights.length ?? 0) > 1;
       let cssText: string | null = null;
       const candidateUrls = hasMultipleWeights
