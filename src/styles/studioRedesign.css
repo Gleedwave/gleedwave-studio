@@ -1645,18 +1645,18 @@
 
 /* timeline-v2 */
 .cut-pro-shell .cut-track-headers {
-  width: 208px;
+  width: 224px;
 }
 .cut-pro-shell .cut-ruler-corner {
-  gap: 6px;
-  padding: 0 6px 0 8px;
+  gap: 4px;
+  padding: 0 6px 0 7px;
   justify-content: flex-start;
   overflow: hidden;
 }
 .cut-pro-shell .cut-ruler-corner .cut-tracks-title {
-  font-size: 0.62rem;
+  font-size: 0.6rem;
   font-weight: 800;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.08em;
   color: var(--nle-muted, #64748b);
 }
 .cut-add-track-pill {
@@ -1664,13 +1664,13 @@
   align-items: center;
   gap: 3px;
   height: 18px;
-  padding: 0 8px 0 6px;
+  padding: 0 7px 0 5px;
   border-radius: 999px;
   border: 1px solid rgba(124, 92, 255, 0.55);
   background: rgba(124, 92, 255, 0.14);
   color: #7c5cff;
-  font: 700 0.62rem/1 inherit;
-  letter-spacing: 0.02em;
+  font: 700 0.6rem/1 inherit;
+  letter-spacing: 0.01em;
   text-transform: none;
   white-space: nowrap;
   cursor: pointer;

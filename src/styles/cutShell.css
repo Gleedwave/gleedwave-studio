@@ -124,3 +124,35 @@
   height: 100%;
   object-fit: cover;
 }
+
+/* Active (target) lane: receives newly added text / overlay / media clips */
+.cut-track-header.active-lane {
+  box-shadow: inset 0 0 0 1.5px #7c5cff;
+  background-image: linear-gradient(90deg, rgba(124, 92, 255, 0.14), transparent);
+}
+.cut-lane.extra-lane {
+  position: relative;
+}
+
+/* Multi-lane compositing stacks (preview): lane order == timeline track order */
+.cut-lane-stack {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  isolation: isolate;
+}
+.cut-lane-stack .cut-lane-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.cut-lane-stack .cut-lane-layer > * {
+  pointer-events: auto;
+}
+.cut-lane-stack .cut-v2-overlay-layer {
+  z-index: auto;
+  pointer-events: none;
+}
+.cut-lane-stack .cut-text-canvas-layer {
+  pointer-events: none;
+}

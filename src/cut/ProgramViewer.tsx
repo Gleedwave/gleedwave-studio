@@ -48,6 +48,7 @@ import {
   fmtMonitorTime,
   fmtTimecode,
 } from './types';
+import type { CompositeLayer } from './compositing';
 import { buildLiveGradeCss } from './colorUtils';
 import { drawTextClip, ensureClipFontLoaded, measureTextClip, textScaleForWidth } from './textEngine';
 import { evaluateClipMotionAtTime } from './keyframeEngine';
@@ -57,6 +58,9 @@ interface ProgramViewerProps {
   imageRef: RefObject<HTMLImageElement | null>;
   activeV1Clip: VideoClip | null;
   activeV1Asset: MediaAsset | null;
+  /** Bottom→top non-V1 layers (video/text/overlay lanes) active at the playhead. */
+  layers?: CompositeLayer[];
+  mediaBinById?: Map<string, MediaAsset>;
   activeV2Clip?: VideoClip | null;
   activeV2Asset?: MediaAsset | null;
   v2Visible?: boolean;
@@ -162,13 +166,11 @@ export function ProgramViewer({
   imageRef,
   activeV1Clip,
   activeV1Asset,
-  activeV2Clip = null,
-  activeV2Asset = null,
-  v2Visible = true,
+  layers = [],
+  mediaBinById,
   outgoingV1Clip = null,
   outgoingV1Asset = null,
   activeT1Clips = [],
-  activeO1Clips = [],
   activeCaptions = [],
   captionStyle = DEFAULT_CAPTION_STYLE,
   brandAccentColor = '#38bdf8',
@@ -232,7 +234,6 @@ export function ProgramViewer({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [reframePopoverOpen, setReframePopoverOpen] = useState(false);
 
-  const textCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [stageSize, setStageSize] = useState({ w: 0, h: 0 });
   const [fontTick, setFontTick] = useState(0);
   const fontKey = activeT1Clips
@@ -267,29 +268,6 @@ export function ProgramViewer({
       document.fonts?.removeEventListener?.('loadingdone', onFonts);
     };
   }, [fontKey]);
-
-  useEffect(() => {
-    const canvas = textCanvasRef.current;
-    if (!canvas || stageSize.w <= 0 || stageSize.h <= 0) return;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const bw = Math.round(stageSize.w * dpr);
-    const bh = Math.round(stageSize.h * dpr);
-    if (canvas.width !== bw) canvas.width = bw;
-    if (canvas.height !== bh) canvas.height = bh;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, stageSize.w, stageSize.h);
-    for (const c of activeT1Clips) {
-      if (c.id === editingTitleId) continue;
-      drawTextClip(ctx, c, {
-        width: stageSize.w,
-        height: stageSize.h,
-        scale: textScaleForWidth(stageSize.w),
-        time: playhead,
-      });
-    }
-  }, [activeT1Clips, playhead, stageSize, fontTick, editingTitleId]);
 
   const isPlaying = shuttleRate !== 0;
 
@@ -767,6 +745,152 @@ export function ProgramViewer({
           ] ?? activeV1Asset.thumbnails?.[0] ?? null
       : null;
 
+  const renderOverlayClip = (oClip: OverlayClip) => {
+              const isSel = selectedO1Id === oClip.id;
+              if (oClip.kind === 'cinema-bars') {
+                return (
+                  <div
+                    key={oClip.id}
+                    className={`vn-cinema-bars-overlay ${isSel ? 'selected' : ''}`}
+                    style={{ opacity: oClip.opacity }}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      onSelectOverlayElement?.(oClip.id);
+                    }}
+                  >
+                    <div className="vn-cinema-bar top" />
+                    <div className="vn-cinema-bar bottom" />
+                  </div>
+                );
+              }
+
+              return (
+                <div
+                  key={oClip.id}
+                  id={`cut-viewer-overlay-${oClip.id}`}
+                  className={`vn-draggable-overlay ${isSel ? 'selected' : ''}`}
+                  style={{
+                    left: `${oClip.posX}%`,
+                    top: `${oClip.posY}%`,
+                    opacity: oClip.opacity,
+                    transform: `translate(-50%, -50%) scale(${oClip.scale})`,
+                    borderColor: isSel ? '#facc15' : undefined,
+                  }}
+                  title="Drag overlay element to reposition"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    onSelectOverlayElement?.(oClip.id);
+                    interactionRef.current = { kind: 'overlay-move', clipId: oClip.id };
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  }}
+                >
+                  {oClip.kind === 'rec-dot' && (
+                    <span className="vn-ov-rec mono">
+                      <span
+                        className="vn-ov-dot"
+                        style={{ background: oClip.accentColor }}
+                      />
+                      REC · {fmtMonitorTime(playhead)}
+                    </span>
+                  )}
+                  {oClip.kind === 'subscribe-pill' && (
+                    <span
+                      className="vn-ov-cta"
+                      style={{ background: oClip.accentColor, color: '#0f172a' }}
+                    >
+                      <Bell size={12} /> {oClip.label}
+                    </span>
+                  )}
+                  {oClip.kind === 'sparkle-badge' && (
+                    <span
+                      className="vn-ov-sparkle"
+                      style={{ borderColor: oClip.accentColor, color: '#f8fafc' }}
+                    >
+                      <Sparkles size={12} color={oClip.accentColor} /> {oClip.label}
+                    </span>
+                  )}
+                  {oClip.kind === 'arrow-tag' && (
+                    <span
+                      className="vn-ov-arrow"
+                      style={{ background: oClip.accentColor, color: '#0f172a' }}
+                    >
+                      <ArrowUpRight size={13} /> {oClip.label}
+                    </span>
+                  )}
+                  {oClip.kind === 'brand-logo' &&
+                    (oClip.imageUrl ? (
+                      <img
+                        src={oClip.imageUrl}
+                        alt={oClip.label}
+                        className="vn-ov-brand-logo"
+                        draggable={false}
+                      />
+                    ) : (
+                      <span
+                        className="vn-ov-sparkle"
+                        style={{ borderColor: oClip.accentColor, color: '#f8fafc' }}
+                      >
+                        {oClip.label}
+                      </span>
+                    ))}
+                </div>
+              );
+            };
+
+  const renderLayer = (layer: CompositeLayer, z: number) => {
+    const id = layer.lane.id;
+    if (layer.video) {
+      return (
+        <div
+          key={id}
+          className="cut-lane-layer"
+          data-layer-lane={id}
+          data-layer-kind="video"
+          style={{ zIndex: z }}
+        >
+          {layer.video.map((clip) => {
+            const asset = mediaBinById?.get(clip.mediaId) ?? null;
+            if (!asset || playhead < clip.start || playhead >= clip.start + clip.duration)
+              return null;
+            return (
+              <LaneVideoLayer
+                key={clip.id}
+                clip={clip}
+                asset={asset}
+                playhead={playhead}
+                playing={isPlaying}
+              />
+            );
+          })}
+        </div>
+      );
+    }
+    if (layer.overlay) {
+      return (
+        <div
+          key={id}
+          className="cut-lane-layer"
+          data-layer-lane={id}
+          data-layer-kind="overlay"
+          style={{ zIndex: z }}
+        >
+          {layer.overlay.map((oClip) => renderOverlayClip(oClip))}
+        </div>
+      );
+    }
+    return (
+      <TextLayerCanvas
+        key={id}
+        laneId={id}
+        z={z}
+        clips={(layer.text ?? []).filter((c) => c.id !== editingTitleId)}
+        stageSize={stageSize}
+        playhead={playhead}
+        fontTick={fontTick}
+      />
+    );
+  };
+
   return (
     <section
       ref={stageSectionRef}
@@ -862,34 +986,21 @@ export function ProgramViewer({
               </>
             )}
 
-            {/* Live V2 Picture-in-Picture / B-Roll Overlay Track (z-index: 3) */}
-            {v2Visible && activeV2Clip && activeV2Asset && (
-              <div
-                id={`cut-viewer-v2-${activeV2Clip.id}`}
-                className="cut-v2-overlay-layer"
-                style={{
-                  opacity: activeV2Clip.opacity,
-                  transform: `translate(${activeV2Clip.transform.posX}%, ${activeV2Clip.transform.posY}%) scale(${activeV2Clip.transform.scale}) rotate(${activeV2Clip.transform.rotation}deg)`,
-                  filter: buildLiveGradeCss(activeV2Clip.color ?? DEFAULT_COLOR_GRADE).filter,
-                }}
-              >
-                {activeV2Clip.kind === 'image' ? (
-                  <img
-                    src={activeV2Asset.url}
-                    alt={activeV2Clip.name}
-                    className="cut-v2-media"
-                    draggable={false}
-                  />
-                ) : (
-                  <img
-                    src={activeV2Asset.thumbnails?.[0] ?? ''}
-                    alt={activeV2Clip.name}
-                    className="cut-v2-media"
-                    draggable={false}
-                  />
-                )}
-              </div>
-            )}
+            {/* Multi-lane compositing: lanes below V1 (z 1) and above V1 (z 12), ordered by timeline track order */}
+            {[true, false].map((below) => {
+              const group = layers.filter((l) => l.belowV1 === below);
+              if (group.length === 0) return null;
+              return (
+                <div
+                  key={below ? 'lane-stack-below' : 'lane-stack-above'}
+                  className={`cut-lane-stack ${below ? 'below' : 'above'}`}
+                  data-lane-stack={below ? 'below' : 'above'}
+                  style={{ zIndex: below ? 1 : 12 }}
+                >
+                  {group.map((layer) => renderLayer(layer, layers.indexOf(layer) + 1))}
+                </div>
+              );
+            })}
 
             {/* Live Color Wheel Chromatic Tint Wash */}
             {tintOverlay !== 'transparent' && (
@@ -1227,106 +1338,7 @@ export function ProgramViewer({
               </div>
             )}
 
-            {/* Live O1 Overlay / Graphic Elements (z-index: 11) */}
-            {(activeO1Clips ?? []).map((oClip) => {
-              const isSel = selectedO1Id === oClip.id;
-              if (oClip.kind === 'cinema-bars') {
-                return (
-                  <div
-                    key={oClip.id}
-                    className={`vn-cinema-bars-overlay ${isSel ? 'selected' : ''}`}
-                    style={{ opacity: oClip.opacity }}
-                    onPointerDown={(e) => {
-                      e.stopPropagation();
-                      onSelectOverlayElement?.(oClip.id);
-                    }}
-                  >
-                    <div className="vn-cinema-bar top" />
-                    <div className="vn-cinema-bar bottom" />
-                  </div>
-                );
-              }
-
-              return (
-                <div
-                  key={oClip.id}
-                  id={`cut-viewer-overlay-${oClip.id}`}
-                  className={`vn-draggable-overlay ${isSel ? 'selected' : ''}`}
-                  style={{
-                    left: `${oClip.posX}%`,
-                    top: `${oClip.posY}%`,
-                    opacity: oClip.opacity,
-                    transform: `translate(-50%, -50%) scale(${oClip.scale})`,
-                    borderColor: isSel ? '#facc15' : undefined,
-                  }}
-                  title="Drag overlay element to reposition"
-                  onPointerDown={(e) => {
-                    e.stopPropagation();
-                    onSelectOverlayElement?.(oClip.id);
-                    interactionRef.current = { kind: 'overlay-move', clipId: oClip.id };
-                    e.currentTarget.setPointerCapture(e.pointerId);
-                  }}
-                >
-                  {oClip.kind === 'rec-dot' && (
-                    <span className="vn-ov-rec mono">
-                      <span
-                        className="vn-ov-dot"
-                        style={{ background: oClip.accentColor }}
-                      />
-                      REC · {fmtMonitorTime(playhead)}
-                    </span>
-                  )}
-                  {oClip.kind === 'subscribe-pill' && (
-                    <span
-                      className="vn-ov-cta"
-                      style={{ background: oClip.accentColor, color: '#0f172a' }}
-                    >
-                      <Bell size={12} /> {oClip.label}
-                    </span>
-                  )}
-                  {oClip.kind === 'sparkle-badge' && (
-                    <span
-                      className="vn-ov-sparkle"
-                      style={{ borderColor: oClip.accentColor, color: '#f8fafc' }}
-                    >
-                      <Sparkles size={12} color={oClip.accentColor} /> {oClip.label}
-                    </span>
-                  )}
-                  {oClip.kind === 'arrow-tag' && (
-                    <span
-                      className="vn-ov-arrow"
-                      style={{ background: oClip.accentColor, color: '#0f172a' }}
-                    >
-                      <ArrowUpRight size={13} /> {oClip.label}
-                    </span>
-                  )}
-                  {oClip.kind === 'brand-logo' &&
-                    (oClip.imageUrl ? (
-                      <img
-                        src={oClip.imageUrl}
-                        alt={oClip.label}
-                        className="vn-ov-brand-logo"
-                        draggable={false}
-                      />
-                    ) : (
-                      <span
-                        className="vn-ov-sparkle"
-                        style={{ borderColor: oClip.accentColor, color: '#f8fafc' }}
-                      >
-                        {oClip.label}
-                      </span>
-                    ))}
-                </div>
-              );
-            })}
-
             {/* Live T1 titles: one Canvas 2D layer (shared textEngine) + transparent hit-boxes */}
-            <canvas
-              ref={textCanvasRef}
-              className="cut-text-canvas-layer"
-              aria-hidden="true"
-              style={{ width: stageSize.w, height: stageSize.h }}
-            />
             {stageSize.w > 0 &&
               (activeT1Clips ?? []).map((tClip) => {
                 const isSelected = selectedT1Id === tClip.id;
@@ -1790,5 +1802,135 @@ export function ProgramViewer({
         </div>
       )}
     </section>
+  );
+}
+
+
+/** Real <video>/<img> layer for any non-V1 video lane, kept in sync with the playhead. */
+function LaneVideoLayer({
+  clip,
+  asset,
+  playhead,
+  playing,
+}: {
+  clip: VideoClip;
+  asset: MediaAsset;
+  playhead: number;
+  playing: boolean;
+}) {
+  const ref = useRef<HTMLVideoElement | null>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || clip.kind === 'image') return;
+    const local = Math.max(0, playhead - clip.start);
+    const target = clip.reverse
+      ? Math.max(0, clip.sourceStart + (clip.duration - local) * clip.speed)
+      : clip.sourceStart + local * clip.speed;
+    const drift = Math.abs(el.currentTime - target);
+    if (!playing || clip.reverse) {
+      if (drift > 0.03) {
+        try {
+          el.currentTime = target;
+        } catch {
+          // metadata not ready yet
+        }
+      }
+      if (!el.paused) el.pause();
+    } else {
+      if (drift > 0.35) {
+        try {
+          el.currentTime = target;
+        } catch {
+          // metadata not ready yet
+        }
+      }
+      el.playbackRate = Math.max(0.25, Math.min(4, clip.speed));
+      if (el.paused) void el.play().catch(() => {});
+    }
+  }, [clip, playhead, playing]);
+
+  const t = clip.transform;
+  const fade = computeFadeMultiplier(
+    Math.max(0, playhead - clip.start),
+    clip.duration,
+    clip.fadeIn,
+    clip.fadeOut,
+  );
+  return (
+    <div
+      id={`cut-viewer-lane-${clip.id}`}
+      className="cut-v2-overlay-layer"
+      data-lane-clip={clip.id}
+      style={{
+        zIndex: 'auto',
+        opacity: clip.opacity * fade,
+        transform: `translate(${t.posX}%, ${t.posY}%) scale(${t.scale}) rotate(${t.rotation}deg)`,
+        filter: buildLiveGradeCss(clip.color ?? DEFAULT_COLOR_GRADE).filter,
+      }}
+    >
+      {clip.kind === 'image' ? (
+        <img src={asset.url} alt={clip.name} className="cut-v2-media" draggable={false} />
+      ) : (
+        <video
+          ref={ref}
+          src={asset.url}
+          className="cut-v2-media"
+          muted
+          playsInline
+          preload="auto"
+          crossOrigin="anonymous"
+        />
+      )}
+    </div>
+  );
+}
+
+/** One Canvas 2D layer per text lane, drawn with the shared text engine. */
+function TextLayerCanvas({
+  laneId,
+  z,
+  clips,
+  stageSize,
+  playhead,
+  fontTick,
+}: {
+  laneId: string;
+  z: number;
+  clips: TextClip[];
+  stageSize: { w: number; h: number };
+  playhead: number;
+  fontTick: number;
+}) {
+  const ref = useRef<HTMLCanvasElement | null>(null);
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!canvas || stageSize.w <= 0 || stageSize.h <= 0) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const bw = Math.round(stageSize.w * dpr);
+    const bh = Math.round(stageSize.h * dpr);
+    if (canvas.width !== bw) canvas.width = bw;
+    if (canvas.height !== bh) canvas.height = bh;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, stageSize.w, stageSize.h);
+    for (const c of clips) {
+      drawTextClip(ctx, c, {
+        width: stageSize.w,
+        height: stageSize.h,
+        scale: textScaleForWidth(stageSize.w),
+        time: playhead,
+      });
+    }
+  }, [clips, playhead, stageSize, fontTick]);
+  return (
+    <canvas
+      ref={ref}
+      className="cut-text-canvas-layer"
+      data-layer-lane={laneId}
+      data-layer-kind="text"
+      aria-hidden="true"
+      style={{ width: stageSize.w, height: stageSize.h, zIndex: z }}
+    />
   );
 }

@@ -298,6 +298,8 @@ export interface MediaAsset {
 export interface VideoClip {
   id: string;
   track: 'V1' | 'V2';
+  /** Extra video lane (e.g. 'V3'). Unset = the core lane for `track`. */
+  lane?: LaneId;
   mediaId: string;
   kind: 'video' | 'image';
   name: string;
@@ -338,6 +340,8 @@ export interface VideoClip {
 export interface AudioClip {
   id: string;
   track: 'A1' | 'A2';
+  /** Extra audio/SFX lane (e.g. 'A3', 'S1'). Unset = core lane. */
+  lane?: LaneId;
   mediaId: string;
   name: string;
   start: number;
@@ -357,6 +361,8 @@ export type ViewerZoomMode = 'fit' | '50' | '100';
 export interface TextClip {
   id: string;
   track: 'T1';
+  /** Extra text lane (e.g. 'T2'). Unset = core T1. */
+  lane?: LaneId;
   text: string;
   subtitle?: string;
   start: number;
@@ -408,6 +414,8 @@ export interface TextBackgroundSpec {
 export interface OverlayClip {
   id: string;
   track: 'O1';
+  /** Extra overlay lane (e.g. 'O2'). Unset = core O1. */
+  lane?: LaneId;
   kind:
     | 'rec-dot'
     | 'subscribe-pill'
@@ -1003,6 +1011,7 @@ function normalizeTextClip(raw: unknown, idx: number): TextClip | null {
   return {
     id: typeof r.id === 'string' && r.id ? r.id : `t1-migrated-${idx}`,
     track: 'T1',
+    lane: typeof r.lane === 'string' && r.lane ? r.lane : undefined,
     text: typeof r.text === 'string' ? r.text : 'Title',
     subtitle: typeof r.subtitle === 'string' ? r.subtitle : undefined,
     start: Math.max(0, asFiniteNumber(r.start, 0.4)),
@@ -1067,6 +1076,7 @@ function normalizeOverlayClip(raw: unknown, idx: number): OverlayClip | null {
   return {
     id: typeof r.id === 'string' && r.id ? r.id : `o1-migrated-${idx}`,
     track: 'O1',
+    lane: typeof r.lane === 'string' && r.lane ? r.lane : undefined,
     kind,
     label: typeof r.label === 'string' && r.label ? r.label : 'Overlay',
     start: Math.max(0, asFiniteNumber(r.start, 0)),

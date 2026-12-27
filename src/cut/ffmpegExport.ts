@@ -3,13 +3,21 @@ import { fetchFile } from '@ffmpeg/util';
 import { getColorPresetById } from '../lib/colorPresets';
 import { loadGoogleFontCoepSafe } from '../lib/googleFonts';
 import { resolveEffectiveTextDirection } from '../lib/multilingualFonts';
-import { drawTextClip, ensureClipFontLoaded, textScaleForWidth } from './textEngine';
+import { compositeLanes } from './compositeExport';
+import {
+  compositingStack,
+  resolveLanes,
+  type LayerVisibility,
+} from './compositing';
 import {
   type AudioChannelState,
   type AudioClip,
   type CaptionCue,
   type CaptionStyle,
   type DeliverSettings,
+  type ExtraTrack,
+  type LaneId,
+  type OverlayClip,
   type MediaAsset,
   type ReframeMode,
   type TextClip,
@@ -31,6 +39,14 @@ export interface DeliverExportOptions {
   a2Clips: AudioClip[];
   t1Clips: TextClip[];
   t1Visible: boolean;
+  /** Multi-lane compositing inputs (z-order == timeline track order). */
+  v2Clips?: VideoClip[];
+  o1Clips?: OverlayClip[];
+  trackOrder?: LaneId[];
+  extraTracks?: ExtraTrack[];
+  v2Visible?: boolean;
+  o1Visible?: boolean;
+  hiddenTracks?: Partial<Record<LaneId, boolean>>;
   captionCues?: CaptionCue[];
   captionStyle?: CaptionStyle;
   captionsVisible?: boolean;
@@ -152,37 +168,6 @@ export async function loadSelfHostedFfmpeg(
 }
 
 /**
- * Renders a T1 title / lower-third to a transparent PNG at the exact Deliver
- * output size using the shared `drawTextClip` engine (identical to the live
- * preview; scale = outputWidth / 720 reference frame).
- */
-async function renderTextOverlayPng(
-  clip: TextClip,
-  width: number,
-  height: number,
-): Promise<Uint8Array> {
-  await ensureClipFontLoaded(clip);
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return new Uint8Array();
-  ctx.clearRect(0, 0, width, height);
-  // Steady-state frame (after intro animation / before fades).
-  drawTextClip(ctx, { ...clip, animation: 'none', fadeIn: 0, fadeOut: 0 }, {
-    width,
-    height,
-    scale: textScaleForWidth(width),
-    time: clip.start + clip.duration / 2,
-  });
-  const blob = await new Promise<Blob | null>((resolve) =>
-    canvas.toBlob((b) => resolve(b), 'image/png'),
-  );
-  if (!blob) return new Uint8Array();
-  return new Uint8Array(await blob.arrayBuffer());
-}
-
-/**
  * Renders a single SRT caption cue to a crisp transparent PNG matching output dimensions
  * so ffmpeg.wasm composites captions with zero external font files required.
  */
@@ -288,6 +273,13 @@ export async function runDeliverExport({
   a2Clips,
   t1Clips,
   t1Visible,
+  v2Clips = [],
+  o1Clips = [],
+  trackOrder,
+  extraTracks = [],
+  v2Visible = true,
+  o1Visible = true,
+  hiddenTracks = {},
   captionCues = [],
   captionStyle,
   captionsVisible = true,
@@ -638,38 +630,48 @@ export async function runDeliverExport({
 
     let currentVideoLabel = '[vbase]';
 
-    // Burn in T1 titles / lower-thirds via transparent PNG overlays
-    const activeOverlays =
-      settings.burnTextOverlays && t1Visible
-        ? (t1Clips ?? []).filter((t) => t.text.trim().length > 0)
-        : [];
-
+    // Composite every lane (V1 base + V2/extra video, overlay and text lanes) in track-order z-order.
     if (typeof document !== 'undefined' && 'fonts' in document) {
       await document.fonts.ready;
     }
-    for (const c of activeOverlays) await ensureClipFontLoaded(c);
-
-    for (let i = 0; i < activeOverlays.length; i += 1) {
-      const tClip = activeOverlays[i];
-      onStatus(`Rendering T1 title ${i + 1}/${activeOverlays.length}…`);
-      const pngBytes = await renderTextOverlayPng(tClip, outW, outH);
-      if (pngBytes.byteLength === 0) continue;
-      const ovName = `t1_ov_${i}.png`;
-      await ffmpeg.writeFile(ovName, pngBytes);
-      cleanupFiles.push(ovName);
-
-      const ovIdx = inputIndex;
-      inputIndex += 1;
-      inputArgs.push('-i', ovName);
-
-      const outLabel = `[vov${i}]`;
-      const tStart = Math.max(0, tClip.start).toFixed(2);
-      const tEnd = Math.max(tClip.start + 0.1, tClip.start + tClip.duration).toFixed(2);
-      filterSteps.push(
-        `${currentVideoLabel}[${ovIdx}:v]overlay=0:0:enable='between(t,${tStart},${tEnd})'${outLabel}`,
-      );
-      currentVideoLabel = outLabel;
-    }
+    const laneInfos = resolveLanes(trackOrder, extraTracks);
+    const vis: LayerVisibility = {
+      v2Visible,
+      t1Visible,
+      o1Visible,
+      hiddenTracks,
+    };
+    const laneState = { inputArgs, filterSteps, inputIndex, cleanupFiles };
+    const composite = await compositeLanes({
+      ffmpeg,
+      stack: compositingStack(laneInfos),
+      sets: {
+        v1Clips: sortedV1,
+        v2Clips,
+        t1Clips,
+        o1Clips,
+        a1Clips,
+        a2Clips,
+      },
+      vis,
+      mediaBin,
+      outW,
+      outH,
+      outFps,
+      totalDur,
+      baseLabel: currentVideoLabel,
+      state: laneState,
+      stageAsset,
+      burnText: settings.burnTextOverlays,
+      onStatus,
+    });
+    inputIndex = laneState.inputIndex;
+    currentVideoLabel = composite.label;
+    (globalThis as unknown as { __cutExportLog?: unknown }).__cutExportLog = {
+      order: composite.order,
+      textFrames: composite.textFrames,
+      filter: filterSteps.join(';'),
+    };
 
     // Burn in SRT Captions via transparent PNG overlays (when enabled)
     const activeCaptionOverlays =
@@ -752,10 +754,10 @@ export async function runDeliverExport({
     // Mix A1 + A2 audio tracks respecting Fairlight Mute / Solo / dB Gain
     const audioQueue: { clip: AudioClip; channel: AudioChannelState }[] = [];
     if (isChannelAudible('A1', channels)) {
-      for (const c of a1Clips) audioQueue.push({ clip: c, channel: channels.A1 });
+      for (const c of a1Clips.filter((x) => !(x.lane && hiddenTracks[x.lane]))) audioQueue.push({ clip: c, channel: channels.A1 });
     }
     if (isChannelAudible('A2', channels)) {
-      for (const c of a2Clips) audioQueue.push({ clip: c, channel: channels.A2 });
+      for (const c of a2Clips.filter((x) => !(x.lane && hiddenTracks[x.lane]))) audioQueue.push({ clip: c, channel: channels.A2 });
     }
 
     const audioLabels: string[] = [];

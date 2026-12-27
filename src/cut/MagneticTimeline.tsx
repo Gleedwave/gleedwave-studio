@@ -181,7 +181,19 @@ interface MagneticTimelineProps {
   onToggleVoiceover: () => void;
   onSrtCaptions: () => void;
   onCycleCutTransition: (v1ClipId: string) => void;
-  onDropAssetOnLane: (assetId: string, track: 'V1' | 'V2' | 'A1' | 'A2', time: number) => void;
+  onDropAssetOnLane: (
+    assetId: string,
+    track: 'V1' | 'V2' | 'A1' | 'A2',
+    time: number,
+    laneId?: LaneId,
+  ) => void;
+  /** Drop a stock 4K library clip onto a specific video lane. */
+  onDropStockOnLane?: (stockId: string, laneId: LaneId, time: number) => void;
+  /** Move a clip (by key) to another lane of the same kind. */
+  onMoveClipToLane?: (clipKeyStr: string, laneId: LaneId) => void;
+  /** Lane that receives newly added clips (text/overlay/media). */
+  activeLane?: LaneId | null;
+  onSelectLane?: (laneId: LaneId) => void;
   onStartClipEditHistory: () => void;
   onUpdateClipTiming: (
     track: TrackId,
@@ -279,6 +291,10 @@ export function MagneticTimeline({
   onSrtCaptions,
   onCycleCutTransition,
   onDropAssetOnLane,
+  onDropStockOnLane,
+  onMoveClipToLane,
+  activeLane,
+  onSelectLane,
   onStartClipEditHistory,
   onUpdateClipTiming,
   onFinishClipDrag,
@@ -715,23 +731,40 @@ export function MagneticTimeline({
     });
   };
 
-  const handleCanvasPointerUp = () => {
+  const handleCanvasPointerUp = (e?: ReactPointerEvent<HTMLElement>) => {
     const drag = dragRef.current;
     if (drag) {
       onFinishClipDrag(drag.track, drag.moved, drag.mode);
+      // Vertical drag: drop the clip on another lane of the same kind.
+      if (drag.mode === 'move' && e && onMoveClipToLane) {
+        const laneEl = document
+          .elementsFromPoint(e.clientX, e.clientY)
+          .find((el) => (el as HTMLElement).dataset?.trackLane) as HTMLElement | undefined;
+        const targetLane = laneEl?.dataset.trackLane;
+        if (targetLane) onMoveClipToLane(clipKey(drag.track, drag.clipId), targetLane);
+      }
     }
     dragRef.current = null;
     setSnapGuide(null);
     setTrimTooltip(null);
   };
 
-  const handleLaneDrop = (e: DragEvent<HTMLDivElement>, track: 'V1' | 'V2' | 'A1' | 'A2') => {
+  const handleLaneDrop = (
+    e: DragEvent<HTMLDivElement>,
+    track: 'V1' | 'V2' | 'A1' | 'A2',
+    laneId: LaneId = track,
+  ) => {
     e.preventDefault();
-    if (lockedTracks?.[track]) return;
+    if (lockedTracks?.[laneId]) return;
+    const dropSec = clientXToTime(e.clientX);
+    const stockId = e.dataTransfer.getData('text/gleedwave-stock4k-id');
+    if (stockId && onDropStockOnLane) {
+      onDropStockOnLane(stockId, laneId, dropSec);
+      return;
+    }
     const assetId = e.dataTransfer.getData('text/gleedwave-asset-id');
     if (!assetId) return;
-    const dropSec = clientXToTime(e.clientX);
-    onDropAssetOnLane(assetId, track, dropSec);
+    onDropAssetOnLane(assetId, track, dropSec, laneId);
   };
 
   const handleBladeOrSplitClick = (e: React.MouseEvent<HTMLButtonElement>) => {
@@ -760,14 +793,15 @@ export function MagneticTimeline({
     clips: AudioClip[],
     muted: boolean,
     rowHeight: number,
+    laneId: LaneId = track,
   ) => (
     <div
-      key={track}
-      data-track-lane={track}
-      className={`cut-lane a1 ${muted ? 'muted-lane' : ''} ${lockedTracks?.[track] ? 'locked-lane' : ''} ${tool === 'blade' ? 'blade-cursor' : ''}`}
+      key={laneId}
+      data-track-lane={laneId}
+      className={`cut-lane a1 ${muted ? 'muted-lane' : ''} ${lockedTracks?.[laneId] ? 'locked-lane' : ''} ${tool === 'blade' ? 'blade-cursor' : ''}`}
       style={{ height: `${rowHeight}px`, minHeight: `${rowHeight}px` }}
       onDragOver={(e) => e.preventDefault()}
-      onDrop={(e) => handleLaneDrop(e, track)}
+      onDrop={(e) => handleLaneDrop(e, track, laneId)}
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) {
           onSelectKeys([]);
@@ -1104,7 +1138,8 @@ export function MagneticTimeline({
           setDraggingTrackId(null);
           setTrackDropIndicator(null);
         }}
-        className={`cut-track-header ${info.cls} ${isLocked ? 'locked' : ''} ${isDragging ? 'dragging-track' : ''} ${dropPos ? `drop-${dropPos}` : ''}`}
+        className={`cut-track-header ${info.cls} ${isLocked ? 'locked' : ''} ${isDragging ? 'dragging-track' : ''} ${dropPos ? `drop-${dropPos}` : ''} ${activeLane === trackId ? 'active-lane' : ''}`}
+        onClick={() => onSelectLane?.(trackId)}
         style={{
           borderLeftColor: info.color,
           height: `${rowH}px`,
@@ -1262,37 +1297,12 @@ export function MagneticTimeline({
     );
   };
 
-  const renderTrackLane = (trackId: LaneId) => {
-    const rowH = getTrackRowHeight(trackId);
-    const extra = extraById.get(trackId);
-    if (extra) {
-      return (
-        <div
-          key={trackId}
-          data-track-lane={trackId}
-          data-lane-kind={extra.kind}
-          className={`cut-lane extra-lane ${extra.kind} ${hiddenTracks?.[trackId] ? 'muted-lane' : ''} ${lockedTracks?.[trackId] ? 'locked-lane' : ''}`}
-          style={{ height: `${rowH}px`, minHeight: `${rowH}px` }}
-          onPointerDown={(e) => {
-            if (e.target === e.currentTarget) {
-              onSelectKeys([]);
-              onSetPlayhead(clientXToTime(e.clientX));
-            }
-          }}
-        >
-          <span className="cut-lane-empty-hint">{trackId} · empty lane</span>
-        </div>
-      );
-    }
-    if (trackId === 'A1') return renderAudioLane('A1', safeA1, a1Muted, rowH);
-    if (trackId === 'A2') return renderAudioLane('A2', safeA2, a2Muted, rowH);
+  const renderTextLane = (laneId: LaneId, clips: TextClip[], hidden: boolean, rowH: number) => (
 
-    if (trackId === 'T1') {
-      return (
         <div
-          key="T1"
-          data-track-lane="T1"
-          className={`cut-lane t1 ${!t1Visible ? 'muted-lane' : ''} ${lockedTracks?.T1 ? 'locked-lane' : ''} ${tool === 'blade' ? 'blade-cursor' : ''}`}
+          key={laneId}
+          data-track-lane={laneId}
+          className={`cut-lane t1 ${hidden ? 'muted-lane' : ''} ${lockedTracks?.[laneId] ? 'locked-lane' : ''} ${tool === 'blade' ? 'blade-cursor' : ''}`}
           style={{ height: `${rowH}px`, minHeight: `${rowH}px` }}
           onPointerDown={(e) => {
             if (e.target === e.currentTarget) {
@@ -1301,7 +1311,7 @@ export function MagneticTimeline({
             }
           }}
         >
-          {safeT1.map((tClip) => {
+          {clips.map((tClip) => {
             const key = clipKey('T1', tClip.id);
             const isSel = safeSelected.includes(key);
             return (
@@ -1330,15 +1340,14 @@ export function MagneticTimeline({
             );
           })}
         </div>
-      );
-    }
+        );
 
-    if (trackId === 'O1') {
-      return (
+  const renderOverlayLane = (laneId: LaneId, clips: OverlayClip[], hidden: boolean, rowH: number) => (
+
         <div
-          key="O1"
-          data-track-lane="O1"
-          className={`cut-lane o1 ${!o1Visible ? 'muted-lane' : ''} ${lockedTracks?.O1 ? 'locked-lane' : ''} ${tool === 'blade' ? 'blade-cursor' : ''}`}
+          key={laneId}
+          data-track-lane={laneId}
+          className={`cut-lane o1 ${hidden ? 'muted-lane' : ''} ${lockedTracks?.[laneId] ? 'locked-lane' : ''} ${tool === 'blade' ? 'blade-cursor' : ''}`}
           style={{ height: `${rowH}px`, minHeight: `${rowH}px` }}
           onPointerDown={(e) => {
             if (e.target === e.currentTarget) {
@@ -1347,7 +1356,7 @@ export function MagneticTimeline({
             }
           }}
         >
-          {safeO1.map((oClip) => {
+          {clips.map((oClip) => {
             const key = clipKey('O1', oClip.id);
             const isSel = safeSelected.includes(key);
             return (
@@ -1378,19 +1387,18 @@ export function MagneticTimeline({
             );
           })}
         </div>
-      );
-    }
+        );
 
-    if (trackId === 'V2') {
-      return (
+  const renderUpperVideoLane = (laneId: LaneId, clips: VideoClip[], hidden: boolean, rowH: number) => (
+
         <div
-          key="V2"
-          id="cut-lane-v2"
-          data-track-lane="V2"
-          className={`cut-lane v2 ${!v2Visible ? 'muted-lane' : ''} ${lockedTracks?.V2 ? 'locked-lane' : ''} ${tool === 'blade' ? 'blade-cursor' : ''}`}
+          key={laneId}
+          id={laneId === 'V2' ? 'cut-lane-v2' : `cut-lane-${laneId}`}
+          data-track-lane={laneId}
+          className={`cut-lane v2 ${hidden ? 'muted-lane' : ''} ${lockedTracks?.[laneId] ? 'locked-lane' : ''} ${tool === 'blade' ? 'blade-cursor' : ''}`}
           style={{ height: `${rowH}px`, minHeight: `${rowH}px` }}
           onDragOver={(e) => e.preventDefault()}
-          onDrop={(e) => handleLaneDrop(e, 'V2')}
+          onDrop={(e) => handleLaneDrop(e, 'V2', laneId)}
           onPointerDown={(e) => {
             if (e.target === e.currentTarget) {
               onSelectKeys([]);
@@ -1398,7 +1406,7 @@ export function MagneticTimeline({
             }
           }}
         >
-          {sortedV2.map((clip) => {
+          {clips.map((clip) => {
             const key = clipKey('V2', clip.id);
             const isSel = safeSelected.includes(key);
             const asset = mediaBinById.get(clip.mediaId);
@@ -1443,8 +1451,31 @@ export function MagneticTimeline({
             );
           })}
         </div>
+        );
+
+  const renderTrackLane = (trackId: LaneId) => {
+    const rowH = getTrackRowHeight(trackId);
+    const extra = extraById.get(trackId);
+    const hid = Boolean(hiddenTracks?.[trackId]);
+    const mine = <T extends { lane?: LaneId }>(clips: T[]): T[] =>
+      clips.filter((c) => (extra ? c.lane === trackId : !c.lane || c.lane === trackId));
+    if (extra) {
+      if (extra.kind === 'video') return renderUpperVideoLane(trackId, mine(sortedV2), hid, rowH);
+      if (extra.kind === 'text') return renderTextLane(trackId, mine(safeT1), hid, rowH);
+      if (extra.kind === 'overlay') return renderOverlayLane(trackId, mine(safeO1), hid, rowH);
+      return renderAudioLane(
+        extra.kind === 'audio' ? 'A1' : 'A2',
+        mine(extra.kind === 'audio' ? safeA1 : safeA2),
+        hid,
+        rowH,
+        trackId,
       );
     }
+    if (trackId === 'A1') return renderAudioLane('A1', mine(safeA1), a1Muted, rowH, 'A1');
+    if (trackId === 'A2') return renderAudioLane('A2', mine(safeA2), a2Muted, rowH, 'A2');
+    if (trackId === 'T1') return renderTextLane('T1', mine(safeT1), !t1Visible, rowH);
+    if (trackId === 'O1') return renderOverlayLane('O1', mine(safeO1), !o1Visible, rowH);
+    if (trackId === 'V2') return renderUpperVideoLane('V2', mine(sortedV2), !v2Visible, rowH);
 
     // V1 Primary Video Lane
     return (

@@ -119,6 +119,11 @@ import {
   normalizeCutPersistedState,
 } from '../cut/types';
 import {
+  buildLayers,
+  resolveLanes,
+  type LaneInfo,
+} from '../cut/compositing';
+import {
   RESOLVE_EFFECT_CATALOG,
   type ResolveFilterPreset,
   type ResolveLutPreset,
@@ -566,6 +571,8 @@ export default function CutPage() {
     colorPresetIntensity?: number;
   } | null>(null);
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
+  /** Extra lane (or core lane) that receives newly added media / text / overlay clips. */
+  const [activeLane, setActiveLane] = useState<string | null>(null);
 
   const [past, setPast] = useState<TimelineSnapshot[]>([]);
   const [future, setFuture] = useState<TimelineSnapshot[]>([]);
@@ -633,6 +640,12 @@ export default function CutPage() {
     channels,
     deliver,
   } = safePersisted;
+
+  const activeLaneKind = activeLane
+    ? (extraTracks.find((x) => x.id === activeLane)?.kind ?? null)
+    : null;
+  const activeTextLane = activeLaneKind === 'text' ? activeLane : null;
+  const activeOverlayLane = activeLaneKind === 'overlay' ? activeLane : null;
 
   const isolated =
     typeof window !== 'undefined' && Boolean(window.crossOriginIsolated);
@@ -792,20 +805,6 @@ export default function CutPage() {
     [v1Clips, playhead],
   );
 
-  const activeV2Clip = useMemo(
-    () =>
-      v2Visible
-        ? ((v2Clips ?? []).find(
-            (c) => playhead >= c.start && playhead < c.start + c.duration,
-          ) ?? null)
-        : null,
-    [v2Clips, v2Visible, playhead],
-  );
-
-  const activeV2Asset = activeV2Clip
-    ? (mediaBinById.get(activeV2Clip.mediaId) ?? null)
-    : null;
-
   const outgoingV1Clip = useMemo(() => {
     if (!activeV1Clip || activeV1Clip.transitionIn === 'none') return null;
     const sorted = [...(v1Clips ?? [])].sort((a, b) => a.start - b.start);
@@ -820,32 +819,64 @@ export default function CutPage() {
   const activeA1Clip = useMemo(
     () =>
       (a1Clips ?? []).find(
-        (c) => playhead >= c.start && playhead < c.start + c.duration,
+        (c) =>
+          playhead >= c.start &&
+          playhead < c.start + c.duration &&
+          !(c.lane && hiddenTracks[c.lane]),
       ) ?? null,
-    [a1Clips, playhead],
+    [a1Clips, playhead, hiddenTracks],
   );
 
   const activeA2Clip = useMemo(
     () =>
       (a2Clips ?? []).find(
-        (c) => playhead >= c.start && playhead < c.start + c.duration,
+        (c) =>
+          playhead >= c.start &&
+          playhead < c.start + c.duration &&
+          !(c.lane && hiddenTracks[c.lane]),
       ) ?? null,
-    [a2Clips, playhead],
+    [a2Clips, playhead, hiddenTracks],
   );
 
-  const activeT1Clips = useMemo(() => {
-    if (!t1Visible) return [];
-    return (t1Clips ?? []).filter(
-      (c) => playhead >= c.start && playhead <= c.start + c.duration,
-    );
-  }, [t1Visible, t1Clips, playhead]);
+  const laneInfos = useMemo<LaneInfo[]>(
+    () => resolveLanes(trackOrder, extraTracks),
+    [trackOrder, extraTracks],
+  );
 
-  const activeO1Clips = useMemo(() => {
-    if (!o1Visible) return [];
-    return (o1Clips ?? []).filter(
-      (c) => playhead >= c.start && playhead <= c.start + c.duration,
-    );
-  }, [o1Visible, o1Clips, playhead]);
+  // Bottom → top list of non-V1 layers active at the playhead (z-order == timeline track order).
+  const compositeLayers = useMemo(
+    () =>
+      buildLayers(
+        laneInfos,
+        { v1Clips, v2Clips, t1Clips, o1Clips, a1Clips, a2Clips },
+        { v2Visible, t1Visible, o1Visible, hiddenTracks },
+        playhead,
+      ),
+    [
+      laneInfos,
+      v1Clips,
+      v2Clips,
+      t1Clips,
+      o1Clips,
+      a1Clips,
+      a2Clips,
+      v2Visible,
+      t1Visible,
+      o1Visible,
+      hiddenTracks,
+      playhead,
+    ],
+  );
+
+  const activeT1Clips = useMemo(
+    () => compositeLayers.flatMap((l) => l.text ?? []),
+    [compositeLayers],
+  );
+
+  const activeO1Clips = useMemo(
+    () => compositeLayers.flatMap((l) => l.overlay ?? []),
+    [compositeLayers],
+  );
 
   const activeCaptions = useMemo(() => {
     if (!captionsVisible) return [];
@@ -1404,14 +1435,32 @@ export default function CutPage() {
   const addAssetToTimeline = useCallback(
     (
       asset: MediaAsset,
-      explicitTrack?: 'V1' | 'V2' | 'A1' | 'A2',
+      requestedTrack?: 'V1' | 'V2' | 'A1' | 'A2',
       explicitStart?: number,
+      explicitLane?: string,
     ) => {
       pushHistory(currentSnapshot());
 
+      // Route into an extra lane when one is targeted (drop) or active (click-to-add).
+      let explicitTrack = requestedTrack;
+      let laneTag: string | undefined;
+      const routeLane = explicitLane ?? (requestedTrack === undefined ? (activeLane ?? undefined) : undefined);
+      const routeExtra = routeLane ? extraTracks.find((x) => x.id === routeLane) : undefined;
+      if (routeExtra) {
+        if (asset.kind === 'audio' && (routeExtra.kind === 'audio' || routeExtra.kind === 'sfx')) {
+          explicitTrack = routeExtra.kind === 'audio' ? 'A1' : 'A2';
+          laneTag = routeExtra.id;
+        } else if (asset.kind !== 'audio' && routeExtra.kind === 'video') {
+          explicitTrack = 'V2';
+          laneTag = routeExtra.id;
+        }
+      }
+
       if (asset.kind === 'audio') {
         const targetTrack = explicitTrack === 'A2' ? 'A2' : 'A1';
-        const existing = (targetTrack === 'A2' ? a2Clips : a1Clips) ?? [];
+        const existing = ((targetTrack === 'A2' ? a2Clips : a1Clips) ?? []).filter((c) =>
+          laneTag ? c.lane === laneTag : !c.lane,
+        );
         const end = (existing ?? []).reduce(
           (m, c) => Math.max(m, c.start + c.duration),
           0,
@@ -1423,6 +1472,7 @@ export default function CutPage() {
         const clip: AudioClip = {
           id: makeId(targetTrack.toLowerCase()),
           track: targetTrack,
+          ...(laneTag ? { lane: laneTag } : {}),
           mediaId: asset.id,
           name: asset.name,
           start,
@@ -1450,6 +1500,7 @@ export default function CutPage() {
         const clip: VideoClip = {
           id: makeId('v2'),
           track: 'V2',
+          ...(laneTag ? { lane: laneTag } : {}),
           mediaId: asset.id,
           kind: asset.kind === 'image' ? 'image' : 'video',
           name: asset.name,
@@ -1572,7 +1623,17 @@ export default function CutPage() {
         setPlayhead(0);
       }
     },
-    [a1Clips, a2Clips, v1Clips, playhead, magneticRipple, currentSnapshot, pushHistory],
+    [
+      a1Clips,
+      a2Clips,
+      v1Clips,
+      playhead,
+      magneticRipple,
+      currentSnapshot,
+      pushHistory,
+      activeLane,
+      extraTracks,
+    ],
   );
 
   const registerFilesToBin = useCallback(
@@ -1713,7 +1774,12 @@ export default function CutPage() {
 
   /** Streams an R2-hosted 4K stock clip (CORS fetch → blob) and drops it on V1/V2. */
   const handleAddStockClip = useCallback(
-    async (clip: Stock4kClip, targetTrack: 'V1' | 'V2' = 'V1') => {
+    async (
+      clip: Stock4kClip,
+      targetTrack?: 'V1' | 'V2',
+      explicitStart?: number,
+      laneId?: string,
+    ) => {
       try {
         setLoadingStockId(clip.id);
         let asset = stockAssetCacheRef.current.get(clip.id) ?? null;
@@ -1732,8 +1798,8 @@ export default function CutPage() {
           void persistCutAsset(asset);
         }
         setSourcePreviewAsset(asset);
-        addAssetToTimeline(asset, targetTrack);
-        showCutToast(`Added "${clip.title}" to ${targetTrack}.`);
+        addAssetToTimeline(asset, targetTrack, explicitStart, laneId);
+        showCutToast(`Added "${clip.title}" to ${laneId ?? targetTrack ?? activeLane ?? 'V1'}.`);
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Unable to load stock clip.';
         setStatusMessage(msg);
@@ -1742,7 +1808,7 @@ export default function CutPage() {
         setLoadingStockId(null);
       }
     },
-    [addAssetToTimeline, showCutToast],
+    [addAssetToTimeline, showCutToast, activeLane],
   );
 
   // Dragging a 4K stock tile onto the timeline / stage loads it and drops it on V1.
@@ -1755,7 +1821,7 @@ export default function CutPage() {
       const id = e.dataTransfer?.getData(TYPE);
       if (!id) return;
       const target = e.target as HTMLElement | null;
-      if (target?.closest('#cut-media-panel')) return;
+      if (target?.closest('#cut-media-panel') || target?.closest('[data-track-lane]')) return;
       const clip = STOCK_4K_CLIPS.find((c) => c.id === id);
       if (!clip) return;
       e.preventDefault();
@@ -1802,6 +1868,7 @@ export default function CutPage() {
         ...preset,
         id: makeId('t1'),
         track: 'T1',
+        ...(activeTextLane ? { lane: activeTextLane } : {}),
         start: Number(Math.max(0, playhead).toFixed(2)),
       };
       patchPersisted({ t1Visible: true, t1Clips: [...t1Clips, clip] });
@@ -1811,7 +1878,7 @@ export default function CutPage() {
       setStatusMessage(msg);
       showCutToast(msg);
     },
-    [playhead, t1Clips, currentSnapshot, pushHistory, patchPersisted, showCutToast],
+    [playhead, t1Clips, currentSnapshot, pushHistory, patchPersisted, showCutToast, activeTextLane],
   );
 
   const handleToggleEffect = useCallback(
@@ -1974,6 +2041,7 @@ export default function CutPage() {
       const clip: OverlayClip = {
         id: makeId('o1'),
         track: 'O1',
+        ...(activeOverlayLane ? { lane: activeOverlayLane } : {}),
         kind: preset.kind,
         label: preset.label,
         start: Number(Math.max(0, playhead).toFixed(2)),
@@ -1989,7 +2057,7 @@ export default function CutPage() {
       setInspectorTab('text');
       setStatusMessage(`Added "${clip.label}" overlay to O1.`);
     },
-    [playhead, o1Clips, currentSnapshot, pushHistory, patchPersisted],
+    [playhead, o1Clips, currentSnapshot, pushHistory, patchPersisted, activeOverlayLane],
   );
 
   // Split at time (Blade tool OR Scissors button OR S shortcut)
@@ -2457,13 +2525,53 @@ export default function CutPage() {
   const handleRemoveTrack = useCallback(
     (id: string) => {
       if (!extraTracks.some((x) => x.id === id)) return;
+      pushHistory(currentSnapshot());
+      setV2Clips((prev) => (prev ?? []).filter((c) => c.lane !== id));
+      setA1Clips((prev) => (prev ?? []).filter((c) => c.lane !== id));
+      setA2Clips((prev) => (prev ?? []).filter((c) => c.lane !== id));
+      setActiveLane((cur) => (cur === id ? null : cur));
       patchPersisted({
         extraTracks: extraTracks.filter((x) => x.id !== id),
         trackOrder: trackOrder.filter((t) => t !== id),
+        t1Clips: t1Clips.filter((c) => c.lane !== id),
+        o1Clips: o1Clips.filter((c) => c.lane !== id),
       });
       setStatusMessage(`Removed track ${id}.`);
     },
-    [extraTracks, trackOrder, patchPersisted],
+    [extraTracks, trackOrder, patchPersisted, t1Clips, o1Clips, pushHistory, currentSnapshot],
+  );
+
+  const handleMoveClipToLane = useCallback(
+    (key: string, laneId: string) => {
+      const sep = key.indexOf(':');
+      const track = key.slice(0, sep) as TrackId;
+      const clipId = key.slice(sep + 1);
+      const target = laneInfos.find((l) => l.id === laneId);
+      if (!target || target.storage !== track || track === 'V1') return;
+      const tag = target.core ? undefined : laneId;
+      const current =
+        track === 'V2'
+          ? v2Clips.find((c) => c.id === clipId)?.lane
+          : track === 'A1'
+            ? a1Clips.find((c) => c.id === clipId)?.lane
+            : track === 'A2'
+              ? a2Clips.find((c) => c.id === clipId)?.lane
+              : track === 'T1'
+                ? t1Clips.find((c) => c.id === clipId)?.lane
+                : o1Clips.find((c) => c.id === clipId)?.lane;
+      if ((current ?? undefined) === tag) return;
+      pushHistory(currentSnapshot());
+      const mv = <T extends { id: string; lane?: string }>(arr: T[]) =>
+        arr.map((c) => (c.id === clipId ? { ...c, lane: tag } : c));
+      if (track === 'V2') setV2Clips((p) => mv(p ?? []));
+      else if (track === 'A1') setA1Clips((p) => mv(p ?? []));
+      else if (track === 'A2') setA2Clips((p) => mv(p ?? []));
+      else if (track === 'T1') patchPersisted({ t1Clips: mv(t1Clips) });
+      else patchPersisted({ o1Clips: mv(o1Clips) });
+      setActiveLane(laneId);
+      setStatusMessage(`Moved clip to ${laneId}.`);
+    },
+    [laneInfos, v2Clips, a1Clips, a2Clips, t1Clips, o1Clips, pushHistory, currentSnapshot, patchPersisted],
   );
 
   const handleToggleTrackLock = useCallback(
@@ -3647,6 +3755,13 @@ export default function CutPage() {
           a2Clips,
           t1Clips,
           t1Visible,
+          v2Clips,
+          o1Clips,
+          trackOrder,
+          extraTracks,
+          v2Visible,
+          o1Visible,
+          hiddenTracks,
           captionCues,
           captionStyle,
           captionsVisible,
@@ -3751,6 +3866,13 @@ export default function CutPage() {
       a2Clips,
       t1Clips,
       t1Visible,
+      v2Clips,
+      o1Clips,
+      trackOrder,
+      extraTracks,
+      v2Visible,
+      o1Visible,
+      hiddenTracks,
       captionCues,
       captionStyle,
       captionsVisible,
@@ -3872,9 +3994,8 @@ export default function CutPage() {
         imageRef={imageRef}
         activeV1Clip={displayClip}
         activeV1Asset={displayAsset}
-        activeV2Clip={activeV2Clip}
-        activeV2Asset={activeV2Asset}
-        v2Visible={v2Visible}
+        layers={compositeLayers}
+        mediaBinById={mediaBinById}
         outgoingV1Clip={outgoingV1Clip}
         outgoingV1Asset={outgoingV1Asset}
         activeT1Clips={activeT1Clips}
@@ -4855,13 +4976,27 @@ export default function CutPage() {
               onToggleVoiceover={() => void handleToggleVoiceover()}
               onSrtCaptions={handleSrtCaptions}
               onCycleCutTransition={handleCycleCutTransition}
-              onDropAssetOnLane={(assetId, track, time) => {
+              onDropAssetOnLane={(assetId, track, time, laneId) => {
                 const asset = mediaBinMapRef.current.get(assetId);
                 if (!asset) return;
                 if ((track === 'V1' || track === 'V2') && asset.kind === 'audio') return;
                 if ((track === 'A1' || track === 'A2') && asset.kind !== 'audio') return;
-                addAssetToTimeline(asset, track, time);
+                addAssetToTimeline(asset, track, time, laneId && laneId !== track ? laneId : undefined);
               }}
+              onDropStockOnLane={(stockId, laneId, time) => {
+                const clip = STOCK_4K_CLIPS.find((c) => c.id === stockId);
+                if (!clip) return;
+                const track = laneId === 'V1' ? 'V1' : 'V2';
+                void handleAddStockClip(
+                  clip,
+                  track,
+                  Number(Math.max(0, time).toFixed(2)),
+                  laneId === 'V1' || laneId === 'V2' ? undefined : laneId,
+                );
+              }}
+              onMoveClipToLane={handleMoveClipToLane}
+              activeLane={activeLane}
+              onSelectLane={(id) => setActiveLane((cur) => (cur === id ? null : id))}
               onStartClipEditHistory={() => {
                 dragSnapshotRef.current = currentSnapshot();
               }}
