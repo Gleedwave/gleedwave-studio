@@ -31,7 +31,6 @@ import {
   PanelLeftOpen,
   RotateCcw,
   RotateCw,
-  Scissors,
   Shapes,
   SlidersHorizontal,
   Sparkles,
@@ -46,11 +45,14 @@ import {
   X,
 } from 'lucide-react';
 import { TextPresetsPanel } from '../TextPresetsPanel';
+import { AiMaskSkyControls } from './AiMaskSkyControls';
+import type { SkyPreset } from '../../utils/photoAiSegmentation';
 import type { TextPreset } from '../../lib/textPresets';
 import type { SharedColorPreset } from '../../lib/colorPresets';
 import {
   BLEND_MODES,
   DEFAULT_DOCUMENT_BORDER,
+  type BackgroundGradientConfig,
   type CanvasTheme,
   type ColorAdjustments,
   type CropAspectPreset,
@@ -61,8 +63,10 @@ import {
   type FrameMaskKind,
   type ImageLayer,
   type LayerBlendMode,
+  type LayerMaskData,
   type LibraryCollection,
   type LibraryViewMode,
+  type SkyLayerConfig,
   type LocalMaskAdjustments,
   type LocalMaskKind,
   type PhotoAlbum,
@@ -120,7 +124,25 @@ interface LeftRailProps {
   onMaskMagicSelection: (keepSelected: boolean) => void;
   onClearMagicSelection: () => void;
   bgRemovalStatus: string | null;
+  skyReplaceStatus: string | null;
+  activeAiBackend: string | null;
+  skyLayer: ImageLayer | null;
+  transparentBackground: boolean;
+  backgroundColor: string;
+  backgroundGradient: BackgroundGradientConfig;
   onRemoveBackground: () => void;
+  onReplaceSky: (preset?: SkyPreset) => void;
+  onUpdateLayerMask: (layerId: string, patch: Partial<LayerMaskData>, recordHistory?: boolean) => void;
+  onRemoveLayerMask: (layerId: string) => void;
+  onReplaceBackdrop: (
+    mode: 'transparent' | 'solid' | 'gradient' | 'stock',
+    payload?: { color?: string; color1?: string; color2?: string; stockUrl?: string; stockTitle?: string },
+  ) => void;
+  onSelectSkyPreset: (preset: SkyPreset) => void;
+  onUploadCustomSky: (file: File) => void;
+  onPickR2SkyPhoto: (url: string, title: string) => void;
+  onUpdateSkyConfig: (patch: Partial<SkyLayerConfig>, recordHistory?: boolean) => void;
+  onRemoveSkyLayer: () => void;
   // Shapes & Frames
   onAddShape: (kind: ShapeKind) => void;
   onApplyFrameMask: (mask: FrameMaskKind) => void;
@@ -289,7 +311,22 @@ export function LeftRail({
   onMaskMagicSelection,
   onClearMagicSelection,
   bgRemovalStatus,
+  skyReplaceStatus,
+  activeAiBackend,
+  skyLayer,
+  transparentBackground,
+  backgroundColor,
+  backgroundGradient,
   onRemoveBackground,
+  onReplaceSky,
+  onUpdateLayerMask,
+  onRemoveLayerMask,
+  onReplaceBackdrop,
+  onSelectSkyPreset,
+  onUploadCustomSky,
+  onPickR2SkyPhoto,
+  onUpdateSkyConfig,
+  onRemoveSkyLayer,
   onAddShape,
   onApplyFrameMask,
   onAddTextBox,
@@ -991,23 +1028,31 @@ export function LeftRail({
                   </div>
                 )}
 
-                {/* Background Removal / Cutout */}
-                <div className="photo-drawer-section">
-                  <div className="photo-section-label">Background Removal / Cutout</div>
-                  <button
-                    id="photo-remove-bg-btn"
-                    type="button"
-                    className="photo-prop-btn primary full"
-                    disabled={!targetImageLayer || Boolean(bgRemovalStatus)}
-                    onClick={onRemoveBackground}
-                  >
-                    <Scissors size={14} />{' '}
-                    {bgRemovalStatus ? bgRemovalStatus : 'Remove Background'}
-                  </button>
-                  <p className="photo-mask-hint" style={{ marginTop: 6 }}>
-                    Edge-aware &amp; foreground cutout producing a transparent PNG layer locally.
-                  </p>
-                </div>
+                {/* AI Background Remove (BiRefNet-lite / MODNet) + AI Sky Replace (SegFormer-B0) */}
+                <AiMaskSkyControls
+                  targetImageLayer={targetImageLayer}
+                  skyLayer={skyLayer}
+                  activeTool={activeTool}
+                  brushSettings={brushSettings}
+                  bgRemovalStatus={bgRemovalStatus}
+                  skyReplaceStatus={skyReplaceStatus}
+                  activeAiBackend={activeAiBackend}
+                  transparentBackground={transparentBackground}
+                  backgroundColor={backgroundColor}
+                  backgroundGradient={backgroundGradient}
+                  onRemoveBackground={onRemoveBackground}
+                  onReplaceSky={onReplaceSky}
+                  onUpdateMask={onUpdateLayerMask}
+                  onRemoveMask={onRemoveLayerMask}
+                  onSelectMaskTool={(tool) => onSelectTool(tool)}
+                  onBrushSettingsChange={onUpdateBrushSettings}
+                  onReplaceBackdrop={onReplaceBackdrop}
+                  onSelectSkyPreset={onSelectSkyPreset}
+                  onUploadCustomSky={onUploadCustomSky}
+                  onPickR2SkyPhoto={onPickR2SkyPhoto}
+                  onUpdateSkyConfig={onUpdateSkyConfig}
+                  onRemoveSkyLayer={onRemoveSkyLayer}
+                />
               </>
             )}
 

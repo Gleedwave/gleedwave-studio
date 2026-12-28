@@ -27,8 +27,18 @@ function studioSelfHostedAssets(): Plugin {
     import.meta.dirname,
     'node_modules/@ffmpeg/core/dist/esm',
   );
+  const ortDistDir = path.resolve(
+    import.meta.dirname,
+    'node_modules/onnxruntime-web/dist',
+  );
+  const ORT_MJS_FILES = new Set([
+    'ort.webgpu.min.mjs',
+    'ort-wasm-simd-threaded.jsep.mjs',
+    'ort-wasm-simd-threaded.mjs',
+  ]);
   const fontsUrlPrefix = '/excalidraw-assets/fonts/';
   const ffmpegUrlPrefix = '/ffmpeg-core/';
+  const ortUrlPrefix = '/ort/';
 
   return {
     name: 'studio-self-hosted-assets',
@@ -38,6 +48,21 @@ function studioSelfHostedAssets(): Plugin {
         if (!reqPath) {
           next();
           return;
+        }
+
+        // 0. ONNX Runtime Web small same-origin .mjs pthread loaders (~72 KB total; large .wasm stays on R2)
+        if (reqPath.startsWith(ortUrlPrefix)) {
+          const rel = decodeURIComponent(reqPath.slice(ortUrlPrefix.length));
+          if (ORT_MJS_FILES.has(rel)) {
+            const target = path.join(ortDistDir, rel);
+            if (fs.existsSync(target)) {
+              res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
+              res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+              res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+              fs.createReadStream(target).pipe(res);
+              return;
+            }
+          }
         }
 
         // 1. Excalidraw self-hosted fonts
@@ -120,6 +145,29 @@ function studioSelfHostedAssets(): Plugin {
       });
     },
     closeBundle() {
+      // Copy tiny ONNX Runtime Web .mjs pthread loaders into dist/ort/ (~72 KB total)
+      const ortOutDir = path.resolve(import.meta.dirname, 'dist/ort');
+      if (fs.existsSync(ortDistDir)) {
+        fs.mkdirSync(ortOutDir, { recursive: true });
+        for (const fname of ORT_MJS_FILES) {
+          const src = path.join(ortDistDir, fname);
+          if (fs.existsSync(src)) {
+            fs.copyFileSync(src, path.join(ortOutDir, fname));
+          }
+        }
+      }
+
+      // Strip any large ort-wasm-*.wasm emitted by bundler into dist/assets/
+      // (worker fetches ort-wasm-simd-threaded.jsep.wasm lazily from R2 so dist/ stays <25 MiB)
+      const assetsOutDir = path.resolve(import.meta.dirname, 'dist/assets');
+      if (fs.existsSync(assetsOutDir)) {
+        for (const entry of fs.readdirSync(assetsOutDir)) {
+          if (entry.startsWith('ort-wasm-') && entry.endsWith('.wasm')) {
+            fs.rmSync(path.join(assetsOutDir, entry), { force: true });
+          }
+        }
+      }
+
       // Copy Excalidraw fonts into dist/excalidraw-assets/fonts
       const fontsOutDir = path.resolve(
         import.meta.dirname,
@@ -178,7 +226,7 @@ export default defineConfig({
     'process.env.IS_PREACT': JSON.stringify('false'),
   },
   optimizeDeps: {
-    exclude: ['@ffmpeg/ffmpeg', '@ffmpeg/util'],
+    exclude: ['@ffmpeg/ffmpeg', '@ffmpeg/util', 'onnxruntime-web'],
   },
   server: {
     headers: COOP_COEP_HEADERS,

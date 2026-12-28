@@ -24,7 +24,9 @@ export type RetouchTool =
   | 'magic-wand'
   | 'wb-eyedropper'
   | 'mask-brush'
-  | 'mask-color-picker';
+  | 'mask-color-picker'
+  | 'layer-mask-brush'
+  | 'layer-mask-eraser';
 
 export interface RetouchBrushSettings {
   size: number; // 2..200 px
@@ -147,10 +149,52 @@ export interface LayerMaskData {
   enabled: boolean;
   inverted: boolean;
   feather: number; // 0..50 px
-  /** Grayscale/alpha PNG data URL (white = visible, black = masked out) */
+  /** Shift mask edge inward (-20) or outward (+20) without hard binary thresholding */
+  edgeShift?: number; // -20..20
+  /** Smooth jagged alpha edges (0..20) */
+  smooth?: number; // 0..20
+  /** Color-bleed / fringe decontamination around semi-transparent hair/fur edges (0..100) */
+  decontaminate?: number; // 0..100
+  /** Horizon feathering fade for Sky Replace masks (0..100) */
+  fadeEdge?: number; // 0..100
+  /** Semantic role of this mask */
+  kind?: 'cutout' | 'sky' | 'selection' | 'custom';
+  /** ONNX model identifier that produced this mask */
+  modelId?: string;
+  /** Execution provider backend used ('webgpu' | 'wasm') */
+  backend?: 'webgpu' | 'wasm';
+  /** Grayscale/alpha PNG data URL (white RGB + 8-bit soft alpha matte) */
   maskDataUrl: string | null;
   width: number;
   height: number;
+}
+
+export interface SkyLayerConfig {
+  presetId: string;
+  targetLayerId: string;
+  shiftEdge: number; // -20..20
+  fadeEdge: number; // 0..100
+  brightness: number; // -100..100
+  temperature: number; // -100..100
+  skyScale: number; // 100..200 (%)
+  flipHorizontal: boolean;
+  horizonPosition: number; // -50..50 (%)
+  foregroundLighting: number; // 0..100
+  foregroundColor: number; // 0..100
+  waterReflection: boolean;
+  reflectionOpacity: number; // 0..100
+  horizonY: number; // 0..1 estimated horizon line
+  dominantRgb: [number, number, number];
+  luminance: number; // 0..1
+}
+
+export interface SkyForegroundMatch {
+  enabled: boolean;
+  lighting: number; // 0..100
+  color: number; // 0..100
+  dominantRgb: [number, number, number];
+  luminance: number; // 0..1
+  horizonY: number; // 0..1
 }
 
 export interface LayerShadow {
@@ -216,6 +260,10 @@ export interface ImageLayer extends BaseLayer {
   localMasks?: PhotoLocalMask[];
   /** Optional photo frame mask shape that clips the image */
   frameMask?: FrameMaskKind;
+  /** Present on dedicated Sky Replace layers */
+  skyConfig?: SkyLayerConfig | null;
+  /** Present on foreground/background photo layers when Sky Foreground Match is active */
+  skyForegroundMatch?: SkyForegroundMatch | null;
 }
 
 export interface TextLayer extends BaseLayer {

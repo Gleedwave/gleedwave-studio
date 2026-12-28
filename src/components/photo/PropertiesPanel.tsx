@@ -76,9 +76,12 @@ interface PropertiesPanelProps {
     showGrid?: boolean;
   }) => void;
   onBeginEdit: () => void;
+  onSelectLayer?: (id: string) => void;
   onUpdateLayer: (id: string, patch: Partial<PhotoLayer>, recordHistory?: boolean) => void;
   onDuplicateLayer: (id: string) => void;
   onDeleteLayer: (id: string) => void;
+  onToggleLayerMask?: (id: string) => void;
+  onRemoveLayerMask?: (id: string) => void;
   onMoveZIndex: (id: string, mode: 'front' | 'forward' | 'backward' | 'back') => void;
   onReplaceImageClick: () => void;
   onStartCrop: () => void;
@@ -130,9 +133,12 @@ export function PropertiesPanel({
   brandFonts,
   onUpdateDocument,
   onBeginEdit,
+  onSelectLayer,
   onUpdateLayer,
   onDuplicateLayer,
   onDeleteLayer,
+  onToggleLayerMask,
+  onRemoveLayerMask,
   onMoveZIndex,
   onReplaceImageClick,
   onStartCrop,
@@ -235,6 +241,126 @@ export function PropertiesPanel({
       </div>
 
       <div className="photo-drawer-body">
+        {/* RIGHT-SIDE LIVE LAYERS PANEL (with Layer Mask & Sky Mask thumbnails) */}
+        <div className="photo-prop-section photo-right-layers-section" data-testid="photo-right-layers-panel">
+          <div className="photo-section-head-row">
+            <span className="photo-section-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              <Layers size={12} /> Layers ({layers.length})
+            </span>
+          </div>
+          {layers.length === 0 ? (
+            <div className="photo-mask-hint">No layers yet.</div>
+          ) : (
+            <div className="photo-right-layer-list" role="list" data-testid="photo-right-layer-list">
+              {[...layers].reverse().map((layer) => {
+                const isSelected = selectedLayer?.id === layer.id;
+                const imgLayer = layer.kind === 'image' ? (layer as ImageLayer) : null;
+                const maskUrl = layer.mask?.maskDataUrl ?? null;
+                const maskEnabled = Boolean(layer.mask?.enabled);
+                const isSky = Boolean(imgLayer?.skyConfig);
+                return (
+                  <div
+                    key={layer.id}
+                    role="listitem"
+                    data-layer-id={layer.id}
+                    data-layer-name={layer.name}
+                    data-is-sky={isSky ? 'true' : undefined}
+                    onClick={() => onSelectLayer?.(layer.id)}
+                    className={`photo-right-layer-row ${isSelected ? 'selected' : ''} ${!layer.visible ? 'is-hidden' : ''}`}
+                  >
+                    <button
+                      type="button"
+                      className={`photo-icon-mini ${!layer.visible ? 'active' : ''}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onUpdateLayer(layer.id, { visible: !layer.visible }, true);
+                      }}
+                      title={layer.visible ? 'Hide layer' : 'Show layer'}
+                      aria-label={layer.visible ? `Hide ${layer.name}` : `Show ${layer.name}`}
+                    >
+                      {layer.visible ? <Eye size={11} /> : <EyeOff size={11} />}
+                    </button>
+
+                    {/* Layer Thumbnail */}
+                    <span className="photo-right-layer-thumb">
+                      {imgLayer ? (
+                        <img
+                          src={imgLayer.src}
+                          alt={layer.name}
+                          crossOrigin={imgLayer.src.startsWith('data:') || imgLayer.src.startsWith('blob:') ? undefined : 'anonymous'}
+                        />
+                      ) : (
+                        <span className="photo-right-layer-kind">{layer.kind.slice(0, 3).toUpperCase()}</span>
+                      )}
+                    </span>
+
+                    {/* Live Layer Mask Thumbnail (white = visible, black = masked out) */}
+                    {maskUrl && (
+                      <button
+                        type="button"
+                        className={`photo-right-mask-thumb ${!maskEnabled ? 'disabled' : ''}`}
+                        data-testid="layer-mask-thumb"
+                        data-mask-kind={layer.mask?.kind ?? 'custom'}
+                        title={maskEnabled ? 'Layer Mask active (click to toggle)' : 'Layer Mask disabled (click to enable)'}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleLayerMask?.(layer.id);
+                        }}
+                      >
+                        <img src={maskUrl} alt={`${layer.name} mask`} />
+                      </button>
+                    )}
+
+                    <div className="photo-right-layer-meta">
+                      <span className="photo-right-layer-name" title={layer.name}>
+                        {layer.name}
+                      </span>
+                      <span className="photo-right-layer-sub">
+                        {isSky
+                          ? 'Sky AI'
+                          : maskUrl
+                            ? maskEnabled
+                              ? `Mask${layer.mask?.backend ? ` · ${layer.mask.backend.toUpperCase()}` : ''}`
+                              : 'Mask Off'
+                            : layer.kind}
+                      </span>
+                    </div>
+
+                    {maskUrl && !isSky && onRemoveLayerMask && (
+                      <button
+                        type="button"
+                        className="photo-icon-mini"
+                        title="Remove layer mask (restore original)"
+                        aria-label={`Remove mask from ${layer.name}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onRemoveLayerMask(layer.id);
+                        }}
+                      >
+                        <Trash2 size={11} />
+                      </button>
+                    )}
+                    {isSky && (
+                      <button
+                        type="button"
+                        className="photo-icon-mini danger"
+                        title="Delete Sky layer"
+                        aria-label="Delete Sky layer"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDeleteLayer(layer.id);
+                        }}
+                      >
+                        <Trash2 size={11} />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
         {!selectedLayer ? (
           <>
             {/* CANVAS PROPERTIES */}

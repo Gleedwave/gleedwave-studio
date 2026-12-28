@@ -32,9 +32,16 @@ import {
   handoffPayloadToFile,
 } from '../lib/studioHandoff';
 import type { StudioHandoffState } from '../utils/studioRouter';
-import { removeBackgroundClientSide } from '../utils/backgroundRemoval';
+import {
+  SKY_PRESETS,
+  sampleSkyLighting,
+  segmentBackgroundOnnx,
+  segmentSkyOnnx,
+  type SkyPreset,
+} from '../utils/photoAiSegmentation';
 import {
   DEFAULT_ADJUSTMENTS,
+  DEFAULT_BACKGROUND_GRADIENT,
   DEFAULT_DOCUMENT_BORDER,
   DEFAULT_LOCAL_MASK_ADJUSTMENTS,
   DEFAULT_RETOUCH_SETTINGS,
@@ -54,6 +61,7 @@ import {
   type FilmstripPhotoItem,
   type FrameMaskKind,
   type ImageLayer,
+  type LayerMaskData,
   type LibraryCollection,
   type LibraryViewMode,
   type LocalMaskAdjustments,
@@ -71,6 +79,7 @@ import {
   type RetouchTool,
   type ShapeKind,
   type ShapeLayer,
+  type SkyLayerConfig,
   type TextLayer,
 } from '../components/photo/types';
 import { PHOTO_TEMPLATES, createDefaultPhotoLayers } from '../components/photo/templates';
@@ -400,6 +409,8 @@ export default function PhotoPage() {
   const [cloneSourcePickMode, setCloneSourcePickMode] = useState(false);
   const [magicSelection, setMagicSelection] = useState<MagicWandSelection | null>(null);
   const [bgRemovalStatus, setBgRemovalStatus] = useState<string | null>(null);
+  const [skyReplaceStatus, setSkyReplaceStatus] = useState<string | null>(null);
+  const [activeAiBackend, setActiveAiBackend] = useState<string | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -413,8 +424,31 @@ export default function PhotoPage() {
     [state.layers, state.selectedLayerId],
   );
 
+  const skyLayer = useMemo<ImageLayer | null>(
+    () =>
+      (state.layers.find(
+        (l): l is ImageLayer => l.kind === 'image' && Boolean((l as ImageLayer).skyConfig),
+      ) as ImageLayer | undefined) ?? null,
+    [state.layers],
+  );
+
   const targetImageLayer = useMemo<ImageLayer | null>(() => {
-    if (selectedLayer?.kind === 'image') return selectedLayer;
+    if (selectedLayer?.kind === 'image' && !(selectedLayer as ImageLayer).skyConfig) {
+      return selectedLayer;
+    }
+    if (selectedLayer?.kind === 'image' && (selectedLayer as ImageLayer).skyConfig) {
+      const targetId = (selectedLayer as ImageLayer).skyConfig?.targetLayerId;
+      const linked = state.layers.find(
+        (l): l is ImageLayer => l.kind === 'image' && l.id === targetId,
+      );
+      if (linked) return linked;
+    }
+    for (let i = state.layers.length - 1; i >= 0; i--) {
+      const l = state.layers[i];
+      if (l.kind === 'image' && !(l as ImageLayer).skyConfig && l.name !== 'Backdrop') {
+        return l as ImageLayer;
+      }
+    }
     for (let i = state.layers.length - 1; i >= 0; i--) {
       if (state.layers[i].kind === 'image') return state.layers[i] as ImageLayer;
     }
@@ -532,7 +566,16 @@ export default function PhotoPage() {
     (id: string) => {
       commitDocChange((prev) => {
         const idx = prev.layers.findIndex((l) => l.id === id);
-        const next = prev.layers.filter((l) => l.id !== id);
+        const target = prev.layers[idx];
+        const skyTargetId =
+          target?.kind === 'image' ? (target as ImageLayer).skyConfig?.targetLayerId : undefined;
+        const next = prev.layers
+          .filter((l) => l.id !== id)
+          .map((l) =>
+            skyTargetId && l.id === skyTargetId && l.kind === 'image'
+              ? { ...l, skyForegroundMatch: null }
+              : l,
+          );
         const nextSelected =
           prev.selectedLayerId === id
             ? (next[Math.max(0, idx - 1)]?.id ?? next[0]?.id ?? null)
@@ -887,29 +930,477 @@ export default function PhotoPage() {
   const handleRemoveBackground = useCallback(async () => {
     if (!targetImageLayer) return;
     try {
-      setBgRemovalStatus('Segmenting…');
-      const res = await fetch(targetImageLayer.src);
-      const blob = await res.blob();
-      const result = await removeBackgroundClientSide(blob, (p) => {
-        setBgRemovalStatus(`${p.message} (${Math.round(p.percent)}%)`);
+      setBgRemovalStatus('Starting AI worker…');
+      const result = await segmentBackgroundOnnx(targetImageLayer.src, {
+        onProgress: (p) => {
+          setBgRemovalStatus(`${p.message} (${Math.round(p.percent)}%)`);
+          if (p.backend) {
+            setActiveAiBackend(
+              `${p.modelId?.includes('birefnet') ? 'BiRefNet' : 'MODNet'} · ${p.backend.toUpperCase()}`,
+            );
+          }
+        },
       });
+      const modelLabel = result.modelId.includes('birefnet') ? 'BiRefNet-lite 1024' : 'MODNet';
+      setActiveAiBackend(`${modelLabel} · ${result.backend.toUpperCase()}`);
       handleUpdateLayer(
         targetImageLayer.id,
         {
-          src: result.dataUrl,
-          naturalWidth: result.width,
-          naturalHeight: result.height,
+          mask: {
+            enabled: true,
+            inverted: false,
+            feather: 0.5,
+            edgeShift: 0,
+            smooth: 0,
+            decontaminate: 35,
+            fadeEdge: 0,
+            kind: 'cutout',
+            modelId: result.modelId,
+            backend: result.backend,
+            maskDataUrl: result.maskDataUrl,
+            width: result.width,
+            height: result.height,
+          },
         },
         true,
       );
-      setProjectState((prev) => ({ ...prev, transparentBackground: true }));
-      showToast('Background removed cleanly.');
-    } catch {
-      showToast('Could not remove background on this image.');
+      setProjectState((prev) => ({
+        ...prev,
+        transparentBackground: true,
+        selectedLayerId: targetImageLayer.id,
+      }));
+      setRightCollapsed(false);
+      showToast(
+        `Background removed via ${modelLabel} (${result.backend.toUpperCase()}) in ${(result.elapsedMs / 1000).toFixed(1)}s.`,
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Background removal failed';
+      showToast(`Background Remove error: ${msg}`);
     } finally {
       setBgRemovalStatus(null);
     }
   }, [targetImageLayer, handleUpdateLayer, setProjectState, showToast]);
+
+  const handleUpdateLayerMask = useCallback(
+    (layerId: string, patch: Partial<LayerMaskData>, recordHistory = false) => {
+      const layer = state.layers.find((l) => l.id === layerId);
+      if (!layer?.mask) return;
+      handleUpdateLayer(
+        layerId,
+        { mask: { ...layer.mask, ...patch } },
+        recordHistory,
+      );
+    },
+    [state.layers, handleUpdateLayer],
+  );
+
+  const handleToggleLayerMask = useCallback(
+    (layerId: string) => {
+      const layer = state.layers.find((l) => l.id === layerId);
+      if (!layer?.mask) return;
+      handleUpdateLayer(
+        layerId,
+        { mask: { ...layer.mask, enabled: !layer.mask.enabled } },
+        true,
+      );
+    },
+    [state.layers, handleUpdateLayer],
+  );
+
+  const handleRemoveLayerMask = useCallback(
+    (layerId: string) => {
+      handleUpdateLayer(layerId, { mask: null }, true);
+      if (activeTool === 'layer-mask-brush' || activeTool === 'layer-mask-eraser') {
+        setActiveTool('select');
+      }
+      showToast('Removed layer mask — original photo restored.');
+    },
+    [handleUpdateLayer, activeTool, showToast],
+  );
+
+  const handleCommitLayerMask = useCallback(
+    (layerId: string, maskDataUrl: string, w: number, h: number) => {
+      const layer = state.layers.find((l) => l.id === layerId);
+      const existing = layer?.mask;
+      handleUpdateLayer(
+        layerId,
+        {
+          mask: {
+            enabled: true,
+            inverted: existing?.inverted ?? false,
+            feather: existing?.feather ?? 0.5,
+            edgeShift: existing?.edgeShift ?? 0,
+            smooth: existing?.smooth ?? 0,
+            decontaminate: existing?.decontaminate ?? 35,
+            fadeEdge: existing?.fadeEdge ?? 0,
+            kind: existing?.kind ?? 'cutout',
+            modelId: existing?.modelId,
+            backend: existing?.backend,
+            maskDataUrl,
+            width: w,
+            height: h,
+          },
+        },
+        true,
+      );
+    },
+    [state.layers, handleUpdateLayer],
+  );
+
+  const handleReplaceBackdrop = useCallback(
+    (
+      mode: 'transparent' | 'solid' | 'gradient' | 'stock',
+      payload?: {
+        color?: string;
+        color1?: string;
+        color2?: string;
+        stockUrl?: string;
+        stockTitle?: string;
+      },
+    ) => {
+      if (mode === 'transparent') {
+        commitDocChange((prev) => ({
+          ...prev,
+          transparentBackground: true,
+          backgroundGradient: { ...(prev.backgroundGradient ?? DEFAULT_BACKGROUND_GRADIENT), enabled: false },
+          layers: prev.layers.filter((l) => l.name !== 'Backdrop'),
+        }));
+        showToast('Backdrop set to transparent checkerboard.');
+        return;
+      }
+      if (mode === 'solid') {
+        commitDocChange((prev) => ({
+          ...prev,
+          transparentBackground: false,
+          backgroundColor: payload?.color || prev.backgroundColor || '#ffffff',
+          backgroundGradient: { ...(prev.backgroundGradient ?? DEFAULT_BACKGROUND_GRADIENT), enabled: false },
+          layers: prev.layers.filter((l) => l.name !== 'Backdrop'),
+        }));
+        return;
+      }
+      if (mode === 'gradient') {
+        commitDocChange((prev) => ({
+          ...prev,
+          transparentBackground: false,
+          backgroundGradient: {
+            enabled: true,
+            color1: payload?.color1 || '#0f172a',
+            color2: payload?.color2 || '#334155',
+            angle: 135,
+          },
+          layers: prev.layers.filter((l) => l.name !== 'Backdrop'),
+        }));
+        return;
+      }
+      if (mode === 'stock' && payload?.stockUrl && targetImageLayer) {
+        const backdropLayer: ImageLayer = {
+          id: createLayerId('img'),
+          name: 'Backdrop',
+          kind: 'image',
+          src: payload.stockUrl,
+          visible: true,
+          locked: false,
+          opacity: 100,
+          blendMode: 'normal',
+          x: 0,
+          y: 0,
+          width: state.docWidth,
+          height: state.docHeight,
+          naturalWidth: state.docWidth,
+          naturalHeight: state.docHeight,
+          rotation: 0,
+          flipX: false,
+          flipY: false,
+        };
+        commitDocChange((prev) => {
+          const withoutOld = prev.layers.filter((l) => l.name !== 'Backdrop');
+          const targetIdx = withoutOld.findIndex((l) => l.id === targetImageLayer.id);
+          const insertAt = targetIdx >= 0 ? targetIdx : 0;
+          const nextLayers = [
+            ...withoutOld.slice(0, insertAt),
+            backdropLayer,
+            ...withoutOld.slice(insertAt),
+          ];
+          return {
+            ...prev,
+            transparentBackground: false,
+            layers: nextLayers,
+          };
+        });
+        showToast(`Applied R2 backdrop: ${payload.stockTitle || 'Stock Photo'}.`);
+      }
+    },
+    [commitDocChange, targetImageLayer, state.docWidth, state.docHeight, showToast],
+  );
+
+  // ============================================================
+  // AI Sky Replace (SegFormer-B0 ADE20K + Foreground Match)
+  // ============================================================
+
+  const applySkySourceToExistingLayer = useCallback(
+    async (skySrc: string, presetId: string, label: string) => {
+      if (!skyLayer?.skyConfig) return;
+      const lighting = await sampleSkyLighting(skySrc);
+      const nextSkyCfg: SkyLayerConfig = {
+        ...skyLayer.skyConfig,
+        presetId,
+        dominantRgb: lighting.dominantRgb,
+        luminance: lighting.luminance,
+      };
+      commitDocChange((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) => {
+          if (l.id === skyLayer.id && l.kind === 'image') {
+            return { ...l, src: skySrc, skyConfig: nextSkyCfg };
+          }
+          if (l.id === nextSkyCfg.targetLayerId && l.kind === 'image') {
+            return {
+              ...l,
+              skyForegroundMatch: {
+                enabled: true,
+                lighting: nextSkyCfg.foregroundLighting,
+                color: nextSkyCfg.foregroundColor,
+                dominantRgb: lighting.dominantRgb,
+                luminance: lighting.luminance,
+                horizonY: nextSkyCfg.horizonY,
+              },
+            };
+          }
+          return l;
+        }),
+      }));
+      showToast(`Sky updated: ${label}.`);
+    },
+    [skyLayer, commitDocChange, showToast],
+  );
+
+  const handleReplaceSky = useCallback(
+    async (requestedPreset?: SkyPreset) => {
+      if (!targetImageLayer) return;
+      const preset = requestedPreset ?? SKY_PRESETS[1]; // Default: Golden Sunset
+      try {
+        setSkyReplaceStatus('Segmenting sky…');
+        const result = await segmentSkyOnnx(targetImageLayer.src, (p) => {
+          setSkyReplaceStatus(`${p.message} (${Math.round(p.percent)}%)`);
+          if (p.backend) {
+            setActiveAiBackend(`SegFormer-B0 · ${p.backend.toUpperCase()}`);
+          }
+        });
+        setActiveAiBackend(`SegFormer-B0 · ${result.backend.toUpperCase()}`);
+
+        const nextSkyCfg: SkyLayerConfig = {
+          presetId: preset.id,
+          targetLayerId: targetImageLayer.id,
+          shiftEdge: 0,
+          fadeEdge: 18,
+          brightness: 0,
+          temperature: 0,
+          skyScale: 105,
+          flipHorizontal: false,
+          horizonPosition: 0,
+          foregroundLighting: 42,
+          foregroundColor: 45,
+          waterReflection: false,
+          reflectionOpacity: 38,
+          horizonY: result.horizonY,
+          dominantRgb: [...preset.dominantRgb] as [number, number, number],
+          luminance: preset.luminance,
+        };
+
+        const skyMask: LayerMaskData = {
+          enabled: true,
+          inverted: false,
+          feather: 1.5,
+          edgeShift: nextSkyCfg.shiftEdge,
+          smooth: 2,
+          decontaminate: 0,
+          fadeEdge: nextSkyCfg.fadeEdge,
+          kind: 'sky',
+          modelId: result.modelId,
+          backend: result.backend,
+          maskDataUrl: result.maskDataUrl,
+          width: result.width,
+          height: result.height,
+        };
+
+        const newSkyLayer: ImageLayer = {
+          id: skyLayer?.id ?? createLayerId('sky'),
+          name: 'Sky',
+          kind: 'image',
+          src: preset.url,
+          visible: true,
+          locked: false,
+          opacity: 100,
+          blendMode: 'normal',
+          x: targetImageLayer.x,
+          y: targetImageLayer.y,
+          width: targetImageLayer.width,
+          height: targetImageLayer.height,
+          naturalWidth: targetImageLayer.naturalWidth,
+          naturalHeight: targetImageLayer.naturalHeight,
+          rotation: targetImageLayer.rotation,
+          flipX: false,
+          flipY: false,
+          mask: skyMask,
+          skyConfig: nextSkyCfg,
+        };
+
+        commitDocChange((prev) => {
+          const withoutOldSky = prev.layers.filter(
+            (l) => !(l.kind === 'image' && Boolean((l as ImageLayer).skyConfig)),
+          );
+          const updatedBase = withoutOldSky.map((l) =>
+            l.id === targetImageLayer.id && l.kind === 'image'
+              ? {
+                  ...l,
+                  skyForegroundMatch: {
+                    enabled: true,
+                    lighting: nextSkyCfg.foregroundLighting,
+                    color: nextSkyCfg.foregroundColor,
+                    dominantRgb: nextSkyCfg.dominantRgb,
+                    luminance: nextSkyCfg.luminance,
+                    horizonY: nextSkyCfg.horizonY,
+                  },
+                }
+              : l,
+          );
+          const targetIdx = updatedBase.findIndex((l) => l.id === targetImageLayer.id);
+          const insertIdx = targetIdx >= 0 ? targetIdx + 1 : updatedBase.length;
+          const nextLayers = [
+            ...updatedBase.slice(0, insertIdx),
+            newSkyLayer,
+            ...updatedBase.slice(insertIdx),
+          ];
+          return {
+            ...prev,
+            layers: nextLayers,
+            selectedLayerId: newSkyLayer.id,
+          };
+        });
+        setRightCollapsed(false);
+        showToast(
+          `Sky replaced (${preset.name}) via SegFormer-B0 (${result.backend.toUpperCase()}) in ${(result.elapsedMs / 1000).toFixed(1)}s.`,
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Sky segmentation failed';
+        showToast(`Sky Replace error: ${msg}`);
+      } finally {
+        setSkyReplaceStatus(null);
+      }
+    },
+    [targetImageLayer, skyLayer?.id, commitDocChange, showToast],
+  );
+
+  const handleSelectSkyPreset = useCallback(
+    (preset: SkyPreset) => {
+      void applySkySourceToExistingLayer(preset.url, preset.id, preset.name);
+    },
+    [applySkySourceToExistingLayer],
+  );
+
+  const handleUploadCustomSky = useCallback(
+    (file: File) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = String(reader.result || '');
+        if (!dataUrl) return;
+        if (skyLayer) {
+          void applySkySourceToExistingLayer(dataUrl, 'custom', file.name);
+        } else {
+          void handleReplaceSky({
+            id: 'custom',
+            name: file.name,
+            url: dataUrl,
+            dominantRgb: [140, 170, 210],
+            luminance: 0.6,
+            swatchGradient: 'linear-gradient(180deg, #334155, #94a3b8)',
+          });
+        }
+      };
+      reader.readAsDataURL(file);
+    },
+    [skyLayer, applySkySourceToExistingLayer, handleReplaceSky],
+  );
+
+  const handlePickR2SkyPhoto = useCallback(
+    (url: string, title: string) => {
+      if (skyLayer) {
+        void applySkySourceToExistingLayer(url, 'custom', title);
+      } else {
+        void handleReplaceSky({
+          id: 'custom',
+          name: title,
+          url,
+          dominantRgb: [140, 170, 210],
+          luminance: 0.6,
+          swatchGradient: 'linear-gradient(180deg, #334155, #94a3b8)',
+        });
+      }
+    },
+    [skyLayer, applySkySourceToExistingLayer, handleReplaceSky],
+  );
+
+  const handleUpdateSkyConfig = useCallback(
+    (patch: Partial<SkyLayerConfig>, recordHistory = false) => {
+      if (!skyLayer?.skyConfig) return;
+      const nextCfg: SkyLayerConfig = { ...skyLayer.skyConfig, ...patch };
+      const applyUpdate = (prev: PhotoProjectState): PhotoProjectState => ({
+        ...prev,
+        layers: prev.layers.map((l) => {
+          if (l.id === skyLayer.id && l.kind === 'image') {
+            return {
+              ...l,
+              skyConfig: nextCfg,
+              mask: l.mask
+                ? {
+                    ...l.mask,
+                    edgeShift: nextCfg.shiftEdge,
+                    fadeEdge: nextCfg.fadeEdge,
+                  }
+                : l.mask,
+            };
+          }
+          if (l.id === nextCfg.targetLayerId && l.kind === 'image') {
+            return {
+              ...l,
+              skyForegroundMatch: {
+                enabled: true,
+                lighting: nextCfg.foregroundLighting,
+                color: nextCfg.foregroundColor,
+                dominantRgb: nextCfg.dominantRgb,
+                luminance: nextCfg.luminance,
+                horizonY: nextCfg.horizonY,
+              },
+            };
+          }
+          return l;
+        }),
+      });
+      if (recordHistory) {
+        commitDocChange(applyUpdate);
+      } else {
+        setProjectState(applyUpdate);
+      }
+    },
+    [skyLayer, commitDocChange, setProjectState],
+  );
+
+  const handleRemoveSkyLayer = useCallback(() => {
+    if (!skyLayer) return;
+    const targetId = skyLayer.skyConfig?.targetLayerId;
+    commitDocChange((prev) => ({
+      ...prev,
+      layers: prev.layers
+        .filter((l) => l.id !== skyLayer.id)
+        .map((l) =>
+          l.id === targetId && l.kind === 'image'
+            ? { ...l, skyForegroundMatch: null }
+            : l,
+        ),
+      selectedLayerId: targetId ?? prev.layers[0]?.id ?? null,
+    }));
+    showToast('Removed Sky layer and restored original lighting.');
+  }, [skyLayer, commitDocChange, showToast]);
 
   // ============================================================
   // Shapes, Frames, Borders & Text (105 Presets + Text Box)
@@ -2537,7 +3028,22 @@ export default function PhotoPage() {
           onMaskMagicSelection={handleMaskMagicSelection}
           onClearMagicSelection={() => setMagicSelection(null)}
           bgRemovalStatus={bgRemovalStatus}
+          skyReplaceStatus={skyReplaceStatus}
+          activeAiBackend={activeAiBackend}
+          skyLayer={skyLayer}
+          transparentBackground={state.transparentBackground}
+          backgroundColor={state.backgroundColor}
+          backgroundGradient={state.backgroundGradient ?? DEFAULT_BACKGROUND_GRADIENT}
           onRemoveBackground={() => void handleRemoveBackground()}
+          onReplaceSky={(preset) => void handleReplaceSky(preset)}
+          onUpdateLayerMask={handleUpdateLayerMask}
+          onRemoveLayerMask={handleRemoveLayerMask}
+          onReplaceBackdrop={handleReplaceBackdrop}
+          onSelectSkyPreset={handleSelectSkyPreset}
+          onUploadCustomSky={handleUploadCustomSky}
+          onPickR2SkyPhoto={handlePickR2SkyPhoto}
+          onUpdateSkyConfig={handleUpdateSkyConfig}
+          onRemoveSkyLayer={handleRemoveSkyLayer}
           onAddShape={handleAddShape}
           onApplyFrameMask={handleApplyFrameMask}
           onAddTextBox={handleAddTextBox}
@@ -2718,6 +3224,7 @@ export default function PhotoPage() {
             onCommitInteraction={commitInteraction}
             onCommitLayerPatch={(id, patch) => handleUpdateLayer(id, patch, true)}
             onCommitRetouchImage={handleCommitRetouchImage}
+            onCommitLayerMask={handleCommitLayerMask}
             onDropFiles={(files) => void importImageFiles(files, false)}
             onUploadImageClick={() => imageInputRef.current?.click()}
             onOpenStockPhotos={() => {
@@ -2752,9 +3259,14 @@ export default function PhotoPage() {
             }
           }}
           onBeginEdit={beginInteraction}
+          onSelectLayer={(id) =>
+            setProjectState((prev) => ({ ...prev, selectedLayerId: id }))
+          }
           onUpdateLayer={handleUpdateLayer}
           onDuplicateLayer={handleDuplicateLayer}
           onDeleteLayer={handleDeleteLayer}
+          onToggleLayerMask={handleToggleLayerMask}
+          onRemoveLayerMask={handleRemoveLayerMask}
           onMoveZIndex={handleMoveZIndex}
           onReplaceImageClick={() => replaceImageInputRef.current?.click()}
           onStartCrop={handleStartCrop}

@@ -18,6 +18,8 @@ import {
   type ColorAdjustments,
   type LayerMaskData,
   type PhotoLocalMask,
+  type SkyForegroundMatch,
+  type SkyLayerConfig,
 } from './types';
 import { applyColorGradingToImageData, applyLocalMasksToImageData } from './colorEngine';
 import { applyCubeLutToImageData, webgl2AdjustmentRenderer } from './webglAdjustments';
@@ -121,10 +123,16 @@ export class Canvas2DColorGradingProcessor implements ColorGradingProcessor {
 }
 
 /**
- * Default Canvas2D alpha pixel mask processor.
+ * Pro Canvas2D alpha pixel mask processor with:
+ *  - Soft 8-bit alpha preservation
+ *  - Edge Shift (-20..+20 choke/expand)
+ *  - Smooth (0..20 edge smoothing with S-curve recovery)
+ *  - Feather (0..50 px Gaussian blur)
+ *  - Fade Edge (0..100 horizon feathering for Sky Replace)
+ *  - Decontaminate Fringe (0..100 color-bleed removal around hair/fur edges)
  */
 export class Canvas2DPixelMaskProcessor implements PixelMaskProcessor {
-  readonly id = 'canvas2d-mask-default';
+  readonly id = 'canvas2d-mask-pro';
   readonly backend = 'canvas2d' as const;
 
   applyMask(
@@ -137,7 +145,7 @@ export class Canvas2DPixelMaskProcessor implements PixelMaskProcessor {
     const out = targetCanvas ?? document.createElement('canvas');
     if (out.width !== width) out.width = width;
     if (out.height !== height) out.height = height;
-    const ctx = out.getContext('2d');
+    const ctx = out.getContext('2d', { willReadFrequently: true });
     if (!ctx) return out;
 
     ctx.clearRect(0, 0, width, height);
@@ -147,25 +155,337 @@ export class Canvas2DPixelMaskProcessor implements PixelMaskProcessor {
       return out;
     }
 
+    const feather = Math.max(0, mask.feather ?? 0);
+    const edgeShift = Math.max(-20, Math.min(20, mask.edgeShift ?? 0));
+    const smooth = Math.max(0, Math.min(20, mask.smooth ?? 0));
+    const decontaminate = Math.max(0, Math.min(100, mask.decontaminate ?? 0));
+    const fadeEdge = Math.max(0, Math.min(100, mask.fadeEdge ?? 0));
+
     const maskCanvas = document.createElement('canvas');
     maskCanvas.width = width;
     maskCanvas.height = height;
-    const mctx = maskCanvas.getContext('2d');
+    const mctx = maskCanvas.getContext('2d', { willReadFrequently: true });
     if (!mctx) return out;
 
-    if (mask.feather > 0) {
-      mctx.filter = `blur(${mask.feather.toFixed(1)}px)`;
+    // Combine smooth + edgeShift blur radius + feather blur
+    const preBlur = smooth * 0.45 + Math.abs(edgeShift) * 0.42 + feather + fadeEdge * 0.14;
+    if (preBlur > 0.05) {
+      mctx.filter = `blur(${preBlur.toFixed(2)}px)`;
     }
     mctx.drawImage(maskSource, 0, 0, width, height);
     mctx.filter = 'none';
 
-    ctx.save();
-    ctx.globalCompositeOperation = mask.inverted ? 'destination-out' : 'destination-in';
-    ctx.drawImage(maskCanvas, 0, 0, width, height);
-    ctx.restore();
+    const needsPixelMaskPass =
+      Math.abs(edgeShift) > 0.01 ||
+      smooth > 0.01 ||
+      decontaminate > 0.01 ||
+      fadeEdge > 0.01;
+
+    if (!needsPixelMaskPass) {
+      ctx.save();
+      ctx.globalCompositeOperation = mask.inverted ? 'destination-out' : 'destination-in';
+      ctx.drawImage(maskCanvas, 0, 0, width, height);
+      ctx.restore();
+      return out;
+    }
+
+    try {
+      const imgData = ctx.getImageData(0, 0, width, height);
+      const maskData = mctx.getImageData(0, 0, width, height);
+      const px = imgData.data;
+      const mp = maskData.data;
+      const totalPixels = width * height;
+
+      // 1. Compute refined 8-bit soft alpha matte
+      const alphaBuf = new Uint8ClampedArray(totalPixels);
+      const shiftBias = (edgeShift / 20) * 0.38; // positive expands, negative shrinks
+      const contrastGain = 1 + (smooth / 20) * 1.1 + (Math.abs(edgeShift) / 20) * 0.85;
+      const fadeSoftness = 1 - (fadeEdge / 100) * 0.45;
+
+      for (let p = 0; p < totalPixels; p += 1) {
+        let a = mp[p * 4 + 3] / 255;
+        if (mask.inverted) a = 1 - a;
+
+        // Apply Edge Shift + Smooth contrast curve while keeping continuous 8-bit softness
+        a = (a - 0.5 + shiftBias) * (contrastGain * fadeSoftness) + 0.5;
+        a = a < 0 ? 0 : a > 1 ? 1 : a;
+
+        // Subtle smoothstep when smooth > 0
+        if (smooth > 0) {
+          const st = a * a * (3 - 2 * a);
+          const mix = Math.min(0.65, smooth / 24);
+          a = a * (1 - mix) + st * mix;
+        }
+
+        alphaBuf[p] = Math.round(a * 255);
+      }
+
+      // 2. Fringe / Color-Bleed Decontamination around semi-transparent hair/fur edges
+      if (decontaminate > 0.5) {
+        const strength = decontaminate / 100;
+        const radius = Math.max(2, Math.min(8, Math.round(2 + strength * 5)));
+        // Copy clean opaque RGB so edge pixels sample inward foreground color, not background bleed
+        const srcRgb = new Uint8ClampedArray(px);
+
+        for (let y = 0; y < height; y += 1) {
+          const row = y * width;
+          for (let x = 0; x < width; x += 1) {
+            const p = row + x;
+            const a = alphaBuf[p];
+            // Only decontaminate the semi-transparent fringe band (hair, fur, anti-aliased edges)
+            if (a <= 4 || a >= 246) continue;
+
+            let sumR = 0;
+            let sumG = 0;
+            let sumB = 0;
+            let wSum = 0;
+
+            // Sample 8 radial spokes at radius & half-radius for clean interior foreground color
+            const step = Math.max(1, Math.floor(radius / 2));
+            for (let dy = -radius; dy <= radius; dy += step) {
+              const ny = y + dy;
+              if (ny < 0 || ny >= height) continue;
+              const nRow = ny * width;
+              for (let dx = -radius; dx <= radius; dx += step) {
+                const nx = x + dx;
+                if (nx < 0 || nx >= width) continue;
+                const np = nRow + nx;
+                const na = alphaBuf[np];
+                if (na > a + 24 && na >= 190) {
+                  const weight = (na / 255) * (na / 255);
+                  const ni = np * 4;
+                  sumR += srcRgb[ni] * weight;
+                  sumG += srcRgb[ni + 1] * weight;
+                  sumB += srcRgb[ni + 2] * weight;
+                  wSum += weight;
+                }
+              }
+            }
+
+            if (wSum > 0.001) {
+              const fgR = sumR / wSum;
+              const fgG = sumG / wSum;
+              const fgB = sumB / wSum;
+              const edgeFactor = (1 - a / 255) * strength * 0.92;
+              const i = p * 4;
+              px[i] = Math.round(px[i] * (1 - edgeFactor) + fgR * edgeFactor);
+              px[i + 1] = Math.round(px[i + 1] * (1 - edgeFactor) + fgG * edgeFactor);
+              px[i + 2] = Math.round(px[i + 2] * (1 - edgeFactor) + fgB * edgeFactor);
+            }
+          }
+        }
+      }
+
+      // 3. Apply refined 8-bit soft alpha to output RGBA
+      for (let p = 0; p < totalPixels; p += 1) {
+        const i = p * 4 + 3;
+        px[i] = Math.round((px[i] * alphaBuf[p]) / 255);
+      }
+
+      ctx.putImageData(imgData, 0, 0);
+    } catch {
+      // Fallback to composite operation if canvas cannot read pixels
+      ctx.save();
+      ctx.globalCompositeOperation = mask.inverted ? 'destination-out' : 'destination-in';
+      ctx.drawImage(maskCanvas, 0, 0, width, height);
+      ctx.restore();
+    }
 
     return out;
   }
+}
+
+/**
+ * Renders a Sky Replace layer with Sky Scale, Horizontal Flip, Horizon Position,
+ * Sky Brightness/Temperature, and optional Water / Glass Reflection below the horizon.
+ */
+function renderSkyLayerSurface(
+  source: HTMLImageElement | HTMLCanvasElement,
+  skyConfig: SkyLayerConfig,
+  outW: number,
+  outH: number,
+): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, outW);
+  canvas.height = Math.max(1, outH);
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return canvas;
+
+  const scale = Math.max(1, (skyConfig.skyScale || 100) / 100);
+  const drawW = outW * scale;
+  const drawH = outH * scale;
+  const dx = (outW - drawW) / 2;
+  const dy = (outH - drawH) / 2 + ((skyConfig.horizonPosition || 0) / 100) * outH * 0.6;
+
+  ctx.save();
+  if (skyConfig.flipHorizontal) {
+    ctx.translate(outW, 0);
+    ctx.scale(-1, 1);
+  }
+  ctx.drawImage(source, dx, dy, drawW, drawH);
+  ctx.restore();
+
+  // Apply Sky Brightness & Temperature non-destructively
+  const brightness = skyConfig.brightness || 0;
+  const temperature = skyConfig.temperature || 0;
+  if (Math.abs(brightness) > 0.5 || Math.abs(temperature) > 0.5) {
+    try {
+      const imgData = ctx.getImageData(0, 0, outW, outH);
+      const d = imgData.data;
+      const bMul = 1 + brightness / 120;
+      const rShift = temperature * 0.65;
+      const gShift = temperature * 0.14;
+      const bShift = -temperature * 0.65;
+      for (let i = 0; i < d.length; i += 4) {
+        const r = d[i] * bMul + rShift;
+        const g = d[i + 1] * bMul + gShift;
+        const b = d[i + 2] * bMul + bShift;
+        d[i] = r < 0 ? 0 : r > 255 ? 255 : r;
+        d[i + 1] = g < 0 ? 0 : g > 255 ? 255 : g;
+        d[i + 2] = b < 0 ? 0 : b > 255 ? 255 : b;
+      }
+      ctx.putImageData(imgData, 0, 0);
+    } catch {
+      // Ignore if tainted
+    }
+  }
+
+  return canvas;
+}
+
+/**
+ * Composites subtle Water / Glass Reflection (vertically flipped sky) onto the
+ * lower portion of the masked sky layer below the detected horizon line.
+ */
+function compositeSkyWaterReflection(
+  maskedSky: HTMLCanvasElement,
+  unmaskedSky: HTMLCanvasElement,
+  skyConfig: SkyLayerConfig,
+): HTMLCanvasElement {
+  if (!skyConfig.waterReflection) return maskedSky;
+  const w = maskedSky.width;
+  const h = maskedSky.height;
+  const horizonPx = Math.max(
+    Math.round(h * 0.25),
+    Math.min(Math.round(h * 0.9), Math.round((skyConfig.horizonY + (skyConfig.horizonPosition || 0) / 200) * h)),
+  );
+  const reflH = h - horizonPx;
+  if (reflH < 12) return maskedSky;
+
+  const reflCanvas = document.createElement('canvas');
+  reflCanvas.width = w;
+  reflCanvas.height = h;
+  const rctx = reflCanvas.getContext('2d');
+  if (!rctx) return maskedSky;
+
+  rctx.save();
+  rctx.beginPath();
+  rctx.rect(0, horizonPx, w, reflH);
+  rctx.clip();
+  rctx.translate(0, horizonPx * 2);
+  rctx.scale(1, -1);
+  rctx.filter = 'blur(2.5px)';
+  rctx.drawImage(unmaskedSky, 0, 0, w, h);
+  rctx.filter = 'none';
+  rctx.restore();
+
+  // Fade reflection gently downward from horizon
+  rctx.save();
+  rctx.globalCompositeOperation = 'destination-in';
+  const grad = rctx.createLinearGradient(0, horizonPx, 0, h);
+  const baseOpacity = Math.max(0.08, Math.min(0.65, ((skyConfig.reflectionOpacity ?? 38) / 100) * 0.55));
+  grad.addColorStop(0, `rgba(255,255,255,${baseOpacity.toFixed(3)})`);
+  grad.addColorStop(0.55, `rgba(255,255,255,${(baseOpacity * 0.65).toFixed(3)})`);
+  grad.addColorStop(1, 'rgba(255,255,255,0.02)');
+  rctx.fillStyle = grad;
+  rctx.fillRect(0, horizonPx, w, reflH);
+  rctx.restore();
+
+  const ctx = maskedSky.getContext('2d');
+  if (ctx) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    ctx.drawImage(reflCanvas, 0, 0);
+    ctx.restore();
+  }
+  return maskedSky;
+}
+
+/**
+ * Non-destructive Foreground Match relighting & atmospheric haze pass so
+ * foreground pixels naturally adopt the dominant hue and luminance of the chosen sky.
+ */
+function applySkyForegroundMatch(
+  source: HTMLImageElement | HTMLCanvasElement,
+  match: SkyForegroundMatch,
+): HTMLCanvasElement {
+  const { width, height } = getSourceSize(source);
+  const out = document.createElement('canvas');
+  out.width = width;
+  out.height = height;
+  const ctx = out.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return out;
+
+  ctx.drawImage(source, 0, 0, width, height);
+  if (!match.enabled || (match.lighting <= 0 && match.color <= 0)) {
+    return out;
+  }
+
+  try {
+    const imgData = ctx.getImageData(0, 0, width, height);
+    const d = imgData.data;
+    const [sr, sg, sb] = match.dominantRgb;
+    const lightAmt = Math.max(0, Math.min(1, match.lighting / 100));
+    const colorAmt = Math.max(0, Math.min(1, match.color / 100));
+
+    // Luminance shift toward sky luminance (night sky darkens foreground; golden/bright lifts warmth)
+    const lumaDelta = (match.luminance - 0.52) * 0.68 * lightAmt;
+    const lumaMul = Math.max(0.58, Math.min(1.32, 1 + lumaDelta));
+    const hazeBase = colorAmt * 0.16;
+    const tintBase = colorAmt * 0.28;
+    const horizonPx = Math.max(1, match.horizonY * height);
+
+    for (let y = 0; y < height; y += 1) {
+      // Stronger atmospheric scatter near the horizon, subtler at bottom foreground
+      const distFromHorizon = Math.abs(y - horizonPx) / height;
+      const horizonFactor = Math.max(0.25, 1 - distFromHorizon * 1.45);
+      const haze = hazeBase * horizonFactor;
+      const tint = tintBase * (0.65 + 0.35 * horizonFactor);
+
+      const rowOffset = y * width * 4;
+      for (let x = 0; x < width; x += 1) {
+        const i = rowOffset + x * 4;
+        if (d[i + 3] === 0) continue;
+
+        let r = d[i] * lumaMul;
+        let g = d[i + 1] * lumaMul;
+        let b = d[i + 2] * lumaMul;
+
+        // Soft color-cast blend toward sky dominant hue (preserving local contrast)
+        const pixLuma = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+        const skyRefR = sr * (0.45 + 0.75 * pixLuma);
+        const skyRefG = sg * (0.45 + 0.75 * pixLuma);
+        const skyRefB = sb * (0.45 + 0.75 * pixLuma);
+
+        r = r * (1 - tint) + skyRefR * tint;
+        g = g * (1 - tint) + skyRefG * tint;
+        b = b * (1 - tint) + skyRefB * tint;
+
+        // Subtle atmospheric horizon haze
+        r = r * (1 - haze) + sr * haze;
+        g = g * (1 - haze) + sg * haze;
+        b = b * (1 - haze) + sb * haze;
+
+        d[i] = r < 0 ? 0 : r > 255 ? 255 : r;
+        d[i + 1] = g < 0 ? 0 : g > 255 ? 255 : g;
+        d[i + 2] = b < 0 ? 0 : b > 255 ? 255 : b;
+      }
+    }
+    ctx.putImageData(imgData, 0, 0);
+  } catch {
+    // Tainted canvas guard
+  }
+  return out;
 }
 
 // ============================================================
@@ -301,6 +621,8 @@ export function useProcessedLayerImage(
   activeLut?: ActiveLutState | null,
   bypassAdjustments = false,
   localMasks?: PhotoLocalMask[],
+  skyConfig?: SkyLayerConfig | null,
+  skyForegroundMatch?: SkyForegroundMatch | null,
 ): HTMLImageElement | HTMLCanvasElement | null {
   const [baseImage, setBaseImage] = useState<HTMLImageElement | null>(() => {
     const cached = loadedImageCache.get(src);
@@ -358,9 +680,11 @@ export function useProcessedLayerImage(
     ? `${activeLut.id}:${activeLut.intensity}:${activeLut.cubeLut?.size ?? 0}:${activeLut.cubeLut?.table.length ?? 0}`
     : 'none';
   const maskKey = mask
-    ? `${mask.enabled}:${mask.inverted}:${mask.feather}:${mask.maskDataUrl ?? ''}`
+    ? `${mask.enabled}:${mask.inverted}:${mask.feather}:${mask.edgeShift ?? 0}:${mask.smooth ?? 0}:${mask.decontaminate ?? 0}:${mask.fadeEdge ?? 0}:${mask.maskDataUrl ?? ''}`
     : 'none';
   const localMasksKey = localMasks && localMasks.length > 0 ? JSON.stringify(localMasks) : 'none';
+  const skyKey = skyConfig ? JSON.stringify(skyConfig) : 'none';
+  const fgMatchKey = skyForegroundMatch ? JSON.stringify(skyForegroundMatch) : 'none';
 
   useEffect(() => {
     if (!baseImage) {
@@ -373,8 +697,14 @@ export function useProcessedLayerImage(
     const needsGrading =
       !bypassAdjustments && (!isNeutralAdjustments(effectiveAdj) || hasLut || hasLocal);
     const needsMask = Boolean(mask?.enabled && maskImage);
+    const needsSky = Boolean(skyConfig);
+    const needsFgMatch = Boolean(
+      !bypassAdjustments &&
+        skyForegroundMatch?.enabled &&
+        (skyForegroundMatch.lighting > 0 || skyForegroundMatch.color > 0),
+    );
 
-    if (!needsGrading && !needsMask) {
+    if (!needsGrading && !needsMask && !needsSky && !needsFgMatch) {
       setSurface(baseImage);
       return;
     }
@@ -382,6 +712,15 @@ export function useProcessedLayerImage(
     let rafId = 0;
     rafId = window.requestAnimationFrame(() => {
       let current: HTMLImageElement | HTMLCanvasElement = baseImage;
+      let unmaskedSkySurface: HTMLCanvasElement | null = null;
+
+      if (needsSky && skyConfig) {
+        const targetW = mask?.width || baseImage.naturalWidth || baseImage.width || 1080;
+        const targetH = mask?.height || baseImage.naturalHeight || baseImage.height || 1080;
+        unmaskedSkySurface = renderSkyLayerSurface(baseImage, skyConfig, targetW, targetH);
+        current = unmaskedSkySurface;
+      }
+
       if (needsGrading) {
         if (!gradeCanvasRef.current) {
           gradeCanvasRef.current = document.createElement('canvas');
@@ -395,6 +734,11 @@ export function useProcessedLayerImage(
           localMasks,
         );
       }
+
+      if (needsFgMatch && skyForegroundMatch) {
+        current = applySkyForegroundMatch(current, skyForegroundMatch);
+      }
+
       if (needsMask && mask) {
         if (!maskCanvasRef.current) {
           maskCanvasRef.current = document.createElement('canvas');
@@ -406,6 +750,11 @@ export function useProcessedLayerImage(
           maskCanvasRef.current,
         );
       }
+
+      if (needsSky && skyConfig?.waterReflection && unmaskedSkySurface && current instanceof HTMLCanvasElement) {
+        current = compositeSkyWaterReflection(current, unmaskedSkySurface, skyConfig);
+      }
+
       const displayCanvas = document.createElement('canvas');
       const w = current instanceof HTMLImageElement ? current.naturalWidth : current.width;
       const h = current instanceof HTMLImageElement ? current.naturalHeight : current.height;
@@ -418,7 +767,7 @@ export function useProcessedLayerImage(
 
     return () => window.cancelAnimationFrame(rafId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [baseImage, maskImage, adjKey, lutKey, maskKey, localMasksKey, bypassAdjustments]);
+  }, [baseImage, maskImage, adjKey, lutKey, maskKey, localMasksKey, skyKey, fgMatchKey, bypassAdjustments]);
 
   return surface;
 }

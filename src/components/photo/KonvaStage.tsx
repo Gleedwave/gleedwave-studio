@@ -125,6 +125,7 @@ interface KonvaStageProps {
   onCommitInteraction: () => void;
   onCommitLayerPatch: (id: string, patch: Partial<PhotoLayer>) => void;
   onCommitRetouchImage: (layerId: string, dataUrl: string, w: number, h: number) => void;
+  onCommitLayerMask?: (layerId: string, maskDataUrl: string, w: number, h: number) => void;
   onDropFiles: (files: FileList) => void;
   onUploadImageClick?: () => void;
   onOpenStockPhotos?: () => void;
@@ -215,6 +216,8 @@ function ImageLayerContent({
     layer.activeLut,
     bypassAdjustments,
     layer.localMasks,
+    layer.skyConfig,
+    layer.skyForegroundMatch,
   );
 
   const imageSource = liveRetouchCanvas ?? surface ?? undefined;
@@ -645,6 +648,7 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
     onCommitInteraction,
     onCommitLayerPatch,
     onCommitRetouchImage,
+    onCommitLayerMask,
     onDropFiles,
     onUploadImageClick,
     onOpenStockPhotos,
@@ -1084,6 +1088,55 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
         return;
       }
 
+      // Interactive Layer Mask Brush (reveal white) / Eraser (hide transparent)
+      if (
+        (activeTool === 'layer-mask-brush' || activeTool === 'layer-mask-eraser') &&
+        onCommitLayerMask
+      ) {
+        const maskW = Math.max(1, targetImageLayer.mask?.width || targetImageLayer.naturalWidth);
+        const maskH = Math.max(1, targetImageLayer.mask?.height || targetImageLayer.naturalHeight);
+        const maskCanvas = document.createElement('canvas');
+        maskCanvas.width = maskW;
+        maskCanvas.height = maskH;
+        const mctx = maskCanvas.getContext('2d', { willReadFrequently: true });
+        if (!mctx) return;
+
+        if (targetImageLayer.mask?.maskDataUrl) {
+          try {
+            const existingMaskImg = await loadHtmlImage(targetImageLayer.mask.maskDataUrl);
+            mctx.drawImage(existingMaskImg, 0, 0, maskW, maskH);
+          } catch {
+            mctx.fillStyle = '#ffffff';
+            mctx.fillRect(0, 0, maskW, maskH);
+          }
+        } else {
+          mctx.fillStyle = '#ffffff';
+          mctx.fillRect(0, 0, maskW, maskH);
+        }
+
+        const scaleX = maskW / Math.max(1, targetImageLayer.naturalWidth);
+        const scaleY = maskH / Math.max(1, targetImageLayer.naturalHeight);
+        const maskPt = { x: pt.x * scaleX, y: pt.y * scaleY };
+        const scaleFactor = maskW / Math.max(1, targetImageLayer.width);
+        const maskSettings: RetouchBrushSettings = {
+          ...brushSettings,
+          color: '#ffffff',
+          size: Math.max(4, brushSettings.size * scaleFactor),
+        };
+
+        if (activeTool === 'layer-mask-brush') {
+          applyBrushStroke(maskCanvas, maskPt, maskPt, maskSettings);
+        } else {
+          applyEraserStroke(maskCanvas, maskPt, maskPt, maskSettings);
+        }
+
+        retouchCanvasRef.current = maskCanvas;
+        retouchLayerIdRef.current = targetImageLayer.id;
+        retouchLastPtRef.current = maskPt;
+        onCommitLayerMask(targetImageLayer.id, maskCanvas.toDataURL('image/png'), maskW, maskH);
+        return;
+      }
+
       const img = await loadHtmlImage(targetImageLayer.src);
       const workCanvas = document.createElement('canvas');
       workCanvas.width = Math.max(1, img.naturalWidth || targetImageLayer.naturalWidth);
@@ -1175,6 +1228,7 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
       maskBrushRadius,
       onSampleWhiteBalance,
       onSampleMaskColor,
+      onCommitLayerMask,
     ],
   );
 
@@ -1196,6 +1250,25 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
 
       const pt = clientToLayerPixel(clientX, clientY, targetImageLayer);
       if (!pt) return;
+
+      if (activeTool === 'layer-mask-brush' || activeTool === 'layer-mask-eraser') {
+        const scaleX = workCanvas.width / Math.max(1, targetImageLayer.naturalWidth);
+        const scaleY = workCanvas.height / Math.max(1, targetImageLayer.naturalHeight);
+        const maskPt = { x: pt.x * scaleX, y: pt.y * scaleY };
+        const scaleFactor = workCanvas.width / Math.max(1, targetImageLayer.width);
+        const maskSettings: RetouchBrushSettings = {
+          ...brushSettings,
+          color: '#ffffff',
+          size: Math.max(4, brushSettings.size * scaleFactor),
+        };
+        if (activeTool === 'layer-mask-brush') {
+          applyBrushStroke(workCanvas, lastPt, maskPt, maskSettings);
+        } else {
+          applyEraserStroke(workCanvas, lastPt, maskPt, maskSettings);
+        }
+        retouchLastPtRef.current = maskPt;
+        return;
+      }
 
       const scaleFactor = workCanvas.width / Math.max(1, targetImageLayer.width);
       const scaledSettings: RetouchBrushSettings = {
@@ -1240,8 +1313,12 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
     cloneOffsetRef.current = null;
     const dataUrl = workCanvas.toDataURL('image/png');
     setLiveRetouchState(null);
+    if ((activeTool === 'layer-mask-brush' || activeTool === 'layer-mask-eraser') && onCommitLayerMask) {
+      onCommitLayerMask(layerId, dataUrl, workCanvas.width, workCanvas.height);
+      return;
+    }
     onCommitRetouchImage(layerId, dataUrl, workCanvas.width, workCanvas.height);
-  }, [activeTool, onCommitRetouchImage]);
+  }, [activeTool, onCommitRetouchImage, onCommitLayerMask]);
 
   // Crop overlay pointer move/up
   useEffect(() => {
@@ -1323,7 +1400,9 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
       activeTool === 'eraser' ||
       activeTool === 'spot-heal' ||
       activeTool === 'clone-stamp' ||
-      activeTool === 'magic-wand');
+      activeTool === 'magic-wand' ||
+      activeTool === 'layer-mask-brush' ||
+      activeTool === 'layer-mask-eraser');
 
   const handleContainerPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (isPanMode || e.button === 1) {

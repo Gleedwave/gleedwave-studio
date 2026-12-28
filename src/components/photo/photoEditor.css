@@ -3751,3 +3751,322 @@
     gap: 6px;
   }
 }
+
+/* ============================================================
+   AI Background Remove, Layer Mask Thumbnails & Sky Replace UI
+   ============================================================ */
+
+.photo-right-layers-section {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--ph-border);
+  margin-bottom: 10px;
+}
+
+.photo-right-layer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 186px;
+  overflow-y: auto;
+  margin-top: 6px;
+}
+
+.photo-right-layer-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px;
+  border-radius: 7px;
+  border: 1px solid var(--ph-border);
+  background: var(--ph-input-bg);
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+  min-width: 0;
+}
+
+.photo-right-layer-row:hover {
+  border-color: var(--ph-border-strong);
+}
+
+.photo-right-layer-row.selected {
+  border-color: var(--ph-accent, #3b82f6);
+  background: color-mix(in srgb, var(--ph-accent, #3b82f6) 13%, var(--ph-input-bg));
+}
+
+.photo-right-layer-row.is-hidden {
+  opacity: 0.52;
+}
+
+.photo-right-layer-thumb {
+  width: 28px;
+  height: 28px;
+  border-radius: 5px;
+  overflow: hidden;
+  flex-shrink: 0;
+  border: 1px solid var(--ph-border-strong);
+  background: repeating-conic-gradient(#334155 0% 25%, #1e293b 0% 50%) 50% / 8px 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.photo-right-layer-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.photo-right-layer-kind {
+  font-size: 0.58rem;
+  font-weight: 700;
+  color: var(--ph-muted);
+}
+
+.photo-right-mask-thumb {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 5px;
+  overflow: hidden;
+  flex-shrink: 0;
+  border: 1.5px solid #e2e8f0;
+  background: #000000;
+  cursor: pointer;
+  position: relative;
+}
+
+.photo-right-mask-thumb.disabled {
+  opacity: 0.45;
+  border-color: #ef4444;
+}
+
+.photo-right-mask-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.photo-right-layer-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.photo-right-layer-name {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--ph-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.photo-right-layer-sub {
+  font-size: 0.62rem;
+  color: var(--ph-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.photo-ai-tools-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.photo-ai-backend-badge {
+  font-size: 0.62rem;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, #10b981 18%, transparent);
+  color: #10b981;
+  border: 1px solid color-mix(in srgb, #10b981 36%, transparent);
+  white-space: nowrap;
+}
+
+.photo-mask-refine-card {
+  margin-top: 8px;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--ph-border);
+  background: color-mix(in srgb, var(--ph-input-bg) 75%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.photo-mini-label {
+  font-size: 0.66rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ph-muted);
+}
+
+.photo-inline-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.photo-mask-brush-bar {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.photo-backdrop-box {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ph-border);
+}
+
+.photo-seg-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 3px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--ph-input-bg);
+  border: 1px solid var(--ph-border);
+}
+
+.photo-seg-4 button {
+  border: none;
+  background: transparent;
+  color: var(--ph-muted);
+  font-size: 0.66rem;
+  font-weight: 600;
+  padding: 4px 2px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.photo-seg-4 button.active {
+  background: var(--ph-accent, #3b82f6);
+  color: #ffffff;
+}
+
+.photo-swatch-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 7px;
+}
+
+.photo-swatch-dot {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: 1.5px solid var(--ph-border-strong);
+  cursor: pointer;
+  padding: 0;
+}
+
+.photo-swatch-dot.active {
+  outline: 2px solid var(--ph-accent, #3b82f6);
+  outline-offset: 1px;
+}
+
+.photo-swatch-picker {
+  width: 22px;
+  height: 22px;
+  border: none;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.photo-grad-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+  margin-top: 7px;
+}
+
+.photo-grad-chip {
+  height: 26px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+  font-size: 0.64rem;
+  font-weight: 700;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+  cursor: pointer;
+}
+
+.photo-r2-backdrop-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 7px;
+}
+
+.photo-r2-mini-thumb {
+  aspect-ratio: 1 / 1;
+  border-radius: 5px;
+  overflow: hidden;
+  border: 1px solid var(--ph-border-strong);
+  padding: 0;
+  cursor: pointer;
+  background: var(--ph-input-bg);
+}
+
+.photo-r2-mini-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.photo-sky-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.photo-sky-preset-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 7px;
+  border: 1px solid var(--ph-border);
+  background: var(--ph-input-bg);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.14s ease;
+}
+
+.photo-sky-preset-tile:hover {
+  border-color: var(--ph-border-strong);
+}
+
+.photo-sky-preset-tile.active {
+  border-color: var(--ph-accent, #3b82f6);
+  box-shadow: 0 0 0 1px var(--ph-accent, #3b82f6);
+}
+
+.photo-sky-preset-swatch {
+  width: 100%;
+  height: 28px;
+  border-radius: 4px;
+  display: block;
+}
+
+.photo-sky-preset-name {
+  font-size: 0.65rem;
+  font-weight: 600;
+  color: var(--ph-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
