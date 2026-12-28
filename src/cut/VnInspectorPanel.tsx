@@ -14,12 +14,12 @@ import {
   Check,
   Snowflake,
   Pipette,
-  Type,
 } from 'lucide-react';
 import {
   DEFAULT_CHROMA_KEY,
   DEFAULT_COLOR_GRADE,
   DEFAULT_COLOR_WHEEL,
+  VIDEO_BLEND_MODES,
   type AudioClip,
   type CaptionCue,
   type CaptionStyle,
@@ -44,7 +44,6 @@ import { captureBaseFrameCanvas, renderEffectThumbDataUrl } from './liveEffectTh
 import { SPEED_RAMP_PRESETS } from './keyframeEngine';
 import { STOCK_4K_CLIPS } from './stock4kCatalog';
 import { CaptionsPanel } from './CaptionsPanel';
-import { TextInspector } from './TextInspector';
 import type { TitlePresetItem } from './VnMediaLibrary';
 import { scaleCutGrade, type SharedColorPreset } from '../lib/colorPresets';
 import type { BrandKit } from '../utils/brainStore';
@@ -170,14 +169,6 @@ const MASK_OPTIONS: { id: VideoMaskShape; label: string }[] = [
   { id: 'split-left', label: 'Split' },
 ];
 
-const BLEND_OPTIONS: { id: VideoBlendMode; label: string }[] = [
-  { id: 'normal', label: 'Normal' },
-  { id: 'screen', label: 'Screen' },
-  { id: 'multiply', label: 'Multiply' },
-  { id: 'overlay', label: 'Overlay' },
-  { id: 'lighten', label: 'Lighten' },
-];
-
 function normalizeRightTab(tab: InspectorTabId): RightRailTabId {
   if (tab === 'filters') return 'filters';
   if (tab === 'effects' || tab === 'mask') return 'effects';
@@ -211,7 +202,7 @@ export function VnInspectorPanel({
   targetV1,
   selectedAudio,
   selectedT1,
-  titlePresets = [],
+  titlePresets: _titlePresets = [],
   sharedColorPresets,
   activeBrandKit,
   captionCues,
@@ -1416,22 +1407,39 @@ export function VnInspectorPanel({
                   );
                 })()}
 
-                <div className="cut-v2-card-section">
+                <div className="cut-v2-card-section" id="cut-blend-mode-section">
                   <div className="cut-v2-card-head">
                     <span>Blend Mode</span>
-                  </div>
-                  <div className="cut-v2-pill-row">
-                    {BLEND_OPTIONS.map((b) => (
+                    {(activeV1?.blendMode ?? 'normal') !== 'normal' && (
                       <button
-                        key={b.id}
                         type="button"
-                        className={`cut-micro-btn ${(activeV1?.blendMode ?? 'normal') === b.id ? 'active' : ''}`}
-                        onClick={() => activeV1 && onPatchV1(activeV1.id, { blendMode: b.id }, true)}
+                        className="cut-v2-reset-link"
+                        onClick={() => activeV1 && onPatchV1(activeV1.id, { blendMode: 'normal' }, true)}
                       >
-                        {b.label}
+                        Reset
                       </button>
-                    ))}
+                    )}
                   </div>
+                  <select
+                    id="cut-blend-mode-select"
+                    className="cut-v2-modern-select"
+                    aria-label="Clip Blend Mode"
+                    disabled={!activeV1}
+                    value={activeV1?.blendMode ?? 'normal'}
+                    onChange={(e) => {
+                      if (!activeV1) return;
+                      const nextMode = e.target.value as VideoBlendMode;
+                      onPatchV1(activeV1.id, { blendMode: nextMode }, true);
+                      const meta = VIDEO_BLEND_MODES.find((m) => m.id === nextMode);
+                      onStatus(`Set blend mode to ${meta?.label ?? nextMode}.`);
+                    }}
+                  >
+                    {VIDEO_BLEND_MODES.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.label}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 <div className="cut-v2-card-section">
@@ -1455,50 +1463,31 @@ export function VnInspectorPanel({
             </div>
           )}
 
-          {/* ================= 4. TEXT TYPOGRAPHY & CAPTIONS TAB ================= */}
+          {/* ================= 4. CAPTIONS & SUBTITLES TAB ================= */}
           {rightTab === 'captions' && (
             <div id="cut-captions-panel" className="cut-v2-right-pane">
               <div className="cut-v2-adjust-head">
-                <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  {selectedT1 ? (
-                    <>
-                      <Type size={13} color="#7c5cff" />
-                      <span>Text Typography</span>
-                    </>
-                  ) : (
-                    <span>Captions &amp; Subtitles</span>
-                  )}
-                </strong>
+                <strong>Captions &amp; Subtitles (.SRT)</strong>
               </div>
               <div className="cut-v2-adjust-scroll">
-                {selectedT1 ? (
-                  <TextInspector
-                    clip={selectedT1}
-                    brandKit={activeBrandKit}
-                    titlePresets={titlePresets}
-                    onPatch={onPatchT1}
-                    onStatus={onStatus}
-                  />
-                ) : (
-                  <CaptionsPanel
-                    cues={captionCues}
-                    style={captionStyle}
-                    visible={captionsVisible}
-                    playhead={playhead}
-                    activeBrandKit={activeBrandKit}
-                    onToggleVisible={onToggleCaptionsVisible}
-                    onReplaceCues={onReplaceCaptionCues}
-                    onAddCue={onAddCaptionCue}
-                    onUpdateCue={onUpdateCaptionCue}
-                    onDeleteCue={onDeleteCaptionCue}
-                    onUpdateStyle={onUpdateCaptionStyle}
-                    onSeekTo={onSeekTo}
-                    onExportSrt={onExportSrt}
-                    onExportVtt={onExportVtt}
-                    onAutoGenerateCaptions={onAutoGenerateCaptions}
-                    onStatus={onStatus}
-                  />
-                )}
+                <CaptionsPanel
+                  cues={captionCues}
+                  style={captionStyle}
+                  visible={captionsVisible}
+                  playhead={playhead}
+                  activeBrandKit={activeBrandKit}
+                  onToggleVisible={onToggleCaptionsVisible}
+                  onReplaceCues={onReplaceCaptionCues}
+                  onAddCue={onAddCaptionCue}
+                  onUpdateCue={onUpdateCaptionCue}
+                  onDeleteCue={onDeleteCaptionCue}
+                  onUpdateStyle={onUpdateCaptionStyle}
+                  onSeekTo={onSeekTo}
+                  onExportSrt={onExportSrt}
+                  onExportVtt={onExportVtt}
+                  onAutoGenerateCaptions={onAutoGenerateCaptions}
+                  onStatus={onStatus}
+                />
               </div>
             </div>
           )}
@@ -1550,6 +1539,19 @@ export function VnInspectorPanel({
                     />
                     <span className="cut-v2-num-box mono">{(activeV1?.speed ?? 1).toFixed(2)}×</span>
                   </label>
+                  <div className="cut-v2-pill-row" style={{ marginBottom: 8 }}>
+                    {[0.25, 0.5, 1, 1.5, 2, 4].map((r) => (
+                      <button
+                        key={r}
+                        type="button"
+                        disabled={!activeV1}
+                        className={`cut-micro-btn mono ${Math.abs((activeV1?.speed ?? 1) - r) < 0.03 ? 'active' : ''}`}
+                        onClick={() => activeV1 && onPatchV1(activeV1.id, { speed: r }, true)}
+                      >
+                        {r}×
+                      </button>
+                    ))}
+                  </div>
                   <div className="cut-speed-action-row">
                     <button
                       id="cut-speed-reverse-btn"

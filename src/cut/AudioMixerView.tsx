@@ -251,6 +251,66 @@ export function AudioMixerView({
                     className="range-input"
                   />
                 </label>
+
+                {track !== 'V1' && (
+                  <div className="cut-autoduck-block" id={`mixer-autoduck-${track.toLowerCase()}`}>
+                    <label className="cut-eq-label" style={{ cursor: 'pointer' }}>
+                      <span style={{ fontWeight: 600 }}>Auto-Duck</span>
+                      <input
+                        id={`mixer-autoduck-toggle-${track.toLowerCase()}`}
+                        type="checkbox"
+                        checked={Boolean(ch.duckingEnabled)}
+                        onChange={(e) =>
+                          onUpdateChannel(track, {
+                            duckingEnabled: e.target.checked,
+                            duckSensitivity: ch.duckSensitivity ?? 65,
+                            duckReductionDb: ch.duckReductionDb ?? 12,
+                          })
+                        }
+                      />
+                    </label>
+                    {ch.duckingEnabled && (
+                      <>
+                        <label className="cut-eq-row">
+                          <span className="cut-eq-label">
+                            <span>Sensitivity</span>
+                            <span className="mono">{Math.round(ch.duckSensitivity ?? 65)}%</span>
+                          </span>
+                          <input
+                            id={`mixer-autoduck-sens-${track.toLowerCase()}`}
+                            type="range"
+                            min={0}
+                            max={100}
+                            step={1}
+                            value={Math.round(ch.duckSensitivity ?? 65)}
+                            onChange={(e) =>
+                              onUpdateChannel(track, { duckSensitivity: Number(e.target.value) })
+                            }
+                            className="range-input"
+                          />
+                        </label>
+                        <label className="cut-eq-row">
+                          <span className="cut-eq-label">
+                            <span>Reduction</span>
+                            <span className="mono">-{Math.round(ch.duckReductionDb ?? 12)} dB</span>
+                          </span>
+                          <input
+                            id={`mixer-autoduck-db-${track.toLowerCase()}`}
+                            type="range"
+                            min={3}
+                            max={30}
+                            step={1}
+                            value={Math.round(ch.duckReductionDb ?? 12)}
+                            onChange={(e) =>
+                              onUpdateChannel(track, { duckReductionDb: Number(e.target.value) })
+                            }
+                            className="range-input"
+                          />
+                        </label>
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Pan */}

@@ -221,10 +221,37 @@ export async function compositeLanes(args: LaneCompositeArgs): Promise<LaneCompo
         state.filterSteps.push(`[${idx}:v]${chain.join(',')}${sl}`);
         const x = `(W-w)/2+(${(t.posX / 100).toFixed(4)})*W`;
         const y = `(H-h)/2+(${(t.posY / 100).toFixed(4)})*H`;
-        overlayOnto(
-          sl,
-          `x='${x}':y='${y}':enable='between(t,${clip.start.toFixed(3)},${(clip.start + segDur).toFixed(3)})':eof_action=pass:format=auto`,
-        );
+        const blendEntry = clip.blendMode && clip.blendMode !== 'normal'
+          ? {
+              multiply: 'multiply',
+              screen: 'screen',
+              overlay: 'overlay',
+              darken: 'darken',
+              lighten: 'lighten',
+              'color-dodge': 'dodge',
+              'color-burn': 'burn',
+              'soft-light': 'softlight',
+              'hard-light': 'hardlight',
+              difference: 'difference',
+              exclusion: 'exclusion',
+            }[clip.blendMode]
+          : undefined;
+        if (blendEntry) {
+          const placed = newLabel();
+          state.filterSteps.push(
+            `color=c=black@0:s=${outW}x${outH}:r=${outFps},format=rgba[bg${n}];[bg${n}]${sl}overlay=x='${x}':y='${y}':eof_action=pass:format=auto${placed}`,
+          );
+          const blended = newLabel();
+          state.filterSteps.push(
+            `${cur}${placed}blend=all_mode=${blendEntry}:all_opacity=${Math.max(0.05, clip.opacity).toFixed(2)}:enable='between(t,${clip.start.toFixed(3)},${(clip.start + segDur).toFixed(3)})'${blended}`,
+          );
+          cur = blended;
+        } else {
+          overlayOnto(
+            sl,
+            `x='${x}':y='${y}':enable='between(t,${clip.start.toFixed(3)},${(clip.start + segDur).toFixed(3)})':eof_action=pass:format=auto`,
+          );
+        }
       }
       order.push(lane.id);
       continue;

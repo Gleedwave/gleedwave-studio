@@ -88,3 +88,12 @@ Rebuild / refresh with `npm run stage:r2 -- --dry-run`; see `scripts/upload-stag
 
 - **Notes:** 13 legacy templates preserved from prior R2 batches in `templates-index.json`; upstream license should be verified separately before redistribution outside Gleedwave Studio.
 
+---
+
+## OpenReel Video
+
+- **Repository:** https://github.com/Augani/openreel-video
+- **License:** MIT License
+- **Usage:** Gleedwave Cut (`src/cut/openReelEngines.ts`, `src/cut/webCodecsPipeline.ts`, `src/cut/mediaBunnyExport.ts`) selectively adapts MIT-licensed patterns from OpenReel Video for sync-lock ripple deletion, Web Audio RMS/transient beat detection, live dialogue-aware audio ducking, byte-budget LRU frame caching, and WebCodecs + MediaBunny export architecture.
+
+

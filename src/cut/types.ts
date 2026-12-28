@@ -144,7 +144,48 @@ export type VideoMaskShape =
   | 'circle'
   | 'oval'
   | 'split-left';
-export type VideoBlendMode = 'normal' | 'screen' | 'multiply' | 'overlay' | 'lighten';
+export type VideoBlendMode =
+  | 'normal'
+  | 'multiply'
+  | 'screen'
+  | 'overlay'
+  | 'darken'
+  | 'lighten'
+  | 'color-dodge'
+  | 'color-burn'
+  | 'soft-light'
+  | 'hard-light'
+  | 'difference'
+  | 'exclusion';
+
+export const VIDEO_BLEND_MODES: readonly {
+  id: VideoBlendMode;
+  label: string;
+  canvasOp: GlobalCompositeOperation;
+  ffmpegMode: string;
+}[] = [
+  { id: 'normal', label: 'Normal', canvasOp: 'source-over', ffmpegMode: 'normal' },
+  { id: 'multiply', label: 'Multiply', canvasOp: 'multiply', ffmpegMode: 'multiply' },
+  { id: 'screen', label: 'Screen', canvasOp: 'screen', ffmpegMode: 'screen' },
+  { id: 'overlay', label: 'Overlay', canvasOp: 'overlay', ffmpegMode: 'overlay' },
+  { id: 'darken', label: 'Darken', canvasOp: 'darken', ffmpegMode: 'darken' },
+  { id: 'lighten', label: 'Lighten', canvasOp: 'lighten', ffmpegMode: 'lighten' },
+  { id: 'color-dodge', label: 'Color Dodge', canvasOp: 'color-dodge', ffmpegMode: 'dodge' },
+  { id: 'color-burn', label: 'Color Burn', canvasOp: 'color-burn', ffmpegMode: 'burn' },
+  { id: 'soft-light', label: 'Soft Light', canvasOp: 'soft-light', ffmpegMode: 'softlight' },
+  { id: 'hard-light', label: 'Hard Light', canvasOp: 'hard-light', ffmpegMode: 'hardlight' },
+  { id: 'difference', label: 'Difference', canvasOp: 'difference', ffmpegMode: 'difference' },
+  { id: 'exclusion', label: 'Exclusion', canvasOp: 'exclusion', ffmpegMode: 'exclusion' },
+] as const;
+
+export function blendModeToCanvasOp(mode?: VideoBlendMode): GlobalCompositeOperation {
+  const found = VIDEO_BLEND_MODES.find((m) => m.id === mode);
+  return found ? found.canvasOp : 'source-over';
+}
+
+export function blendModeToCss(mode?: VideoBlendMode): VideoBlendMode {
+  return mode && VIDEO_BLEND_MODES.some((m) => m.id === mode) ? mode : 'normal';
+}
 export type VoiceEffectId =
   | 'none'
   | 'child'
@@ -389,6 +430,14 @@ export interface AudioClip {
   fadeOut: number;
   linkedGroupId?: string;
   voiceEffect?: VoiceEffectId;
+  /** Audio role used by live Auto-Ducking (dialogue triggers ducking on music/sfx). */
+  audioRole?: 'dialogue' | 'music' | 'sfx';
+  /** Per-clip Auto-Duck override (when true, ducks under dialogue tracks). */
+  autoDuck?: boolean;
+  /** Duck sensitivity 0..100 (higher = ducks more aggressively / longer hold). */
+  duckSensitivity?: number;
+  /** Duck reduction in dB (3..30 dB, default 12 dB). */
+  duckReductionDb?: number;
   keyframes?: Partial<Record<'volume', KeyframePoint[]>>;
 }
 
@@ -509,6 +558,9 @@ export interface TimelineMarker {
   label: string;
   note?: string;
   color: string;
+  kind?: 'marker' | 'beat';
+  strength?: number;
+  bpm?: number;
 }
 
 export interface AudioChannelState {
@@ -527,6 +579,12 @@ export interface AudioChannelState {
   noiseGateThreshold?: number; // -60 .. -10 dB
   humCut?: boolean;
   pitchSemitones?: number; // -12 .. +12
+  /** Track-level Auto-Ducking under dialogue/voiceover tracks (for Music/SFX). */
+  duckingEnabled?: boolean;
+  /** Auto-Duck sensitivity (0..100, default 65). */
+  duckSensitivity?: number;
+  /** Auto-Duck gain reduction in dB (3..30, default 12). */
+  duckReductionDb?: number;
 }
 
 export interface DeliverSettings {

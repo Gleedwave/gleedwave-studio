@@ -2193,6 +2193,8 @@ function LaneVideoLayer({
         opacity: clip.opacity * fade,
         transform: `translate(${t.posX}%, ${t.posY}%) scale(${t.scale}) rotate(${t.rotation}deg)`,
         filter: buildLiveGradeCss(clip.color ?? DEFAULT_COLOR_GRADE).filter,
+        mixBlendMode:
+          clip.blendMode && clip.blendMode !== 'normal' ? clip.blendMode : undefined,
       }}
     >
       {clip.kind === 'image' ? (

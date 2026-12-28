@@ -11,7 +11,6 @@ import {
   RotateCcw,
   FlipHorizontal2,
   FlipVertical2,
-  Snowflake,
   Unlink2,
   Link2,
   Move,
@@ -62,11 +61,10 @@ interface ClipEditorPanelProps {
   onFreezeFrame: () => void;
   onSplitAtPlayhead: () => void;
   onDeleteSelected: () => void;
+  onDetectBeats?: (track?: 'A1' | 'A2') => void;
   onOpenInAudio?: (clipId: string, track: 'V1' | 'V2' | 'A1' | 'A2') => void;
   onStatus: (msg: string) => void;
 }
-
-const SPEED_QUICK_PILLS = [0.25, 0.5, 1, 1.5, 2, 4];
 
 export function ClipEditorPanel({
   width,
@@ -85,9 +83,10 @@ export function ClipEditorPanel({
   onPatchO1,
   onToggleTransformMode,
   onToggleLinkSelected,
-  onFreezeFrame,
+  onFreezeFrame: _onFreezeFrame,
   onSplitAtPlayhead,
   onDeleteSelected,
+  onDetectBeats,
   onOpenInAudio,
   onStatus,
 }: ClipEditorPanelProps) {
@@ -197,51 +196,6 @@ export function ClipEditorPanel({
                   <span className="mono">{clip.duration.toFixed(1)}s</span>
                 </label>
               </section>
-
-              {/* Speed */}
-              {!isImage && (
-                <section className="cut-v2-card-section">
-                  <div className="cut-v2-card-head">
-                    <span>Speed</span>
-                    <button
-                      id="cut-clip-reverse-btn"
-                      type="button"
-                      className={`cut-micro-btn ${clip.reverse ? 'active' : ''}`}
-                      onClick={() => {
-                        onPatchV1(clip.id, { reverse: !clip.reverse }, true);
-                        onStatus(clip.reverse ? 'Disabled reverse playback.' : 'Enabled reverse playback.');
-                      }}
-                    >
-                      Reverse
-                    </button>
-                  </div>
-                  <label className="cut-v2-slider-row">
-                    <span>Rate</span>
-                    <input
-                      id="cut-clip-speed-slider"
-                      type="range"
-                      min={0.25}
-                      max={4}
-                      step={0.05}
-                      value={Number(clip.speed.toFixed(2))}
-                      onChange={(e) => onPatchV1(clip.id, { speed: Number(e.target.value) })}
-                    />
-                    <span className="mono">{clip.speed.toFixed(2)}×</span>
-                  </label>
-                  <div className="cut-v2-pill-row">
-                    {SPEED_QUICK_PILLS.map((r) => (
-                      <button
-                        key={r}
-                        type="button"
-                        className={`cut-micro-btn mono ${Math.abs(clip.speed - r) < 0.03 ? 'active' : ''}`}
-                        onClick={() => onPatchV1(clip.id, { speed: r }, true)}
-                      >
-                        {r}×
-                      </button>
-                    ))}
-                  </div>
-                </section>
-              )}
 
               {/* Crop / Transform */}
               <section className="cut-v2-card-section">
@@ -359,15 +313,6 @@ export function ClipEditorPanel({
                   <span className="mono">{Math.round(clip.opacity * 100)}%</span>
                 </label>
                 <div className="cut-v2-action-grid">
-                  <button
-                    id="cut-clip-freeze-btn"
-                    type="button"
-                    className="cut-v2-action-btn"
-                    onClick={onFreezeFrame}
-                  >
-                    <Snowflake size={12} />
-                    <span>Freeze Frame</span>
-                  </button>
                   <button
                     id="cut-clip-detach-audio-btn"
                     type="button"
@@ -554,38 +499,76 @@ export function ClipEditorPanel({
                 </div>
               </section>
 
-              <section className="cut-v2-card-section">
+              {/* Auto-Duck & Beat Detection */}
+              <section className="cut-v2-card-section" id="cut-audio-duck-beats-section">
                 <div className="cut-v2-card-head">
-                  <span>Fade In / Out</span>
+                  <span>Auto-Duck &amp; Beats</span>
+                  {onDetectBeats && (
+                    <button
+                      id="cut-audio-detect-beats-btn"
+                      type="button"
+                      className="cut-micro-btn active"
+                      onClick={() => onDetectBeats(track)}
+                      title="Detect beats on this audio track using Web Audio transient analysis"
+                    >
+                      <Activity size={11} /> Detect Beats
+                    </button>
+                  )}
                 </div>
-                <label className="cut-v2-slider-row">
-                  <span>Fade In</span>
+                <label className="cut-v2-toggle-row" htmlFor="cut-audio-clip-autoduck">
+                  <span>Auto-Duck under Dialogue</span>
                   <input
-                    type="range"
-                    min={0}
-                    max={Math.min(5, clip.duration / 2)}
-                    step={0.1}
-                    value={Number(clip.fadeIn.toFixed(1))}
-                    onChange={(e) =>
-                      onPatchAudio(track, clip.id, { fadeIn: Number(e.target.value) })
-                    }
+                    id="cut-audio-clip-autoduck"
+                    type="checkbox"
+                    checked={Boolean(clip.autoDuck)}
+                    onChange={(e) => {
+                      onPatchAudio(track, clip.id, {
+                        autoDuck: e.target.checked,
+                        duckSensitivity: clip.duckSensitivity ?? 65,
+                        duckReductionDb: clip.duckReductionDb ?? 12,
+                      });
+                      onStatus(
+                        e.target.checked
+                          ? 'Enabled Auto-Ducking under dialogue tracks.'
+                          : 'Disabled Auto-Ducking.',
+                      );
+                    }}
                   />
-                  <span className="mono">{clip.fadeIn.toFixed(1)}s</span>
                 </label>
-                <label className="cut-v2-slider-row">
-                  <span>Fade Out</span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={Math.min(5, clip.duration / 2)}
-                    step={0.1}
-                    value={Number(clip.fadeOut.toFixed(1))}
-                    onChange={(e) =>
-                      onPatchAudio(track, clip.id, { fadeOut: Number(e.target.value) })
-                    }
-                  />
-                  <span className="mono">{clip.fadeOut.toFixed(1)}s</span>
-                </label>
+                {clip.autoDuck && (
+                  <>
+                    <label className="cut-v2-slider-row">
+                      <span>Sensitivity</span>
+                      <input
+                        id="cut-audio-clip-duck-sens"
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={1}
+                        value={Math.round(clip.duckSensitivity ?? 65)}
+                        onChange={(e) =>
+                          onPatchAudio(track, clip.id, { duckSensitivity: Number(e.target.value) })
+                        }
+                      />
+                      <span className="mono">{Math.round(clip.duckSensitivity ?? 65)}%</span>
+                    </label>
+                    <label className="cut-v2-slider-row">
+                      <span>Reduction</span>
+                      <input
+                        id="cut-audio-clip-duck-db"
+                        type="range"
+                        min={3}
+                        max={30}
+                        step={1}
+                        value={Math.round(clip.duckReductionDb ?? 12)}
+                        onChange={(e) =>
+                          onPatchAudio(track, clip.id, { duckReductionDb: Number(e.target.value) })
+                        }
+                      />
+                      <span className="mono">-{Math.round(clip.duckReductionDb ?? 12)} dB</span>
+                    </label>
+                  </>
+                )}
               </section>
 
               {/* 3-Band EQ & Compressor */}

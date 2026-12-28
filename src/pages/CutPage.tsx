@@ -153,6 +153,16 @@ import {
   type WebCodecsCapabilities,
 } from '../cut/webCodecsPipeline';
 import {
+  canUseMediaBunnyExport,
+  exportTimelineWithMediaBunny,
+} from '../cut/mediaBunnyExport';
+import {
+  collectDialogueIntervals,
+  computeRippleDeletePlan,
+  detectBeatsFromAudioSource,
+  evaluateDuckingGainAtTime,
+} from '../cut/openReelEngines';
+import {
   ensure720pProxyForAsset,
   isHeavy4kAsset,
 } from '../cut/proxyManager';
@@ -184,7 +194,6 @@ type RailToolId =
   | 'brand';
 
 const DeliverView = lazy(() => import('../cut/DeliverView'));
-const RecorderModal = lazy(() => import('../cut/RecorderModal'));
 
 const SHORTCUT_ITEMS: { keys: string; desc: string }[] = [
   { keys: 'Space', desc: 'Play / Pause timeline' },
@@ -437,6 +446,8 @@ export default function CutPage() {
   const [proxyMode, setProxyMode] = useState(false);
   const [proxyUrlMap, setProxyUrlMap] = useState<Record<string, string>>({});
   const [webCodecsCaps, setWebCodecsCaps] = useState<WebCodecsCapabilities | null>(null);
+  const [activeExportEngine, setActiveExportEngine] = useState<'webcodecs' | 'ffmpeg' | null>(null);
+  const exportAbortRef = useRef<AbortController | null>(null);
   const [activeCompoundId, setActiveCompoundId] = useState<string | null>(null);
   const [activeCompoundName, setActiveCompoundName] = useState<string | null>(null);
   const parentTimelineRef = useRef<{
@@ -582,7 +593,6 @@ export default function CutPage() {
   const [splitWipePos, setSplitWipePos] = useState(50);
   const [isRecordingVoiceover, setIsRecordingVoiceover] = useState(false);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
-  const [recorderOpen, setRecorderOpen] = useState(false);
   const [stockPickerOpen, setStockPickerOpen] = useState(false);
   const [stockPhotoTarget, setStockPhotoTarget] = useState<'pool' | 'V1' | 'V2'>('V1');
 
@@ -1258,9 +1268,28 @@ export default function CutPage() {
             clip.fadeOut,
           );
           const chGain = dbToGain(channels[track].gainDb);
+          const duckEnabled = Boolean(clip.autoDuck || channels[track].duckingEnabled);
+          let duckGain = 1;
+          if (duckEnabled) {
+            const duckSens = clip.duckSensitivity ?? channels[track].duckSensitivity ?? 65;
+            const duckDb = clip.duckReductionDb ?? channels[track].duckReductionDb ?? 12;
+            const dialogueIntervals = collectDialogueIntervals({
+              targetTrack: track,
+              v1Clips,
+              a1Clips,
+              a2Clips,
+              channels,
+              sensitivity: duckSens,
+            });
+            duckGain = evaluateDuckingGainAtTime(playhead, dialogueIntervals, {
+              enabled: true,
+              sensitivity: duckSens,
+              reductionDb: duckDb,
+            });
+          }
           el.volume = Math.max(
             0,
-            Math.min(1, clip.volume * chGain * fade * masterVolumeRef.current),
+            Math.min(1, clip.volume * chGain * fade * duckGain * masterVolumeRef.current),
           );
 
           const fx = getVoiceEffectPreset(clip.voiceEffect);
@@ -2886,89 +2915,103 @@ export default function CutPage() {
   const handleDeleteSelected = useCallback(
     (forceRipple = false) => {
       if (selectedKeys.length === 0) return;
+      const shouldRipple = forceRipple || magneticRipple;
+      pushHistory(currentSnapshot());
+
+      if (shouldRipple) {
+        const plan = computeRippleDeletePlan({
+          selectedKeys,
+          v1Clips: v1Clips ?? [],
+          v2Clips: v2Clips ?? [],
+          a1Clips: a1Clips ?? [],
+          a2Clips: a2Clips ?? [],
+          t1Clips: t1Clips ?? [],
+          o1Clips: o1Clips ?? [],
+          lockedTracks: lockedTracks ?? {},
+        });
+        if (plan.removedCount === 0) {
+          setStatusMessage('Selected track is locked — unlock it before ripple deleting.');
+          showCutToast('Unlock track before ripple deleting.');
+          return;
+        }
+        setV1Clips(plan.v1Clips);
+        setV2Clips(plan.v2Clips);
+        setA1Clips(plan.a1Clips);
+        setA2Clips(plan.a2Clips);
+        patchPersisted({
+          t1Clips: plan.t1Clips,
+          o1Clips: plan.o1Clips,
+        });
+        setSelectedKeys([]);
+        const msg = `Ripple-deleted ${plan.removedCount} clip(s) and closed ${plan.closedGapSec.toFixed(2)}s gap (markers & locks preserved).`;
+        setStatusMessage(msg);
+        showCutToast(msg);
+        return;
+      }
+
       const toRemove = new Set(selectedKeys);
+      const isLocked = (lane: string) => Boolean(lockedTracks?.[lane]);
       const brokenGroups = new Set<string>();
       for (const c of v1Clips ?? []) {
-        if (c.linkedGroupId && toRemove.has(clipKey('V1', c.id))) {
+        if (c.linkedGroupId && !isLocked(c.lane ?? 'V1') && toRemove.has(clipKey('V1', c.id))) {
           brokenGroups.add(c.linkedGroupId);
         }
       }
       for (const c of a1Clips ?? []) {
-        if (c.linkedGroupId && toRemove.has(clipKey('A1', c.id))) {
+        if (c.linkedGroupId && !isLocked(c.lane ?? 'A1') && toRemove.has(clipKey('A1', c.id))) {
           brokenGroups.add(c.linkedGroupId);
         }
       }
 
-      const shouldRipple = forceRipple || magneticRipple;
-      pushHistory(currentSnapshot());
-
-      const remainingV1 = (v1Clips ?? [])
-        .filter((c) => !toRemove.has(clipKey('V1', c.id)))
-        .map((c) =>
-          c.linkedGroupId && brokenGroups.has(c.linkedGroupId)
-            ? { ...c, linkedGroupId: undefined }
-            : c,
-        );
-      const oldStartByGroup = new Map<string, number>();
-      for (const vc of remainingV1) {
-        if (vc.linkedGroupId) oldStartByGroup.set(vc.linkedGroupId, vc.start);
-      }
-      const nextV1 = shouldRipple ? packMagneticV1(remainingV1) : remainingV1;
-      setV1Clips(nextV1);
-
-      const deltaByGroup = new Map<string, number>();
-      if (shouldRipple) {
-        for (const vc of nextV1) {
-          if (vc.linkedGroupId && oldStartByGroup.has(vc.linkedGroupId)) {
-            deltaByGroup.set(
-              vc.linkedGroupId,
-              vc.start - oldStartByGroup.get(vc.linkedGroupId)!,
-            );
-          }
-        }
-      }
-
-      setV2Clips((prev) => (prev ?? []).filter((c) => !toRemove.has(clipKey('V2', c.id))));
+      setV1Clips((prev) =>
+        (prev ?? [])
+          .filter((c) => isLocked(c.lane ?? 'V1') || !toRemove.has(clipKey('V1', c.id)))
+          .map((c) =>
+            c.linkedGroupId && brokenGroups.has(c.linkedGroupId)
+              ? { ...c, linkedGroupId: undefined }
+              : c,
+          ),
+      );
+      setV2Clips((prev) =>
+        (prev ?? []).filter((c) => isLocked(c.lane ?? 'V2') || !toRemove.has(clipKey('V2', c.id))),
+      );
       setA1Clips((prev) =>
         (prev ?? [])
-          .filter((c) => !toRemove.has(clipKey('A1', c.id)))
-          .map((c) => {
-            if (c.linkedGroupId && brokenGroups.has(c.linkedGroupId)) {
-              return { ...c, linkedGroupId: undefined };
-            }
-            if (c.linkedGroupId && deltaByGroup.has(c.linkedGroupId)) {
-              return {
-                ...c,
-                start: Number(
-                  Math.max(0, c.start + deltaByGroup.get(c.linkedGroupId)!).toFixed(2),
-                ),
-              };
-            }
-            return c;
-          }),
+          .filter((c) => isLocked(c.lane ?? 'A1') || !toRemove.has(clipKey('A1', c.id)))
+          .map((c) =>
+            c.linkedGroupId && brokenGroups.has(c.linkedGroupId)
+              ? { ...c, linkedGroupId: undefined }
+              : c,
+          ),
       );
-      setA2Clips((prev) => (prev ?? []).filter((c) => !toRemove.has(clipKey('A2', c.id))));
+      setA2Clips((prev) =>
+        (prev ?? []).filter((c) => isLocked(c.lane ?? 'A2') || !toRemove.has(clipKey('A2', c.id))),
+      );
       patchPersisted({
-        t1Clips: (t1Clips ?? []).filter((c) => !toRemove.has(clipKey('T1', c.id))),
-        o1Clips: (o1Clips ?? []).filter((c) => !toRemove.has(clipKey('O1', c.id))),
+        t1Clips: (t1Clips ?? []).filter(
+          (c) => isLocked(c.lane ?? 'T1') || !toRemove.has(clipKey('T1', c.id)),
+        ),
+        o1Clips: (o1Clips ?? []).filter(
+          (c) => isLocked(c.lane ?? 'O1') || !toRemove.has(clipKey('O1', c.id)),
+        ),
       });
       setSelectedKeys([]);
-      setStatusMessage(
-        forceRipple
-          ? `Ripple-deleted ${toRemove.size} clip(s) and closed gap.`
-          : `Deleted ${toRemove.size} clip(s).`,
-      );
+      setStatusMessage(`Deleted ${toRemove.size} clip(s).`);
     },
     [
       selectedKeys,
       v1Clips,
+      v2Clips,
       a1Clips,
+      a2Clips,
       magneticRipple,
       t1Clips,
       o1Clips,
+      lockedTracks,
       currentSnapshot,
       pushHistory,
       patchPersisted,
+      showCutToast,
     ],
   );
 
@@ -3138,49 +3181,100 @@ export default function CutPage() {
     [lockedTracks, patchPersisted],
   );
 
-  const handleAutoDetectBeats = useCallback(() => {
-    const candidate =
-      selectedA1 ?? selectedA2 ?? activeA1Clip ?? a1Clips[0] ?? a2Clips[0] ?? null;
-    if (!candidate) {
-      setStatusMessage('Add an audio clip on A1 or A2 to auto-detect beat markers.');
-      showCutToast('Add an audio clip first to auto-detect beats.');
-      return;
-    }
-    const asset = mediaBinById.get(candidate.mediaId);
-    const peaks = asset?.waveform ?? [];
-    if (peaks.length < 8) {
-      setStatusMessage('Selected audio clip has no waveform peaks to analyze.');
-      return;
-    }
-    const beats = detectBeatTimesFromWaveform(peaks, candidate.duration, candidate.start, 18);
-    if (beats.length === 0) {
-      setStatusMessage('No strong transient peaks detected on that audio clip.');
-      return;
-    }
-    pushHistory(currentSnapshot());
-    const beatMarkers: TimelineMarker[] = beats.map((t, idx) => ({
-      id: makeId('beat'),
-      time: t,
-      label: `Beat ${idx + 1}`,
-      color: '#ec4899',
-    }));
-    patchPersisted({ markers: [...(markers ?? []), ...beatMarkers] });
-    const msg = `Auto-detected ${beatMarkers.length} beat markers on "${candidate.name}".`;
-    setStatusMessage(msg);
-    showCutToast(msg);
-  }, [
-    selectedA1,
-    selectedA2,
-    activeA1Clip,
-    a1Clips,
-    a2Clips,
-    mediaBinById,
-    markers,
-    currentSnapshot,
-    pushHistory,
-    patchPersisted,
-    showCutToast,
-  ]);
+  const handleAutoDetectBeats = useCallback(
+    async (explicitTrack?: 'A1' | 'A2') => {
+      const candidate =
+        explicitTrack === 'A1'
+          ? (selectedA1 ?? activeA1Clip ?? a1Clips[0] ?? null)
+          : explicitTrack === 'A2'
+            ? (selectedA2 ?? activeA2Clip ?? a2Clips[0] ?? null)
+            : (selectedA1 ?? selectedA2 ?? activeA1Clip ?? activeA2Clip ?? a1Clips[0] ?? a2Clips[0] ?? null);
+      if (!candidate) {
+        setStatusMessage('Add an audio clip on A1 or A2 to detect beats.');
+        showCutToast('Add an audio clip first to detect beats.');
+        return;
+      }
+      const asset = mediaBinById.get(candidate.mediaId);
+      setStatusMessage(`Analyzing transients on "${candidate.name}"…`);
+
+      let beatMarkers: TimelineMarker[] = [];
+      let detectedBpm = 0;
+
+      // Primary: Web Audio RMS / transient onset detection
+      if (asset?.blob || asset?.url) {
+        try {
+          const analysis = await detectBeatsFromAudioSource(asset.blob ?? asset.url, {
+            clipStart: candidate.start,
+            clipDuration: candidate.duration,
+            sourceStart: candidate.sourceStart,
+            sensitivity: 0.55,
+            maxBeats: 48,
+          });
+          if (analysis.beats.length > 0) {
+            detectedBpm = analysis.bpm;
+            beatMarkers = analysis.beats.map((b, idx) => ({
+              id: makeId('beat'),
+              time: b.time,
+              label: b.isDownbeat ? `Beat ${idx + 1} (Downbeat)` : `Beat ${idx + 1}`,
+              color: b.isDownbeat ? '#f43f5e' : '#ec4899',
+              kind: 'beat',
+              strength: b.strength,
+              bpm: analysis.bpm,
+            }));
+          }
+        } catch {
+          // Fall through to waveform peak fallback
+        }
+      }
+
+      // Fallback: waveform peak analysis
+      if (beatMarkers.length === 0) {
+        const peaks = asset?.waveform ?? [];
+        const fallbackBeats =
+          peaks.length >= 8
+            ? detectBeatTimesFromWaveform(peaks, candidate.duration, candidate.start, 24)
+            : [];
+        beatMarkers = fallbackBeats.map((t, idx) => ({
+          id: makeId('beat'),
+          time: t,
+          label: `Beat ${idx + 1}`,
+          color: idx % 4 === 0 ? '#f43f5e' : '#ec4899',
+          kind: 'beat',
+        }));
+      }
+
+      if (beatMarkers.length === 0) {
+        setStatusMessage('No strong transient peaks detected on that audio clip.');
+        showCutToast('No strong beats found on that audio clip.');
+        return;
+      }
+
+      pushHistory(currentSnapshot());
+      // Replace previous auto-detected beats while preserving user markers
+      const keptUserMarkers = (markers ?? []).filter(
+        (m) => m.kind !== 'beat' && !m.label.toLowerCase().startsWith('beat '),
+      );
+      patchPersisted({ markers: [...keptUserMarkers, ...beatMarkers] });
+      const bpmTag = detectedBpm > 0 ? ` (~${detectedBpm} BPM)` : '';
+      const msg = `Detected ${beatMarkers.length} beat markers${bpmTag} on "${candidate.name}".`;
+      setStatusMessage(msg);
+      showCutToast(msg);
+    },
+    [
+      selectedA1,
+      selectedA2,
+      activeA1Clip,
+      activeA2Clip,
+      a1Clips,
+      a2Clips,
+      mediaBinById,
+      markers,
+      currentSnapshot,
+      pushHistory,
+      patchPersisted,
+      showCutToast,
+    ],
+  );
 
   const handleDuplicateSelected = useCallback(() => {
     if (selectedKeys.length !== 1) return;
@@ -4418,6 +4512,12 @@ export default function CutPage() {
 
   const handleCancelRender = useCallback(() => {
     try {
+      exportAbortRef.current?.abort();
+    } catch {
+      // ignore
+    }
+    exportAbortRef.current = null;
+    try {
       ffmpegRef.current?.terminate();
     } catch {
       // Ignore worker termination errors.
@@ -4425,6 +4525,7 @@ export default function CutPage() {
     ffmpegRef.current = null;
     renderStartTsRef.current = null;
     setRenderEtaSeconds(null);
+    setActiveExportEngine(null);
     setFfmpegStatus('idle');
     setProgress(0);
     setQueue((prev) =>
@@ -4438,62 +4539,115 @@ export default function CutPage() {
 
   const executeDeliverJob = useCallback(
     async (jobSettings: DeliverSettings, jobId?: string) => {
+      const abortCtrl = new AbortController();
+      exportAbortRef.current = abortCtrl;
       try {
-        const ffmpeg = await ensureFfmpegLoaded();
         setFfmpegStatus('processing');
-        setProgress(6);
+        setProgress(4);
         renderStartTsRef.current = performance.now();
         setRenderEtaSeconds(null);
         if (jobId) {
           setQueue((prev) =>
             (prev ?? []).map((q) =>
-              q.id === jobId ? { ...q, status: 'rendering', progress: 10 } : q,
+              q.id === jobId ? { ...q, status: 'rendering', progress: 6 } : q,
             ),
           );
         }
 
-        const res = await runDeliverExport({
-          ffmpeg,
-          mediaBin: mediaBinMapRef.current,
-          v1Clips,
-          a1Clips,
-          a2Clips,
-          t1Clips,
-          t1Visible,
-          v2Clips,
-          o1Clips,
-          trackOrder,
-          extraTracks,
-          v2Visible,
-          o1Visible,
-          hiddenTracks,
-          captionCues,
-          captionStyle,
-          captionsVisible,
-          brandAccentColor: activeBrandKit.accentColor,
-          reframeMode,
-          reframeFocusX,
-          reframeFocusY,
-          inPoint,
-          outPoint,
-          channels,
-          settings: jobSettings,
-          selectedV1Clip: selectedV1 ?? activeV1Clip ?? v1Clips[0] ?? null,
-          onStatus: setStatusMessage,
-          onProgress: (pct) => {
-            setProgress(pct);
-            if (renderStartTsRef.current && pct >= 8 && pct < 100) {
-              const elapsedSec = (performance.now() - renderStartTsRef.current) / 1000;
-              const estTotal = elapsedSec / (pct / 100);
-              setRenderEtaSeconds(Math.max(1, estTotal - elapsedSec));
-            }
-            if (jobId) {
-              setQueue((prev) =>
-                (prev ?? []).map((q) => (q.id === jobId ? { ...q, progress: pct } : q)),
-              );
-            }
-          },
-        });
+        const reportProgress = (pct: number) => {
+          setProgress(pct);
+          if (renderStartTsRef.current && pct >= 8 && pct < 100) {
+            const elapsedSec = (performance.now() - renderStartTsRef.current) / 1000;
+            const estTotal = elapsedSec / (pct / 100);
+            setRenderEtaSeconds(Math.max(1, estTotal - elapsedSec));
+          }
+          if (jobId) {
+            setQueue((prev) =>
+              (prev ?? []).map((q) => (q.id === jobId ? { ...q, progress: pct } : q)),
+            );
+          }
+        };
+
+        let res: { blob: Blob; ext: string } | null = null;
+        let usedEngine: 'webcodecs' | 'ffmpeg' = 'ffmpeg';
+
+        // 1. Primary path: Hardware-accelerated WebCodecs + MediaBunny for MP4/WebM
+        if (canUseMediaBunnyExport(jobSettings) && webCodecsCaps?.engineMode === 'webcodecs') {
+          try {
+            setActiveExportEngine('webcodecs');
+            const mbRes = await exportTimelineWithMediaBunny({
+              mediaBin: mediaBinMapRef.current,
+              v1Clips,
+              v2Clips,
+              a1Clips,
+              a2Clips,
+              t1Clips,
+              o1Clips,
+              trackOrder,
+              extraTracks,
+              t1Visible,
+              v2Visible,
+              o1Visible,
+              hiddenTracks,
+              captionCues,
+              captionStyle,
+              captionsVisible,
+              splitScreen,
+              reframeMode,
+              inPoint,
+              outPoint,
+              channels,
+              settings: jobSettings,
+              signal: abortCtrl.signal,
+              onStatus: setStatusMessage,
+              onProgress: reportProgress,
+            });
+            res = { blob: mbRes.blob, ext: mbRes.ext };
+            usedEngine = 'webcodecs';
+          } catch (mbErr) {
+            if (abortCtrl.signal.aborted) throw mbErr;
+            setStatusMessage('WebCodecs codec unavailable — switching to FFmpeg.wasm fallback…');
+          }
+        }
+
+        // 2. Automatic Fallback: Chunked FFmpeg.wasm pipeline
+        if (!res) {
+          setActiveExportEngine('ffmpeg');
+          const ffmpeg = await ensureFfmpegLoaded();
+          setFfmpegStatus('processing');
+          res = await runDeliverExport({
+            ffmpeg,
+            mediaBin: mediaBinMapRef.current,
+            v1Clips,
+            a1Clips,
+            a2Clips,
+            t1Clips,
+            t1Visible,
+            v2Clips,
+            o1Clips,
+            trackOrder,
+            extraTracks,
+            v2Visible,
+            o1Visible,
+            hiddenTracks,
+            captionCues,
+            captionStyle,
+            captionsVisible,
+            brandAccentColor: activeBrandKit.accentColor,
+            reframeMode,
+            reframeFocusX,
+            reframeFocusY,
+            inPoint,
+            outPoint,
+            channels,
+            settings: jobSettings,
+            selectedV1Clip: selectedV1 ?? activeV1Clip ?? v1Clips[0] ?? null,
+            onStatus: setStatusMessage,
+            onProgress: reportProgress,
+          });
+          usedEngine = 'ffmpeg';
+        }
+        void usedEngine;
 
         const slug = (projectName.trim() || 'gleedwave-cut')
           .toLowerCase()
@@ -4829,15 +4983,14 @@ export default function CutPage() {
   const handleRailTool = (id: RailToolId) => {
     setLeftRailKey(id);
     if (primarySelectedKey) setClipEditorDismissedKey(primarySelectedKey);
-    if (id === 'record') {
-      setRecorderOpen(true);
-      return;
-    }
     if (activePage !== 'edit') handleSwitchPage('edit');
     setLeftCollapsed(false);
     if (id === 'media') {
       setLibraryTab('media');
       setLibrarySubTab('library');
+    } else if (id === 'record') {
+      setLibraryTab('record');
+      setLibrarySubTab(null);
     } else if (id === 'content') {
       setLibraryTab('elements');
       setLibrarySubTab('overlays');
@@ -5018,18 +5171,6 @@ export default function CutPage() {
                   <span>Open Project…</span>
                 </button>
                 <div className="studio-handoff-sep" />
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="cut-v2-dropdown-item"
-                  onClick={() => {
-                    setCutMenuOpen(false);
-                    patchPersisted({ darkMode: !darkMode });
-                  }}
-                >
-                  {darkMode ? <Sun size={14} /> : <Moon size={14} />}
-                  <span>{darkMode ? 'Light Mode' : 'Dark Mode'}</span>
-                </button>
                 <button
                   id="cut-audio-mixer-btn"
                   type="button"
@@ -5266,6 +5407,7 @@ export default function CutPage() {
                     onFreezeFrame={() => void handleFreezeFrame()}
                     onSplitAtPlayhead={() => handleSplitAtTime(playhead)}
                     onDeleteSelected={() => handleDeleteSelected(false)}
+                    onDetectBeats={(tr) => void handleAutoDetectBeats(tr)}
                     onOpenInAudio={(cid, tr) => void handleOpenInAudio(cid, tr)}
                     onStatus={setStatusMessage}
                   />
@@ -5319,7 +5461,13 @@ export default function CutPage() {
                     }}
                     onExportSrt={handleExportSrt}
                     onStatus={setStatusMessage}
-                    onOpenRecorder={() => setRecorderOpen(true)}
+                    onOpenRecorder={() => handleRailTool('record')}
+                    onSaveRecording={handleSaveRecording}
+                    onAddRecordedAssetToTimeline={(asset) => {
+                      addAssetToTimeline(asset, 'V1');
+                      setActivePage('edit');
+                      showCutToast(`Added "${asset.name}" to V1 timeline.`);
+                    }}
                     onOpenStockPhotos={() => {
                       setStockPhotoTarget('V1');
                       setStockPickerOpen(true);
@@ -5572,6 +5720,16 @@ export default function CutPage() {
               onSetOutPoint={handleSetOutPoint}
               onClearInOut={() => patchPersisted({ inPoint: null, outPoint: null })}
               onRippleDelete={handleRippleDeleteSelected}
+              onToggleMagneticRipple={() => {
+                const next = !magneticRipple;
+                patchPersisted({ magneticRipple: next });
+                showCutToast(
+                  next
+                    ? 'Ripple Mode ON — edits & deletes close gaps automatically.'
+                    : 'Ripple Mode OFF.',
+                );
+              }}
+              onDetectBeats={(tr) => void handleAutoDetectBeats(tr)}
               onCopyAttributes={handleCopyAttributes}
               onPasteAttributes={handlePasteAttributes}
               onFitZoom={handleFitZoom}
@@ -6044,7 +6202,7 @@ export default function CutPage() {
                   meterLevels={meterLevels}
                   beatMarkerCount={beatMarkerCount}
                   onUpdateChannel={updateChannel}
-                  onAutoDetectBeats={handleAutoDetectBeats}
+                  onAutoDetectBeats={() => void handleAutoDetectBeats()}
                   onTapBeat={handleAddMarker}
                   onOpenInAudio={() => {
                     setAudioMixerOpen(false);
@@ -6095,22 +6253,6 @@ export default function CutPage() {
             </div>
           </div>
         </div>
-      )}
-
-      {recorderOpen && (
-        <Suspense fallback={null}>
-          <RecorderModal
-            open={recorderOpen}
-            onClose={() => setRecorderOpen(false)}
-            onSaveRecording={handleSaveRecording}
-            onAddRecordedAssetToTimeline={(asset) => {
-              addAssetToTimeline(asset);
-              setActivePage('edit');
-              setRecorderOpen(false);
-              showCutToast(`Added "${asset.name}" to V1 timeline.`);
-            }}
-          />
-        </Suspense>
       )}
 
       {showSubtitleModal && (
@@ -6182,6 +6324,8 @@ export default function CutPage() {
         aspectRatio={aspectRatio}
         totalDuration={totalDuration}
         isolated={isolated}
+        webCodecsCaps={webCodecsCaps}
+        activeExportEngine={activeExportEngine}
         ffmpegStatus={ffmpegStatus}
         progress={progress}
         etaSeconds={renderEtaSeconds}

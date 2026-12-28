@@ -8,6 +8,8 @@ import {
   ShieldCheck,
   Film,
   XCircle,
+  Zap,
+  Cpu,
 } from 'lucide-react';
 import {
   ASPECT_RATIO_DIMENSIONS,
@@ -20,6 +22,7 @@ import {
   fmtBytes,
   fmtShortTime,
 } from './types';
+import type { WebCodecsCapabilities } from './webCodecsPipeline';
 
 interface ExportVideoModalProps {
   open: boolean;
@@ -28,6 +31,8 @@ interface ExportVideoModalProps {
   aspectRatio: AspectRatioPreset;
   totalDuration: number;
   isolated: boolean;
+  webCodecsCaps?: WebCodecsCapabilities | null;
+  activeExportEngine?: 'webcodecs' | 'ffmpeg' | null;
   ffmpegStatus: 'idle' | 'loading' | 'ready' | 'processing' | 'error';
   progress: number;
   etaSeconds?: number | null;
@@ -75,6 +80,8 @@ export function ExportVideoModal({
   aspectRatio,
   totalDuration,
   isolated,
+  webCodecsCaps = null,
+  activeExportEngine = null,
   ffmpegStatus,
   progress,
   etaSeconds,
@@ -96,6 +103,14 @@ export function ExportVideoModal({
   const dims = useMemo(() => computeDims(aspectRatio, currentRes), [aspectRatio, currentRes]);
   const isBusy = ffmpegStatus === 'loading' || ffmpegStatus === 'processing';
   const pct = Math.max(0, Math.min(100, Math.round(progress * 100)));
+
+  const resolvedEngine: 'webcodecs' | 'ffmpeg' =
+    activeExportEngine ??
+    (webCodecsCaps?.engineMode === 'webcodecs' && (currentFormat === 'mp4' || currentFormat === 'webm')
+      ? 'webcodecs'
+      : 'ffmpeg');
+  const engineLabel =
+    resolvedEngine === 'webcodecs' ? 'Hardware: WebCodecs' : 'Fallback: FFmpeg WASM';
 
   if (!open) return null;
 
@@ -130,7 +145,10 @@ export function ExportVideoModal({
             <div>
               <strong>Export Video</strong>
               <small>
-                {projectName || 'Untitled Video Project'} · Unified Canvas 2D + FFmpeg.wasm
+                {projectName || 'Untitled Video Project'} ·{' '}
+                {resolvedEngine === 'webcodecs'
+                  ? 'MediaBunny + WebCodecs (FFmpeg.wasm fallback)'
+                  : 'Chunked FFmpeg.wasm Fallback'}
               </small>
             </div>
           </div>
@@ -154,6 +172,19 @@ export function ExportVideoModal({
             </span>
             <span className="mono">{currentFps} FPS</span>
             <span className="mono">{fmtShortTime(totalDuration)}</span>
+            <span
+              id="cut-export-engine-badge"
+              data-engine={resolvedEngine}
+              className={`cut-v2-engine-pill ${resolvedEngine === 'webcodecs' ? 'hw' : 'fallback'}`}
+              title={
+                resolvedEngine === 'webcodecs'
+                  ? 'Hardware-accelerated WebCodecs + MediaBunny pipeline (automatic FFmpeg.wasm fallback if unsupported)'
+                  : 'FFmpeg.wasm software fallback active'
+              }
+            >
+              {resolvedEngine === 'webcodecs' ? <Zap size={11} /> : <Cpu size={11} />}
+              <span>{engineLabel}</span>
+            </span>
             <span className="cut-v2-coep-pill">
               <ShieldCheck size={11} /> {isolated ? 'COOP/COEP Isolated' : 'Single-Thread'}
             </span>

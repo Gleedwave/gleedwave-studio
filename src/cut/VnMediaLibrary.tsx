@@ -39,13 +39,10 @@ import {
 import { STOCK_4K_CLIPS, stock4kBadge, type Stock4kClip } from './stock4kCatalog';
 import { BUILTIN_SFX_PRESETS, type BuiltinSfxId } from './sfxGenerator';
 import {
-  RESOLVE_EFFECT_CATALOG,
   RESOLVE_TRANSITION_CATALOG,
-  type VideoEffectCategory,
 } from './libraryCatalog';
 import {
   captureBaseFrameCanvas,
-  renderEffectThumbDataUrl,
   renderTransitionThumbDataUrl,
 } from './liveEffectThumbs';
 import { SplitScreenTemplatesPanel } from './SplitScreenTemplatesPanel';
@@ -54,9 +51,11 @@ import type { BrandKit } from '../utils/brainStore';
 import type { StockPhoto } from '../lib/stockPhotos';
 import { LazyStockPhotoPicker } from '../components/LazyStockPhotoPicker';
 import { TextPresetGallery } from './TextPresetGallery';
+import { RecordPanel } from './RecordPanel';
 
 export type VnLibraryTab =
   | 'media'
+  | 'record'
   | 'templates'
   | 'photos'
   | 'elements'
@@ -64,7 +63,7 @@ export type VnLibraryTab =
   | 'audio'
   | 'brand';
 
-type ElementsSidebarId = 'overlays' | 'effects' | 'transitions';
+type ElementsSidebarId = 'overlays' | 'transitions';
 type AudioSidebarId = 'all' | 'sfx' | 'uploads' | 'favorites';
 
 export interface TitlePresetItem {
@@ -121,6 +120,8 @@ interface VnMediaLibraryProps {
   onExportSrt: () => void;
   onStatus: (msg: string) => void;
   onOpenRecorder: () => void;
+  onSaveRecording?: (blob: Blob, filename: string) => Promise<MediaAsset | null>;
+  onAddRecordedAssetToTimeline?: (asset: MediaAsset) => void;
   onOpenStockPhotos?: () => void;
   onTriggerImport: () => void;
   onGenerateSfx: (sfxId: BuiltinSfxId) => void;
@@ -137,13 +138,6 @@ interface VnMediaLibraryProps {
   onAddBrandIntroCard: () => void;
   onApplyTransition: (kind: TransitionKind, duration: number, label: string) => void;
 }
-
-const EFFECT_GROUPS: VideoEffectCategory[] = [
-  'Blur & Glow',
-  'Stylize',
-  'Transform / Lens',
-  'Overlays',
-];
 
 function OverlayGlyph({ kind, color }: { kind: OverlayClip['kind']; color: string }) {
   if (kind === 'rec-dot') return <Radio size={15} color={color} />;
@@ -180,7 +174,10 @@ export function VnMediaLibrary({
   stockPhotoTarget = 'V1',
   onChangeStockPhotoTarget,
   onSelectStockPhoto,
+  onStatus,
   onOpenRecorder,
+  onSaveRecording,
+  onAddRecordedAssetToTimeline,
   onOpenStockPhotos,
   onTriggerImport,
   onGenerateSfx,
@@ -188,8 +185,6 @@ export function VnMediaLibrary({
   onPreviewSourceAsset,
   onAddOverlayPreset,
   onAddTitlePreset,
-  onToggleEffect,
-  onHoverEffectPreview,
   onDropBrandLogo,
   onAddBrandIntroCard,
   onApplyTransition,
@@ -200,7 +195,6 @@ export function VnMediaLibrary({
   const [searchQuery, setSearchQuery] = useState('');
   const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
   const [liveTransThumbs, setLiveTransThumbs] = useState<Record<string, string>>({});
-  const [liveFxThumbs, setLiveFxThumbs] = useState<Record<string, string>>({});
 
   // Sync sub-section when parent requests a specific sub-tab (e.g. Transitions)
   useEffect(() => {
@@ -213,9 +207,7 @@ export function VnMediaLibrary({
       }
     } else if (
       activeTab === 'elements' &&
-      (requestedSubTab === 'overlays' ||
-        requestedSubTab === 'effects' ||
-        requestedSubTab === 'transitions')
+      (requestedSubTab === 'overlays' || requestedSubTab === 'transitions')
     ) {
       setElementsSection(requestedSubTab);
     } else if (
@@ -229,26 +221,18 @@ export function VnMediaLibrary({
     }
   }, [activeTab, requestedSubTab]);
 
-  // Render live miniature frame thumbnails for Transitions and Effects from the active video frame
+  // Render live miniature frame thumbnails for Transitions from the active video frame
   useEffect(() => {
-    if (activeTab !== 'elements') return;
+    if (activeTab !== 'elements' || elementsSection !== 'transitions') return;
     let alive = true;
     const renderThumbs = () => {
       if (!alive) return;
       const base = captureBaseFrameCanvas(videoRef?.current, imageRef?.current, null);
-      if (elementsSection === 'transitions') {
-        const next: Record<string, string> = {};
-        for (const tr of RESOLVE_TRANSITION_CATALOG) {
-          next[tr.kind] = renderTransitionThumbDataUrl(base, tr.kind);
-        }
-        if (alive) setLiveTransThumbs(next);
-      } else if (elementsSection === 'effects') {
-        const next: Record<string, string> = {};
-        for (const fx of RESOLVE_EFFECT_CATALOG) {
-          next[fx.id] = renderEffectThumbDataUrl(base, fx.id);
-        }
-        if (alive) setLiveFxThumbs(next);
+      const next: Record<string, string> = {};
+      for (const tr of RESOLVE_TRANSITION_CATALOG) {
+        next[tr.kind] = renderTransitionThumbDataUrl(base, tr.kind);
       }
+      if (alive) setLiveTransThumbs(next);
     };
     const timer = window.setTimeout(renderThumbs, 80);
     return () => {
@@ -289,16 +273,6 @@ export function VnMediaLibrary({
   }, [q]);
 
   // Elements sub-sections
-  const filteredEffects = useMemo(() => {
-    if (!q) return RESOLVE_EFFECT_CATALOG;
-    return RESOLVE_EFFECT_CATALOG.filter(
-      (fx) =>
-        fx.label.toLowerCase().includes(q) ||
-        fx.category.toLowerCase().includes(q) ||
-        fx.desc.toLowerCase().includes(q),
-    );
-  }, [q]);
-
   const filteredTransitions = useMemo(() => {
     if (!q) return RESOLVE_TRANSITION_CATALOG;
     return RESOLVE_TRANSITION_CATALOG.filter(
@@ -334,16 +308,6 @@ export function VnMediaLibrary({
     }
     return list;
   }, [audioSection, favoriteIds, q]);
-
-  const activeEffectsIds = useMemo(
-    () =>
-      new Set(
-        (activeTargetV1?.effects ?? [])
-          .filter((e) => e.enabled)
-          .map((e) => e.id),
-      ),
-    [activeTargetV1?.effects],
-  );
 
   const featuredClips = useMemo(() => filteredStockClips.slice(0, 4), [filteredStockClips]);
   const landscapeClips = useMemo(
@@ -680,7 +644,29 @@ export function VnMediaLibrary({
       )}
 
       {/* ====================================================================
-          3. ELEMENTS TAB — Overlays, Effects, Filters, Transitions
+          1b. RECORD TAB — In-Tab Screen, Camera, and Camera + Screen (PiP)
+          ==================================================================== */}
+      {activeTab === 'record' && (
+        <div className="nle-browser-body" id="edit-record-browser">
+          <div className="nle-grid-pane" style={{ padding: '10px 12px 16px' }}>
+            {onSaveRecording && onAddRecordedAssetToTimeline ? (
+              <RecordPanel
+                onSaveRecording={onSaveRecording}
+                onAddRecordedAssetToTimeline={onAddRecordedAssetToTimeline}
+                onStatus={onStatus}
+              />
+            ) : (
+              <div className="nle-empty-bin">
+                <Video size={20} />
+                <span>Recorder ready.</span>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ====================================================================
+          3. ELEMENTS TAB — Graphic Overlays & Live Frame Transitions
           ==================================================================== */}
       {activeTab === 'elements' && (
         <div className="nle-browser-body" id="edit-elements-browser">
@@ -703,7 +689,6 @@ export function VnMediaLibrary({
               {(
                 [
                   ['overlays', 'Overlays', Shapes],
-                  ['effects', 'Effects', Sparkles],
                   ['transitions', 'Trans', Wand2],
                 ] as const
               ).map(([id, label, Icon]) => (
@@ -758,59 +743,6 @@ export function VnMediaLibrary({
                       <span className="vn-element-sub">Kit · O1</span>
                     </button>
                   </div>
-                </div>
-              )}
-
-              {elementsSection === 'effects' && (
-                <div
-                  className="vn-lib-section"
-                  id="edit-effects-browser"
-                  onMouseLeave={() => onHoverEffectPreview(null, null)}
-                >
-                  {EFFECT_GROUPS.map((group) => {
-                    const items = filteredEffects.filter((fx) => fx.category === group);
-                    if (items.length === 0) return null;
-                    return (
-                      <div key={group} className="resolve-fx-group">
-                        <div className="vn-lib-section-label">
-                          <span>{group}</span>
-                          <span className="mono">{items.length}</span>
-                        </div>
-                        <div className="cut-live-thumb-grid-2">
-                          {items.map((fx) => {
-                            const applied = activeEffectsIds.has(fx.id);
-                            const thumb = liveFxThumbs[fx.id];
-                            return (
-                              <button
-                                key={fx.id}
-                                id={`edit-effect-${fx.id}`}
-                                type="button"
-                                className={`cut-live-fx-card ${applied ? 'active' : ''}`}
-                                onMouseEnter={() => onHoverEffectPreview(fx.id, fx.label)}
-                                onMouseLeave={() => onHoverEffectPreview(null, null)}
-                                onClick={() => onToggleEffect(fx.id)}
-                                title={`${fx.label} — ${fx.desc}`}
-                              >
-                                <span className="cut-live-fx-frame">
-                                  {thumb ? (
-                                    <img src={thumb} alt={fx.label} draggable={false} />
-                                  ) : (
-                                    <span style={{ background: fx.swatch, width: '100%', height: '100%', display: 'block' }} />
-                                  )}
-                                  {applied && (
-                                    <span className="cut-live-fx-check">
-                                      <Check size={9} />
-                                    </span>
-                                  )}
-                                </span>
-                                <span className="cut-live-fx-name">{fx.label}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    );
-                  })}
                 </div>
               )}
 

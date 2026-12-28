@@ -44,6 +44,8 @@ import {
   Copy,
   ArrowLeft,
   X,
+  Activity,
+  ListX,
 } from 'lucide-react';
 import {
   DEFAULT_TRACK_ORDER,
@@ -229,6 +231,8 @@ interface MagneticTimelineProps {
   onRippleTrim?: (track: TrackId, clipId: string, edge: 'left' | 'right', deltaSec: number) => void;
   onRollTrim?: (track: TrackId, clipId: string, edge: 'left' | 'right', deltaSec: number) => void;
   onSlideClip?: (track: TrackId, clipId: string, deltaSec: number) => void;
+  onToggleMagneticRipple?: () => void;
+  onDetectBeats?: (track?: 'A1' | 'A2') => void;
 }
 
 export function MagneticTimeline({
@@ -277,7 +281,10 @@ export function MagneticTimeline({
   onSetTrackRowHeight,
   onApplyTrackHeightPreset,
   onToggleLockTrack,
+  magneticRipple,
   onRippleDelete,
+  onToggleMagneticRipple,
+  onDetectBeats,
   onFitZoom,
   onToggleSnap,
   onToggleV2Visible,
@@ -1353,6 +1360,21 @@ export function MagneticTimeline({
               )}
             </button>
           )}
+          {(trackId === 'A1' || trackId === 'A2') && onDetectBeats && (
+            <button
+              id={`cut-track-detect-beats-${trackId}`}
+              type="button"
+              className="cut-track-action"
+              onClick={(e) => {
+                e.stopPropagation();
+                onDetectBeats(trackId);
+              }}
+              title={`Detect Beats on ${info.code} (Web Audio transient analysis)`}
+              aria-label={`Detect Beats on ${info.code}`}
+            >
+              <Activity size={11} />
+            </button>
+          )}
           {onToggleLockTrack && (
             <button
               id={`cut-track-lock-${trackId}`}
@@ -1841,8 +1863,25 @@ export function MagneticTimeline({
             aria-label="Toggle Magnetic Snapping"
             onClick={onToggleSnap}
           >
-            <Magnet size={13} />
+            <Magnet size={14} />
           </button>
+          {onToggleMagneticRipple && (
+            <button
+              id="cut-ripple-mode-btn"
+              type="button"
+              className={`vn-tb-btn ${magneticRipple ? 'active' : ''}`}
+              aria-pressed={magneticRipple}
+              title={
+                magneticRipple
+                  ? 'Ripple Mode ON — edits & deletes close gaps across unlocked tracks'
+                  : 'Ripple Mode OFF — click to enable auto-ripple gap closing'
+              }
+              aria-label="Toggle Ripple Mode"
+              onClick={onToggleMagneticRipple}
+            >
+              <ArrowLeftRight size={14} />
+            </button>
+          )}
           <button
             id="cut-add-marker-btn"
             type="button"
@@ -1851,22 +1890,32 @@ export function MagneticTimeline({
             aria-label="Drop Timeline Marker"
             onClick={onAddMarker}
           >
-            <Bookmark size={13} />
+            <Bookmark size={14} />
           </button>
           <button
             id="cut-delete-btn"
             type="button"
             className="vn-tb-btn danger"
-            title="Delete selected clip(s) (Del · Shift+Backspace for Ripple Delete)"
+            title="Delete selected clip(s) (Del)"
             aria-label="Delete clip"
-            onClick={(e) => {
-              if (e.shiftKey && onRippleDelete) onRippleDelete();
-              else onDeleteSelected();
-            }}
+            onClick={() => onDeleteSelected()}
             disabled={safeSelected.length === 0}
           >
             <Trash2 size={14} />
           </button>
+          {onRippleDelete && (
+            <button
+              id="cut-toolbar-ripple-delete-btn"
+              type="button"
+              className="vn-tb-btn danger"
+              title="Ripple Delete (Shift+Backspace) — delete and close gaps across linked unlocked tracks"
+              aria-label="Ripple Delete selected clip"
+              onClick={onRippleDelete}
+              disabled={safeSelected.length === 0}
+            >
+              <ListX size={14} />
+            </button>
+          )}
           {onAddTrack && (
             <button
               id="cut-add-track-btn"
