@@ -40,10 +40,12 @@ import {
   type DawTrack,
   type EditMode,
   type GridResolution,
+  type SpectralHealRegion,
   type TimelineMarker,
   type TrackKind,
 } from '../types';
 import { computeTrackCrossfades } from '../webAudioEngine';
+import { SpectrogramLane } from './SpectrogramLane';
 
 interface TimelineWorkspaceProps {
   tracks: DawTrack[];
@@ -103,6 +105,10 @@ interface TimelineWorkspaceProps {
     param: AutomationParam,
     points: AutomationPoint[],
   ) => void;
+  onToggleSpectrumLane: (trackId: string) => void;
+  onAddSpectralRegion: (trackId: string, region: SpectralHealRegion) => void;
+  onDeleteSpectralRegion: (trackId: string, regionId: string) => void;
+  onClearSpectralRegions: (trackId: string) => void;
   onToggleTakesExpanded: (trackId: string) => void;
   onSelectTakeCompRange: (
     trackId: string,
@@ -425,6 +431,10 @@ export function TimelineWorkspace({
   onToggleAutomationLane,
   onChangeAutomationParam,
   onUpdateAutomationPoints,
+  onToggleSpectrumLane,
+  onAddSpectralRegion,
+  onDeleteSpectralRegion,
+  onClearSpectralRegions,
   onToggleTakesExpanded,
   onSelectTakeCompRange,
   onAddTakeToTrack,
@@ -433,6 +443,7 @@ export function TimelineWorkspace({
   onDropProjectClipOnTrack,
 }: TimelineWorkspaceProps) {
   const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [brushAttenuationDb, setBrushAttenuationDb] = useState<number>(-24);
   const [editingTrackId, setEditingTrackId] = useState<string | null>(null);
   const [editingDraft, setEditingDraft] = useState('');
   const [dragClip, setDragClip] = useState<{
@@ -1016,6 +1027,20 @@ export function TimelineWorkspace({
                       </button>
 
                       <button
+                        id={`audio-track-spectrum-${track.id}`}
+                        type="button"
+                        className={`audio-ms-btn spectrum ${track.spectrumVisible ? 'active' : ''}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleSpectrumLane(track.id);
+                        }}
+                        aria-pressed={track.spectrumVisible}
+                        title="Toggle Spectrum & Spot Heal Brush"
+                      >
+                        <Waves size={10} />
+                      </button>
+
+                      <button
                         id={`audio-track-takes-${track.id}`}
                         type="button"
                         className={`audio-ms-btn takes ${track.takesExpanded ? 'active' : ''}`}
@@ -1086,6 +1111,42 @@ export function TimelineWorkspace({
                       >
                         Clear
                       </button>
+                    </div>
+                  )}
+
+                  {/* Spectrum & Spot Heal Header Sub-row */}
+                  {track.spectrumVisible && (
+                    <div className="audio-sub-header spectrum">
+                      <div className="audio-spectrum-head-row">
+                        <span className="audio-spectrum-head-title">Spectrum · Spot Heal</span>
+                        <select
+                          id={`audio-heal-atten-${track.id}`}
+                          className="audio-sub-select compact"
+                          value={brushAttenuationDb}
+                          onChange={(e) => setBrushAttenuationDb(Number(e.target.value))}
+                          aria-label="Spot Heal Attenuation"
+                        >
+                          <option value={-12}>-12 dB</option>
+                          <option value={-24}>-24 dB</option>
+                          <option value={-40}>-40 dB</option>
+                        </select>
+                      </div>
+                      <div className="audio-spectrum-head-row">
+                        <span className="mono audio-spectrum-count">
+                          {track.spectralRegions.length} heal
+                          {track.spectralRegions.length === 1 ? '' : 's'}
+                        </span>
+                        <button
+                          id={`audio-heal-clear-${track.id}`}
+                          type="button"
+                          className="audio-sub-mini-btn"
+                          disabled={track.spectralRegions.length === 0}
+                          onClick={() => onClearSpectralRegions(track.id)}
+                          title="Clear all spectral repair regions"
+                        >
+                          Clear
+                        </button>
+                      </div>
                     </div>
                   )}
 
@@ -1461,6 +1522,19 @@ export function TimelineWorkspace({
                           }
                         />
                       </div>
+                    )}
+
+                    {/* Interactive STFT Spectrogram & Spot Heal Brush Lane */}
+                    {track.spectrumVisible && (
+                      <SpectrogramLane
+                        track={track}
+                        trackClips={trackClips}
+                        zoomPxPerSec={zoomPxPerSec}
+                        timelineWidth={timelineWidthPx}
+                        brushAttenuationDb={brushAttenuationDb}
+                        onAddRegion={(region) => onAddSpectralRegion(track.id, region)}
+                        onDeleteRegion={(regionId) => onDeleteSpectralRegion(track.id, regionId)}
+                      />
                     )}
 
                     {/* Expandable Take Lanes with Click-Drag Comping */}

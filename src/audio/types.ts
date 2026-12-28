@@ -144,6 +144,18 @@ export interface TrackFxConfig {
   noiseGateEnabled: boolean;
   noiseGateThreshold: number; // -80..-10 dB
   customWorkletName: string | null;
+  enhanceVoiceEnabled: boolean;
+  enhanceVoiceStrength: number; // 0..1
+  enhanceVoiceBypass: boolean;
+}
+
+export interface SpectralHealRegion {
+  id: string;
+  startSec: number;
+  endSec: number;
+  minHz: number;
+  maxHz: number;
+  attenuationDb: number; // -60..-3 dB
 }
 
 export type FadeCurveType = 'linear' | 'equal-power';
@@ -299,6 +311,8 @@ export interface DawTrack {
   automationVisible: boolean;
   activeAutomationParam: AutomationParam;
   automation: Partial<Record<AutomationParam, AutomationPoint[]>>;
+  spectrumVisible: boolean;
+  spectralRegions: SpectralHealRegion[];
 }
 
 export interface LibraryAssetItem {
@@ -576,6 +590,9 @@ export function createDefaultFx(overrides?: Partial<TrackFxConfig>): TrackFxConf
     noiseGateEnabled: false,
     noiseGateThreshold: -48,
     customWorkletName: null,
+    enhanceVoiceEnabled: false,
+    enhanceVoiceStrength: 0.75,
+    enhanceVoiceBypass: false,
     ...overrides,
   };
 }
@@ -705,6 +722,8 @@ export function createDefaultAudioProjectState(): AudioStudioProjectState {
           { id: 'pt-v3', timeSec: 36, value: -2.4, curve: 'linear' },
         ],
       },
+      spectrumVisible: false,
+      spectralRegions: [],
     },
     {
       id: 'trk-guitar',
@@ -735,6 +754,8 @@ export function createDefaultAudioProjectState(): AudioStudioProjectState {
       automationVisible: false,
       activeAutomationParam: 'volume',
       automation: {},
+      spectrumVisible: false,
+      spectralRegions: [],
     },
     {
       id: 'trk-drums',
@@ -765,6 +786,8 @@ export function createDefaultAudioProjectState(): AudioStudioProjectState {
       automationVisible: false,
       activeAutomationParam: 'volume',
       automation: {},
+      spectrumVisible: false,
+      spectralRegions: [],
     },
     {
       id: 'trk-bass',
@@ -802,6 +825,8 @@ export function createDefaultAudioProjectState(): AudioStudioProjectState {
       automationVisible: false,
       activeAutomationParam: 'volume',
       automation: {},
+      spectrumVisible: false,
+      spectralRegions: [],
     },
     {
       id: 'trk-synth',
@@ -832,6 +857,8 @@ export function createDefaultAudioProjectState(): AudioStudioProjectState {
       automationVisible: false,
       activeAutomationParam: 'volume',
       automation: {},
+      spectrumVisible: false,
+      spectralRegions: [],
     },
     {
       id: 'trk-keys',
@@ -862,6 +889,8 @@ export function createDefaultAudioProjectState(): AudioStudioProjectState {
       automationVisible: false,
       activeAutomationParam: 'volume',
       automation: {},
+      spectrumVisible: false,
+      spectralRegions: [],
     },
   ];
 
@@ -1189,6 +1218,10 @@ export function normalizeAudioProjectState(raw: unknown): AudioStudioProjectStat
           ? t.activeAutomationParam
           : 'volume',
       automation: t.automation && typeof t.automation === 'object' ? t.automation : {},
+      spectrumVisible: Boolean((t as Partial<DawTrack>).spectrumVisible),
+      spectralRegions: Array.isArray((t as Partial<DawTrack>).spectralRegions)
+        ? (t as Partial<DawTrack>).spectralRegions!
+        : [],
     };
   });
 

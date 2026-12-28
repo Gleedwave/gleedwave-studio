@@ -10,6 +10,7 @@ import {
   Moon,
   Redo2,
   Save,
+  Sliders,
   Sun,
   Undo2,
 } from 'lucide-react';
@@ -28,6 +29,8 @@ interface AudioTopBarProps {
   onSave: () => void;
   saveLabel: string;
   onOpenExport: () => void;
+  detailsOpen: boolean;
+  onToggleDetails: () => void;
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
 }
@@ -46,6 +49,8 @@ export function AudioTopBar({
   onSave,
   saveLabel,
   onOpenExport,
+  detailsOpen,
+  onToggleDetails,
   theme,
   onToggleTheme,
 }: AudioTopBarProps) {
@@ -227,6 +232,18 @@ export function AudioTopBar({
         >
           <Download size={14} />
           <span>Export</span>
+        </button>
+
+        <button
+          id="audio-details-toggle-btn"
+          type="button"
+          className={`audio-top-icon-btn ${detailsOpen ? 'active' : ''}`}
+          onClick={onToggleDetails}
+          title={detailsOpen ? 'Hide Track Details' : 'Show Track Details'}
+          aria-label={detailsOpen ? 'Hide Track Details' : 'Show Track Details'}
+          aria-pressed={detailsOpen}
+        >
+          <Sliders size={15} />
         </button>
       </div>
     </header>

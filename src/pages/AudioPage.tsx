@@ -32,6 +32,10 @@ import {
   type R2SoundClipMeta,
 } from '../audio/soundLibraryClient';
 import {
+  isRnnoiseWasmLoaded,
+  loadRnnoiseWasmModule,
+} from '../audio/rnnoiseEngine';
+import {
   TRACK_KIND_META,
   createDefaultAudioProjectState,
   createDefaultFx,
@@ -56,6 +60,7 @@ import {
   type ProEqConfig,
   type SpatialMode,
   type SpatialPosition,
+  type SpectralHealRegion,
   type TimelineMarker,
   type TrackKind,
   type TrackTake,
@@ -76,7 +81,10 @@ import {
 import { ProEqEditor } from '../audio/components/ProEqEditor';
 import { ProMixerView } from '../audio/components/ProMixerView';
 import { TimelineWorkspace } from '../audio/components/TimelineWorkspace';
-import { TrackDetailsPanel } from '../audio/components/TrackDetailsPanel';
+import {
+  TrackDetailsPanel,
+  type EnhanceVoiceLoadState,
+} from '../audio/components/TrackDetailsPanel';
 import { TransportBar } from '../audio/components/TransportBar';
 import '../audio/audioStudio.css';
 
@@ -246,9 +254,12 @@ export default function AudioPage() {
   const [selectedClipId, setSelectedClipId] = useState<string | null>(
     () => state.clips[0]?.id ?? null,
   );
-  const [detailsOpen, setDetailsOpen] = useState<boolean>(false);
-  const [clipsPanelOpen, setClipsPanelOpen] = useState<boolean>(() =>
+  const [detailsOpen, setDetailsOpen] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
+  );
+  const [clipsPanelOpen, setClipsPanelOpen] = useState<boolean>(false);
+  const [enhanceVoiceStatus, setEnhanceVoiceStatus] = useState<EnhanceVoiceLoadState>(() =>
+    isRnnoiseWasmLoaded() ? 'ready' : 'idle',
   );
   const [bottomDockOpen, setBottomDockOpen] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : false,
@@ -460,6 +471,8 @@ export default function AudioPage() {
         automationVisible: false,
         activeAutomationParam: 'volume',
         automation: {},
+        spectrumVisible: false,
+        spectralRegions: [],
       };
       commitState((prev) => ({ ...prev, tracks: [...prev.tracks, newTrack] }), true, `Add ${newTrack.name}`);
       setSelectedTrackId(newTrack.id);
@@ -1068,6 +1081,8 @@ export default function AudioPage() {
               automationVisible: false,
               activeAutomationParam: 'volume',
               automation: {},
+              spectrumVisible: false,
+              spectralRegions: [],
             };
             commitState((prev) => ({
               ...prev,
@@ -1377,6 +1392,33 @@ export default function AudioPage() {
 
   const saveLabel = saveToast ?? (saveStatus === 'saving' ? 'Saving…' : 'Save');
 
+  const handleToggleEnhanceVoice = useCallback(
+    (enabled: boolean) => {
+      if (!selectedTrack) return;
+      updateTrack(
+        selectedTrack.id,
+        (t) => ({
+          ...t,
+          fx: {
+            ...t.fx,
+            enhanceVoiceEnabled: enabled,
+            enhanceVoiceBypass: enabled ? false : t.fx.enhanceVoiceBypass,
+          },
+        }),
+        true,
+      );
+      if (enabled && !isRnnoiseWasmLoaded()) {
+        setEnhanceVoiceStatus('loading');
+        void loadRnnoiseWasmModule().then((mod) => {
+          setEnhanceVoiceStatus(mod ? 'ready' : 'fallback');
+        });
+      } else if (enabled) {
+        setEnhanceVoiceStatus('ready');
+      }
+    },
+    [selectedTrack, updateTrack],
+  );
+
   return (
     <div id="audio-studio-root" className={`audio-studio-shell ${theme}`} data-theme={theme}>
       {/* Top Bar */}
@@ -1394,6 +1436,8 @@ export default function AudioPage() {
         onSave={handleManualSave}
         saveLabel={saveLabel}
         onOpenExport={() => setExportOpen(true)}
+        detailsOpen={detailsOpen}
+        onToggleDetails={() => setDetailsOpen((v) => !v)}
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
       />
@@ -1653,6 +1697,33 @@ export default function AudioPage() {
                       false,
                     )
                   }
+                  onToggleSpectrumLane={(trackId) =>
+                    updateTrack(
+                      trackId,
+                      (t) => ({ ...t, spectrumVisible: !t.spectrumVisible }),
+                      false,
+                    )
+                  }
+                  onAddSpectralRegion={(trackId, region: SpectralHealRegion) =>
+                    updateTrack(
+                      trackId,
+                      (t) => ({ ...t, spectralRegions: [...t.spectralRegions, region] }),
+                      true,
+                    )
+                  }
+                  onDeleteSpectralRegion={(trackId, regionId: string) =>
+                    updateTrack(
+                      trackId,
+                      (t) => ({
+                        ...t,
+                        spectralRegions: t.spectralRegions.filter((r) => r.id !== regionId),
+                      }),
+                      true,
+                    )
+                  }
+                  onClearSpectralRegions={(trackId) =>
+                    updateTrack(trackId, (t) => ({ ...t, spectralRegions: [] }), true)
+                  }
                   onToggleTakesExpanded={(trackId) =>
                     updateTrack(trackId, (t) => ({ ...t, takesExpanded: !t.takesExpanded }), false)
                   }
@@ -1720,12 +1791,14 @@ export default function AudioPage() {
         {activeTab !== 'eq' && (
           <TrackDetailsPanel
             track={selectedTrack}
+            allTracks={state.tracks}
             selectedClip={selectedClip}
             trackClips={selectedTrackClips}
             buses={state.buses}
             musicalKey={state.musicalKey}
             currentTimeSec={currentTimeSec}
             open={detailsOpen}
+            enhanceVoiceStatus={enhanceVoiceStatus}
             onClose={() => setDetailsOpen(false)}
             onChangeVolume={(volumeDb) => {
               if (!selectedTrack) return;
@@ -1739,6 +1812,7 @@ export default function AudioPage() {
               if (!selectedTrack) return;
               updateTrack(selectedTrack.id, (t) => ({ ...t, fx: { ...t.fx, ...patch } }), false);
             }}
+            onToggleEnhanceVoice={handleToggleEnhanceVoice}
             onChangeSend={(busId, level) => {
               if (!selectedTrack) return;
               updateTrack(
@@ -1756,6 +1830,7 @@ export default function AudioPage() {
               setEqTargetMode('track');
               setActiveTab('eq');
             }}
+            onOpenEffectsDrawer={() => setActiveTab('effects')}
           />
         )}
       </div>

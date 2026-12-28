@@ -7,6 +7,7 @@
  * - Sandboxed local AudioWorklet JS loader (strictly local File -> Blob URL, zero external fetches)
  */
 
+import { SoundTouch } from 'soundtouchjs';
 import type { MusicalKey } from './types';
 
 export type ReverbIrPreset = 'studio-hall' | 'warm-plate' | 'tight-room' | 'custom';
@@ -143,10 +144,50 @@ export function processWarpAndPitchBuffer(
     return source;
   }
 
-  const pitchFactor = Math.pow(2, totalPitchSt / 12);
   const sr = source.sampleRate;
   const numCh = source.numberOfChannels;
   const outLength = Math.max(1, Math.round(source.length * stretch));
+
+  // Primary engine: Open-source SoundTouch WSOLA time-stretch + pitch-shift
+  if (source.length >= 4096) {
+    try {
+      const st = new SoundTouch();
+      st.tempo = 1 / stretch;
+      st.pitchSemitones = totalPitchSt;
+
+      const padFrames = 4096;
+      const inFrames = source.length + padFrames;
+      const interleaved = new Float32Array(inFrames * 2);
+      const ch0 = source.getChannelData(0);
+      const ch1 = numCh > 1 ? source.getChannelData(1) : ch0;
+      for (let i = 0; i < source.length; i += 1) {
+        interleaved[i * 2] = ch0[i];
+        interleaved[i * 2 + 1] = ch1[i];
+      }
+
+      st.inputBuffer.putSamples(interleaved, 0, inFrames);
+      st.process();
+
+      const avail = st.outputBuffer.frameCount;
+      if (avail >= 256) {
+        const extracted = new Float32Array(avail * 2);
+        st.outputBuffer.receiveSamples(extracted, avail);
+        const outBuf = ctx.createBuffer(numCh, outLength, sr);
+        const out0 = outBuf.getChannelData(0);
+        const out1 = numCh > 1 ? outBuf.getChannelData(1) : null;
+        const copyLen = Math.min(outLength, avail);
+        for (let i = 0; i < copyLen; i += 1) {
+          out0[i] = Math.max(-1, Math.min(1, extracted[i * 2]));
+          if (out1) out1[i] = Math.max(-1, Math.min(1, extracted[i * 2 + 1]));
+        }
+        return outBuf;
+      }
+    } catch {
+      // Fall through to OLA fallback
+    }
+  }
+
+  const pitchFactor = Math.pow(2, totalPitchSt / 12);
   const outBuf = ctx.createBuffer(numCh, outLength, sr);
 
   const grainSize = 2048;

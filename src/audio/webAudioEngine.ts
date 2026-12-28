@@ -10,7 +10,13 @@ import {
   processWarpAndPitchBuffer,
 } from './dspProcessors';
 import { estimateLiveLufsFromSamples } from './lufsAnalyzer';
+import {
+  ensureRnnoiseWorklet,
+  loadRnnoiseWasmModule,
+  processBufferWithRnnoise,
+} from './rnnoiseEngine';
 import { fetchAndDecodeR2SoundClip } from './soundLibraryClient';
+import { applySpectralHealRegions } from './spectralProcessor';
 import { ensureProceduralSoundAsset } from './synthAndSounds';
 import {
   dbToLinear,
@@ -24,8 +30,11 @@ import {
   type EqFilterType,
   type FadeCurveType,
   type ProEqConfig,
+  type SpectralHealRegion,
   type TrackFxConfig,
 } from './types';
+
+export { getCachedAudioBuffer };
 
 function mapFilterType(type: EqFilterType): BiquadFilterType {
   switch (type) {
@@ -509,8 +518,27 @@ function createLiveTrackStrip(
   audible: boolean,
   buses: Map<string, LiveBusStrip>,
   workletsReady: boolean,
+  rnnoiseReady: boolean,
+  rnnoiseModule: WebAssembly.Module | null,
 ): LiveTrackStrip {
   const eqChain = createLiveEqChain(ctx, track.eq);
+
+  // AI Voice Cleanup (RNNoise WASM AudioWorklet when available)
+  let rnnoiseNode: AudioWorkletNode | null = null;
+  if (rnnoiseReady && typeof AudioWorkletNode !== 'undefined') {
+    try {
+      rnnoiseNode = new AudioWorkletNode(ctx, 'gleedwave-rnnoise-enhancer', {
+        numberOfInputs: 1,
+        numberOfOutputs: 1,
+        outputChannelCount: [2],
+      });
+      if (rnnoiseModule) {
+        rnnoiseNode.port.postMessage({ type: 'init-wasm', module: rnnoiseModule });
+      }
+    } catch {
+      rnnoiseNode = null;
+    }
+  }
 
   // Noise Gate (AudioWorklet when available, else GainNode fallback)
   let gateNode: AudioNode | null = null;
@@ -581,6 +609,8 @@ function createLiveTrackStrip(
   const chorusWet = ctx.createGain();
 
   const trackGain = ctx.createGain();
+  const muteGain = ctx.createGain();
+  muteGain.gain.value = 1;
   const panner = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
   const hrtfPanner = typeof ctx.createPanner === 'function' ? ctx.createPanner() : null;
   if (hrtfPanner) {
@@ -597,7 +627,11 @@ function createLiveTrackStrip(
   analyser.fftSize = 2048;
   analyser.smoothingTimeConstant = 0.78;
 
-  // Wire serial chain: EQ -> [Gate] -> DeEsser -> Comp -> SidechainGain -> Saturation -> Widener -> Parallel FX -> Limiter -> (Bed StereoPan | Object HRTF 3D Pan) -> Gain -> Analyser
+  // Wire serial chain: [RNNoise] -> EQ -> [Gate] -> DeEsser -> Comp -> SidechainGain -> Saturation -> Widener -> Parallel FX -> Limiter -> (Bed StereoPan | Object HRTF 3D Pan) -> Gain -> MuteGain -> Analyser
+  const stripInput: AudioNode = rnnoiseNode ?? eqChain.input;
+  if (rnnoiseNode) {
+    rnnoiseNode.connect(eqChain.input);
+  }
   let tail: AudioNode = eqChain.output;
   if (gateNode) {
     tail.connect(gateNode);
@@ -649,19 +683,28 @@ function createLiveTrackStrip(
   } else {
     limiter.connect(trackGain);
   }
-  trackGain.connect(analyser);
+  trackGain.connect(muteGain);
+  muteGain.connect(analyser);
 
   // Per-track Sends to Buses
   const sendGains = new Map<string, GainNode>();
   for (const [busId, busStrip] of buses.entries()) {
     const sg = ctx.createGain();
     sg.gain.value = 0;
-    trackGain.connect(sg);
+    muteGain.connect(sg);
     sg.connect(busStrip.input);
     sendGains.set(busId, sg);
   }
 
   const applyFx = (fx: TrackFxConfig, now: number) => {
+    if (rnnoiseNode && 'parameters' in rnnoiseNode) {
+      const rParams = rnnoiseNode.parameters;
+      rParams.get('enabled')?.setTargetAtTime(fx.enhanceVoiceEnabled ? 1 : 0, now, 0.01);
+      rParams
+        .get('strength')
+        ?.setTargetAtTime(Math.max(0, Math.min(1, fx.enhanceVoiceStrength ?? 0.75)), now, 0.01);
+      rParams.get('bypass')?.setTargetAtTime(fx.enhanceVoiceBypass ? 1 : 0, now, 0.01);
+    }
     if (gateNode && 'parameters' in gateNode) {
       const params = (gateNode as AudioWorkletNode).parameters;
       params.get('enabled')?.setTargetAtTime(fx.noiseGateEnabled ? 1 : 0, now, 0.01);
@@ -778,8 +821,8 @@ function createLiveTrackStrip(
       );
     }
     if (auto.mute && auto.mute.length > 0) {
-      scheduleAutomationParam(trackGain.gain, auto.mute, fromSongSec, startCtxTime, endSongSec, (m) =>
-        m >= 0.5 ? 0 : dbToLinear(nextTrack.volumeDb),
+      scheduleAutomationParam(muteGain.gain, auto.mute, fromSongSec, startCtxTime, endSongSec, (m) =>
+        m >= 0.5 ? 0 : 1,
       );
     }
     if (panner && auto.pan && auto.pan.length > 0) {
@@ -823,7 +866,7 @@ function createLiveTrackStrip(
 
   return {
     trackId: track.id,
-    input: eqChain.input,
+    input: stripInput,
     output: analyser,
     analyser,
     trackGain,
@@ -900,6 +943,7 @@ function scheduleClip(
   contextStartTime: number,
   crossfade: { autoFadeInSec: number; autoFadeOutSec: number },
   endLimitSec?: number,
+  spectralRegions?: SpectralHealRegion[],
 ): AudioBufferSourceNode | null {
   const clipStart = clip.startSec;
   const clipEnd = clip.startSec + clip.durationSec;
@@ -916,7 +960,7 @@ function scheduleClip(
     Math.abs(clip.pitchSemitones || 0) > 0.05 ||
     clip.autoTuneEnabled;
 
-  const buffer = needsDsp
+  let buffer = needsDsp
     ? processWarpAndPitchBuffer(ctx, rawBuffer, {
         stretchRatio: effectiveStretch,
         pitchSemitones: clip.pitchSemitones || 0,
@@ -925,6 +969,10 @@ function scheduleClip(
         musicalKey: state.musicalKey,
       })
     : rawBuffer;
+
+  if (spectralRegions && spectralRegions.length > 0) {
+    buffer = applySpectralHealRegions(ctx, buffer, clip.startSec, spectralRegions);
+  }
 
   const src = ctx.createBufferSource();
   src.buffer = buffer;
@@ -1237,7 +1285,12 @@ export class AudioDawEngine {
     const ctx = this.ensureContext(state.masterEq);
     if (!ctx || !this.masterGain) return;
 
-    const workletsReady = await ensureBuiltinWorklets(ctx);
+    const [workletsReady, rnnoiseReady] = await Promise.all([
+      ensureBuiltinWorklets(ctx),
+      ensureRnnoiseWorklet(ctx),
+    ]);
+    const anyEnhanceVoice = state.tracks.some((t) => t.fx.enhanceVoiceEnabled);
+    const rnnoiseModule = anyEnhanceVoice ? await loadRnnoiseWasmModule() : null;
 
     this.setMasterVolumeDb(state.masterVolumeDb);
     this.masterEq?.update(state.masterEq, ctx.currentTime);
@@ -1268,7 +1321,15 @@ export class AudioDawEngine {
       if (trackClips.length === 0) continue;
 
       const audible = isTrackAudible(track, state.tracks);
-      const strip = createLiveTrackStrip(ctx, track, audible, this.activeBuses, workletsReady);
+      const strip = createLiveTrackStrip(
+        ctx,
+        track,
+        audible,
+        this.activeBuses,
+        workletsReady,
+        rnnoiseReady,
+        rnnoiseModule,
+      );
       const outBus =
         track.outputBusId && track.outputBusId !== 'master'
           ? this.activeBuses.get(track.outputBusId)
@@ -1282,7 +1343,18 @@ export class AudioDawEngine {
         const buf = getCachedAudioBuffer(clip.assetId);
         if (!buf) continue;
         const cf = crossfades.get(clip.id) ?? { autoFadeInSec: 0, autoFadeOutSec: 0 };
-        const node = scheduleClip(ctx, strip.input, clip, buf, state, fromSec, startCtxTime, cf, endLimit);
+        const node = scheduleClip(
+          ctx,
+          strip.input,
+          clip,
+          buf,
+          state,
+          fromSec,
+          startCtxTime,
+          cf,
+          endLimit,
+          track.spectralRegions,
+        );
         if (node) {
           this.activeSources.push(node);
         }
@@ -1383,11 +1455,55 @@ export class AudioDawEngine {
   }
 }
 
+function computeOfflineSidechainDuckCurve(
+  keyClips: AudioClip[],
+  track: DawTrack,
+  totalSec: number,
+  stepSec = 0.05,
+): Float32Array | null {
+  if (keyClips.length === 0 || totalSec <= 0) return null;
+  const steps = Math.max(2, Math.ceil(totalSec / stepSec));
+  const curve = new Float32Array(steps);
+  curve.fill(1.0);
+
+  let anyActive = false;
+  for (let s = 0; s < steps; s += 1) {
+    const t = s * stepSec;
+    let peak = 0;
+    for (const clip of keyClips) {
+      if (t < clip.startSec || t >= clip.startSec + clip.durationSec) continue;
+      const buf = getCachedAudioBuffer(clip.assetId);
+      if (!buf) continue;
+      const localSec = (t - clip.startSec) % Math.max(0.05, buf.duration);
+      const startIdx = Math.floor(localSec * buf.sampleRate);
+      const blockLen = Math.min(buf.length - startIdx, Math.floor(stepSec * buf.sampleRate));
+      if (blockLen <= 0) continue;
+      const data = buf.getChannelData(0);
+      const stride = Math.max(1, Math.floor(blockLen / 64));
+      for (let i = startIdx; i < startIdx + blockLen; i += stride) {
+        const a = Math.abs(data[i]);
+        if (a > peak) peak = a;
+      }
+    }
+    if (peak > 1e-4) {
+      const keyDb = 20 * Math.log10(peak);
+      const overDb = Math.max(0, keyDb - track.fx.compThreshold);
+      if (overDb > 0.1) {
+        anyActive = true;
+        const reductionDb = overDb * (1 - 1 / Math.max(1, track.fx.compRatio));
+        curve[s] = Math.max(0.12, dbToLinear(-reductionDb));
+      }
+    }
+  }
+  return anyActive ? curve : null;
+}
+
 function buildOfflineTrackStrip(
   offline: OfflineAudioContext,
   track: DawTrack,
   totalSec: number,
   busInputs: Map<string, GainNode>,
+  sidechainCurve: Float32Array | null,
 ): { input: AudioNode; output: AudioNode } {
   const entry = offline.createGain();
   entry.gain.value = 1;
@@ -1431,7 +1547,7 @@ function buildOfflineTrackStrip(
     tail = deEss;
   }
 
-  // Compressor
+  // Compressor + Offline Sidechain Ducking
   if (track.fx.compAmount > 0.01) {
     const comp = offline.createDynamicsCompressor();
     comp.threshold.value = Math.min(track.fx.compThreshold, -6 - track.fx.compAmount * 30);
@@ -1440,6 +1556,17 @@ function buildOfflineTrackStrip(
     comp.release.value = Math.max(0.02, Math.min(1.0, track.fx.compRelease));
     tail.connect(comp);
     tail = comp;
+  }
+  if (sidechainCurve && sidechainCurve.length >= 2) {
+    const scGain = offline.createGain();
+    scGain.gain.value = 1;
+    try {
+      scGain.gain.setValueCurveAtTime(sidechainCurve, 0, Math.max(0.1, totalSec));
+    } catch {
+      // ignore if duration mismatch
+    }
+    tail.connect(scGain);
+    tail = scGain;
   }
 
   // Tube Saturation
@@ -1484,7 +1611,7 @@ function buildOfflineTrackStrip(
       revDelay.delayTime.value =
         track.fx.reverbIr === 'studio-hall' ? 0.042 : track.fx.reverbIr === 'warm-plate' ? 0.032 : 0.022;
       const revFb = offline.createGain();
-      revFb.gain.value = 0.42;
+      revFb.gain.value = 0.56;
       const revDamp = offline.createBiquadFilter();
       revDamp.type = 'lowpass';
       revDamp.frequency.value = 3600;
@@ -1501,6 +1628,8 @@ function buildOfflineTrackStrip(
 
   const trackGain = offline.createGain();
   trackGain.gain.value = dbToLinear(track.volumeDb);
+  const muteGain = offline.createGain();
+  muteGain.gain.value = 1;
 
   let panner: StereoPannerNode | null = null;
   if (typeof offline.createStereoPanner === 'function') {
@@ -1511,17 +1640,16 @@ function buildOfflineTrackStrip(
   } else {
     busSum.connect(trackGain);
   }
+  trackGain.connect(muteGain);
 
-  // Apply Automation curves offline
+  // Apply Automation curves offline (volume + mute compose cleanly on separate GainNodes)
   const auto = track.automation;
   if (auto) {
     if (auto.volume?.length) {
       scheduleAutomationParam(trackGain.gain, auto.volume, 0, 0, totalSec, (db) => dbToLinear(db));
     }
     if (auto.mute?.length) {
-      scheduleAutomationParam(trackGain.gain, auto.mute, 0, 0, totalSec, (m) =>
-        m >= 0.5 ? 0 : dbToLinear(track.volumeDb),
-      );
+      scheduleAutomationParam(muteGain.gain, auto.mute, 0, 0, totalSec, (m) => (m >= 0.5 ? 0 : 1));
     }
     if (panner && auto.pan?.length) {
       scheduleAutomationParam(panner.pan, auto.pan, 0, 0, totalSec, (p) => Math.max(-1, Math.min(1, p)));
@@ -1554,16 +1682,17 @@ function buildOfflineTrackStrip(
     if (lvl > 0.01) {
       const sg = offline.createGain();
       sg.gain.value = lvl * 0.8;
-      trackGain.connect(sg);
+      muteGain.connect(sg);
       sg.connect(busIn);
     }
   }
 
-  return { input: entry, output: trackGain };
+  return { input: entry, output: muteGain };
 }
 
 /**
- * Renders the full multi-track session (including automation, fades/crossfades,
+ * Renders the full multi-track session (including Enhance Voice RNNoise, Spot Heal
+ * spectral repair, automation, sidechain ducking, fades/crossfades, SoundTouch
  * warp/pitch, sends/buses, and master EQ) into an OfflineAudioContext AudioBuffer.
  */
 export async function renderMixdownAudioBuffer(
@@ -1602,6 +1731,12 @@ export async function renderMixdownAudioBuffer(
     : state.tracks.filter((t) => isTrackAudible(t, state.tracks));
 
   const targetTrackIds = new Set(targetTracks.map((t) => t.id));
+  // Also include sidechain key track assets so offline sidechain envelopes can be computed
+  for (const t of targetTracks) {
+    if (t.fx.sidechainSourceTrackId) {
+      targetTrackIds.add(t.fx.sidechainSourceTrackId);
+    }
+  }
   const neededAssetIds = new Set(
     state.clips.filter((c) => targetTrackIds.has(c.trackId)).map((c) => c.assetId),
   );
@@ -1614,19 +1749,44 @@ export async function renderMixdownAudioBuffer(
     const trackClips = state.clips.filter((c) => c.trackId === track.id);
     if (trackClips.length === 0) continue;
 
-    const strip = buildOfflineTrackStrip(offline, track, totalSec, busInputs);
+    const scSrcId = track.fx.sidechainSourceTrackId;
+    const scCurve =
+      scSrcId && scSrcId !== track.id
+        ? computeOfflineSidechainDuckCurve(
+            state.clips.filter((c) => c.trackId === scSrcId),
+            track,
+            totalSec,
+          )
+        : null;
+
+    const strip = buildOfflineTrackStrip(offline, track, totalSec, busInputs, scCurve);
     const outBus =
       options?.includeMasterFx !== false && track.outputBusId && track.outputBusId !== 'master'
         ? busInputs.get(track.outputBusId)
         : undefined;
     strip.output.connect(outBus ?? masterGain);
 
+    const applyEnhance = track.fx.enhanceVoiceEnabled && !track.fx.enhanceVoiceBypass;
     const crossfades = computeTrackCrossfades(trackClips);
     for (const clip of trackClips) {
-      const buf = getCachedAudioBuffer(clip.assetId);
+      let buf = getCachedAudioBuffer(clip.assetId);
       if (!buf) continue;
+      if (applyEnhance) {
+        buf = await processBufferWithRnnoise(offline, buf, track.fx.enhanceVoiceStrength ?? 0.75);
+      }
       const cf = crossfades.get(clip.id) ?? { autoFadeInSec: 0, autoFadeOutSec: 0 };
-      scheduleClip(offline, strip.input, clip, buf, state, 0, 0, cf);
+      scheduleClip(
+        offline,
+        strip.input,
+        clip,
+        buf,
+        state,
+        0,
+        0,
+        cf,
+        undefined,
+        track.spectralRegions,
+      );
     }
   }
 

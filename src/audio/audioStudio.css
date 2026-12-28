@@ -979,7 +979,7 @@
 }
 
 .mobile-details-trigger {
-  display: none;
+  display: grid;
 }
 
 .audio-th-controls {
@@ -4614,5 +4614,384 @@
 
   .audio-slot-pill {
     min-height: 24px;
+  }
+}
+
+/* ============================================================================
+   Track Details Inspector Upgrade + Enhance Voice + STFT Spectrogram & Spot Heal
+   ============================================================================ */
+
+.audio-top-icon-btn.active {
+  color: var(--au-accent);
+  border-color: rgba(34, 211, 238, 0.45);
+  background: rgba(34, 211, 238, 0.12);
+}
+
+.audio-details-mobile-backdrop {
+  display: none;
+}
+
+.audio-details-sheet-handle {
+  display: none;
+}
+
+.audio-detail-track-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.audio-detail-collapse-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: transparent;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  color: var(--au-text);
+  text-align: left;
+}
+
+.audio-detail-collapse-head.inline {
+  width: auto;
+}
+
+.audio-detail-collapse-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Crisp pill sliders with cyan accent fill matching reference */
+.audio-pill-slider-row {
+  display: grid;
+  grid-template-columns: 54px minmax(0, 1fr) 54px;
+  align-items: center;
+  gap: 8px;
+}
+
+.audio-pill-slider-label {
+  font-size: 0.72rem;
+  color: var(--au-muted);
+  white-space: nowrap;
+}
+
+.audio-pill-slider-val {
+  font-size: 0.72rem;
+  color: var(--au-text);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.audio-range.pill {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--au-accent) 0%,
+    var(--au-accent) var(--slider-pct, 50%),
+    var(--au-border-strong) var(--slider-pct, 50%),
+    var(--au-border-strong) 100%
+  );
+  outline: none;
+  cursor: pointer;
+}
+
+.audio-range.pill:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.audio-range.pill::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #38e8ff;
+  border: 2px solid var(--au-panel);
+  box-shadow: 0 0 0 1px rgba(34, 211, 238, 0.45);
+  transition: transform 0.12s ease;
+}
+
+.audio-range.pill::-webkit-slider-thumb:hover {
+  transform: scale(1.14);
+}
+
+.audio-range.pill::-moz-range-thumb {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #38e8ff;
+  border: 2px solid var(--au-panel);
+  box-shadow: 0 0 0 1px rgba(34, 211, 238, 0.45);
+}
+
+/* Enhance Voice (AI Cleanup) Card */
+.audio-detail-section.enhance-voice {
+  background: linear-gradient(135deg, rgba(34, 211, 238, 0.08), rgba(124, 111, 247, 0.06));
+  border: 1px solid rgba(34, 211, 238, 0.22);
+  border-radius: 10px;
+  padding: 10px;
+}
+
+.audio-detail-section.enhance-voice .accent-icon {
+  color: var(--au-accent);
+}
+
+.audio-toggle-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 34px;
+  height: 19px;
+  cursor: pointer;
+}
+
+.audio-toggle-switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+  position: absolute;
+}
+
+.audio-toggle-track {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: var(--au-border-strong);
+  transition: background 0.18s ease;
+}
+
+.audio-toggle-track::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: #ffffff;
+  transition: transform 0.18s ease;
+}
+
+.audio-toggle-switch input:checked + .audio-toggle-track {
+  background: var(--au-accent);
+}
+
+.audio-toggle-switch input:checked + .audio-toggle-track::after {
+  transform: translateX(15px);
+}
+
+.audio-enhance-voice-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.audio-mini-pill.warn {
+  border-color: rgba(245, 158, 11, 0.55);
+  color: #f59e0b;
+  background: rgba(245, 158, 11, 0.12);
+}
+
+.audio-enhance-status {
+  font-size: 0.66rem;
+  color: var(--au-muted);
+}
+
+/* Inline Sidechain & Pitch/Warp subcards in Track Details */
+.audio-fx-quick-label.clickable {
+  background: transparent;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  color: var(--au-text);
+}
+
+.audio-fx-quick-label.clickable:hover {
+  color: var(--au-accent);
+}
+
+.audio-sc-badge {
+  font-style: normal;
+  font-size: 0.6rem;
+  font-weight: 700;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(34, 211, 238, 0.18);
+  color: var(--au-accent);
+  margin-left: 3px;
+}
+
+.audio-inline-subcard {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--au-bg);
+  border: 1px solid var(--au-border);
+}
+
+.audio-details-sub-accordion {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.audio-details-sub-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--au-border);
+  background: var(--au-bg);
+  color: var(--au-text);
+  cursor: pointer;
+  font-size: 0.72rem;
+}
+
+.audio-details-sub-btn:hover {
+  border-color: var(--au-border-strong);
+}
+
+.audio-details-add-fx-btn {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px dashed var(--au-border-strong);
+  background: transparent;
+  color: var(--au-muted);
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  margin-top: 2px;
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.audio-details-add-fx-btn:hover {
+  color: var(--au-accent);
+  border-color: rgba(34, 211, 238, 0.55);
+  background: rgba(34, 211, 238, 0.08);
+}
+
+/* STFT Spectrogram & Spot Heal Brush Lane */
+.audio-ms-btn.spectrum.active {
+  background: rgba(34, 211, 238, 0.22);
+  border-color: rgba(34, 211, 238, 0.65);
+  color: var(--au-accent);
+}
+
+.audio-sub-header.spectrum {
+  height: 112px;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 8px;
+  background: rgba(9, 12, 20, 0.55);
+  border-top: 1px solid var(--au-border);
+}
+
+.audio-studio-shell.light .audio-sub-header.spectrum {
+  background: rgba(15, 23, 42, 0.05);
+}
+
+.audio-spectrum-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.audio-spectrum-head-title {
+  font-size: 0.66rem;
+  font-weight: 600;
+  color: var(--au-accent);
+  white-space: nowrap;
+}
+
+.audio-spectrum-count {
+  font-size: 0.66rem;
+  color: var(--au-muted);
+}
+
+.audio-sub-select.compact {
+  padding: 2px 4px;
+  font-size: 0.66rem;
+}
+
+.audio-spectrum-lane {
+  position: relative;
+  border-top: 1px solid var(--au-border);
+  overflow: hidden;
+  cursor: crosshair;
+  user-select: none;
+  touch-action: none;
+}
+
+.audio-spectrum-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.audio-heal-region-box {
+  position: absolute;
+  border: 1.5px solid #f43f5e;
+  background: rgba(244, 63, 94, 0.24);
+  border-radius: 3px;
+  padding: 0;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffe4e6;
+  font-size: 0.58rem;
+  font-weight: 700;
+  overflow: hidden;
+}
+
+.audio-heal-region-box:hover {
+  background: rgba(244, 63, 94, 0.42);
+}
+
+.audio-heal-region-preview {
+  position: absolute;
+  border: 1.5px dashed #38e8ff;
+  background: rgba(56, 232, 255, 0.18);
+  border-radius: 3px;
+  pointer-events: none;
+}
+
+@media (max-width: 1023px) {
+  .audio-details-mobile-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(4, 6, 12, 0.52);
+    z-index: 54;
+  }
+
+  .audio-details-sheet-handle {
+    display: block;
+    width: 36px;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--au-border-strong);
+    margin: 7px auto 2px;
+    flex-shrink: 0;
   }
 }
