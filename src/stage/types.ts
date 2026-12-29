@@ -217,12 +217,35 @@ export interface StillRenderOptions {
   aspectRatio: AspectRatioPreset;
 }
 
+export type TurntableAspectPreset = '1:1' | '9:16' | '16:9';
+export type TurntableBackgroundMode = 'studio-dark' | 'transparent' | 'solid';
+export type TurntableDirection = 'cw' | 'ccw';
+
+export interface TurntableExportConfig {
+  aspect: TurntableAspectPreset;
+  backgroundMode: TurntableBackgroundMode;
+  backgroundColor: string;
+  direction: TurntableDirection;
+}
+
 export interface VideoExportOptions {
   format: 'webm' | 'mp4';
   fps: 24 | 30 | 60;
   duration: number;
   resolution: '720p' | '1080p';
   aspectRatio: AspectRatioPreset;
+  turntable?: TurntableExportConfig;
+}
+
+export interface VideoExportResult {
+  blob: Blob;
+  actualFormat: 'webm' | 'mp4';
+  mimeType: string;
+  width: number;
+  height: number;
+  duration: number;
+  fps: number;
+  fallbackNote?: string;
 }
 
 export interface MaterialPresetDefinition {

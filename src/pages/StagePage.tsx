@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Box,
   Boxes,
   Camera,
@@ -28,11 +29,13 @@ import {
   Undo2,
   Upload,
   Type,
+  X,
 } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ToolIcon } from '../components/ToolIcon';
 import { useStudioProject } from '../utils/projectStore';
 import { useBrainStore } from '../utils/brainStore';
+import { publishShowcaseVideo } from '../utils/showcaseStore';
 import {
   createStudioHandoff,
   saveBlobToGleedwaveDrive,
@@ -72,6 +75,7 @@ import {
   type TransformSpace,
   type Vec3,
   type VideoExportOptions,
+  type VideoExportResult,
 } from '../stage/types';
 import {
   StageViewport,
@@ -188,6 +192,11 @@ export default function StagePage() {
   const [generalSettingsOpen, setGeneralSettingsOpen] = useState<boolean>(true);
   const [rightSidebarTab, setRightSidebarTab] = useState<'assets' | 'property'>('assets');
   const [libraryEverOpened, setLibraryEverOpened] = useState(false);
+  const [importAlert, setImportAlert] = useState<{
+    kind: 'error' | 'warning';
+    message: string;
+  } | null>(null);
+  const [mobileDrawer, setMobileDrawer] = useState<'none' | 'scene' | 'inspector'>('none');
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -835,47 +844,119 @@ export default function StagePage() {
   const handleImportFiles = useCallback(
     async (files: FileList | File[]) => {
       const list = Array.from(files);
+      if (list.length === 0) return;
+
+      const is3DFile = (name: string) => /\.(glb|gltf|obj|stl)$/i.test(name);
+      const isImageFile = (name: string) => /\.(png|jpe?g|webp)$/i.test(name);
+      const hasGltfInBatch = list.some((f) => /\.gltf$/i.test(f.name));
+      const companionFiles = hasGltfInBatch
+        ? list.filter((f) => !is3DFile(f.name))
+        : [];
+
       for (const file of list) {
         const lower = file.name.toLowerCase();
-        if (
-          lower.endsWith('.glb') ||
-          lower.endsWith('.gltf') ||
-          lower.endsWith('.obj') ||
-          lower.endsWith('.stl')
-        ) {
+        // Skip companion .bin/texture files that are bundled with a .gltf in the same drop/select
+        if (hasGltfInBatch && !is3DFile(file.name) && (lower.endsWith('.bin') || isImageFile(file.name))) {
+          continue;
+        }
+
+        if (is3DFile(file.name)) {
           try {
+            setImportAlert(null);
             showToast(`Loading "${file.name}"…`);
-            const { object, cleanName } = await import3DModelFile(file);
-            const id = makeNodeId('mesh');
-            registerImportedObject(id, object);
-            const newNode: StageNode = {
-              id,
-              name: cleanName,
-              kind: 'imported',
-              parentId: null,
-              visible: true,
-              locked: false,
-              position: [0, 0.36, 0],
-              rotation: [0, 0, 0],
-              scale: [1, 1, 1],
-              importedFileName: file.name,
-              material: createDefaultMaterial('#cbd5e1'),
-            };
+            const imported = await import3DModelFile(file, companionFiles);
+            if (imported.sizeWarning) {
+              setImportAlert({ kind: 'warning', message: imported.sizeWarning });
+            }
+
+            const newNodes: StageNode[] = [];
+            const frameIds: string[] = [];
+
+            if (imported.parts.length === 1) {
+              const part = imported.parts[0];
+              const id = makeNodeId('mesh');
+              registerImportedObject(id, part.object);
+              newNodes.push({
+                id,
+                name: imported.cleanName,
+                kind: 'imported',
+                parentId: null,
+                visible: true,
+                locked: false,
+                position: [0, 0, 0],
+                rotation: [0, 0, 0],
+                scale: [1, 1, 1],
+                importedFileName: file.name,
+                material: part.material,
+              });
+              frameIds.push(id);
+            } else {
+              const groupId = makeNodeId('group');
+              newNodes.push({
+                id: groupId,
+                name: imported.cleanName,
+                kind: 'group',
+                parentId: null,
+                visible: true,
+                locked: false,
+                position: [0, 0, 0],
+                rotation: [0, 0, 0],
+                scale: [1, 1, 1],
+                importedFileName: file.name,
+              });
+              for (const part of imported.parts) {
+                const partId = makeNodeId('mesh');
+                registerImportedObject(partId, part.object);
+                newNodes.push({
+                  id: partId,
+                  name: part.name,
+                  kind: 'imported',
+                  parentId: groupId,
+                  visible: true,
+                  locked: false,
+                  position: [0, 0, 0],
+                  rotation: [0, 0, 0],
+                  scale: [1, 1, 1],
+                  importedFileName: file.name,
+                  material: part.material,
+                });
+                frameIds.push(partId);
+              }
+            }
+
             commitSceneChange((prev) => ({
               ...prev,
-              nodes: [...prev.nodes, newNode],
+              nodes: [...prev.nodes, ...newNodes],
             }));
-            setSelectedIds([id]);
-            showToast(`Imported 3D model "${file.name}"`);
+
+            const primaryId = frameIds[0] ?? newNodes[0]?.id;
+            if (primaryId) {
+              setSelectedIds([primaryId]);
+            }
+            setLeftTab('outliner');
+            setRightSidebarTab('property');
+            setInspectorTab('material');
+            setMobileDrawer('none');
+
+            // Smoothly frame the newly imported model on the stage floor
+            requestAnimationFrame(() => {
+              viewportRef.current?.focusNodes(frameIds, true);
+            });
+
+            showToast(
+              imported.parts.length > 1
+                ? `Imported "${file.name}" (${imported.parts.length} meshes)`
+                : `Imported 3D model "${file.name}"`,
+            );
           } catch (err) {
-            showToast(err instanceof Error ? err.message : `Failed to import ${file.name}`);
+            const msg =
+              err instanceof Error
+                ? err.message
+                : `Failed to import "${file.name}". Ensure it is a valid .glb or .gltf file.`;
+            setImportAlert({ kind: 'error', message: msg });
+            showToast(msg);
           }
-        } else if (
-          lower.endsWith('.png') ||
-          lower.endsWith('.jpg') ||
-          lower.endsWith('.jpeg') ||
-          lower.endsWith('.webp')
-        ) {
+        } else if (isImageFile(file.name)) {
           try {
             const { dataUrl, aspect, name } = await readImageFileAsDataUrl(file);
             const id = makeNodeId('img');
@@ -905,6 +986,7 @@ export default function StagePage() {
             setSelectedIds([id]);
             showToast(`Added image plane "${name}"`);
           } catch {
+            setImportAlert({ kind: 'error', message: `Could not read image "${file.name}".` });
             showToast(`Could not read image "${file.name}"`);
           }
         } else if (lower.endsWith('.json')) {
@@ -914,8 +996,13 @@ export default function StagePage() {
             commitSceneChange(() => parsed.state);
             showToast(`Loaded scene "${parsed.name}"`);
           } catch {
+            setImportAlert({ kind: 'error', message: `Invalid scene JSON "${file.name}".` });
             showToast(`Invalid scene JSON "${file.name}"`);
           }
+        } else {
+          const msg = `Unsupported file "${file.name}". Import .glb, .gltf, .obj, .stl, image, or .json files.`;
+          setImportAlert({ kind: 'error', message: msg });
+          showToast(msg);
         }
       }
     },
@@ -1149,17 +1236,41 @@ export default function StagePage() {
   const handleRenderVideo = useCallback(
     async (
       options: VideoExportOptions,
-      callbacks: { onStatus: (msg: string) => void; onProgress: (pct: number) => void },
-    ) => {
-      if (!viewportRef.current) return;
+      callbacks: {
+        onStatus: (msg: string) => void;
+        onProgress: (pct: number) => void;
+        onFrame: (current: number, total: number) => void;
+        signal: AbortSignal;
+      },
+    ): Promise<VideoExportResult | null> => {
+      if (!viewportRef.current) return null;
       setIsPlaying(false);
-      const blob = await viewportRef.current.exportVideo(options, callbacks);
-      setLastVideoBlob(blob);
-      const ext = options.format === 'mp4' ? 'mp4' : 'webm';
-      triggerBlobDownload(blob, `${slugName}-${options.resolution}.${ext}`);
-      showToast(`Exported ${options.duration}s ${ext.toUpperCase()} video!`);
+      const result = await viewportRef.current.exportVideo(options, callbacks);
+      setLastVideoBlob(result.blob);
+      showToast(
+        `Rendered ${result.duration}s ${result.actualFormat.toUpperCase()} turntable (${result.width}×${result.height})`,
+      );
+      return result;
     },
-    [showToast, slugName],
+    [showToast],
+  );
+
+  const handlePostToShowcase = useCallback(
+    async (result: VideoExportResult) => {
+      const ext = result.actualFormat;
+      const file = new File([result.blob], `${slugName}-turntable.${ext}`, {
+        type: result.mimeType || (ext === 'mp4' ? 'video/mp4' : 'video/webm'),
+      });
+      await publishShowcaseVideo({
+        title: `${projectName.trim() || '3D Studio Model'} · 360° Turntable`,
+        tags: ['3d', 'stage', 'turntable'],
+        creator: 'Gleedwave Creator',
+        userId: 'gleedwave-studio',
+        file,
+      });
+      showToast('Published 360° turntable to Gleedwave Showcase!');
+    },
+    [projectName, showToast, slugName],
   );
 
   const handleExportGltf = useCallback(
@@ -1248,7 +1359,7 @@ export default function StagePage() {
         id="stage-file-input"
         type="file"
         multiple
-        accept=".glb,.gltf,.obj,.stl,.png,.jpg,.jpeg,.webp,.json"
+        accept=".glb,.gltf,.bin,.obj,.stl,.png,.jpg,.jpeg,.webp,.json"
         style={{ display: 'none' }}
         onChange={(e) => {
           if (e.target.files && e.target.files.length > 0) {
@@ -1413,7 +1524,7 @@ export default function StagePage() {
             onClick={() => fileInputRef.current?.click()}
             title="Import .glb, .gltf, .obj, .stl, image plane, or .json scene"
           >
-            <Upload size={13} /> Import
+            <Upload size={13} /> Import 3D
           </button>
 
           <button
@@ -1474,9 +1585,20 @@ export default function StagePage() {
         </nav>
 
         <aside
-          className={`stage-left-dock stage-v2-left-panel ${leftTab === 'library' || leftTab === 'text' ? 'stage-left-dock-wide' : ''}`}
+          className={`stage-left-dock stage-v2-left-panel ${leftTab === 'library' || leftTab === 'text' ? 'stage-left-dock-wide' : ''} ${mobileDrawer === 'scene' ? 'stage-mobile-sheet-open' : ''}`}
           aria-label="Generate Model, Outliner, 3D Library, and Text Presets"
         >
+          <div className="stage-mobile-sheet-head">
+            <span>Scene &amp; Models</span>
+            <button
+              type="button"
+              className="stage-mini-icon-btn stage-touch-target"
+              onClick={() => setMobileDrawer('none')}
+              aria-label="Close scene panel"
+            >
+              <X size={16} />
+            </button>
+          </div>
           <div className="stage-left-tabs" role="tablist" aria-label="Left panel">
             <button
               type="button"
@@ -1759,6 +1881,25 @@ export default function StagePage() {
               onToggleCameraView={handleToggleCameraView}
             />
 
+            {importAlert && (
+              <div
+                id="stage-import-alert"
+                className={`stage-import-alert ${importAlert.kind}`}
+                role={importAlert.kind === 'error' ? 'alert' : 'status'}
+              >
+                <AlertTriangle size={15} />
+                <span>{importAlert.message}</span>
+                <button
+                  type="button"
+                  className="stage-mini-icon-btn"
+                  onClick={() => setImportAlert(null)}
+                  aria-label="Dismiss import notice"
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            )}
+
             {/* Top-Right Stats Readout (Topology, Faces, Vertices) + 3D Orientation Axis Gizmo */}
             <div className="stage-v2-stats-hud" aria-label="Mesh Topology Stats">
               <div className="stage-v2-stats-rows mono">
@@ -1983,7 +2124,21 @@ export default function StagePage() {
         </div>
 
         {/* Right Sidebar: [ Assets | Property ] Tabs with Manage, Upload 3D Model Dropzone, and 2-Column 3D Asset Grid */}
-        <aside className="stage-v2-right-sidebar" aria-label="3D Assets and Properties">
+        <aside
+          className={`stage-v2-right-sidebar ${mobileDrawer === 'inspector' ? 'stage-mobile-sheet-open' : ''}`}
+          aria-label="3D Assets and Properties"
+        >
+          <div className="stage-mobile-sheet-head">
+            <span>Material &amp; Properties</span>
+            <button
+              type="button"
+              className="stage-mini-icon-btn stage-touch-target"
+              onClick={() => setMobileDrawer('none')}
+              aria-label="Close inspector panel"
+            >
+              <X size={16} />
+            </button>
+          </div>
           <div className="stage-v2-right-head">
             <div className="stage-v2-right-tabs" role="tablist">
               <button
@@ -2026,7 +2181,7 @@ export default function StagePage() {
               >
                 <Upload size={16} />
                 <strong>Upload 3D Model</strong>
-                <span>OBJ, FBX, STL, GLB</span>
+                <span>GLB, GLTF, OBJ, STL</span>
               </button>
 
               <div className="stage-v2-asset-grid">
@@ -2081,6 +2236,56 @@ export default function StagePage() {
         </aside>
       </div>
 
+      {/* Mobile Bottom Action Bar (< 768px) with >= 44x44px touch targets */}
+      <nav className="stage-mobile-dock" aria-label="Mobile Stage Controls">
+        <button
+          id="stage-mobile-scene-btn"
+          type="button"
+          className={`stage-mobile-dock-btn ${mobileDrawer === 'scene' ? 'active' : ''}`}
+          onClick={() => {
+            setLeftTab('outliner');
+            setMobileDrawer((d) => (d === 'scene' ? 'none' : 'scene'));
+          }}
+        >
+          <Layers size={18} />
+          <span>Scene</span>
+        </button>
+        <button
+          id="stage-mobile-import-btn"
+          type="button"
+          className="stage-mobile-dock-btn"
+          onClick={() => fileInputRef.current?.click()}
+        >
+          <Upload size={18} />
+          <span>Import 3D</span>
+        </button>
+        <button
+          id="stage-mobile-inspector-btn"
+          type="button"
+          className={`stage-mobile-dock-btn ${mobileDrawer === 'inspector' ? 'active' : ''}`}
+          onClick={() => {
+            setRightSidebarTab('property');
+            setInspectorTab('material');
+            setMobileDrawer((d) => (d === 'inspector' ? 'none' : 'inspector'));
+          }}
+        >
+          <Paintbrush size={18} />
+          <span>Material</span>
+        </button>
+        <button
+          id="stage-mobile-export-btn"
+          type="button"
+          className="stage-mobile-dock-btn accent"
+          onClick={() => {
+            setMobileDrawer('none');
+            setExportModalOpen(true);
+          }}
+        >
+          <Film size={18} />
+          <span>Export</span>
+        </button>
+      </nav>
+
       <RenderExportModal
         open={exportModalOpen}
         onClose={() => setExportModalOpen(false)}
@@ -2109,6 +2314,7 @@ export default function StagePage() {
           }
         }}
         onHandoff={handleHandoff}
+        onPostToShowcase={handlePostToShowcase}
       />
 
       <LazyStockPhotoPicker

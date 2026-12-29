@@ -254,16 +254,26 @@ export function OutlinerPanel({
     <aside className="stage-outliner-panel" aria-label="Scene Outliner">
       <div className="stage-panel-head">
         <span className="stage-panel-title">Scene Outliner</span>
-        <div className="stage-outliner-add-wrap">
+        <div className="stage-outliner-head-actions">
           <button
-            id="stage-add-menu-btn"
+            id="stage-outliner-import-3d-btn"
             type="button"
-            className="btn btn-sm btn-accent stage-add-btn"
-            onClick={() => setAddOpen((v) => !v)}
-            aria-expanded={addOpen}
+            className="btn btn-sm stage-outliner-import-btn"
+            onClick={onTriggerImport}
+            title="Import .GLB / .GLTF 3D Model"
           >
-            <Plus size={13} /> Add
+            <Upload size={12} /> <span>Import 3D</span>
           </button>
+          <div className="stage-outliner-add-wrap">
+            <button
+              id="stage-add-menu-btn"
+              type="button"
+              className="btn btn-sm btn-accent stage-add-btn"
+              onClick={() => setAddOpen((v) => !v)}
+              aria-expanded={addOpen}
+            >
+              <Plus size={13} /> Add
+            </button>
 
           {addOpen && (
             <div className="stage-add-popover" role="menu">
@@ -348,6 +358,7 @@ export function OutlinerPanel({
               </div>
             </div>
           )}
+          </div>
         </div>
       </div>
 

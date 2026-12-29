@@ -22,6 +22,7 @@ import {
   type TransformSpace,
   type Vec3,
   type VideoExportOptions,
+  type VideoExportResult,
 } from './types';
 import {
   createCycloramaGeometry,
@@ -32,9 +33,11 @@ import {
   getProceduralMaterialTextures,
 } from './proceduralAssets';
 import {
+  cloneObjectWithClonedMaterials,
   computeRenderDimensions,
+  computeTurntableDimensions,
+  disposeClonedMaterialsOnly,
   disposeObject3D,
-  encodeFramesToMp4,
   exportSceneToGltfBlob,
   getImportedObject,
   pickSupportedWebmMime,
@@ -49,12 +52,18 @@ export interface StageViewportHandle {
   captureQuickPng: (transparent?: boolean) => Promise<Blob | null>;
   exportVideo: (
     options: VideoExportOptions,
-    callbacks: { onStatus: (msg: string) => void; onProgress: (pct: number) => void },
-  ) => Promise<Blob>;
+    callbacks: {
+      onStatus: (msg: string) => void;
+      onProgress: (pct: number) => void;
+      onFrame?: (current: number, total: number) => void;
+      signal?: AbortSignal;
+    },
+  ) => Promise<VideoExportResult>;
   exportGltf: (binary: boolean) => Promise<Blob>;
   exportNodeGltf: (nodeId: string) => Promise<Blob | null>;
   setQuickView: (view: QuickCameraView) => void;
   focusSelected: () => void;
+  focusNodes: (ids: string[], smooth?: boolean) => void;
   computeDropToFloorPositions: () => Map<string, Vec3>;
 }
 
@@ -411,6 +420,15 @@ export const StageViewport = forwardRef<StageViewportHandle, StageViewportProps>
     });
     const savedFreeCameraRef = useRef<{ pos: THREE.Vector3; target: THREE.Vector3 } | null>(null);
     const animBaseCameraRef = useRef<{ pos: THREE.Vector3; target: THREE.Vector3 } | null>(null);
+    const isExportingRef = useRef(false);
+    const cameraAnimRef = useRef<{
+      startTime: number;
+      durationMs: number;
+      fromPos: THREE.Vector3;
+      toPos: THREE.Vector3;
+      fromTarget: THREE.Vector3;
+      toTarget: THREE.Vector3;
+    } | null>(null);
     const multiDragStartRef = useRef<{
       pivotPos: THREE.Vector3;
       pivotQuat: THREE.Quaternion;
@@ -531,6 +549,7 @@ export const StageViewport = forwardRef<StageViewportHandle, StageViewportProps>
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = 1.05;
       renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.domElement.style.touchAction = 'none';
       container.innerHTML = '';
       container.appendChild(renderer.domElement);
       rendererRef.current = renderer;
@@ -547,6 +566,10 @@ export const StageViewport = forwardRef<StageViewportHandle, StageViewportProps>
       controls.target.set(0, 1.0, 0);
       controls.minDistance = 0.8;
       controls.maxDistance = 42;
+      const onControlsStart = () => {
+        cameraAnimRef.current = null;
+      };
+      controls.addEventListener('start', onControlsStart);
       controlsRef.current = controls;
 
       // Studio light rig
@@ -834,13 +857,25 @@ export const StageViewport = forwardRef<StageViewportHandle, StageViewportProps>
 
       const animate = () => {
         rafId = requestAnimationFrame(animate);
+        if (isExportingRef.current) return;
         const now = performance.now();
         const dt = Math.min(0.1, (now - lastFrameTime) / 1000);
         lastFrameTime = now;
 
         const st = sceneStateRef.current;
 
-        if (isPlayingRef.current) {
+        if (cameraAnimRef.current && !isPlayingRef.current) {
+          const anim = cameraAnimRef.current;
+          const t = Math.min(1, (now - anim.startTime) / anim.durationMs);
+          // Smooth cubic ease-out
+          const eased = 1 - Math.pow(1 - t, 3);
+          camera.position.lerpVectors(anim.fromPos, anim.toPos, eased);
+          controls.target.lerpVectors(anim.fromTarget, anim.toTarget, eased);
+          controls.update();
+          if (t >= 1) {
+            cameraAnimRef.current = null;
+          }
+        } else if (isPlayingRef.current) {
           const dur = Math.max(0.5, st.animation.duration || 6);
           let nextT = currentTimeRef.current + dt;
           if (nextT >= dur) {
@@ -908,6 +943,7 @@ export const StageViewport = forwardRef<StageViewportHandle, StageViewportProps>
         resizeObserver.disconnect();
         renderer.domElement.removeEventListener('pointerdown', onPointerDown);
         renderer.domElement.removeEventListener('pointerup', onPointerUp);
+        controls.removeEventListener('start', onControlsStart);
         tc.removeEventListener('dragging-changed', onDraggingChanged);
         tc.removeEventListener('objectChange', onObjectChange);
         tc.dispose();
@@ -928,7 +964,11 @@ export const StageViewport = forwardRef<StageViewportHandle, StageViewportProps>
         }
         for (const entry of runtimeNodesRef.current.values()) {
           disposeEntryPbrMaps(entry);
-          disposeObject3D(entry.object);
+          if (entry.kind === 'imported') {
+            disposeClonedMaterialsOnly(entry.object);
+          } else {
+            disposeObject3D(entry.object);
+          }
         }
         runtimeNodesRef.current.clear();
         grid.geometry.dispose();
@@ -956,7 +996,9 @@ export const StageViewport = forwardRef<StageViewportHandle, StageViewportProps>
         if (!aliveIds.has(id)) {
           entry.object.parent?.remove(entry.object);
           disposeEntryPbrMaps(entry);
-          if (entry.kind !== 'imported') {
+          if (entry.kind === 'imported') {
+            disposeClonedMaterialsOnly(entry.object);
+          } else {
             disposeObject3D(entry.object);
           }
           map.delete(id);
@@ -987,7 +1029,9 @@ export const StageViewport = forwardRef<StageViewportHandle, StageViewportProps>
           if (entry) {
             entry.object.parent?.remove(entry.object);
             disposeEntryPbrMaps(entry);
-            if (entry.kind !== 'imported') {
+            if (entry.kind === 'imported') {
+              disposeClonedMaterialsOnly(entry.object);
+            } else {
               disposeObject3D(entry.object);
             }
           }
@@ -1016,7 +1060,7 @@ export const StageViewport = forwardRef<StageViewportHandle, StageViewportProps>
             };
           } else if (node.kind === 'imported') {
             const imported = getImportedObject(node.id);
-            const root = imported ? imported.clone(true) : new THREE.Group();
+            const root = imported ? cloneObjectWithClonedMaterials(imported) : new THREE.Group();
             root.userData.stageNodeId = node.id;
             root.traverse((child) => {
               child.userData.stageNodeId = node.id;
@@ -1110,13 +1154,46 @@ export const StageViewport = forwardRef<StageViewportHandle, StageViewportProps>
             if (!m.isMesh || !m.material) return;
             const mats = Array.isArray(m.material) ? m.material : [m.material];
             for (const matItem of mats) {
-              if ('wireframe' in matItem) {
-                (matItem as THREE.MeshStandardMaterial).wireframe =
-                  sceneState.shading === 'wireframe';
+              if (!(matItem instanceof THREE.MeshStandardMaterial)) continue;
+
+              // Snapshot embedded GLB textures once so we can restore them after solid/clay shading
+              if (!matItem.userData.__origMapsCaptured) {
+                matItem.userData.__origMapsCaptured = true;
+                matItem.userData.__origMap = matItem.map;
+                matItem.userData.__origNormalMap = matItem.normalMap;
+                matItem.userData.__origRoughnessMap = matItem.roughnessMap;
+                matItem.userData.__origMetalnessMap = matItem.metalnessMap;
+                matItem.userData.__origAoMap = matItem.aoMap;
+                matItem.userData.__origEmissiveMap = matItem.emissiveMap;
               }
-              if (cfg && 'color' in matItem && matItem instanceof THREE.MeshStandardMaterial) {
+
+              if (sceneState.shading === 'solid') {
+                matItem.color.set('#cbd5e1');
+                matItem.roughness = 0.58;
+                matItem.metalness = 0.05;
+                matItem.opacity = 1;
+                matItem.transparent = false;
+                matItem.emissive.set('#000000');
+                matItem.emissiveIntensity = 0;
+                matItem.wireframe = false;
+                matItem.map = null;
+                matItem.normalMap = null;
+                matItem.roughnessMap = null;
+                matItem.metalnessMap = null;
+                matItem.aoMap = null;
+                matItem.emissiveMap = null;
+                matItem.needsUpdate = true;
+                continue;
+              }
+
+              matItem.wireframe = sceneState.shading === 'wireframe';
+
+              if (cfg) {
+                matItem.color.set(cfg.color || '#ffffff');
                 matItem.roughness = cfg.roughness;
                 matItem.metalness = cfg.metalness;
+                matItem.opacity = cfg.opacity;
+                matItem.transparent = cfg.opacity < 0.99 || cfg.transmission > 0.05;
                 matItem.emissive.set(
                   paintedEmissive && (!cfg.emissive || cfg.emissive === '#000000')
                     ? '#ffffff'
@@ -1124,19 +1201,32 @@ export const StageViewport = forwardRef<StageViewportHandle, StageViewportProps>
                 );
                 matItem.emissiveIntensity =
                   paintedEmissive && cfg.emissiveIntensity === 0 ? 1 : cfg.emissiveIntensity;
-                if (paintedBase) matItem.map = paintedBase;
-                if (paintedNormal) {
-                  matItem.normalMap = paintedNormal;
+
+                if (matItem instanceof THREE.MeshPhysicalMaterial) {
+                  matItem.clearcoat = cfg.clearcoat;
+                  matItem.clearcoatRoughness = cfg.clearcoatRoughness;
+                  matItem.transmission = cfg.transmission;
+                  matItem.ior = cfg.ior || 1.5;
+                }
+
+                matItem.map = paintedBase ?? (matItem.userData.__origMap as THREE.Texture | null) ?? null;
+                matItem.normalMap =
+                  paintedNormal ?? (matItem.userData.__origNormalMap as THREE.Texture | null) ?? null;
+                if (matItem.normalMap) {
                   const ns = cfg.normalScale ?? 1;
                   matItem.normalScale.set(ns, ns);
                 }
-                if (paintedRoughness) matItem.roughnessMap = paintedRoughness;
-                if (paintedMetalness) matItem.metalnessMap = paintedMetalness;
-                if (paintedAo) {
-                  matItem.aoMap = paintedAo;
+                matItem.roughnessMap =
+                  paintedRoughness ?? (matItem.userData.__origRoughnessMap as THREE.Texture | null) ?? null;
+                matItem.metalnessMap =
+                  paintedMetalness ?? (matItem.userData.__origMetalnessMap as THREE.Texture | null) ?? null;
+                matItem.aoMap =
+                  paintedAo ?? (matItem.userData.__origAoMap as THREE.Texture | null) ?? null;
+                if (matItem.aoMap) {
                   matItem.aoMapIntensity = cfg.aoMapIntensity ?? 1;
                 }
-                if (paintedEmissive) matItem.emissiveMap = paintedEmissive;
+                matItem.emissiveMap =
+                  paintedEmissive ?? (matItem.userData.__origEmissiveMap as THREE.Texture | null) ?? null;
                 matItem.needsUpdate = true;
               }
             }
@@ -1523,42 +1613,73 @@ export const StageViewport = forwardRef<StageViewportHandle, StageViewportProps>
       controls.update();
     }, []);
 
+    // Focus specific node IDs (or active selection / whole stage), optionally smoothly animated
+    const focusNodes = useCallback(
+      (ids: string[], smooth = false) => {
+        const run = (retriesLeft: number) => {
+          const camera = cameraRef.current;
+          const controls = controlsRef.current;
+          if (!camera || !controls) return;
+
+          const box = new THREE.Box3();
+          if (ids.length > 0) {
+            for (const id of ids) {
+              const entry = runtimeNodesRef.current.get(id);
+              if (entry) {
+                entry.object.updateWorldMatrix(true, true);
+                box.expandByObject(entry.object);
+              }
+            }
+          } else if (turntableRootRef.current) {
+            turntableRootRef.current.updateWorldMatrix(true, true);
+            box.expandByObject(turntableRootRef.current);
+          }
+
+          if (box.isEmpty()) {
+            if (retriesLeft > 0) {
+              requestAnimationFrame(() => run(retriesLeft - 1));
+              return;
+            }
+            setQuickView('hero');
+            return;
+          }
+
+          const center = box.getCenter(new THREE.Vector3());
+          const size = box.getSize(new THREE.Vector3());
+          const radius = Math.max(size.length() * 0.5, 0.6);
+          const fovRad = camera.fov * DEG2RAD;
+          const dist = Math.max(2.4, (radius / Math.sin(fovRad / 2)) * 1.4);
+
+          const dir = camera.position.clone().sub(controls.target);
+          if (dir.lengthSq() < 0.001) dir.set(0.65, 0.38, 0.8);
+          dir.normalize().multiplyScalar(dist);
+
+          const targetPos = center.clone().add(dir);
+          if (smooth) {
+            cameraAnimRef.current = {
+              startTime: performance.now(),
+              durationMs: 420,
+              fromPos: camera.position.clone(),
+              toPos: targetPos,
+              fromTarget: controls.target.clone(),
+              toTarget: center,
+            };
+          } else {
+            cameraAnimRef.current = null;
+            controls.target.copy(center);
+            camera.position.copy(targetPos);
+            controls.update();
+          }
+        };
+        run(3);
+      },
+      [setQuickView],
+    );
+
     // Focus selected (F)
     const focusSelected = useCallback(() => {
-      const camera = cameraRef.current;
-      const controls = controlsRef.current;
-      if (!camera || !controls) return;
-
-      const box = new THREE.Box3();
-      const ids = selectedIdsRef.current;
-      if (ids.length > 0) {
-        for (const id of ids) {
-          const entry = runtimeNodesRef.current.get(id);
-          if (entry) box.expandByObject(entry.object);
-        }
-      } else if (turntableRootRef.current) {
-        box.expandByObject(turntableRootRef.current);
-      }
-
-      if (box.isEmpty()) {
-        setQuickView('hero');
-        return;
-      }
-
-      const center = box.getCenter(new THREE.Vector3());
-      const size = box.getSize(new THREE.Vector3());
-      const radius = Math.max(size.length() * 0.5, 0.6);
-      const fovRad = camera.fov * DEG2RAD;
-      const dist = Math.max(2.2, (radius / Math.sin(fovRad / 2)) * 1.35);
-
-      const dir = camera.position.clone().sub(controls.target);
-      if (dir.lengthSq() < 0.001) dir.set(0.6, 0.4, 0.8);
-      dir.normalize().multiplyScalar(dist);
-
-      controls.target.copy(center);
-      camera.position.copy(center).add(dir);
-      controls.update();
-    }, [setQuickView]);
+      focusNodes(selectedIdsRef.current, true);
+    }, [focusNodes]);
 
     // Imperative ref handle for high-res still render, video export, GLB export, drop-to-floor
     useImperativeHandle(
@@ -1665,8 +1786,13 @@ export const StageViewport = forwardRef<StageViewportHandle, StageViewportProps>
 
         exportVideo: async (
           options: VideoExportOptions,
-          callbacks: { onStatus: (msg: string) => void; onProgress: (pct: number) => void },
-        ): Promise<Blob> => {
+          callbacks: {
+            onStatus: (msg: string) => void;
+            onProgress: (pct: number) => void;
+            onFrame?: (current: number, total: number) => void;
+            signal?: AbortSignal;
+          },
+        ): Promise<VideoExportResult> => {
           const renderer = rendererRef.current;
           const scene = sceneRef.current;
           const camera = cameraRef.current;
@@ -1675,103 +1801,338 @@ export const StageViewport = forwardRef<StageViewportHandle, StageViewportProps>
             throw new Error('3D viewport is not initialized');
           }
 
+          const signal = callbacks.signal;
+          const checkAborted = () => {
+            if (signal?.aborted) {
+              throw new DOMException('Turntable export canceled.', 'AbortError');
+            }
+          };
+
           const prevSize = renderer.getSize(new THREE.Vector2());
           const prevPixelRatio = renderer.getPixelRatio();
           const prevAspect = camera.aspect;
           const prevCamPos = camera.position.clone();
           const prevTarget = controls.target.clone();
           const prevTime = currentTimeRef.current;
-          animBaseCameraRef.current = { pos: prevCamPos.clone(), target: prevTarget.clone() };
+          const prevBg = scene.background;
+          const prevCycVisible = studioCycloramaRef.current?.visible ?? false;
+          const prevClearAlpha = renderer.getClearAlpha();
+          const prevClearColor = renderer.getClearColor(new THREE.Color());
+          const prevShadowFloorVisible = shadowFloorRef.current?.visible ?? true;
 
-          const { width, height } = computeRenderDimensions(
-            options.resolution,
-            options.aspectRatio,
-            prevSize.x / Math.max(1, prevSize.y),
-          );
+          animBaseCameraRef.current = { pos: prevCamPos.clone(), target: prevTarget.clone() };
+          cameraAnimRef.current = null;
+          isExportingRef.current = true;
+
+          // Compute exact target dimensions
+          const rawDims = options.turntable
+            ? computeTurntableDimensions(options.turntable.aspect)
+            : computeRenderDimensions(
+                options.resolution,
+                options.aspectRatio,
+                prevSize.x / Math.max(1, prevSize.y),
+              );
+          const maxTex = Math.min(2048, renderer.capabilities.maxTextureSize || 2048);
+          const dimScale = Math.min(1, maxTex / Math.max(rawDims.width, rawDims.height));
+          const width = Math.max(2, Math.floor((rawDims.width * dimScale) / 2) * 2);
+          const height = Math.max(2, Math.floor((rawDims.height * dimScale) / 2) * 2);
+
+          // Compute active subject center for deterministic 360° turntable orbit
+          const subjectBox = new THREE.Box3();
+          const selIds = selectedIdsRef.current;
+          if (selIds.length > 0) {
+            for (const id of selIds) {
+              const entry = runtimeNodesRef.current.get(id);
+              if (entry && entry.kind !== 'camera' && entry.kind !== 'light' && entry.object.visible) {
+                entry.object.updateWorldMatrix(true, true);
+                subjectBox.expandByObject(entry.object);
+              }
+            }
+          }
+          if (subjectBox.isEmpty() && turntableRootRef.current) {
+            turntableRootRef.current.updateWorldMatrix(true, true);
+            subjectBox.expandByObject(turntableRootRef.current);
+          }
+          const subjectCenter = subjectBox.isEmpty()
+            ? prevTarget.clone()
+            : subjectBox.getCenter(new THREE.Vector3());
+
+          const baseOffset = prevCamPos.clone().sub(subjectCenter);
+          if (baseOffset.lengthSq() < 0.25) {
+            baseOffset.set(3.4, 2.0, 4.2);
+          }
+          const yAxis = new THREE.Vector3(0, 1, 0);
+          const rotatedOffset = new THREE.Vector3();
 
           try {
+            checkAborted();
             setEditorHelpersVisible(false);
+
+            // Apply turntable background mode if specified
+            const tt = options.turntable;
+            const wantsTransparent = tt?.backgroundMode === 'transparent';
+            if (tt) {
+              if (tt.backgroundMode === 'transparent') {
+                scene.background = null;
+                renderer.setClearColor(0x000000, 0);
+                if (studioCycloramaRef.current) studioCycloramaRef.current.visible = false;
+                if (shadowFloorRef.current) shadowFloorRef.current.visible = false;
+              } else if (tt.backgroundMode === 'solid') {
+                const col = new THREE.Color(tt.backgroundColor || '#14171f');
+                scene.background = col;
+                renderer.setClearColor(col, 1);
+                if (studioCycloramaRef.current) studioCycloramaRef.current.visible = false;
+              } else {
+                // studio-dark
+                const col = new THREE.Color('#14171f');
+                scene.background = col;
+                renderer.setClearColor(col, 1);
+                if (studioCycloramaRef.current) studioCycloramaRef.current.visible = false;
+              }
+            }
+
             renderer.setPixelRatio(1);
             renderer.setSize(width, height, false);
             camera.aspect = width / height;
             camera.updateProjectionMatrix();
 
             const duration = Math.max(1, Math.min(10, options.duration));
-            const totalFrames = Math.max(12, Math.round(duration * options.fps));
+            const fps = options.fps;
+            const totalFrames = Math.max(12, Math.round(duration * fps));
+            const dirSign = tt?.direction === 'ccw' ? 1 : -1;
 
-            if (options.format === 'mp4') {
-              callbacks.onStatus('Rendering 3D frames for H.264 MP4…');
-              const frames: Uint8Array[] = [];
-              for (let i = 0; i < totalFrames; i += 1) {
-                const t = i / options.fps;
-                applyAnimationAtTime(t);
-                renderer.render(scene, camera);
-                const blob = await new Promise<Blob | null>((resolve) =>
-                  renderer.domElement.toBlob((b) => resolve(b), 'image/jpeg', 0.92),
-                );
-                if (!blob) throw new Error('Failed to capture video frame');
-                frames.push(new Uint8Array(await blob.arrayBuffer()));
-                if (i % 5 === 0 || i === totalFrames - 1) {
-                  callbacks.onProgress(Math.round(((i + 1) / totalFrames) * 50));
-                  callbacks.onStatus(`Rendering 3D frame ${i + 1}/${totalFrames}…`);
-                  // Yield briefly so UI progress paints smoothly
-                  await new Promise((r) => window.setTimeout(r, 0));
+            const renderFrameAtIndex = (frameIdx: number) => {
+              if (tt) {
+                // Exact normalized 0 -> 2π seamless orbit (frame totalFrames wraps to frame 0)
+                const norm = frameIdx / totalFrames;
+                const angle = norm * Math.PI * 2 * dirSign;
+                rotatedOffset.copy(baseOffset).applyAxisAngle(yAxis, angle);
+                camera.position.copy(subjectCenter).add(rotatedOffset);
+                camera.lookAt(subjectCenter);
+              } else {
+                applyAnimationAtTime(frameIdx / fps);
+              }
+              renderer.render(scene, camera);
+            };
+
+            let useMp4WebCodecs = options.format === 'mp4';
+            let fallbackNote: string | undefined;
+
+            if (useMp4WebCodecs) {
+              const hasVideoEncoder =
+                typeof window !== 'undefined' &&
+                typeof (window as unknown as Record<string, unknown>).VideoEncoder === 'function';
+              let mbModule: typeof import('mediabunny') | null = null;
+              let avcCodec: import('mediabunny').VideoCodec | null = null;
+
+              if (hasVideoEncoder) {
+                try {
+                  mbModule = await import('mediabunny');
+                  avcCodec = await mbModule.getFirstEncodableVideoCodec(['avc'], {
+                    width,
+                    height,
+                    bitrate: 8_000_000,
+                  });
+                } catch {
+                  avcCodec = null;
                 }
               }
 
-              return await encodeFramesToMp4({
-                frames,
-                fps: options.fps,
-                onStatus: callbacks.onStatus,
-                onProgress: (p) => callbacks.onProgress(50 + Math.round(p * 0.5)),
-              });
+              if (mbModule && avcCodec) {
+                callbacks.onStatus(
+                  `Encoding MP4 (${width}×${height} @ ${fps}fps via WebCodecs)…`,
+                );
+                if (wantsTransparent) {
+                  // MP4 H.264 does not carry an alpha channel; composite onto dark studio backdrop
+                  const col = new THREE.Color('#14171f');
+                  scene.background = col;
+                  renderer.setClearColor(col, 1);
+                  fallbackNote =
+                    'MP4 (H.264) does not support transparency — rendered with Studio Dark background. Choose WebM for alpha transparency.';
+                }
+
+                const stagingCanvas = document.createElement('canvas');
+                stagingCanvas.width = width;
+                stagingCanvas.height = height;
+                const stagingCtx = stagingCanvas.getContext('2d');
+                if (!stagingCtx) {
+                  throw new Error('2D staging canvas unavailable for MP4 export.');
+                }
+
+                const format = new mbModule.Mp4OutputFormat({ fastStart: 'in-memory' });
+                const target = new mbModule.BufferTarget();
+                const output = new mbModule.Output({ format, target });
+                const videoSource = new mbModule.CanvasSource(stagingCanvas, {
+                  codec: avcCodec,
+                  bitrate: 8_000_000,
+                  hardwareAcceleration: 'prefer-hardware',
+                  keyFrameInterval: 2,
+                });
+                output.addVideoTrack(videoSource, { frameRate: fps });
+                await output.start();
+
+                const frameDur = 1 / fps;
+                for (let i = 0; i < totalFrames; i += 1) {
+                  checkAborted();
+                  renderFrameAtIndex(i);
+                  stagingCtx.clearRect(0, 0, width, height);
+                  stagingCtx.drawImage(renderer.domElement, 0, 0, width, height);
+                  await videoSource.add(i * frameDur, frameDur);
+
+                  callbacks.onFrame?.(i + 1, totalFrames);
+                  if (i % 3 === 0 || i === totalFrames - 1) {
+                    callbacks.onProgress(Math.min(95, Math.round(((i + 1) / totalFrames) * 94)));
+                    callbacks.onStatus(
+                      `Encoding MP4 frame ${i + 1}/${totalFrames} (${width}×${height})…`,
+                    );
+                    await new Promise((r) => window.setTimeout(r, 0));
+                  }
+                }
+
+                checkAborted();
+                videoSource.close();
+                callbacks.onStatus('Finalizing MP4 container…');
+                await output.finalize();
+                const buf = target.buffer;
+                if (!buf || buf.byteLength === 0) {
+                  throw new Error('MP4 encoder produced an empty file.');
+                }
+                callbacks.onProgress(100);
+                callbacks.onStatus('MP4 turntable ready.');
+                return {
+                  blob: new Blob([buf], { type: 'video/mp4' }),
+                  actualFormat: 'mp4',
+                  mimeType: 'video/mp4',
+                  width,
+                  height,
+                  duration,
+                  fps,
+                  fallbackNote,
+                };
+              }
+
+              // Graceful fallback to WebM when WebCodecs H.264 MP4 is unavailable
+              useMp4WebCodecs = false;
+              fallbackNote =
+                'This browser lacks client-side MP4 (WebCodecs H.264) encoding — automatically exported as WebM instead.';
             }
 
-            // WebM recording via MediaRecorder on WebGL canvas
+            // WebM recording directly from WebGL canvas via captureStream(fps) + MediaRecorder
+            // (avoids synchronous 2D glReadPixels readback overhead on mobile/software GPUs).
             if (
               typeof MediaRecorder === 'undefined' ||
               typeof renderer.domElement.captureStream !== 'function'
             ) {
-              throw new Error('WebM canvas recording is unavailable in this browser');
+              throw new Error('WebM canvas recording is unavailable in this browser.');
             }
-            const stream = renderer.domElement.captureStream(options.fps);
-            const mimeType = pickSupportedWebmMime();
+
+            const preferredCandidates = wantsTransparent
+              ? ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']
+              : ['video/webm;codecs=vp8', 'video/webm;codecs=vp9', 'video/webm'];
+            const mimeType =
+              preferredCandidates.find((m) => MediaRecorder.isTypeSupported(m)) ??
+              pickSupportedWebmMime();
+
+            const stream = renderer.domElement.captureStream(fps);
             const chunks: Blob[] = [];
             const recorder = mimeType
-              ? new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 6_000_000 })
+              ? new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 6_500_000 })
               : new MediaRecorder(stream);
 
             recorder.ondataavailable = (ev) => {
               if (ev.data && ev.data.size > 0) chunks.push(ev.data);
             };
 
-            const stopped = new Promise<Blob>((resolve) => {
+            const stopped = new Promise<Blob>((resolve, reject) => {
               recorder.onstop = () => {
                 resolve(new Blob(chunks, { type: mimeType || 'video/webm' }));
               };
+              recorder.onerror = () =>
+                reject(new Error('MediaRecorder failed while recording WebM.'));
             });
 
-            callbacks.onStatus('Recording WebM animation locally…');
-            recorder.start(100);
+            callbacks.onStatus(
+              fallbackNote
+                ? 'MP4 unavailable — recording WebM turntable…'
+                : `Recording WebM turntable (${width}×${height} @ ${fps}fps)…`,
+            );
 
-            const frameIntervalMs = 1000 / options.fps;
-            for (let i = 0; i < totalFrames; i += 1) {
-              const t = i / options.fps;
-              applyAnimationAtTime(t);
-              renderer.render(scene, camera);
-              callbacks.onProgress(Math.round(((i + 1) / totalFrames) * 95));
-              await new Promise((r) => window.setTimeout(r, Math.max(8, frameIntervalMs * 0.6)));
+            // Render initial frame before starting MediaRecorder
+            renderFrameAtIndex(0);
+            recorder.start();
+
+            const targetFrameMs = Math.max(12, Math.round((1000 / fps) * 0.55));
+            let webmBlob: Blob;
+            try {
+              for (let i = 0; i < totalFrames; i += 1) {
+                checkAborted();
+                const frameStart = performance.now();
+                renderFrameAtIndex(i);
+                callbacks.onFrame?.(i + 1, totalFrames);
+                if (i % 2 === 0 || i === totalFrames - 1) {
+                  callbacks.onProgress(Math.min(95, Math.round(((i + 1) / totalFrames) * 95)));
+                  callbacks.onStatus(`Recording frame ${i + 1}/${totalFrames}…`);
+                }
+                const elapsed = performance.now() - frameStart;
+                const delay = Math.max(0, Math.round(targetFrameMs - elapsed));
+                // Wait for compositor commit so WebGL captureStream captures the rendered frame
+                await new Promise<void>((r) =>
+                  requestAnimationFrame(() => {
+                    if (delay > 0) window.setTimeout(r, delay);
+                    else r();
+                  }),
+                );
+              }
+
+              if (recorder.state === 'recording') {
+                recorder.stop();
+              }
+              webmBlob = await stopped;
+            } catch (err) {
+              if (recorder.state !== 'inactive') {
+                try {
+                  recorder.stop();
+                } catch {
+                  // Ignore
+                }
+              }
+              throw err;
+            } finally {
+              stream.getTracks().forEach((t) => t.stop());
             }
 
-            recorder.stop();
-            const webmBlob = await stopped;
+            checkAborted();
+            if (webmBlob.size === 0) {
+              throw new Error('WebM recorder produced an empty video.');
+            }
             callbacks.onProgress(100);
-            callbacks.onStatus('WebM video ready.');
-            return webmBlob;
+            callbacks.onStatus('WebM turntable ready.');
+            return {
+              blob: webmBlob,
+              actualFormat: 'webm',
+              mimeType: mimeType || 'video/webm',
+              width,
+              height,
+              duration,
+              fps,
+              fallbackNote,
+            };
           } finally {
+            isExportingRef.current = false;
             camera.position.copy(prevCamPos);
             controls.target.copy(prevTarget);
-            applyAnimationAtTime(prevTime);
+            controls.update();
+            scene.background = prevBg;
+            renderer.setClearColor(prevClearColor, prevClearAlpha);
+            if (studioCycloramaRef.current) {
+              studioCycloramaRef.current.visible = prevCycVisible;
+            }
+            if (shadowFloorRef.current) {
+              shadowFloorRef.current.visible = prevShadowFloorVisible;
+            }
+            if (!options.turntable) {
+              applyAnimationAtTime(prevTime);
+            }
             renderer.setPixelRatio(prevPixelRatio);
             renderer.setSize(prevSize.x, prevSize.y, false);
             camera.aspect = prevAspect;
@@ -1805,6 +2166,7 @@ export const StageViewport = forwardRef<StageViewportHandle, StageViewportProps>
 
         setQuickView,
         focusSelected,
+        focusNodes,
 
         computeDropToFloorPositions: (): Map<string, Vec3> => {
           const result = new Map<string, Vec3>();
@@ -1825,7 +2187,7 @@ export const StageViewport = forwardRef<StageViewportHandle, StageViewportProps>
           return result;
         },
       }),
-      [applyAnimationAtTime, focusSelected, setEditorHelpersVisible, setQuickView],
+      [applyAnimationAtTime, focusNodes, focusSelected, setEditorHelpersVisible, setQuickView],
     );
 
     // Project a client-space point onto the y=0 ground plane (for drag-to-viewport placement).

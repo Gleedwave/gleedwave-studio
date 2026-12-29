@@ -1,15 +1,45 @@
 import * as THREE from 'three';
 import type {
   AspectRatioPreset,
+  StageMaterialConfig,
   StageSceneState,
   StillResolution,
+  TurntableAspectPreset,
 } from './types';
-import { ASPECT_RATIO_VALUES, normalizeStageState } from './types';
+import { ASPECT_RATIO_VALUES, createDefaultMaterial, normalizeStageState } from './types';
+
+export const STAGE_IMPORT_WARN_BYTES = 25 * 1024 * 1024; // 25 MiB
+export const STAGE_IMPORT_MAX_BYTES = 100 * 1024 * 1024; // 100 MiB safety cap
+
+const TEXTURE_SLOTS = [
+  'map',
+  'normalMap',
+  'roughnessMap',
+  'metalnessMap',
+  'aoMap',
+  'emissiveMap',
+  'bumpMap',
+  'alphaMap',
+  'lightMap',
+  'displacementMap',
+  'clearcoatMap',
+  'clearcoatNormalMap',
+  'clearcoatRoughnessMap',
+  'sheenColorMap',
+  'sheenRoughnessMap',
+  'specularMap',
+  'transmissionMap',
+  'thicknessMap',
+] as const;
 
 // Runtime registry for imported 3D meshes (GLB/GLTF/OBJ/STL) keyed by node ID
 const importedObjectRegistry = new Map<string, THREE.Object3D>();
 
 export function registerImportedObject(id: string, object: THREE.Object3D): void {
+  const prev = importedObjectRegistry.get(id);
+  if (prev && prev !== object) {
+    disposeObject3D(prev);
+  }
   importedObjectRegistry.set(id, object);
 }
 
@@ -17,10 +47,28 @@ export function getImportedObject(id: string): THREE.Object3D | undefined {
   return importedObjectRegistry.get(id);
 }
 
+/**
+ * Clones an Object3D and also clones its materials so per-node material edits
+ * never mutate shared templates or sibling duplicates.
+ */
+export function cloneObjectWithClonedMaterials(src: THREE.Object3D): THREE.Object3D {
+  const cloned = src.clone(true);
+  cloned.traverse((child) => {
+    const mesh = child as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.material) return;
+    if (Array.isArray(mesh.material)) {
+      mesh.material = mesh.material.map((m) => m.clone());
+    } else {
+      mesh.material = mesh.material.clone();
+    }
+  });
+  return cloned;
+}
+
 export function cloneImportedObject(sourceId: string, targetId: string): boolean {
   const src = importedObjectRegistry.get(sourceId);
   if (!src) return false;
-  const cloned = src.clone(true);
+  const cloned = cloneObjectWithClonedMaterials(src);
   importedObjectRegistry.set(targetId, cloned);
   return true;
 }
@@ -33,17 +81,42 @@ export function unregisterImportedObject(id: string): void {
   }
 }
 
-export function disposeObject3D(obj: THREE.Object3D): void {
+/**
+ * Disposes only cloned materials on a runtime imported object instance
+ * (leaving shared geometries/textures owned by the registry intact until unregister).
+ */
+export function disposeClonedMaterialsOnly(obj: THREE.Object3D): void {
   obj.traverse((child) => {
     const mesh = child as THREE.Mesh;
-    if (mesh.geometry) {
+    if (!mesh.isMesh || !mesh.material) return;
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    mats.forEach((m) => m.dispose());
+  });
+}
+
+export function disposeObject3D(obj: THREE.Object3D): void {
+  const disposedGeos = new Set<THREE.BufferGeometry>();
+  const disposedMats = new Set<THREE.Material>();
+  const disposedTex = new Set<THREE.Texture>();
+
+  obj.traverse((child) => {
+    const mesh = child as THREE.Mesh;
+    if (mesh.geometry && !disposedGeos.has(mesh.geometry)) {
+      disposedGeos.add(mesh.geometry);
       mesh.geometry.dispose();
     }
     if (mesh.material) {
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       mats.forEach((m) => {
-        if ('map' in m && m.map && m.map instanceof THREE.Texture) {
-          m.map.dispose();
+        if (disposedMats.has(m)) return;
+        disposedMats.add(m);
+        const rec = m as unknown as Record<string, unknown>;
+        for (const slot of TEXTURE_SLOTS) {
+          const tex = rec[slot];
+          if (tex instanceof THREE.Texture && !disposedTex.has(tex)) {
+            disposedTex.add(tex);
+            tex.dispose();
+          }
         }
         m.dispose();
       });
@@ -51,7 +124,86 @@ export function disposeObject3D(obj: THREE.Object3D): void {
   });
 }
 
-function normalizeImportedMesh(root: THREE.Object3D): THREE.Group {
+export function extractMaterialConfigFromObject(obj: THREE.Object3D): StageMaterialConfig {
+  let found: THREE.MeshStandardMaterial | null = null;
+  obj.traverse((child) => {
+    if (found) return;
+    const mesh = child as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.material) return;
+    const first = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+    if (first instanceof THREE.MeshStandardMaterial) {
+      found = first;
+    }
+  });
+
+  if (!found) {
+    return {
+      ...createDefaultMaterial('#cbd5e1'),
+      roughness: 0.45,
+      metalness: 0.1,
+      clearcoat: 0,
+    };
+  }
+
+  const mat = found as THREE.MeshStandardMaterial;
+  const isPhys = mat instanceof THREE.MeshPhysicalMaterial;
+  return {
+    ...createDefaultMaterial(`#${mat.color.getHexString()}`),
+    roughness: Number.isFinite(mat.roughness) ? Math.max(0, Math.min(1, mat.roughness)) : 0.5,
+    metalness: Number.isFinite(mat.metalness) ? Math.max(0, Math.min(1, mat.metalness)) : 0.0,
+    clearcoat: isPhys && Number.isFinite(mat.clearcoat) ? mat.clearcoat : 0,
+    clearcoatRoughness:
+      isPhys && Number.isFinite(mat.clearcoatRoughness) ? mat.clearcoatRoughness : 0.2,
+    opacity: Number.isFinite(mat.opacity) ? Math.max(0.05, Math.min(1, mat.opacity)) : 1,
+    transmission: isPhys && Number.isFinite(mat.transmission) ? mat.transmission : 0,
+    ior: isPhys && Number.isFinite(mat.ior) ? mat.ior : 1.5,
+    emissive: mat.emissive ? `#${mat.emissive.getHexString()}` : '#000000',
+    emissiveIntensity: Number.isFinite(mat.emissiveIntensity) ? mat.emissiveIntensity : 0,
+    proceduralTexture: 'none',
+  };
+}
+
+function ensureStandardPbrMaterials(root: THREE.Object3D): void {
+  root.traverse((child) => {
+    const mesh = child as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+
+    const upgradeMat = (mat: THREE.Material | undefined): THREE.Material => {
+      if (!mat) {
+        return new THREE.MeshStandardMaterial({
+          color: '#cbd5e1',
+          roughness: 0.45,
+          metalness: 0.1,
+        });
+      }
+      if (mat instanceof THREE.MeshStandardMaterial) {
+        return mat;
+      }
+      const basic = mat as THREE.MeshBasicMaterial;
+      const upgraded = new THREE.MeshStandardMaterial({
+        color: basic.color ? basic.color.clone() : new THREE.Color('#cbd5e1'),
+        map: basic.map ?? null,
+        opacity: Number.isFinite(basic.opacity) ? basic.opacity : 1,
+        transparent: Boolean(basic.transparent),
+        roughness: 0.55,
+        metalness: 0.05,
+        side: basic.side,
+      });
+      mat.dispose();
+      return upgraded;
+    };
+
+    if (Array.isArray(mesh.material)) {
+      mesh.material = mesh.material.map((m) => upgradeMat(m));
+    } else {
+      mesh.material = upgradeMat(mesh.material);
+    }
+  });
+}
+
+function normalizeImportedMesh(root: THREE.Object3D, targetSize = 2.2): THREE.Group {
   const wrapper = new THREE.Group();
   wrapper.add(root);
   root.updateMatrixWorld(true);
@@ -60,44 +212,179 @@ function normalizeImportedMesh(root: THREE.Object3D): THREE.Group {
   if (!box.isEmpty()) {
     const size = box.getSize(new THREE.Vector3());
     const center = box.getCenter(new THREE.Vector3());
-    const maxDim = Math.max(size.x, size.y, size.z, 0.001);
-    const scale = 2.0 / maxDim;
+    const maxDim = Math.max(size.x, size.y, size.z, 0.0001);
+    const scale = targetSize / maxDim;
     root.scale.multiplyScalar(scale);
     root.position.set(
-      -center.x * scale,
-      -box.min.y * scale,
-      -center.z * scale,
+      (root.position.x - center.x) * scale,
+      (root.position.y - box.min.y) * scale,
+      (root.position.z - center.z) * scale,
     );
   }
 
+  ensureStandardPbrMaterials(wrapper);
+  wrapper.updateMatrixWorld(true);
+  return wrapper;
+}
+
+export interface ImportedMeshPart {
+  name: string;
+  object: THREE.Group;
+  material: StageMaterialConfig;
+}
+
+export interface Import3DModelResult {
+  object: THREE.Group;
+  cleanName: string;
+  parts: ImportedMeshPart[];
+  material: StageMaterialConfig;
+  sizeWarning?: string;
+}
+
+function extractPartsFromNormalized(
+  wrapper: THREE.Group,
+  cleanName: string,
+): ImportedMeshPart[] {
+  wrapper.updateMatrixWorld(true);
+  const meshes: THREE.Mesh[] = [];
   wrapper.traverse((child) => {
-    const mesh = child as THREE.Mesh;
-    if (mesh.isMesh) {
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
+    if ((child as THREE.Mesh).isMesh) {
+      meshes.push(child as THREE.Mesh);
     }
   });
 
-  return wrapper;
+  if (meshes.length === 0) {
+    throw new Error('This 3D file contains no renderable mesh geometry.');
+  }
+
+  // Single mesh or huge CAD assembly (> 24 parts) stays as one clean node
+  if (meshes.length === 1 || meshes.length > 24) {
+    return [
+      {
+        name: cleanName,
+        object: wrapper,
+        material: extractMaterialConfigFromObject(wrapper),
+      },
+    ];
+  }
+
+  // Multi-mesh GLB/GLTF: extract each mesh into its own normalized part group
+  // preserving exact world transform relative to the y=0 centered root.
+  const parts: ImportedMeshPart[] = [];
+  const usedNames = new Map<string, number>();
+
+  for (let i = 0; i < meshes.length; i += 1) {
+    const mesh = meshes[i];
+    const baseName =
+      (mesh.name || mesh.parent?.name || `${cleanName} Part ${i + 1}`).trim().slice(0, 36) ||
+      `Mesh ${i + 1}`;
+    const count = (usedNames.get(baseName) ?? 0) + 1;
+    usedNames.set(baseName, count);
+    const uniqueName = count > 1 ? `${baseName} ${count}` : baseName;
+
+    const worldMatrix = mesh.matrixWorld.clone();
+    const pos = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    const scl = new THREE.Vector3();
+    worldMatrix.decompose(pos, quat, scl);
+
+    const partGroup = new THREE.Group();
+    partGroup.name = uniqueName;
+
+    // Detach mesh from original parent and apply baked transform inside partGroup
+    mesh.parent?.remove(mesh);
+    mesh.position.copy(pos);
+    mesh.quaternion.copy(quat);
+    mesh.scale.copy(scl);
+    mesh.updateMatrixWorld(true);
+    partGroup.add(mesh);
+
+    parts.push({
+      name: uniqueName,
+      object: partGroup,
+      material: extractMaterialConfigFromObject(partGroup),
+    });
+  }
+
+  return parts;
 }
 
 /**
  * Lazy-loads GLTFLoader, OBJLoader, or STLLoader on demand to keep initial Stage bundle lean.
+ * Enforces a client-side size guard (warn > 25 MiB, reject > 100 MiB) and supports
+ * companion local textures/buffers for .gltf files.
  */
 export async function import3DModelFile(
   file: File,
-): Promise<{ object: THREE.Group; cleanName: string }> {
+  companionFiles: File[] = [],
+): Promise<Import3DModelResult> {
+  if (file.size === 0) {
+    throw new Error(`"${file.name}" is empty (0 bytes).`);
+  }
+  if (file.size > STAGE_IMPORT_MAX_BYTES) {
+    const mb = (file.size / (1024 * 1024)).toFixed(1);
+    throw new Error(
+      `"${file.name}" is ${mb} MiB, which exceeds the 100 MiB browser safety limit.`,
+    );
+  }
+
+  const sizeWarning =
+    file.size > STAGE_IMPORT_WARN_BYTES
+      ? `"${file.name}" is ${(file.size / (1024 * 1024)).toFixed(1)} MiB (> 25 MiB recommended limit for Cloudflare R2 & mobile memory).`
+      : undefined;
+
   const lower = file.name.toLowerCase();
   const cleanName = file.name.replace(/\.(glb|gltf|obj|stl)$/i, '').slice(0, 42) || 'Imported 3D';
 
   if (lower.endsWith('.glb') || lower.endsWith('.gltf')) {
     const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
     const buffer = await file.arrayBuffer();
-    const loader = new GLTFLoader();
-    const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => {
-      loader.parse(buffer, '', resolve, reject);
-    });
-    return { object: normalizeImportedMesh(gltf.scene), cleanName };
+
+    const manager = new THREE.LoadingManager();
+    const createdUrls: string[] = [];
+    if (companionFiles.length > 0) {
+      const fileLookup = new Map<string, File>();
+      for (const cf of companionFiles) {
+        fileLookup.set(cf.name.toLowerCase(), cf);
+      }
+      manager.setURLModifier((url) => {
+        const cleanKey = decodeURIComponent(url.split('/').pop() || url).toLowerCase();
+        const match = fileLookup.get(cleanKey);
+        if (match) {
+          const objUrl = URL.createObjectURL(match);
+          createdUrls.push(objUrl);
+          return objUrl;
+        }
+        return url;
+      });
+    }
+
+    const loader = new GLTFLoader(manager);
+    try {
+      const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => {
+        loader.parse(
+          buffer,
+          '',
+          (res) => resolve(res),
+          (err) =>
+            reject(
+              new Error(
+                err instanceof Error
+                  ? `Could not parse "${file.name}": ${err.message}`
+                  : `Could not parse "${file.name}". Ensure it is a valid .glb or .gltf file.`,
+              ),
+            ),
+        );
+      });
+      const normalized = normalizeImportedMesh(gltf.scene);
+      const material = extractMaterialConfigFromObject(normalized);
+      const parts = extractPartsFromNormalized(normalized, cleanName);
+      return { object: normalized, cleanName, parts, material, sizeWarning };
+    } finally {
+      for (const u of createdUrls) {
+        URL.revokeObjectURL(u);
+      }
+    }
   }
 
   if (lower.endsWith('.obj')) {
@@ -105,19 +392,10 @@ export async function import3DModelFile(
     const text = await file.text();
     const loader = new OBJLoader();
     const parsed = loader.parse(text);
-    const defaultMat = new THREE.MeshPhysicalMaterial({
-      color: '#cbd5e1',
-      roughness: 0.35,
-      metalness: 0.15,
-    });
-    parsed.traverse((child) => {
-      const m = child as THREE.Mesh;
-      if (m.isMesh && !m.material) {
-        m.material = defaultMat.clone();
-      }
-    });
-    defaultMat.dispose();
-    return { object: normalizeImportedMesh(parsed), cleanName };
+    const normalized = normalizeImportedMesh(parsed);
+    const material = extractMaterialConfigFromObject(normalized);
+    const parts = extractPartsFromNormalized(normalized, cleanName);
+    return { object: normalized, cleanName, parts, material, sizeWarning };
   }
 
   if (lower.endsWith('.stl')) {
@@ -126,16 +404,52 @@ export async function import3DModelFile(
     const loader = new STLLoader();
     const geometry = loader.parse(buffer);
     geometry.computeVertexNormals();
-    const material = new THREE.MeshPhysicalMaterial({
+    const mat = new THREE.MeshStandardMaterial({
       color: '#cbd5e1',
-      roughness: 0.32,
-      metalness: 0.2,
+      roughness: 0.35,
+      metalness: 0.18,
     });
-    const mesh = new THREE.Mesh(geometry, material);
-    return { object: normalizeImportedMesh(mesh), cleanName };
+    const mesh = new THREE.Mesh(geometry, mat);
+    mesh.name = cleanName;
+    const normalized = normalizeImportedMesh(mesh);
+    const material = extractMaterialConfigFromObject(normalized);
+    const parts = extractPartsFromNormalized(normalized, cleanName);
+    return { object: normalized, cleanName, parts, material, sizeWarning };
   }
 
-  throw new Error(`Unsupported 3D file format: ${file.name}`);
+  throw new Error(
+    `Unsupported 3D file format "${file.name}". Please choose a .glb, .gltf, .obj, or .stl file.`,
+  );
+}
+
+export function computeTurntableDimensions(aspect: TurntableAspectPreset): {
+  width: number;
+  height: number;
+} {
+  if (aspect === '1:1') return { width: 1080, height: 1080 };
+  if (aspect === '9:16') return { width: 1080, height: 1920 };
+  return { width: 1920, height: 1080 };
+}
+
+export async function canEncodeMp4WithWebCodecs(
+  width = 1080,
+  height = 1080,
+): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  if (typeof (window as unknown as Record<string, unknown>).VideoEncoder !== 'function') {
+    return false;
+  }
+  try {
+    const mb = await import('mediabunny');
+    const codec = await mb.getFirstEncodableVideoCodec(['avc'], {
+      width,
+      height,
+      bitrate: 6_000_000,
+    });
+    return Boolean(codec);
+  } catch {
+    return false;
+  }
 }
 
 /**
