@@ -71,6 +71,18 @@ import {
 } from './retouchEngine';
 import { MaskCanvasOverlay } from './MaskCanvasOverlay';
 
+export interface KonvaViewportMetrics {
+  zoom: number;
+  panX: number;
+  panY: number;
+  viewportWidth: number;
+  viewportHeight: number;
+  artboardX: number;
+  artboardY: number;
+  docWidth: number;
+  docHeight: number;
+}
+
 export interface KonvaStageHandle {
   exportImage: (options: {
     mime: ExportMime;
@@ -79,6 +91,7 @@ export interface KonvaStageHandle {
   }) => string | null;
   fitToScreen: (targetW?: number, targetH?: number) => void;
   setZoomPreset: (preset: 'fit' | 'fill' | number) => void;
+  setPan: (x: number, y: number) => void;
   getViewportCenter: () => { x: number; y: number };
 }
 
@@ -131,7 +144,9 @@ interface KonvaStageProps {
   onUploadImageClick?: () => void;
   onOpenStockPhotos?: () => void;
   mobileMode?: boolean;
+  desktopProMode?: boolean;
   onPressHoldBeforeChange?: (holding: boolean) => void;
+  onViewportChange?: (metrics: KonvaViewportMetrics) => void;
 }
 
 function createCheckerPatternCanvas(theme: CanvasTheme): HTMLCanvasElement | null {
@@ -658,7 +673,9 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
     onUploadImageClick,
     onOpenStockPhotos,
     mobileMode = false,
+    desktopProMode = false,
     onPressHoldBeforeChange,
+    onViewportChange,
   },
   ref,
 ) {
@@ -788,7 +805,7 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
         const vw = Math.floor(rect.width);
         const vh = Math.floor(rect.height);
         setViewportSize({ width: vw, height: vh });
-        if (!didFitRef.current || (mobileMode && !userTransformedRef.current)) {
+        if (!didFitRef.current || ((mobileMode || desktopProMode) && !userTransformedRef.current)) {
           didFitRef.current = true;
           setZoom(computeFitZoom(vw, vh, docWidth, docHeight));
           setPan({ x: 0, y: 0 });
@@ -799,7 +816,7 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
     const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [docWidth, docHeight, mobileMode, computeFitZoom]);
+  }, [docWidth, docHeight, mobileMode, desktopProMode, computeFitZoom]);
 
   const fitToScreen = useCallback(
     (targetW = docWidth, targetH = docHeight) => {
@@ -815,6 +832,31 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
 
   const artboardX = Math.round((viewportSize.width - docWidth * zoom) / 2 + pan.x);
   const artboardY = Math.round((viewportSize.height - docHeight * zoom) / 2 + pan.y);
+
+  useEffect(() => {
+    onViewportChange?.({
+      zoom,
+      panX: pan.x,
+      panY: pan.y,
+      viewportWidth: viewportSize.width,
+      viewportHeight: viewportSize.height,
+      artboardX,
+      artboardY,
+      docWidth,
+      docHeight,
+    });
+  }, [
+    onViewportChange,
+    zoom,
+    pan.x,
+    pan.y,
+    viewportSize.width,
+    viewportSize.height,
+    artboardX,
+    artboardY,
+    docWidth,
+    docHeight,
+  ]);
 
   // Spacebar hand/pan mode
   useEffect(() => {
@@ -910,12 +952,18 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
           const availW = Math.max(120, viewportSize.width - pad * 2);
           const availH = Math.max(120, viewportSize.height - pad * 2);
           const fillZoom = Math.max(availW / Math.max(1, docWidth), availH / Math.max(1, docHeight));
+          userTransformedRef.current = true;
           setZoom(Math.max(0.1, Math.min(4, Number(fillZoom.toFixed(3)))));
           setPan({ x: 0, y: 0 });
           return;
         }
+        userTransformedRef.current = true;
         setZoom(Math.max(0.1, Math.min(4, preset)));
         setPan({ x: 0, y: 0 });
+      },
+      setPan: (x: number, y: number) => {
+        userTransformedRef.current = true;
+        setPan({ x: Math.round(x), y: Math.round(y) });
       },
       getViewportCenter: () => {
         const cx = (viewportSize.width / 2 - artboardX) / Math.max(0.05, zoom);
@@ -2227,8 +2275,8 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
         </div>
       )}
 
-      {/* Bottom Canvas Status Bar (desktop only; zero floating HUD badges in mobileMode) */}
-      {!mobileMode && (
+      {/* Bottom Canvas Status Bar (tablet only; desktopProMode uses top bar + metadata pill, mobileMode has zero HUD) */}
+      {!mobileMode && !desktopProMode && (
         <div className="photo-stage-hud" role="toolbar" aria-label="Canvas status bar">
           <button
             id="photo-hud-dim-btn"

@@ -93,7 +93,11 @@ import {
   readImageFileToLayer,
   serializePhotoDocument,
 } from '../components/photo/serializer';
-import { KonvaStage, type KonvaStageHandle } from '../components/photo/KonvaStage';
+import {
+  KonvaStage,
+  type KonvaStageHandle,
+  type KonvaViewportMetrics,
+} from '../components/photo/KonvaStage';
 import { LeftRail } from '../components/photo/LeftRail';
 import { PropertiesPanel } from '../components/photo/PropertiesPanel';
 import { PhotoExportModal } from '../components/photo/PhotoExportModal';
@@ -103,6 +107,7 @@ import {
   MobilePhotoWorkspace,
   type MobilePhotoCategory,
 } from '../components/photo/MobilePhotoWorkspace';
+import { DesktopPhotoWorkspace } from '../components/photo/DesktopPhotoWorkspace';
 import {
   computeAutoFixAdjustments,
   computeWhiteBalanceFromSampleRgb,
@@ -121,8 +126,10 @@ import {
 import type { TextPreset } from '../lib/textPresets';
 import '../components/photo/photoEditor.css';
 import '../components/photo/photoMobile.css';
+import '../components/photo/photoDesktop.css';
 
 const MOBILE_PHOTO_MEDIA_QUERY = '(max-width: 767.98px), (max-width: 960px) and (max-height: 500px)';
+const DESKTOP_PRO_MEDIA_QUERY = '(min-width: 1024px)';
 
 const MAX_HISTORY = 50;
 const FILMSTRIP_COLLAPSED_KEY = 'gleedwave.photo.filmstrip.collapsed.v1';
@@ -362,6 +369,11 @@ export default function PhotoPage() {
   const [isMobileLayout, setIsMobileLayout] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.matchMedia(MOBILE_PHOTO_MEDIA_QUERY).matches : false,
   );
+  const [isDesktopProLayout, setIsDesktopProLayout] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.matchMedia(DESKTOP_PRO_MEDIA_QUERY).matches : true,
+  );
+  const [isFullScreen, setIsFullScreen] = useState(false);
+  const [viewportMetrics, setViewportMetrics] = useState<KonvaViewportMetrics | null>(null);
   const [mobileActiveCategory, setMobileActiveCategory] = useState<MobilePhotoCategory | null>(
     null,
   );
@@ -375,6 +387,68 @@ export default function PhotoPage() {
     mql.addEventListener('change', onChange);
     return () => mql.removeEventListener('change', onChange);
   }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mql = window.matchMedia(DESKTOP_PRO_MEDIA_QUERY);
+    const onChange = (e: MediaQueryListEvent) => setIsDesktopProLayout(e.matches);
+    setIsDesktopProLayout(mql.matches);
+    mql.addEventListener('change', onChange);
+    return () => mql.removeEventListener('change', onChange);
+  }, []);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onFsChange = () => {
+      if (!document.fullscreenElement) {
+        setIsFullScreen((cur) => (cur ? false : cur));
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  const handleToggleFullScreen = useCallback(() => {
+    setIsFullScreen((prev) => {
+      const next = !prev;
+      if (typeof document !== 'undefined') {
+        if (next && document.documentElement.requestFullscreen && !document.fullscreenElement) {
+          void document.documentElement.requestFullscreen().catch(() => {
+            // CSS fullscreen fallback remains active
+          });
+        } else if (!next && document.fullscreenElement && document.exitFullscreen) {
+          void document.exitFullscreen().catch(() => {
+            // ignore
+          });
+        }
+      }
+      return next;
+    });
+  }, []);
+
+  const handleExitFullScreen = useCallback(() => {
+    setIsFullScreen(false);
+    if (typeof document !== 'undefined' && document.fullscreenElement && document.exitFullscreen) {
+      void document.exitFullscreen().catch(() => {
+        // ignore
+      });
+    }
+  }, []);
+
+  const handleNavigateHome = useCallback(() => {
+    if (saveStatus === 'saving') {
+      const confirmed = window.confirm(
+        'Your photo changes are still saving. Return to Studio Home anyway?',
+      );
+      if (!confirmed) return;
+    }
+    if (typeof document !== 'undefined' && document.fullscreenElement && document.exitFullscreen) {
+      void document.exitFullscreen().catch(() => {
+        // ignore
+      });
+    }
+    navigate('/');
+  }, [saveStatus, navigate]);
 
   const [topNavMode, setTopNavMode] = useState<'new' | 'library' | 'edit' | 'export'>('edit');
   const [leftTab, setLeftTab] = useState<PhotoLeftTab>('adjust');
@@ -2537,7 +2611,7 @@ export default function PhotoPage() {
   );
 
   const stageLayers = useMemo<PhotoLayer[]>(() => {
-    if (!hoveredPreset || leftTab !== 'effects' || !targetImageLayer) {
+    if (!hoveredPreset || (!isDesktopProLayout && leftTab !== 'effects') || !targetImageLayer) {
       return state.layers;
     }
     const targetId = targetImageLayer.id;
@@ -2566,7 +2640,7 @@ export default function PhotoPage() {
         },
       };
     });
-  }, [state.layers, hoveredPreset, leftTab, targetImageLayer]);
+  }, [state.layers, hoveredPreset, isDesktopProLayout, leftTab, targetImageLayer]);
 
   const handlePaintMaskBrushDab = useCallback(
     (u: number, v: number, r: number) => {
@@ -2891,6 +2965,11 @@ export default function PhotoPage() {
         return;
       }
       if (e.key === 'Escape') {
+        if (isFullScreen) {
+          e.preventDefault();
+          handleExitFullScreen();
+          return;
+        }
         if (cropRect) {
           setCropRect(null);
         } else if (activeTool !== 'select') {
@@ -2898,6 +2977,21 @@ export default function PhotoPage() {
         } else {
           setProjectState((prev) => ({ ...prev, selectedLayerId: null }));
         }
+        return;
+      }
+      if (key === 'f' && isDesktopProLayout) {
+        e.preventDefault();
+        handleToggleFullScreen();
+        return;
+      }
+      if (key === 'h' && isDesktopProLayout) {
+        e.preventDefault();
+        handleNavigateHome();
+        return;
+      }
+      if (e.key === '\\') {
+        e.preventDefault();
+        setPressHoldBefore(true);
         return;
       }
       if (key === '0') {
@@ -2942,13 +3036,25 @@ export default function PhotoPage() {
       }
     };
 
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === '\\') {
+        setPressHoldBefore(false);
+      }
+    };
+
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
   }, [
     selectedLayer,
     cropRect,
     activeTool,
     activePhotoId,
+    isFullScreen,
+    isDesktopProLayout,
     handleUndo,
     handleRedo,
     handleDuplicateLayer,
@@ -2957,6 +3063,9 @@ export default function PhotoPage() {
     handleUpdateLayer,
     handleSetPhotoRating,
     handleSetPhotoFlag,
+    handleToggleFullScreen,
+    handleExitFullScreen,
+    handleNavigateHome,
     setProjectState,
   ]);
 
@@ -2973,7 +3082,7 @@ export default function PhotoPage() {
       selectedLayerId={state.selectedLayerId}
       adjustments={state.adjustments}
       bypassAdjustments={showBefore || pressHoldBefore}
-      theme={state.theme}
+      theme={isDesktopProLayout ? 'dark' : state.theme}
       snapEnabled={state.snapEnabled}
       showGrid={state.showGrid}
       activeTool={activeTool}
@@ -2992,7 +3101,13 @@ export default function PhotoPage() {
       onCancelCrop={() => setCropRect(null)}
       straightenPreviewDeg={straightenDeg}
       activeLocalMask={
-        (isMobileLayout ? mobileActiveCategory === 'mask' : leftTab === 'masking')
+        (
+          isMobileLayout
+            ? mobileActiveCategory === 'mask'
+            : isDesktopProLayout
+              ? showMaskOverlay
+              : leftTab === 'masking'
+        )
           ? activeLocalMask
           : null
       }
@@ -3032,7 +3147,9 @@ export default function PhotoPage() {
         setLeftCollapsed(false);
       }}
       mobileMode={isMobileLayout}
+      desktopProMode={isDesktopProLayout}
       onPressHoldBeforeChange={setPressHoldBefore}
+      onViewportChange={setViewportMetrics}
     />
   );
 
@@ -3172,6 +3289,162 @@ export default function PhotoPage() {
         >
           {stageElement}
         </MobilePhotoWorkspace>
+      ) : isDesktopProLayout ? (
+        <DesktopPhotoWorkspace
+          projectName={projectName}
+          onChangeProjectName={setProjectName}
+          saveStatus={saveStatus}
+          docWidth={state.docWidth}
+          docHeight={state.docHeight}
+          canUndo={past.length > 0}
+          canRedo={future.length > 0}
+          showBefore={showBefore}
+          pressHoldBefore={pressHoldBefore}
+          isFullScreen={isFullScreen}
+          onToggleFullScreen={handleToggleFullScreen}
+          onExitFullScreen={handleExitFullScreen}
+          onNavigateHome={handleNavigateHome}
+          onUndo={handleUndo}
+          onRedo={handleRedo}
+          onToggleBefore={() => setShowBefore((v) => !v)}
+          viewportMetrics={viewportMetrics}
+          onSetZoomPreset={(preset) => stageRef.current?.setZoomPreset(preset)}
+          onSetStagePan={(x, y) => stageRef.current?.setPan(x, y)}
+          snapEnabled={state.snapEnabled}
+          showGrid={state.showGrid}
+          onToggleSnap={() =>
+            setProjectState((prev) => ({ ...prev, snapEnabled: !prev.snapEnabled }))
+          }
+          onToggleGrid={() =>
+            setProjectState((prev) => ({ ...prev, showGrid: !prev.showGrid }))
+          }
+          layers={state.layers}
+          selectedLayerId={state.selectedLayerId}
+          targetImageLayer={targetImageLayer}
+          skyLayer={skyLayer}
+          transparentBackground={state.transparentBackground}
+          backgroundColor={state.backgroundColor}
+          backgroundGradient={state.backgroundGradient ?? DEFAULT_BACKGROUND_GRADIENT}
+          onSelectLayer={(id) =>
+            setProjectState((prev) => ({ ...prev, selectedLayerId: id }))
+          }
+          onToggleLayerVisibility={(id) => {
+            const target = state.layers.find((l) => l.id === id);
+            if (target) handleUpdateLayer(id, { visible: !target.visible });
+          }}
+          onDeleteLayer={handleDeleteLayer}
+          colorPresets={colorPresets}
+          onBeginEdit={beginInteraction}
+          onChangeAdjustment={handleChangeAdjustment}
+          onPatchAdjustments={handlePatchAdjustments}
+          onAutoFix={() => void handleAutoFix()}
+          onResetAdjustments={handleResetAdjustments}
+          onApplyColorPreset={handleApplyColorPreset}
+          onHoverColorPreset={setHoveredPreset}
+          onChangeLutIntensity={handleChangeLutIntensity}
+          onClearActiveLut={handleClearActiveLut}
+          onImportCubeFile={(file) => void handleImportCubeFile(file)}
+          onDeleteCustomPreset={(id) => {
+            removeCustomPreset(id);
+            if (targetImageLayer?.activeLut?.id === id) {
+              handleClearActiveLut();
+            }
+          }}
+          activeTool={activeTool}
+          onSelectTool={(tool) => {
+            setActiveTool(tool);
+            if (tool !== 'magic-wand') setMagicSelection(null);
+          }}
+          brushSettings={brushSettings}
+          onUpdateBrushSettings={(patch) =>
+            setBrushSettings((prev) => ({ ...prev, ...patch }))
+          }
+          cropRect={cropRect}
+          cropAspect={cropAspect}
+          onStartCrop={handleStartCrop}
+          onChangeCropAspect={handleChangeCropAspect}
+          onApplyCrop={handleApplyCrop}
+          onCancelCrop={() => setCropRect(null)}
+          onUpdateSkinSmooth={handleUpdateSkinSmooth}
+          selectedMaskId={activeLocalMask?.id ?? null}
+          showMaskOverlay={showMaskOverlay}
+          maskBrushRadius={maskBrushRadius}
+          bgRemovalStatus={bgRemovalStatus}
+          skyReplaceStatus={skyReplaceStatus}
+          activeAiBackend={activeAiBackend}
+          onSelectMask={(id, layerId) => {
+            if (layerId) {
+              setProjectState((prev) => ({ ...prev, selectedLayerId: layerId }));
+            }
+            setSelectedMaskId(id);
+            const parentLayer = layerId
+              ? state.layers.find((l): l is ImageLayer => l.id === layerId && l.kind === 'image')
+              : targetImageLayer;
+            const found = parentLayer?.localMasks?.find((m) => m.id === id);
+            if (found?.kind === 'brush') setActiveTool('mask-brush');
+            else if (activeTool === 'mask-brush' || activeTool === 'mask-color-picker') {
+              setActiveTool('select');
+            }
+          }}
+          onToggleMaskOverlay={() => setShowMaskOverlay((v) => !v)}
+          onCreateMask={handleCreateLocalMask}
+          onUpdateMask={handleUpdateLocalMask}
+          onUpdateMaskAdjustment={handleUpdateLocalMaskAdjustment}
+          onResetMaskAdjustments={handleResetLocalMaskAdjustments}
+          onDeleteMask={handleDeleteLocalMask}
+          onMoveMaskStep={handleMoveLocalMaskStep}
+          onChangeMaskBrushRadius={setMaskBrushRadius}
+          onRemoveBackground={() => void handleRemoveBackground()}
+          onReplaceSky={(preset) => void handleReplaceSky(preset)}
+          onUpdateLayerMask={handleUpdateLayerMask}
+          onRemoveLayerMask={handleRemoveLayerMask}
+          onReplaceBackdrop={handleReplaceBackdrop}
+          onSelectSkyPreset={handleSelectSkyPreset}
+          onUploadCustomSky={handleUploadCustomSky}
+          onPickR2SkyPhoto={handlePickR2SkyPhoto}
+          onUpdateSkyConfig={handleUpdateSkyConfig}
+          onRemoveSkyLayer={handleRemoveSkyLayer}
+          libraryViewMode={libraryViewMode}
+          onChangeLibraryViewMode={setLibraryViewMode}
+          projectPhotos={projectPhotos}
+          activePhotoId={activePhotoId}
+          photoMetaMap={photoMetaMap}
+          onSelectProjectPhoto={handleSelectProjectPhoto}
+          onSelectStockPhoto={handleOpenStockAsBase}
+          onSetPhotoRating={handleSetPhotoRating}
+          onImportImageClick={() => imageInputRef.current?.click()}
+          onImportFilmstripClick={() => filmstripInputRef.current?.click()}
+          onOpenNewModal={() => setNewProjectModalOpen(true)}
+          exportQuality={state.exportQuality}
+          onChangeExportQuality={(q) =>
+            setProjectState((prev) => ({ ...prev, exportQuality: q }))
+          }
+          onExportImage={(opts) => void handleExportWithOptions(opts)}
+          onSaveJson={handleSaveJson}
+          onLoadJsonClick={() => jsonInputRef.current?.click()}
+          galleryElement={
+            <LibraryGalleryStage
+              viewMode={libraryViewMode === 'masonry' ? 'masonry' : 'grid'}
+              activeCollection={activeCollection}
+              projectPhotos={projectPhotos}
+              activePhotoId={activePhotoId}
+              photoMetaMap={photoMetaMap}
+              albums={albums}
+              onSelectPhoto={(entry) => {
+                if (entry.projectItem) handleSelectProjectPhoto(entry.id);
+                else if (entry.stockItem) handleOpenStockAsBase(entry.stockItem);
+              }}
+              onEditPhoto={(entry) => {
+                if (entry.projectItem) handleSelectProjectPhoto(entry.id);
+                else if (entry.stockItem) handleOpenStockAsBase(entry.stockItem);
+                setLibraryViewMode('filmstrip');
+              }}
+              onRestoreDeletedPhoto={handleRestoreDeletedPhoto}
+            />
+          }
+        >
+          {stageElement}
+        </DesktopPhotoWorkspace>
       ) : (
         <>
       {/* Clean, Non-Duplicated Top Header Bar */}
