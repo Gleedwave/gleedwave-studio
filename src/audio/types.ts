@@ -236,6 +236,7 @@ export type TrackAutomationMode = 'read' | 'write' | 'touch' | 'latch' | 'off';
 export type MixerInsertPluginId =
   | 'eq'
   | 'compressor'
+  | 'rnnoise'
   | 'saturation'
   | 'chorus'
   | 'convolutionReverb'
@@ -291,13 +292,18 @@ export interface DawTrack {
   pan: number; // -1..+1
   muted: boolean;
   solo: boolean;
+  pfl?: boolean;
+  phaseInvert?: boolean;
+  hiddenInMixer?: boolean;
   armed: boolean;
   inputMonitor: boolean;
   inputSource: string;
+  inputSourceB?: string;
   automationMode: TrackAutomationMode;
   spatialMode: SpatialMode;
   spatialPos: SpatialPosition;
   insertSlots: (MixerInsertPluginId | null)[];
+  insertBypassed?: boolean[];
   sendSlots: (string | null)[];
   sampleRate: number;
   bitDepth: string;
@@ -305,6 +311,7 @@ export interface DawTrack {
   eq: ProEqConfig;
   sends: Record<string, number>; // busId -> 0..1
   outputBusId: string; // 'master' | busId
+  outputBusIdB?: string; // 'master' | busId | 'off'
   takes: TrackTake[];
   compSections: CompSection[];
   takesExpanded: boolean;
@@ -367,15 +374,16 @@ export const MIXER_INSERT_META: Record<
   MixerInsertPluginId,
   { shortLabel: string; fullName: string }
 > = {
-  eq: { shortLabel: 'EQ7', fullName: 'EQ 7-Band' },
-  compressor: { shortLabel: 'Comp', fullName: 'Dynamics Compressor' },
-  saturation: { shortLabel: 'Satur', fullName: 'Tube Saturator' },
+  eq: { shortLabel: 'EQ', fullName: 'Pro EQ (6-Band)' },
+  compressor: { shortLabel: 'Compressor', fullName: 'Dynamics Compressor' },
+  rnnoise: { shortLabel: 'RNNoise', fullName: 'RNNoise Voice Enhance' },
+  saturation: { shortLabel: 'Saturation', fullName: 'Tube Saturator' },
   chorus: { shortLabel: 'Chorus', fullName: 'Stereo Chorus' },
-  convolutionReverb: { shortLabel: 'Plate', fullName: 'Plate Reverb' },
+  convolutionReverb: { shortLabel: 'Reverb', fullName: 'Convolution Reverb' },
   delay: { shortLabel: 'Delay', fullName: 'Stereo Delay' },
   limiter: { shortLabel: 'Limiter', fullName: 'Brickwall Limiter' },
-  deEsser: { shortLabel: 'DeEss', fullName: 'De-Esser' },
-  noiseGate: { shortLabel: 'Gate', fullName: 'Noise Gate' },
+  deEsser: { shortLabel: 'De-Esser', fullName: 'Vocal De-Esser' },
+  noiseGate: { shortLabel: 'Noise Gate', fullName: 'Noise Gate' },
 };
 
 export function createDefaultMarkers(): TimelineMarker[] {
@@ -1145,15 +1153,24 @@ export function normalizeAudioProjectState(raw: unknown): AudioStudioProjectStat
     const defaultInserts: (MixerInsertPluginId | null)[] = [
       eq.enabled ? 'eq' : null,
       fx.compAmount > 0.01 ? 'compressor' : null,
-      fx.saturationEnabled ? 'saturation' : fx.chorusMix > 0.01 ? 'chorus' : null,
+      fx.enhanceVoiceEnabled ? 'rnnoise' : null,
       fx.reverbMix > 0.01 ? 'convolutionReverb' : null,
+      fx.delayMix > 0.01 ? 'delay' : fx.chorusMix > 0.01 ? 'chorus' : null,
       fx.limiterEnabled ? 'limiter' : null,
     ];
     const rawInserts = (t as Partial<DawTrack>).insertSlots;
     const insertSlots: (MixerInsertPluginId | null)[] =
-      Array.isArray(rawInserts) && rawInserts.length === 5
-        ? rawInserts.map((s) => (s && s in MIXER_INSERT_META ? s : null))
+      Array.isArray(rawInserts) && rawInserts.length >= 5
+        ? [0, 1, 2, 3, 4, 5].map((i) => {
+            const s = rawInserts[i];
+            return s && s in MIXER_INSERT_META ? s : null;
+          })
         : defaultInserts;
+
+    const rawBypassed = (t as Partial<DawTrack>).insertBypassed;
+    const insertBypassed: boolean[] = [0, 1, 2, 3, 4, 5].map((i) =>
+      Array.isArray(rawBypassed) ? Boolean(rawBypassed[i]) : false,
+    );
 
     const sendsMap =
       t.sends && typeof t.sends === 'object'
@@ -1192,16 +1209,24 @@ export function normalizeAudioProjectState(raw: unknown): AudioStudioProjectStat
       pan: panVal,
       muted: Boolean(t.muted),
       solo: Boolean(t.solo),
+      pfl: Boolean((t as Partial<DawTrack>).pfl),
+      phaseInvert: Boolean((t as Partial<DawTrack>).phaseInvert),
+      hiddenInMixer: Boolean((t as Partial<DawTrack>).hiddenInMixer),
       armed: Boolean(t.armed),
       inputMonitor: Boolean((t as Partial<DawTrack>).inputMonitor),
       inputSource:
         typeof (t as Partial<DawTrack>).inputSource === 'string'
           ? (t as Partial<DawTrack>).inputSource!
           : 'In 1',
+      inputSourceB:
+        typeof (t as Partial<DawTrack>).inputSourceB === 'string'
+          ? (t as Partial<DawTrack>).inputSourceB!
+          : 'Off',
       automationMode,
       spatialMode: (t as Partial<DawTrack>).spatialMode === 'object' ? 'object' : 'bed',
       spatialPos,
       insertSlots,
+      insertBypassed,
       sendSlots,
       sampleRate: typeof t.sampleRate === 'number' ? t.sampleRate : 48000,
       bitDepth: typeof t.bitDepth === 'string' ? t.bitDepth : '32-bit float',
@@ -1209,6 +1234,10 @@ export function normalizeAudioProjectState(raw: unknown): AudioStudioProjectStat
       eq,
       sends: sendsMap,
       outputBusId: typeof t.outputBusId === 'string' ? t.outputBusId : 'master',
+      outputBusIdB:
+        typeof (t as Partial<DawTrack>).outputBusIdB === 'string'
+          ? (t as Partial<DawTrack>).outputBusIdB!
+          : 'master',
       takes: Array.isArray(t.takes) ? t.takes : [],
       compSections: Array.isArray(t.compSections) ? t.compSections : [],
       takesExpanded: Boolean(t.takesExpanded),

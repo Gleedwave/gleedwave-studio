@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -7,6 +7,7 @@ import {
   Loader2,
   Plus,
   Sliders,
+  SlidersHorizontal,
   Sparkles,
   Square,
   Star,
@@ -39,9 +40,14 @@ interface TrackDetailsPanelProps {
   currentTimeSec: number;
   open: boolean;
   enhanceVoiceStatus: EnhanceVoiceLoadState;
+  trackStereoLevel?: { l: number; r: number };
+  mixerOpen?: boolean;
   onClose: () => void;
   onChangeVolume: (volumeDb: number) => void;
   onChangePan: (pan: number) => void;
+  onToggleMute: () => void;
+  onToggleSolo: () => void;
+  onTogglePfl: () => void;
   onChangeFx: (patch: Partial<TrackFxConfig>) => void;
   onToggleEnhanceVoice: (enabled: boolean) => void;
   onChangeSend: (busId: string, level: number) => void;
@@ -49,6 +55,7 @@ interface TrackDetailsPanelProps {
   onUpdateClip: (clipId: string, patch: Partial<AudioClip>) => void;
   onOpenProEq: () => void;
   onOpenEffectsDrawer: () => void;
+  onOpenMixer: (trackId: string) => void;
 }
 
 const MINI_EQ_FREQS = [32, 64, 125, 250, 500, 1000, 2000, 4000];
@@ -69,9 +76,14 @@ export function TrackDetailsPanel({
   currentTimeSec,
   open,
   enhanceVoiceStatus,
+  trackStereoLevel,
+  mixerOpen,
   onClose,
   onChangeVolume,
   onChangePan,
+  onToggleMute,
+  onToggleSolo,
+  onTogglePfl,
   onChangeFx,
   onToggleEnhanceVoice,
   onChangeSend,
@@ -79,6 +91,7 @@ export function TrackDetailsPanel({
   onUpdateClip,
   onOpenProEq,
   onOpenEffectsDrawer,
+  onOpenMixer,
 }: TrackDetailsPanelProps) {
   const [volPanOpen, setVolPanOpen] = useState(true);
   const [eqOpen, setEqOpen] = useState(true);
@@ -86,6 +99,17 @@ export function TrackDetailsPanel({
   const [pitchWarpOpen, setPitchWarpOpen] = useState(false);
   const [compSidechainOpen, setCompSidechainOpen] = useState(false);
   const [routingOpen, setRoutingOpen] = useState(false);
+  const [peakHold, setPeakHold] = useState<{ l: number; r: number }>({ l: 0, r: 0 });
+
+  const levelL = Math.max(0, Math.min(1, trackStereoLevel?.l ?? 0));
+  const levelR = Math.max(0, Math.min(1, trackStereoLevel?.r ?? 0));
+
+  useEffect(() => {
+    setPeakHold((prev) => ({
+      l: levelL >= prev.l ? levelL : Math.max(0, prev.l - 0.015),
+      r: levelR >= prev.r ? levelR : Math.max(0, prev.r - 0.015),
+    }));
+  }, [levelL, levelR]);
 
   const miniEqCurve = useMemo(() => {
     if (!track) return { path: '', area: '', dots: [] as { x: number; y: number; db: number }[] };
@@ -279,6 +303,121 @@ export function TrackDetailsPanel({
                 </div>
               </div>
             )}
+          </div>
+
+          {/* 2b. Compact Mixer Strip Summary Card */}
+          <div id="audio-details-mixer-strip" className="audio-detail-section mixer-strip-card">
+            <div className="audio-detail-section-row">
+              <span className="audio-detail-section-title">
+                <SlidersHorizontal size={12} className="accent-icon" />
+                Mixer Strip
+              </span>
+              <button
+                id="audio-details-open-mixer-btn"
+                type="button"
+                className={`audio-mixer-open-btn ${mixerOpen ? 'active' : ''}`}
+                onClick={() => onOpenMixer(track.id)}
+                title="Open full multi-channel Mixer console focused on this track"
+              >
+                <SlidersHorizontal size={11} />
+                <span>{mixerOpen ? 'Focus Mixer' : 'Open Mixer'}</span>
+              </button>
+            </div>
+
+            <div className="audio-details-mixer-grid">
+              {/* Live Vertical L/R Peak Meter */}
+              <div
+                id="audio-details-peak-meter"
+                className="audio-details-lr-meter"
+                title="Live Stereo L/R Peak Meter"
+                aria-label="Live stereo peak meter"
+              >
+                <div className="audio-details-lr-bars">
+                  <div className="audio-details-lr-bar">
+                    <div
+                      className="audio-details-lr-fill"
+                      style={{ height: `${Math.round(levelL * 100)}%` }}
+                    />
+                    {peakHold.l > 0.02 && (
+                      <span
+                        className="audio-details-lr-peak"
+                        style={{ bottom: `${Math.min(98, Math.round(peakHold.l * 100))}%` }}
+                      />
+                    )}
+                  </div>
+                  <div className="audio-details-lr-bar">
+                    <div
+                      className="audio-details-lr-fill"
+                      style={{ height: `${Math.round(levelR * 100)}%` }}
+                    />
+                    {peakHold.r > 0.02 && (
+                      <span
+                        className="audio-details-lr-peak"
+                        style={{ bottom: `${Math.min(98, Math.round(peakHold.r * 100))}%` }}
+                      />
+                    )}
+                  </div>
+                </div>
+                <div className="audio-details-lr-labels mono">
+                  <span>L</span>
+                  <span>R</span>
+                </div>
+              </div>
+
+              {/* Right Controls: M / S / PFL + Quick Output Selector */}
+              <div className="audio-details-mixer-controls">
+                <div className="audio-details-msp-row">
+                  <button
+                    id="audio-details-mute-btn"
+                    type="button"
+                    className={`audio-details-msp-btn mute ${track.muted ? 'active' : ''}`}
+                    onClick={onToggleMute}
+                    aria-pressed={track.muted}
+                    title="Mute Track"
+                  >
+                    M
+                  </button>
+                  <button
+                    id="audio-details-solo-btn"
+                    type="button"
+                    className={`audio-details-msp-btn solo ${track.solo ? 'active' : ''}`}
+                    onClick={onToggleSolo}
+                    aria-pressed={track.solo}
+                    title="Solo Track"
+                  >
+                    S
+                  </button>
+                  <button
+                    id="audio-details-pfl-btn"
+                    type="button"
+                    className={`audio-details-msp-btn pfl ${track.pfl ? 'active' : ''}`}
+                    onClick={onTogglePfl}
+                    aria-pressed={Boolean(track.pfl)}
+                    title="Pre-Fader Listen (PFL)"
+                  >
+                    PFL
+                  </button>
+                </div>
+
+                <div className="audio-details-out-row">
+                  <span className="audio-spec-label">Output</span>
+                  <select
+                    id="audio-details-quick-output"
+                    className="audio-sub-select"
+                    value={track.outputBusId || 'master'}
+                    onChange={(e) => onChangeOutputBus(e.target.value)}
+                    aria-label="Quick output bus routing"
+                  >
+                    <option value="master">Master</option>
+                    {buses.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            </div>
           </div>
 
           {/* 3. Enhance Voice (One-Click AI Cleanup) */}

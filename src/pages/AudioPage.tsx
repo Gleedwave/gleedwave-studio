@@ -43,7 +43,6 @@ import {
   createId,
   generateSeededPeaks,
   normalizeAudioProjectState,
-  type AudioBus,
   type AudioClip,
   type AudioRailTab,
   type AudioStudioProjectState,
@@ -58,7 +57,6 @@ import {
   type MixerInsertPluginId,
   type MusicalKey,
   type ProEqConfig,
-  type SpatialMode,
   type SpatialPosition,
   type SpectralHealRegion,
   type TimelineMarker,
@@ -284,8 +282,13 @@ export default function AudioPage() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTimeSec, setCurrentTimeSec] = useState(0);
   const [masterLevel, setMasterLevel] = useState(0);
+  const [masterStereoLevel, setMasterStereoLevel] = useState<{ l: number; r: number }>({ l: 0, r: 0 });
   const [masterLoudness, setMasterLoudness] = useState({ lufs: -60, truePeakDb: -60 });
   const [trackLevels, setTrackLevels] = useState<Record<string, number>>({});
+  const [trackStereoLevels, setTrackStereoLevels] = useState<
+    Record<string, { l: number; r: number }>
+  >({});
+  const [mixerFocusSeq, setMixerFocusSeq] = useState(0);
 
   // Recording State
   const [isRecording, setIsRecording] = useState(false);
@@ -355,15 +358,19 @@ export default function AudioPage() {
           setIsPlaying(false);
           setCurrentTimeSec(endSec);
           setMasterLevel(0);
+          setMasterStereoLevel({ l: 0, r: 0 });
           setMasterLoudness({ lufs: -60, truePeakDb: -60 });
           setTrackLevels({});
+          setTrackStereoLevels({});
           return;
         }
       } else {
         setCurrentTimeSec(nowSec);
         setMasterLevel(engine.getMasterLevel());
+        setMasterStereoLevel(engine.getMasterStereoLevel());
         setMasterLoudness(engine.getMasterLoudness());
         setTrackLevels(engine.getTrackLevels());
+        setTrackStereoLevels(engine.getTrackStereoLevels());
       }
       rafId = window.requestAnimationFrame(tick);
     };
@@ -379,8 +386,10 @@ export default function AudioPage() {
       engine.stop();
       setIsPlaying(false);
       setMasterLevel(0);
+      setMasterStereoLevel({ l: 0, r: 0 });
       setMasterLoudness({ lufs: -60, truePeakDb: -60 });
       setTrackLevels({});
+      setTrackStereoLevels({});
       return;
     }
     const startAt = currentTimeSec >= totalDurationSec - 0.1 ? 0 : currentTimeSec;
@@ -1230,19 +1239,6 @@ export default function AudioPage() {
     [commitState, eqTargetMode, selectedTrack, updateTrack],
   );
 
-  const handleUpdateBus = useCallback(
-    (busId: string, patch: Partial<AudioBus>) => {
-      commitState(
-        (prev) => ({
-          ...prev,
-          buses: prev.buses.map((b) => (b.id === busId ? { ...b, ...patch } : b)),
-        }),
-        false,
-      );
-    },
-    [commitState],
-  );
-
   const handleAddMarker = useCallback(
     (customName?: string) => {
       commitState(
@@ -1343,9 +1339,19 @@ export default function AudioPage() {
           tracks: prev.tracks.map((t) => {
             if (t.id !== trackId) return t;
             const slots = [...t.insertSlots];
+            while (slots.length < 6) slots.push(null);
             slots[slotIndex] = pluginId;
+            const bypassed = [...(t.insertBypassed ?? [false, false, false, false, false, false])];
+            while (bypassed.length < 6) bypassed.push(false);
+            bypassed[slotIndex] = false;
             const nextFx = { ...t.fx };
+            const nextEq = { ...t.eq };
+            if (pluginId === 'eq') nextEq.enabled = true;
             if (pluginId === 'compressor' && nextFx.compAmount < 0.1) nextFx.compAmount = 0.35;
+            if (pluginId === 'rnnoise') {
+              nextFx.enhanceVoiceEnabled = true;
+              nextFx.enhanceVoiceBypass = false;
+            }
             if (pluginId === 'saturation') nextFx.saturationEnabled = true;
             if (pluginId === 'chorus' && nextFx.chorusMix < 0.05) nextFx.chorusMix = 0.25;
             if (pluginId === 'convolutionReverb' && nextFx.reverbMix < 0.05) nextFx.reverbMix = 0.25;
@@ -1353,38 +1359,71 @@ export default function AudioPage() {
             if (pluginId === 'limiter') nextFx.limiterEnabled = true;
             if (pluginId === 'deEsser') nextFx.deEsserEnabled = true;
             if (pluginId === 'noiseGate') nextFx.noiseGateEnabled = true;
-            return { ...t, insertSlots: slots, fx: nextFx };
+            return { ...t, insertSlots: slots, insertBypassed: bypassed, fx: nextFx, eq: nextEq };
           }),
         }),
         true,
         pluginId ? `Insert ${pluginId}` : 'Clear Insert Slot',
       );
+      if (pluginId === 'rnnoise' && !isRnnoiseWasmLoaded()) {
+        setEnhanceVoiceStatus('loading');
+        void loadRnnoiseWasmModule().then((mod) => {
+          setEnhanceVoiceStatus(mod ? 'ready' : 'fallback');
+        });
+      }
     },
     [commitState],
   );
 
-  const handleSetTrackSendSlot = useCallback(
-    (trackId: string, slotIndex: number, busId: string | null) => {
+  const handleToggleTrackInsertBypass = useCallback(
+    (trackId: string, slotIndex: number) => {
       commitState(
         (prev) => ({
           ...prev,
           tracks: prev.tracks.map((t) => {
             if (t.id !== trackId) return t;
-            const prevBusId = t.sendSlots[slotIndex];
-            const sendSlots = [...t.sendSlots];
-            sendSlots[slotIndex] = busId;
-            const sends = { ...t.sends };
-            if (prevBusId && !sendSlots.includes(prevBusId)) {
-              sends[prevBusId] = 0;
-            }
-            if (busId && (sends[busId] ?? 0) < 0.05) {
-              sends[busId] = 0.28;
-            }
-            return { ...t, sendSlots, sends };
+            const bypassed = [...(t.insertBypassed ?? [false, false, false, false, false, false])];
+            while (bypassed.length < 6) bypassed.push(false);
+            const nextBypassed = !bypassed[slotIndex];
+            bypassed[slotIndex] = nextBypassed;
+            const pluginId = t.insertSlots[slotIndex];
+            const nextFx = { ...t.fx };
+            const nextEq = { ...t.eq };
+            if (pluginId === 'eq') nextEq.enabled = !nextBypassed;
+            if (pluginId === 'rnnoise') nextFx.enhanceVoiceBypass = nextBypassed;
+            if (pluginId === 'saturation') nextFx.saturationEnabled = !nextBypassed;
+            if (pluginId === 'limiter') nextFx.limiterEnabled = !nextBypassed;
+            if (pluginId === 'deEsser') nextFx.deEsserEnabled = !nextBypassed;
+            if (pluginId === 'noiseGate') nextFx.noiseGateEnabled = !nextBypassed;
+            return { ...t, insertBypassed: bypassed, fx: nextFx, eq: nextEq };
+          }),
+        }),
+        false,
+      );
+    },
+    [commitState],
+  );
+
+  const handleMoveTrackInsertSlot = useCallback(
+    (trackId: string, slotIndex: number, dir: -1 | 1) => {
+      commitState(
+        (prev) => ({
+          ...prev,
+          tracks: prev.tracks.map((t) => {
+            if (t.id !== trackId) return t;
+            const targetIdx = slotIndex + dir;
+            if (targetIdx < 0 || targetIdx >= 6) return t;
+            const slots = [...t.insertSlots];
+            while (slots.length < 6) slots.push(null);
+            const bypassed = [...(t.insertBypassed ?? [false, false, false, false, false, false])];
+            while (bypassed.length < 6) bypassed.push(false);
+            [slots[slotIndex], slots[targetIdx]] = [slots[targetIdx], slots[slotIndex]];
+            [bypassed[slotIndex], bypassed[targetIdx]] = [bypassed[targetIdx], bypassed[slotIndex]];
+            return { ...t, insertSlots: slots, insertBypassed: bypassed };
           }),
         }),
         true,
-        busId ? `Route Send to ${busId}` : 'Clear Send Slot',
+        'Reorder Insert Slot',
       );
     },
     [commitState],
@@ -1545,23 +1584,30 @@ export default function AudioPage() {
               tracks={state.tracks}
               buses={state.buses}
               selectedTrackId={selectedTrack?.id ?? null}
+              focusRequestSeq={mixerFocusSeq}
               trackLevels={trackLevels}
+              trackStereoLevels={trackStereoLevels}
               masterVolumeDb={state.masterVolumeDb}
               masterLevel={masterLevel}
+              masterStereoLevel={masterStereoLevel}
               masterLoudness={masterLoudness}
-              onSelectTrack={(id) => setSelectedTrackId(id)}
+              onSelectTrack={(id, openDetails) => {
+                setSelectedTrackId(id);
+                if (openDetails) setDetailsOpen(true);
+              }}
               onToggleMute={(id) => updateTrack(id, (t) => ({ ...t, muted: !t.muted }))}
               onToggleSolo={(id) => updateTrack(id, (t) => ({ ...t, solo: !t.solo }))}
-              onToggleInputMonitor={(id) =>
-                updateTrack(id, (t) => ({ ...t, inputMonitor: !t.inputMonitor }), false)
+              onTogglePfl={(id) => updateTrack(id, (t) => ({ ...t, pfl: !t.pfl }), false)}
+              onTogglePhaseInvert={(id) =>
+                updateTrack(id, (t) => ({ ...t, phaseInvert: !t.phaseInvert }), false)
+              }
+              onToggleTrackVisibility={(id) =>
+                updateTrack(id, (t) => ({ ...t, hiddenInMixer: !t.hiddenInMixer }), false)
               }
               onChangeTrackVolume={(id, volumeDb) =>
                 updateTrack(id, (t) => ({ ...t, volumeDb }), false)
               }
               onChangeTrackPan={(id, pan) => updateTrack(id, (t) => ({ ...t, pan }), false)}
-              onChangeTrackSpatialMode={(id, spatialMode: SpatialMode) =>
-                updateTrack(id, (t) => ({ ...t, spatialMode }))
-              }
               onUpdateTrackSpatialPos={(id, spatialPos: SpatialPosition) =>
                 updateTrack(id, (t) => ({ ...t, spatialPos, pan: spatialPos.x }), false)
               }
@@ -1569,7 +1615,8 @@ export default function AudioPage() {
                 updateTrack(id, (t) => ({ ...t, ...patch }), false)
               }
               onSetTrackInsertSlot={handleSetTrackInsertSlot}
-              onSetTrackSendSlot={handleSetTrackSendSlot}
+              onToggleTrackInsertBypass={handleToggleTrackInsertBypass}
+              onMoveTrackInsertSlot={handleMoveTrackInsertSlot}
               onChangeTrackSendLevel={(id, busId, level) =>
                 updateTrack(
                   id,
@@ -1585,7 +1632,14 @@ export default function AudioPage() {
                 setEqTargetMode('track');
                 setActiveTab('eq');
               }}
-              onUpdateBus={handleUpdateBus}
+              onOpenMasterEq={() => {
+                setEqTargetMode('master');
+                setActiveTab('eq');
+              }}
+              onOpenTrackDetails={(trackId) => {
+                setSelectedTrackId(trackId);
+                setDetailsOpen(true);
+              }}
               onChangeMasterVolume={(db) =>
                 commitState((prev) => ({ ...prev, masterVolumeDb: db }), false)
               }
@@ -1799,6 +1853,15 @@ export default function AudioPage() {
             currentTimeSec={currentTimeSec}
             open={detailsOpen}
             enhanceVoiceStatus={enhanceVoiceStatus}
+            trackStereoLevel={
+              selectedTrack
+                ? (trackStereoLevels[selectedTrack.id] ?? {
+                    l: trackLevels[selectedTrack.id] ?? 0,
+                    r: (trackLevels[selectedTrack.id] ?? 0) * 0.95,
+                  })
+                : undefined
+            }
+            mixerOpen={activeTab === 'mixer'}
             onClose={() => setDetailsOpen(false)}
             onChangeVolume={(volumeDb) => {
               if (!selectedTrack) return;
@@ -1807,6 +1870,18 @@ export default function AudioPage() {
             onChangePan={(pan) => {
               if (!selectedTrack) return;
               updateTrack(selectedTrack.id, (t) => ({ ...t, pan }), false);
+            }}
+            onToggleMute={() => {
+              if (!selectedTrack) return;
+              updateTrack(selectedTrack.id, (t) => ({ ...t, muted: !t.muted }));
+            }}
+            onToggleSolo={() => {
+              if (!selectedTrack) return;
+              updateTrack(selectedTrack.id, (t) => ({ ...t, solo: !t.solo }));
+            }}
+            onTogglePfl={() => {
+              if (!selectedTrack) return;
+              updateTrack(selectedTrack.id, (t) => ({ ...t, pfl: !t.pfl }), false);
             }}
             onChangeFx={(patch) => {
               if (!selectedTrack) return;
@@ -1831,6 +1906,11 @@ export default function AudioPage() {
               setActiveTab('eq');
             }}
             onOpenEffectsDrawer={() => setActiveTab('effects')}
+            onOpenMixer={(trackId) => {
+              setSelectedTrackId(trackId);
+              setActiveTab('mixer');
+              setMixerFocusSeq((seq) => seq + 1);
+            }}
           />
         )}
       </div>

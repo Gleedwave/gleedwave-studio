@@ -496,6 +496,8 @@ interface LiveTrackStrip {
   input: AudioNode;
   output: AudioNode;
   analyser: AnalyserNode;
+  analyserL: AnalyserNode;
+  analyserR: AnalyserNode;
   trackGain: GainNode;
   panner: StereoPannerNode | null;
   sidechainGain: GainNode;
@@ -627,6 +629,14 @@ function createLiveTrackStrip(
   analyser.fftSize = 2048;
   analyser.smoothingTimeConstant = 0.78;
 
+  const meterSplitter = ctx.createChannelSplitter(2);
+  const analyserL = ctx.createAnalyser();
+  analyserL.fftSize = 512;
+  analyserL.smoothingTimeConstant = 0.72;
+  const analyserR = ctx.createAnalyser();
+  analyserR.fftSize = 512;
+  analyserR.smoothingTimeConstant = 0.72;
+
   // Wire serial chain: [RNNoise] -> EQ -> [Gate] -> DeEsser -> Comp -> SidechainGain -> Saturation -> Widener -> Parallel FX -> Limiter -> (Bed StereoPan | Object HRTF 3D Pan) -> Gain -> MuteGain -> Analyser
   const stripInput: AudioNode = rnnoiseNode ?? eqChain.input;
   if (rnnoiseNode) {
@@ -685,6 +695,9 @@ function createLiveTrackStrip(
   }
   trackGain.connect(muteGain);
   muteGain.connect(analyser);
+  muteGain.connect(meterSplitter);
+  meterSplitter.connect(analyserL, 0);
+  meterSplitter.connect(analyserR, 1);
 
   // Per-track Sends to Buses
   const sendGains = new Map<string, GainNode>();
@@ -779,7 +792,9 @@ function createLiveTrackStrip(
   const update = (nextTrack: DawTrack, isAudible: boolean, now: number) => {
     eqChain.update(nextTrack.eq, now);
     applyFx(nextTrack.fx, now);
-    const gainVal = isAudible ? dbToLinear(nextTrack.volumeDb) : 0;
+    const polarity = nextTrack.phaseInvert ? -1 : 1;
+    const baseGain = nextTrack.pfl ? 1 : dbToLinear(nextTrack.volumeDb);
+    const gainVal = isAudible ? baseGain * polarity : 0;
     trackGain.gain.setTargetAtTime(gainVal, now, 0.015);
     if (panner) {
       panner.pan.setTargetAtTime(Math.max(-1, Math.min(1, nextTrack.pan)), now, 0.015);
@@ -869,6 +884,8 @@ function createLiveTrackStrip(
     input: stripInput,
     output: analyser,
     analyser,
+    analyserL,
+    analyserR,
     trackGain,
     panner,
     sidechainGain,
@@ -893,6 +910,9 @@ function createLiveTrackStrip(
       eqChain.dispose();
       try {
         analyser.disconnect();
+        meterSplitter.disconnect();
+        analyserL.disconnect();
+        analyserR.disconnect();
       } catch {
         // ignore
       }
@@ -901,6 +921,8 @@ function createLiveTrackStrip(
 }
 
 export function isTrackAudible(track: DawTrack, allTracks: DawTrack[]): boolean {
+  const anyPfl = allTracks.some((t) => Boolean(t.pfl));
+  if (anyPfl) return Boolean(track.pfl);
   if (track.muted) return false;
   const anySolo = allTracks.some((t) => t.solo);
   if (anySolo && !track.solo) return false;
@@ -1064,6 +1086,8 @@ export class AudioDawEngine {
   private masterGain: GainNode | null = null;
   private masterEq: LiveEqNodes | null = null;
   private masterAnalyser: AnalyserNode | null = null;
+  private masterAnalyserL: AnalyserNode | null = null;
+  private masterAnalyserR: AnalyserNode | null = null;
   private activeSources: AudioBufferSourceNode[] = [];
   private activeStrips = new Map<string, LiveTrackStrip>();
   private activeBuses = new Map<string, LiveBusStrip>();
@@ -1116,8 +1140,19 @@ export class AudioDawEngine {
       this.masterAnalyser.fftSize = 2048;
       this.masterAnalyser.smoothingTimeConstant = 0.78;
 
+      const masterSplitter = this.ctx.createChannelSplitter(2);
+      this.masterAnalyserL = this.ctx.createAnalyser();
+      this.masterAnalyserL.fftSize = 512;
+      this.masterAnalyserL.smoothingTimeConstant = 0.72;
+      this.masterAnalyserR = this.ctx.createAnalyser();
+      this.masterAnalyserR.fftSize = 512;
+      this.masterAnalyserR.smoothingTimeConstant = 0.72;
+
       this.masterGain.connect(this.masterEq.input);
       this.masterEq.output.connect(this.masterAnalyser);
+      this.masterEq.output.connect(masterSplitter);
+      masterSplitter.connect(this.masterAnalyserL, 0);
+      masterSplitter.connect(this.masterAnalyserR, 1);
       this.masterAnalyser.connect(this.ctx.destination);
     }
     if (this.ctx.state === 'suspended') {
@@ -1250,6 +1285,13 @@ export class AudioDawEngine {
     return this.readPeakFromAnalyser(this.masterAnalyser);
   }
 
+  getMasterStereoLevel(): { l: number; r: number } {
+    return {
+      l: this.readPeakFromAnalyser(this.masterAnalyserL ?? this.masterAnalyser),
+      r: this.readPeakFromAnalyser(this.masterAnalyserR ?? this.masterAnalyser),
+    };
+  }
+
   getMasterLoudness(): { lufs: number; truePeakDb: number } {
     if (!this.masterAnalyser || !this.isPlayingState) {
       return { lufs: -60, truePeakDb: -60 };
@@ -1262,6 +1304,17 @@ export class AudioDawEngine {
     const out: Record<string, number> = {};
     for (const [id, strip] of this.activeStrips.entries()) {
       out[id] = this.readPeakFromAnalyser(strip.analyser);
+    }
+    return out;
+  }
+
+  getTrackStereoLevels(): Record<string, { l: number; r: number }> {
+    const out: Record<string, { l: number; r: number }> = {};
+    for (const [id, strip] of this.activeStrips.entries()) {
+      out[id] = {
+        l: this.readPeakFromAnalyser(strip.analyserL),
+        r: this.readPeakFromAnalyser(strip.analyserR),
+      };
     }
     return out;
   }
