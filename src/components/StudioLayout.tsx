@@ -144,9 +144,14 @@ export function StudioLayout() {
     : displayProjects.slice(0, RECENT_COLLAPSED_COUNT);
 
   const isBrainRoute = location.pathname === '/brain';
+  const isPhotoRoute = location.pathname.startsWith('/photo');
 
   return (
-    <div className={`studio-shell ${collapsed ? 'sidebar-collapsed' : ''}`}>
+    <div
+      className={`studio-shell ${collapsed ? 'sidebar-collapsed' : ''} ${
+        isPhotoRoute ? 'studio-shell-photo' : ''
+      }`}
+    >
       {mobileSidebarOpen && (
         <div
           className="sidebar-backdrop"

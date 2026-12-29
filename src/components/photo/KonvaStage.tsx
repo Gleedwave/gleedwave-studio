@@ -130,6 +130,8 @@ interface KonvaStageProps {
   onDropFiles: (files: FileList) => void;
   onUploadImageClick?: () => void;
   onOpenStockPhotos?: () => void;
+  mobileMode?: boolean;
+  onPressHoldBeforeChange?: (holding: boolean) => void;
 }
 
 function createCheckerPatternCanvas(theme: CanvasTheme): HTMLCanvasElement | null {
@@ -655,6 +657,8 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
     onDropFiles,
     onUploadImageClick,
     onOpenStockPhotos,
+    mobileMode = false,
+    onPressHoldBeforeChange,
   },
   ref,
 ) {
@@ -705,6 +709,37 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
     panY: number;
   } | null>(null);
 
+  // Mobile gesture refs (pinch-zoom, 2-finger pan, double-tap fit/zoom, press-and-hold original)
+  const userTransformedRef = useRef(false);
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchStartRef = useRef<{
+    dist: number;
+    midX: number;
+    midY: number;
+    zoom: number;
+    panX: number;
+    panY: number;
+    centerX: number;
+    centerY: number;
+  } | null>(null);
+  const singleTouchStartRef = useRef<{
+    pointerId: number;
+    x: number;
+    y: number;
+    time: number;
+    moved: boolean;
+    panX: number;
+    panY: number;
+    didPan: boolean;
+  } | null>(null);
+  const holdTimerRef = useRef<number | null>(null);
+  const isHoldBeforeRef = useRef(false);
+  const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  const panRef = useRef(pan);
+  panRef.current = pan;
+
   const checkerCanvas = useMemo(() => createCheckerPatternCanvas(theme), [theme]);
 
   const registerNode = useCallback((id: string, node: Konva.Group | null) => {
@@ -713,6 +748,17 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
   }, []);
 
   const didFitRef = useRef(false);
+
+  const computeFitZoom = useCallback(
+    (vw: number, vh: number, targetW = docWidth, targetH = docHeight) => {
+      const pad = mobileMode ? 16 : 56;
+      const availW = Math.max(80, vw - pad);
+      const availH = Math.max(80, vh - pad);
+      const nextZoom = Math.min(availW / Math.max(1, targetW), availH / Math.max(1, targetH), 1);
+      return Math.max(0.12, Math.min(4, Number(nextZoom.toFixed(3))));
+    },
+    [docWidth, docHeight, mobileMode],
+  );
 
   // Load magic wand overlay preview image
   useEffect(() => {
@@ -742,17 +788,9 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
         const vw = Math.floor(rect.width);
         const vh = Math.floor(rect.height);
         setViewportSize({ width: vw, height: vh });
-        if (!didFitRef.current) {
+        if (!didFitRef.current || (mobileMode && !userTransformedRef.current)) {
           didFitRef.current = true;
-          const pad = 56;
-          const availW = Math.max(160, vw - pad);
-          const availH = Math.max(160, vh - pad);
-          const nextZoom = Math.min(
-            availW / Math.max(1, docWidth),
-            availH / Math.max(1, docHeight),
-            1,
-          );
-          setZoom(Math.max(0.15, Math.min(4, Number(nextZoom.toFixed(3)))));
+          setZoom(computeFitZoom(vw, vh, docWidth, docHeight));
           setPan({ x: 0, y: 0 });
         }
       }
@@ -761,21 +799,18 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
     const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [docWidth, docHeight]);
+  }, [docWidth, docHeight, mobileMode, computeFitZoom]);
 
   const fitToScreen = useCallback(
     (targetW = docWidth, targetH = docHeight) => {
       const el = containerRef.current;
       const vw = el?.clientWidth || viewportSize.width;
       const vh = el?.clientHeight || viewportSize.height;
-      const pad = 56;
-      const availW = Math.max(160, vw - pad);
-      const availH = Math.max(160, vh - pad);
-      const nextZoom = Math.min(availW / Math.max(1, targetW), availH / Math.max(1, targetH), 1);
-      setZoom(Math.max(0.15, Math.min(4, Number(nextZoom.toFixed(3)))));
+      userTransformedRef.current = false;
+      setZoom(computeFitZoom(vw, vh, targetW, targetH));
       setPan({ x: 0, y: 0 });
     },
-    [docWidth, docHeight, viewportSize.width, viewportSize.height],
+    [docWidth, docHeight, viewportSize.width, viewportSize.height, computeFitZoom],
   );
 
   const artboardX = Math.round((viewportSize.width - docWidth * zoom) / 2 + pan.x);
@@ -821,7 +856,7 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
     return null;
   }, [selectedLayer, layers]);
 
-  const isSelectTool = activeTool === 'select' && !cropRect;
+  const isSelectTool = !mobileMode && activeTool === 'select' && !cropRect;
   const isPanMode = spacePressed || activeTool === 'pan';
 
   // Compute effective global adjustments including any visible Adjustment Layers
@@ -1442,11 +1477,97 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
       activeTool === 'spot-heal' ||
       activeTool === 'clone-stamp' ||
       activeTool === 'magic-wand' ||
+      activeTool === 'mask-brush' ||
+      activeTool === 'wb-eyedropper' ||
+      activeTool === 'mask-color-picker' ||
       activeTool === 'layer-mask-brush' ||
       activeTool === 'layer-mask-eraser' ||
       activeTool === 'skin-smooth-brush');
 
+  const clearHoldBefore = useCallback(() => {
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    if (isHoldBeforeRef.current) {
+      isHoldBeforeRef.current = false;
+      onPressHoldBeforeChange?.(false);
+    }
+  }, [onPressHoldBeforeChange]);
+
+  useEffect(() => {
+    return () => {
+      if (holdTimerRef.current !== null) {
+        window.clearTimeout(holdTimerRef.current);
+      }
+    };
+  }, []);
+
   const handleContainerPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement;
+    const hitOverlayControl = Boolean(
+      target.closest('.photo-stage-hud') ||
+        target.closest('.photo-crop-floating-bar') ||
+        target.closest('.photo-crop-box') ||
+        target.closest('.photo-crop-handle') ||
+        target.closest('.lr-mask-overlay'),
+    );
+
+    if (mobileMode && !hitOverlayControl) {
+      activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      // 2-finger pinch-to-zoom & two-finger pan
+      if (activePointersRef.current.size === 2) {
+        clearHoldBefore();
+        singleTouchStartRef.current = null;
+        const pts = [...activePointersRef.current.values()];
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        const midX = (pts[0].x + pts[1].x) / 2;
+        const midY = (pts[0].y + pts[1].y) / 2;
+        const rect = containerRef.current?.getBoundingClientRect();
+        pinchStartRef.current = {
+          dist: Math.max(8, dist),
+          midX,
+          midY,
+          zoom: zoomRef.current,
+          panX: panRef.current.x,
+          panY: panRef.current.y,
+          centerX: rect ? rect.left + rect.width / 2 : viewportSize.width / 2,
+          centerY: rect ? rect.top + rect.height / 2 : viewportSize.height / 2,
+        };
+        if (retouchCanvasRef.current || retouchLayerIdRef.current) {
+          finishRetouch();
+        }
+        return;
+      }
+
+      if (activePointersRef.current.size === 1 && !isRetouchTool && !cropRect) {
+        singleTouchStartRef.current = {
+          pointerId: e.pointerId,
+          x: e.clientX,
+          y: e.clientY,
+          time: Date.now(),
+          moved: false,
+          panX: panRef.current.x,
+          panY: panRef.current.y,
+          didPan: false,
+        };
+        clearHoldBefore();
+        holdTimerRef.current = window.setTimeout(() => {
+          holdTimerRef.current = null;
+          if (
+            singleTouchStartRef.current &&
+            !singleTouchStartRef.current.moved &&
+            activePointersRef.current.size === 1
+          ) {
+            isHoldBeforeRef.current = true;
+            onPressHoldBeforeChange?.(true);
+          }
+        }, 260);
+        return;
+      }
+    }
+
     if (isPanMode || e.button === 1) {
       e.preventDefault();
       setIsPanning(true);
@@ -1459,7 +1580,6 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
       return;
     }
     if (isRetouchTool && e.button === 0) {
-      const target = e.target as HTMLElement;
       if (target.closest('.photo-stage-hud') || target.closest('.photo-crop-floating-bar')) {
         return;
       }
@@ -1468,6 +1588,48 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
   };
 
   const handleContainerPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (mobileMode && activePointersRef.current.has(e.pointerId)) {
+      activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (activePointersRef.current.size >= 2 && pinchStartRef.current) {
+        const pts = [...activePointersRef.current.values()];
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        const midX = (pts[0].x + pts[1].x) / 2;
+        const midY = (pts[0].y + pts[1].y) / 2;
+        const start = pinchStartRef.current;
+        const nextZoom = Math.max(
+          0.12,
+          Math.min(5, Number((start.zoom * (dist / start.dist)).toFixed(3))),
+        );
+        const scaleRatio = nextZoom / Math.max(0.05, start.zoom);
+        const ox = start.midX - start.centerX;
+        const oy = start.midY - start.centerY;
+        const nextPanX = start.panX * scaleRatio + (1 - scaleRatio) * ox + (midX - start.midX);
+        const nextPanY = start.panY * scaleRatio + (1 - scaleRatio) * oy + (midY - start.midY);
+        userTransformedRef.current = true;
+        setZoom(nextZoom);
+        setPan({ x: Math.round(nextPanX), y: Math.round(nextPanY) });
+        return;
+      }
+
+      const st = singleTouchStartRef.current;
+      if (st && st.pointerId === e.pointerId && !isRetouchTool && !cropRect) {
+        const dx = e.clientX - st.x;
+        const dy = e.clientY - st.y;
+        if (Math.hypot(dx, dy) > 8) {
+          st.moved = true;
+          clearHoldBefore();
+          const fitZ = computeFitZoom(viewportSize.width, viewportSize.height);
+          if (zoomRef.current > fitZ * 1.04) {
+            st.didPan = true;
+            userTransformedRef.current = true;
+            setPan({ x: Math.round(st.panX + dx), y: Math.round(st.panY + dy) });
+          }
+        }
+        return;
+      }
+    }
+
     if (panStartRef.current) {
       const dx = e.clientX - panStartRef.current.clientX;
       const dy = e.clientY - panStartRef.current.clientY;
@@ -1477,17 +1639,68 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
       });
       return;
     }
-    if (retouchCanvasRef.current) {
+    if (retouchCanvasRef.current || retouchLayerIdRef.current) {
       moveRetouchAt(e.clientX, e.clientY);
     }
   };
 
-  const handleContainerPointerUp = () => {
+  const handleContainerPointerUp = (e?: React.PointerEvent<HTMLDivElement>) => {
+    if (mobileMode && e) {
+      const wasHoldBefore = isHoldBeforeRef.current;
+      clearHoldBefore();
+      activePointersRef.current.delete(e.pointerId);
+      if (activePointersRef.current.size < 2) {
+        pinchStartRef.current = null;
+      }
+      const st = singleTouchStartRef.current;
+      if (st && st.pointerId === e.pointerId) {
+        singleTouchStartRef.current = null;
+        const elapsed = Date.now() - st.time;
+        // Double-tap to toggle Fit / 2x Zoom
+        if (!wasHoldBefore && !st.moved && !st.didPan && elapsed < 260 && !isRetouchTool && !cropRect) {
+          const now = Date.now();
+          const prevTap = lastTapRef.current;
+          if (
+            prevTap &&
+            now - prevTap.time < 320 &&
+            Math.hypot(e.clientX - prevTap.x, e.clientY - prevTap.y) < 42
+          ) {
+            lastTapRef.current = null;
+            const fitZ = computeFitZoom(viewportSize.width, viewportSize.height);
+            if (zoomRef.current > fitZ * 1.15) {
+              fitToScreen();
+            } else {
+              const targetZoom = Math.min(4, Math.max(fitZ * 2.1, 1.35));
+              const rect = containerRef.current?.getBoundingClientRect();
+              const cx = rect ? rect.left + rect.width / 2 : viewportSize.width / 2;
+              const cy = rect ? rect.top + rect.height / 2 : viewportSize.height / 2;
+              const scaleRatio = targetZoom / Math.max(0.05, zoomRef.current);
+              const ox = e.clientX - cx;
+              const oy = e.clientY - cy;
+              userTransformedRef.current = true;
+              setZoom(Number(targetZoom.toFixed(3)));
+              setPan({
+                x: Math.round(panRef.current.x * scaleRatio + (1 - scaleRatio) * ox),
+                y: Math.round(panRef.current.y * scaleRatio + (1 - scaleRatio) * oy),
+              });
+            }
+          } else {
+            lastTapRef.current = { time: now, x: e.clientX, y: e.clientY };
+          }
+        }
+      }
+    } else if (mobileMode) {
+      clearHoldBefore();
+      activePointersRef.current.clear();
+      pinchStartRef.current = null;
+      singleTouchStartRef.current = null;
+    }
+
     if (panStartRef.current) {
       panStartRef.current = null;
       setIsPanning(false);
     }
-    if (retouchCanvasRef.current) {
+    if (retouchCanvasRef.current || retouchLayerIdRef.current) {
       finishRetouch();
     }
   };
@@ -1522,11 +1735,14 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
   return (
     <div
       ref={containerRef}
-      className={`photo-stage-viewport ${isPanMode || isPanning ? 'is-panning' : ''} ${isRetouchTool ? 'is-retouching' : ''}`}
+      className={`photo-stage-viewport ${mobileMode ? 'is-mobile-stage' : ''} ${isPanMode || isPanning ? 'is-panning' : ''} ${isRetouchTool ? 'is-retouching' : ''}`}
       onPointerDown={handleContainerPointerDown}
       onPointerMove={handleContainerPointerMove}
-      onPointerUp={handleContainerPointerUp}
-      onPointerLeave={handleContainerPointerUp}
+      onPointerUp={(e) => handleContainerPointerUp(e)}
+      onPointerCancel={(e) => handleContainerPointerUp(e)}
+      onPointerLeave={() => {
+        if (!mobileMode) handleContainerPointerUp();
+      }}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
@@ -1537,7 +1753,7 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
         height={viewportSize.height}
         onWheel={handleWheel}
         onMouseDown={(e) => {
-          if (isPanMode || isRetouchTool || cropRect || e.evt.button === 1) return;
+          if (mobileMode || isPanMode || isRetouchTool || cropRect || e.evt.button === 1) return;
           const clickedOnEmpty =
             e.target === e.target.getStage() ||
             e.target.name() === 'artboard-backdrop' ||
@@ -1902,31 +2118,33 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
             ))}
           </div>
 
-          {/* Floating Apply / Cancel bar */}
-          <div
-            className="photo-crop-floating-bar"
-            style={{
-              left: Math.max(8, cropRect.x * zoom + (cropRect.width * zoom) / 2),
-              top: Math.min(docHeight * zoom + 12, (cropRect.y + cropRect.height) * zoom + 12),
-            }}
-          >
-            <button
-              id="photo-stage-crop-apply"
-              type="button"
-              className="photo-crop-bar-btn primary"
-              onClick={onApplyCrop}
+          {/* Floating Apply / Cancel bar (desktop only; mobile uses bottom contextual strip) */}
+          {!mobileMode && (
+            <div
+              className="photo-crop-floating-bar"
+              style={{
+                left: Math.max(8, cropRect.x * zoom + (cropRect.width * zoom) / 2),
+                top: Math.min(docHeight * zoom + 12, (cropRect.y + cropRect.height) * zoom + 12),
+              }}
             >
-              <Check size={13} /> Apply Crop
-            </button>
-            <button
-              id="photo-stage-crop-cancel"
-              type="button"
-              className="photo-crop-bar-btn"
-              onClick={onCancelCrop}
-            >
-              <X size={13} /> Cancel
-            </button>
-          </div>
+              <button
+                id="photo-stage-crop-apply"
+                type="button"
+                className="photo-crop-bar-btn primary"
+                onClick={onApplyCrop}
+              >
+                <Check size={13} /> Apply Crop
+              </button>
+              <button
+                id="photo-stage-crop-cancel"
+                type="button"
+                className="photo-crop-bar-btn"
+                onClick={onCancelCrop}
+              >
+                <X size={13} /> Cancel
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -2009,89 +2227,91 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
         </div>
       )}
 
-      {/* Bottom Canvas Status Bar */}
-      <div className="photo-stage-hud" role="toolbar" aria-label="Canvas status bar">
-        <button
-          id="photo-hud-dim-btn"
-          type="button"
-          className="photo-hud-dim mono"
-          onClick={onOpenResize}
-          title="Click to resize canvas"
-        >
-          {docWidth} × {docHeight}px
-        </button>
-        <div className="photo-hud-sep" />
-        <button
-          id="photo-snap-toggle"
-          type="button"
-          className={`photo-hud-btn ${snapEnabled ? 'active' : ''}`}
-          onClick={onToggleSnap}
-          title="Toggle magnetic snap guides"
-        >
-          <Magnet size={13} />
-          <span>Snap</span>
-        </button>
-        <button
-          id="photo-grid-toggle"
-          type="button"
-          className={`photo-hud-btn ${showGrid ? 'active' : ''}`}
-          onClick={onToggleGrid}
-          title="Toggle rule-of-thirds grid"
-        >
-          <Grid3x3 size={13} />
-          <span>Grid</span>
-        </button>
-        <button
-          id="photo-pan-toggle"
-          type="button"
-          className={`photo-hud-btn ${activeTool === 'pan' ? 'active' : ''}`}
-          onClick={onTogglePanTool}
-          title="Hand / Pan tool (or hold Space)"
-        >
-          <Hand size={13} />
-          <span>Pan</span>
-        </button>
-        <div className="photo-hud-sep" />
-        <button
-          type="button"
-          className="photo-hud-icon"
-          onClick={() => setZoom((z) => Math.max(0.15, Number((z / 1.15).toFixed(3))))}
-          title="Zoom out"
-          aria-label="Zoom out"
-        >
-          <ZoomOut size={13} />
-        </button>
-        <button
-          type="button"
-          className="photo-hud-zoom mono"
-          onClick={() => {
-            setZoom(1);
-            setPan({ x: 0, y: 0 });
-          }}
-          title="Reset to 100%"
-        >
-          {Math.round(zoom * 100)}%
-        </button>
-        <button
-          type="button"
-          className="photo-hud-icon"
-          onClick={() => setZoom((z) => Math.min(4, Number((z * 1.15).toFixed(3))))}
-          title="Zoom in"
-          aria-label="Zoom in"
-        >
-          <ZoomIn size={13} />
-        </button>
-        <button
-          id="photo-fit-btn"
-          type="button"
-          className="photo-hud-icon"
-          onClick={() => fitToScreen()}
-          title="Fit canvas to viewport (0)"
-          aria-label="Fit canvas to viewport"
-        >
-          <Maximize2 size={13} />
-        </button>
-      </div>
+      {/* Bottom Canvas Status Bar (desktop only; zero floating HUD badges in mobileMode) */}
+      {!mobileMode && (
+        <div className="photo-stage-hud" role="toolbar" aria-label="Canvas status bar">
+          <button
+            id="photo-hud-dim-btn"
+            type="button"
+            className="photo-hud-dim mono"
+            onClick={onOpenResize}
+            title="Click to resize canvas"
+          >
+            {docWidth} × {docHeight}px
+          </button>
+          <div className="photo-hud-sep" />
+          <button
+            id="photo-snap-toggle"
+            type="button"
+            className={`photo-hud-btn ${snapEnabled ? 'active' : ''}`}
+            onClick={onToggleSnap}
+            title="Toggle magnetic snap guides"
+          >
+            <Magnet size={13} />
+            <span>Snap</span>
+          </button>
+          <button
+            id="photo-grid-toggle"
+            type="button"
+            className={`photo-hud-btn ${showGrid ? 'active' : ''}`}
+            onClick={onToggleGrid}
+            title="Toggle rule-of-thirds grid"
+          >
+            <Grid3x3 size={13} />
+            <span>Grid</span>
+          </button>
+          <button
+            id="photo-pan-toggle"
+            type="button"
+            className={`photo-hud-btn ${activeTool === 'pan' ? 'active' : ''}`}
+            onClick={onTogglePanTool}
+            title="Hand / Pan tool (or hold Space)"
+          >
+            <Hand size={13} />
+            <span>Pan</span>
+          </button>
+          <div className="photo-hud-sep" />
+          <button
+            type="button"
+            className="photo-hud-icon"
+            onClick={() => setZoom((z) => Math.max(0.15, Number((z / 1.15).toFixed(3))))}
+            title="Zoom out"
+            aria-label="Zoom out"
+          >
+            <ZoomOut size={13} />
+          </button>
+          <button
+            type="button"
+            className="photo-hud-zoom mono"
+            onClick={() => {
+              setZoom(1);
+              setPan({ x: 0, y: 0 });
+            }}
+            title="Reset to 100%"
+          >
+            {Math.round(zoom * 100)}%
+          </button>
+          <button
+            type="button"
+            className="photo-hud-icon"
+            onClick={() => setZoom((z) => Math.min(4, Number((z * 1.15).toFixed(3))))}
+            title="Zoom in"
+            aria-label="Zoom in"
+          >
+            <ZoomIn size={13} />
+          </button>
+          <button
+            id="photo-fit-btn"
+            type="button"
+            className="photo-hud-icon"
+            onClick={() => fitToScreen()}
+            title="Fit canvas to viewport (0)"
+            aria-label="Fit canvas to viewport"
+          >
+            <Maximize2 size={13} />
+          </button>
+        </div>
+      )}
     </div>
   );
 });

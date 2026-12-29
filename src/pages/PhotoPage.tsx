@@ -100,6 +100,10 @@ import { PhotoExportModal } from '../components/photo/PhotoExportModal';
 import { PhotoFilmstrip } from '../components/photo/PhotoFilmstrip';
 import { LibraryGalleryStage } from '../components/photo/LibraryGalleryStage';
 import {
+  MobilePhotoWorkspace,
+  type MobilePhotoCategory,
+} from '../components/photo/MobilePhotoWorkspace';
+import {
   computeAutoFixAdjustments,
   computeWhiteBalanceFromSampleRgb,
 } from '../components/photo/colorEngine';
@@ -116,6 +120,9 @@ import {
 } from '../photo/photoLibrary';
 import type { TextPreset } from '../lib/textPresets';
 import '../components/photo/photoEditor.css';
+import '../components/photo/photoMobile.css';
+
+const MOBILE_PHOTO_MEDIA_QUERY = '(max-width: 767.98px), (max-width: 960px) and (max-height: 500px)';
 
 const MAX_HISTORY = 50;
 const FILMSTRIP_COLLAPSED_KEY = 'gleedwave.photo.filmstrip.collapsed.v1';
@@ -352,6 +359,23 @@ export default function PhotoPage() {
   const locationHandoffRef = useRef(false);
 
   const navigate = useNavigate();
+  const [isMobileLayout, setIsMobileLayout] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.matchMedia(MOBILE_PHOTO_MEDIA_QUERY).matches : false,
+  );
+  const [mobileActiveCategory, setMobileActiveCategory] = useState<MobilePhotoCategory | null>(
+    null,
+  );
+  const [pressHoldBefore, setPressHoldBefore] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mql = window.matchMedia(MOBILE_PHOTO_MEDIA_QUERY);
+    const onChange = (e: MediaQueryListEvent) => setIsMobileLayout(e.matches);
+    setIsMobileLayout(mql.matches);
+    mql.addEventListener('change', onChange);
+    return () => mql.removeEventListener('change', onChange);
+  }, []);
+
   const [topNavMode, setTopNavMode] = useState<'new' | 'library' | 'edit' | 'export'>('edit');
   const [leftTab, setLeftTab] = useState<PhotoLeftTab>('adjust');
   const [leftCollapsed, setLeftCollapsed] = useState(false);
@@ -2936,6 +2960,82 @@ export default function PhotoPage() {
     setProjectState,
   ]);
 
+  const stageElement = (
+    <KonvaStage
+      ref={stageRef}
+      docWidth={state.docWidth}
+      docHeight={state.docHeight}
+      backgroundColor={state.backgroundColor}
+      transparentBackground={state.transparentBackground}
+      backgroundGradient={state.backgroundGradient}
+      border={state.border}
+      layers={stageLayers}
+      selectedLayerId={state.selectedLayerId}
+      adjustments={state.adjustments}
+      bypassAdjustments={showBefore || pressHoldBefore}
+      theme={state.theme}
+      snapEnabled={state.snapEnabled}
+      showGrid={state.showGrid}
+      activeTool={activeTool}
+      brushSettings={brushSettings}
+      cloneSourcePickMode={cloneSourcePickMode}
+      onCloneSourcePicked={() => {
+        setCloneSourcePickMode(false);
+        showToast('Clone Stamp source set. Paint on canvas to clone.');
+      }}
+      magicSelection={magicSelection}
+      onMagicSelectionChange={setMagicSelection}
+      cropRect={cropRect}
+      cropAspect={cropAspect}
+      onCropRectChange={setCropRect}
+      onApplyCrop={handleApplyCrop}
+      onCancelCrop={() => setCropRect(null)}
+      straightenPreviewDeg={straightenDeg}
+      activeLocalMask={
+        (isMobileLayout ? mobileActiveCategory === 'mask' : leftTab === 'masking')
+          ? activeLocalMask
+          : null
+      }
+      showMaskOverlay={showMaskOverlay}
+      maskBrushRadius={maskBrushRadius}
+      onUpdateLocalMask={handleUpdateLocalMask}
+      onSampleWhiteBalance={handleSampleWhiteBalance}
+      onSampleMaskColor={handleSampleMaskColor}
+      onPaintMaskBrushDab={handlePaintMaskBrushDab}
+      onPaintSkinSmoothDab={handlePaintSkinSmoothDab}
+      onToggleSnap={() =>
+        setProjectState((prev) => ({ ...prev, snapEnabled: !prev.snapEnabled }))
+      }
+      onToggleGrid={() =>
+        setProjectState((prev) => ({ ...prev, showGrid: !prev.showGrid }))
+      }
+      onTogglePanTool={() =>
+        setActiveTool((cur) => (cur === 'pan' ? 'select' : 'pan'))
+      }
+      onOpenResize={() => {
+        setLeftTab('transform');
+        setLeftCollapsed(false);
+      }}
+      onSelectLayer={(id) =>
+        setProjectState((prev) => ({ ...prev, selectedLayerId: id }))
+      }
+      onBeginInteraction={beginInteraction}
+      onUpdateLayerLive={(id, patch) => handleUpdateLayer(id, patch, false)}
+      onCommitInteraction={commitInteraction}
+      onCommitLayerPatch={(id, patch) => handleUpdateLayer(id, patch, true)}
+      onCommitRetouchImage={handleCommitRetouchImage}
+      onCommitLayerMask={handleCommitLayerMask}
+      onDropFiles={(files) => void importImageFiles(files, false)}
+      onUploadImageClick={() => imageInputRef.current?.click()}
+      onOpenStockPhotos={() => {
+        setLeftTab('images');
+        setLeftCollapsed(false);
+      }}
+      mobileMode={isMobileLayout}
+      onPressHoldBeforeChange={setPressHoldBefore}
+    />
+  );
+
   return (
     <div className={`photo-pro-shell photo-ws photo-v2-slate ${state.theme}`}>
       {/* Hidden File Inputs */}
@@ -2973,6 +3073,107 @@ export default function PhotoPage() {
         style={{ display: 'none' }}
       />
 
+      {isMobileLayout ? (
+        <MobilePhotoWorkspace
+          projectName={projectName}
+          docWidth={state.docWidth}
+          docHeight={state.docHeight}
+          theme={state.theme}
+          canUndo={past.length > 0}
+          canRedo={future.length > 0}
+          showBefore={showBefore}
+          pressHoldBefore={pressHoldBefore}
+          copiedEdits={copiedEdits}
+          layers={state.layers}
+          targetImageLayer={targetImageLayer}
+          skyLayer={skyLayer}
+          colorPresets={colorPresets}
+          cropRect={cropRect}
+          cropAspect={cropAspect}
+          straightenDeg={straightenDeg}
+          activeTool={activeTool}
+          brushSettings={brushSettings}
+          cloneSourcePickMode={cloneSourcePickMode}
+          bgRemovalStatus={bgRemovalStatus}
+          skyReplaceStatus={skyReplaceStatus}
+          selectedMaskId={activeLocalMask?.id ?? null}
+          showMaskOverlay={showMaskOverlay}
+          maskBrushRadius={maskBrushRadius}
+          projectPhotos={projectPhotos}
+          activePhotoId={activePhotoId}
+          activeCategory={mobileActiveCategory}
+          onChangeActiveCategory={setMobileActiveCategory}
+          onBack={() => navigate('/')}
+          onUndo={handleUndo}
+          onRedo={handleRedo}
+          onToggleBefore={() => setShowBefore((v) => !v)}
+          onToggleTheme={() =>
+            setProjectState((prev) => ({
+              ...prev,
+              theme: prev.theme === 'dark' ? 'light' : 'dark',
+            }))
+          }
+          onOpenExport={() => setExportModalOpen(true)}
+          onImportImageClick={() => imageInputRef.current?.click()}
+          onCopyEdits={() => handleCopyEdits()}
+          onPasteEdits={() => handlePasteEdits()}
+          onResetAll={handleResetAdjustments}
+          onAutoFix={() => void handleAutoFix()}
+          onBeginEdit={beginInteraction}
+          onCommitEdit={commitInteraction}
+          onChangeAdjustment={handleChangeAdjustment}
+          onPatchAdjustments={handlePatchAdjustments}
+          onApplyColorPreset={handleApplyColorPreset}
+          onChangeLutIntensity={handleChangeLutIntensity}
+          onClearActiveLut={handleClearActiveLut}
+          onImportCubeFile={(file) => void handleImportCubeFile(file)}
+          onStartCrop={handleStartCrop}
+          onChangeCropAspect={handleChangeCropAspect}
+          onApplyCrop={handleApplyCrop}
+          onCancelCrop={() => setCropRect(null)}
+          onRotate90={handleRotate90}
+          onFlip={handleFlip}
+          onChangeStraighten={setStraightenDeg}
+          onApplyStraighten={handleApplyStraighten}
+          onUpdateSkew={handleUpdateSkew}
+          onSelectTool={(tool) => {
+            setActiveTool(tool);
+            if (tool !== 'magic-wand') setMagicSelection(null);
+          }}
+          onUpdateBrushSettings={(patch) =>
+            setBrushSettings((prev) => ({ ...prev, ...patch }))
+          }
+          onRequestCloneSourcePick={() => setCloneSourcePickMode(true)}
+          onUpdateSkinSmooth={handleUpdateSkinSmooth}
+          onCreateMask={handleCreateLocalMask}
+          onSelectMask={(id) => {
+            setSelectedMaskId(id);
+            const found = targetImageLayer?.localMasks?.find((m) => m.id === id);
+            if (found?.kind === 'brush') setActiveTool('mask-brush');
+            else if (activeTool === 'mask-brush' || activeTool === 'mask-color-picker') {
+              setActiveTool('select');
+            }
+          }}
+          onToggleMaskOverlay={() => setShowMaskOverlay((v) => !v)}
+          onUpdateMask={handleUpdateLocalMask}
+          onUpdateMaskAdjustment={handleUpdateLocalMaskAdjustment}
+          onDeleteMask={handleDeleteLocalMask}
+          onChangeMaskBrushRadius={setMaskBrushRadius}
+          onRemoveBackground={() => void handleRemoveBackground()}
+          onUpdateLayerMask={handleUpdateLayerMask}
+          onRemoveLayerMask={handleRemoveLayerMask}
+          onReplaceBackdrop={handleReplaceBackdrop}
+          onReplaceSky={(preset) => void handleReplaceSky(preset)}
+          onSelectSkyPreset={handleSelectSkyPreset}
+          onUpdateSkyConfig={handleUpdateSkyConfig}
+          onRemoveSkyLayer={handleRemoveSkyLayer}
+          onSelectProjectPhoto={handleSelectProjectPhoto}
+          onOpenStockAsBase={handleOpenStockAsBase}
+        >
+          {stageElement}
+        </MobilePhotoWorkspace>
+      ) : (
+        <>
       {/* Clean, Non-Duplicated Top Header Bar */}
       <header className="photo-v2-topbar" aria-label="Gleedwave Photo Navigation">
         <div className="photo-v2-top-left">
@@ -3303,73 +3504,7 @@ export default function PhotoPage() {
             onRestoreDeletedPhoto={handleRestoreDeletedPhoto}
           />
         ) : (
-          <KonvaStage
-            ref={stageRef}
-            docWidth={state.docWidth}
-            docHeight={state.docHeight}
-            backgroundColor={state.backgroundColor}
-            transparentBackground={state.transparentBackground}
-            backgroundGradient={state.backgroundGradient}
-            border={state.border}
-            layers={stageLayers}
-            selectedLayerId={state.selectedLayerId}
-            adjustments={state.adjustments}
-            bypassAdjustments={showBefore}
-            theme={state.theme}
-            snapEnabled={state.snapEnabled}
-            showGrid={state.showGrid}
-            activeTool={activeTool}
-            brushSettings={brushSettings}
-            cloneSourcePickMode={cloneSourcePickMode}
-            onCloneSourcePicked={() => {
-              setCloneSourcePickMode(false);
-              showToast('Clone Stamp source set. Paint on canvas to clone.');
-            }}
-            magicSelection={magicSelection}
-            onMagicSelectionChange={setMagicSelection}
-            cropRect={cropRect}
-            cropAspect={cropAspect}
-            onCropRectChange={setCropRect}
-            onApplyCrop={handleApplyCrop}
-            onCancelCrop={() => setCropRect(null)}
-            straightenPreviewDeg={straightenDeg}
-            activeLocalMask={leftTab === 'masking' ? activeLocalMask : null}
-            showMaskOverlay={showMaskOverlay}
-            maskBrushRadius={maskBrushRadius}
-            onUpdateLocalMask={handleUpdateLocalMask}
-            onSampleWhiteBalance={handleSampleWhiteBalance}
-            onSampleMaskColor={handleSampleMaskColor}
-            onPaintMaskBrushDab={handlePaintMaskBrushDab}
-            onPaintSkinSmoothDab={handlePaintSkinSmoothDab}
-            onToggleSnap={() =>
-              setProjectState((prev) => ({ ...prev, snapEnabled: !prev.snapEnabled }))
-            }
-            onToggleGrid={() =>
-              setProjectState((prev) => ({ ...prev, showGrid: !prev.showGrid }))
-            }
-            onTogglePanTool={() =>
-              setActiveTool((cur) => (cur === 'pan' ? 'select' : 'pan'))
-            }
-            onOpenResize={() => {
-              setLeftTab('transform');
-              setLeftCollapsed(false);
-            }}
-            onSelectLayer={(id) =>
-              setProjectState((prev) => ({ ...prev, selectedLayerId: id }))
-            }
-            onBeginInteraction={beginInteraction}
-            onUpdateLayerLive={(id, patch) => handleUpdateLayer(id, patch, false)}
-            onCommitInteraction={commitInteraction}
-            onCommitLayerPatch={(id, patch) => handleUpdateLayer(id, patch, true)}
-            onCommitRetouchImage={handleCommitRetouchImage}
-            onCommitLayerMask={handleCommitLayerMask}
-            onDropFiles={(files) => void importImageFiles(files, false)}
-            onUploadImageClick={() => imageInputRef.current?.click()}
-            onOpenStockPhotos={() => {
-              setLeftTab('images');
-              setLeftCollapsed(false);
-            }}
-          />
+          stageElement
         )}
 
         <PropertiesPanel
@@ -3442,6 +3577,8 @@ export default function PhotoPage() {
         onSyncAllEdits={handleSyncAllEdits}
         onRemovePhoto={handleRemoveFilmstripPhoto}
       />
+        </>
+      )}
 
       {/* New Project / Templates Modal */}
       {newProjectModalOpen && (
