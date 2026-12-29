@@ -540,7 +540,10 @@ export interface OverlayClip {
     | 'cinema-bars'
     | 'sparkle-badge'
     | 'arrow-tag'
-    | 'brand-logo';
+    | 'brand-logo'
+    | 'effect';
+  /** Video effect ID when kind === 'effect' */
+  effectId?: VideoEffectId;
   label: string;
   start: number;
   duration: number;
@@ -1225,7 +1228,8 @@ function normalizeOverlayClip(raw: unknown, idx: number): OverlayClip | null {
     k === 'cinema-bars' ||
     k === 'sparkle-badge' ||
     k === 'arrow-tag' ||
-    k === 'brand-logo'
+    k === 'brand-logo' ||
+    k === 'effect'
       ? k
       : 'rec-dot';
   return {
@@ -1233,6 +1237,7 @@ function normalizeOverlayClip(raw: unknown, idx: number): OverlayClip | null {
     track: 'O1',
     lane: typeof r.lane === 'string' && r.lane ? r.lane : undefined,
     kind,
+    effectId: typeof r.effectId === 'string' && r.effectId ? (r.effectId as VideoEffectId) : undefined,
     label: typeof r.label === 'string' && r.label ? r.label : 'Overlay',
     start: Math.max(0, asFiniteNumber(r.start, 0)),
     duration: Math.max(0.25, asFiniteNumber(r.duration, 3.5)),
@@ -1241,7 +1246,7 @@ function normalizeOverlayClip(raw: unknown, idx: number): OverlayClip | null {
     scale: Math.max(0.4, Math.min(2.5, asFiniteNumber(r.scale, 1))),
     opacity: Math.max(0.05, Math.min(1, asFiniteNumber(r.opacity, 1))),
     accentColor:
-      typeof r.accentColor === 'string' && r.accentColor ? r.accentColor : '#facc15',
+      typeof r.accentColor === 'string' && r.accentColor ? r.accentColor : '#a8d8ea',
     imageUrl: typeof r.imageUrl === 'string' && r.imageUrl ? r.imageUrl : undefined,
   };
 }

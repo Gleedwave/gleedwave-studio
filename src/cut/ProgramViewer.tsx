@@ -132,6 +132,7 @@ interface ProgramViewerProps {
   onSelectTextOverlay: (clipId: string) => void;
   onSelectOverlayElement?: (clipId: string) => void;
   onDragOverlayElement?: (clipId: string, posX: number, posY: number) => void;
+  hdrEnabled?: boolean;
 }
 
 type CanvasInteraction =
@@ -203,7 +204,9 @@ export function ProgramViewer({
   outgoingV1Clip = null,
   outgoingV1Asset = null,
   activeT1Clips = [],
+  activeO1Clips = [],
   activeCaptions = [],
+  hdrEnabled = false,
   captionStyle = DEFAULT_CAPTION_STYLE,
   brandAccentColor = '#38bdf8',
   selectedT1Id = null,
@@ -377,15 +380,25 @@ export function ProgramViewer({
     vignetteOpacity = gradeCss.vignetteOpacity;
     grainOpacity = gradeCss.grainOpacity;
 
-    // Combine clip's applied effects with any active hover preview effect
+    // Combine clip's applied effects with active timeline effect clips and hover preview
     const combinedEffects: AppliedVideoEffect[] = (activeV1Clip.effects ?? []).filter(
       (e) => e.enabled && fxNodeEnabled,
     );
+    for (const oClip of activeO1Clips) {
+      if (oClip.kind === 'effect' && oClip.effectId) {
+        if (!combinedEffects.some((e) => e.id === oClip.effectId)) {
+          combinedEffects.push({ id: oClip.effectId, enabled: true, intensity: 60, speed: 1 });
+        }
+      }
+    }
     if (hoverPreviewEffect && !combinedEffects.some((e) => e.id === hoverPreviewEffect)) {
       combinedEffects.push({ id: hoverPreviewEffect, enabled: true, intensity: 60, speed: 1 });
     }
 
     const fxFilters: string[] = [];
+    if (hdrEnabled) {
+      fxFilters.push('contrast(1.1) saturate(1.16) brightness(1.04)');
+    }
     let fxMirrorX = 1;
     let fxKenBurnsScale = 1;
     let fxDropShadowScale = 1;
@@ -855,6 +868,7 @@ export function ProgramViewer({
       : null;
 
   const renderOverlayClip = (oClip: OverlayClip) => {
+              if (oClip.kind === 'effect') return null;
               const isSel = selectedO1Id === oClip.id;
               if (oClip.kind === 'cinema-bars') {
                 return (

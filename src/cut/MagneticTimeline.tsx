@@ -7,8 +7,6 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {
-  Undo2,
-  Redo2,
   Scissors,
   Trash2,
   Sparkles,
@@ -16,41 +14,23 @@ import {
   VolumeX,
   Mic,
   Plus,
-  ZoomIn,
-  ZoomOut,
-  Maximize2,
-  Eye,
-  EyeOff,
   Link2,
   Unlink2,
-  Lock,
-  Unlock,
-  GripVertical,
-  ChevronUp,
-  ChevronDown,
-  ChevronsUpDown,
   Film,
   Layers,
   Type,
   Music,
-  MousePointer2,
-  ArrowLeftRight,
-  MoveHorizontal,
-  Repeat2,
-  SlidersHorizontal,
-  Magnet,
-  Bookmark,
   FolderOpen,
   Copy,
   ArrowLeft,
   X,
-  Activity,
-  ListX,
+  Wand2,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import {
   DEFAULT_TRACK_ORDER,
   TRACK_HEIGHT_PRESETS,
-  EXTRA_TRACK_PREFIX,
   type ExtraTrack,
   type ExtraTrackKind,
   type LaneId,
@@ -65,6 +45,7 @@ import {
   type TrackHeightPreset,
   type TrackId,
   type VideoClip,
+  type VideoEffectId,
   clipKey,
   fmtShortTime,
   fmtTimecode,
@@ -199,6 +180,8 @@ interface MagneticTimelineProps {
   ) => void;
   /** Drop a stock 4K library clip onto a specific video lane. */
   onDropStockOnLane?: (stockId: string, laneId: LaneId, time: number) => void;
+  /** Drop an effect from the Effects drawer onto the timeline. */
+  onDropEffectOnLane?: (effectId: VideoEffectId, label: string, time: number) => void;
   /** Move a clip (by key) to another lane of the same kind. */
   onMoveClipToLane?: (clipKeyStr: string, laneId: LaneId) => void;
   /** Lane that receives newly added clips (text/overlay/media). */
@@ -255,8 +238,6 @@ export function MagneticTimeline({
   lockedTracks = {},
   extraTracks,
   hiddenTracks = {},
-  onAddTrack,
-  onRemoveTrack,
   onToggleExtraTrackHidden,
   trackColors = {},
   inPoint = null,
@@ -267,26 +248,10 @@ export function MagneticTimeline({
   t1Visible,
   o1Visible,
   channels,
-  canUndo,
-  canRedo,
   linkToggleState = 'disabled',
-  onUndo,
-  onRedo,
   onToggleLinkSelected,
-  onSelectTool,
   onSetPlayhead,
-  onSetZoom,
-  onSetTrackHeight,
-  onReorderTracks,
-  onSetTrackRowHeight,
-  onApplyTrackHeightPreset,
-  onToggleLockTrack,
-  magneticRipple,
   onRippleDelete,
-  onToggleMagneticRipple,
-  onDetectBeats,
-  onFitZoom,
-  onToggleSnap,
   onToggleV2Visible,
   onToggleT1Visible,
   onToggleO1Visible,
@@ -295,7 +260,6 @@ export function MagneticTimeline({
   onSplitAtTime,
   onDeleteSelected,
   onDuplicateSelected,
-  onAddMarker,
   onAddQuickText,
   onAddQuickOverlay,
   onQuickAddVideo,
@@ -304,9 +268,8 @@ export function MagneticTimeline({
   onCycleCutTransition,
   onDropAssetOnLane,
   onDropStockOnLane,
+  onDropEffectOnLane,
   onMoveClipToLane,
-  activeLane,
-  onSelectLane,
   onStartClipEditHistory,
   onUpdateClipTiming,
   onFinishClipDrag,
@@ -340,12 +303,6 @@ export function MagneticTimeline({
     x: number;
     label: string;
   } | null>(null);
-  const [draggingTrackId, setDraggingTrackId] = useState<LaneId | null>(null);
-  const [addMenu, setAddMenu] = useState<{ x: number; y: number } | null>(null);
-  const [trackDropIndicator, setTrackDropIndicator] = useState<{
-    trackId: LaneId;
-    position: 'before' | 'after';
-  } | null>(null);
 
   const extraById = useMemo(() => {
     const m = new Map<LaneId, ExtraTrack>();
@@ -374,74 +331,11 @@ export function MagneticTimeline({
     (trackId: LaneId): number => {
       const explicit = trackHeights?.[trackId];
       if (typeof explicit === 'number' && Number.isFinite(explicit)) {
-        return Math.max(24, Math.min(128, Math.round(explicit)));
+        return Math.max(28, Math.min(88, Math.round(explicit)));
       }
-      return (TRACK_HEIGHT_PRESETS.M as Record<string, number>)[trackId] ?? 36;
+      return (TRACK_HEIGHT_PRESETS.M as Record<string, number>)[trackId] ?? 38;
     },
     [trackHeights],
-  );
-
-  const activeHeightPreset: TrackHeightPreset | null = useMemo(() => {
-    for (const preset of ['S', 'M', 'L'] as const) {
-      const map = TRACK_HEIGHT_PRESETS[preset];
-      if (DEFAULT_TRACK_ORDER.every((t) => Math.abs(getTrackRowHeight(t) - map[t]) <= 2)) {
-        return preset;
-      }
-    }
-    return null;
-  }, [getTrackRowHeight]);
-
-  const handleMoveTrack = useCallback(
-    (trackId: LaneId, direction: -1 | 1) => {
-      if (!onReorderTracks) return;
-      const idx = orderedTracks.indexOf(trackId);
-      if (idx === -1) return;
-      const targetIdx = idx + direction;
-      if (targetIdx < 0 || targetIdx >= orderedTracks.length) return;
-      const next = [...orderedTracks];
-      const [moved] = next.splice(idx, 1);
-      next.splice(targetIdx, 0, moved);
-      onReorderTracks(next);
-    },
-    [orderedTracks, onReorderTracks],
-  );
-
-  const handleTrackDropOnHeader = useCallback(
-    (sourceId: LaneId, targetId: LaneId, position: 'before' | 'after') => {
-      if (!onReorderTracks || sourceId === targetId) return;
-      const next = orderedTracks.filter((id) => id !== sourceId);
-      const targetIdx = next.indexOf(targetId);
-      if (targetIdx === -1) return;
-      const insertAt = position === 'before' ? targetIdx : targetIdx + 1;
-      next.splice(insertAt, 0, sourceId);
-      onReorderTracks(next);
-    },
-    [orderedTracks, onReorderTracks],
-  );
-
-  const startTrackHeightResize = useCallback(
-    (e: ReactPointerEvent<HTMLDivElement>, trackId: LaneId) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const startY = e.clientY;
-      const startH = getTrackRowHeight(trackId);
-
-      const onMove = (mv: PointerEvent) => {
-        const nextH = Math.max(24, Math.min(128, Math.round(startH + (mv.clientY - startY))));
-        if (onSetTrackRowHeight) {
-          onSetTrackRowHeight(trackId, nextH);
-        } else if (trackId === 'V1' && onSetTrackHeight) {
-          onSetTrackHeight(nextH);
-        }
-      };
-      const onUp = () => {
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onUp);
-      };
-      window.addEventListener('pointermove', onMove);
-      window.addEventListener('pointerup', onUp);
-    },
-    [getTrackRowHeight, onSetTrackRowHeight, onSetTrackHeight],
   );
 
   const v1Muted = Boolean(channels?.V1?.muted);
@@ -863,41 +757,27 @@ export function MagneticTimeline({
 
   const handleLaneDrop = (
     e: DragEvent<HTMLDivElement>,
-    track: 'V1' | 'V2' | 'A1' | 'A2',
+    track: 'V1' | 'V2' | 'A1' | 'A2' | 'O1',
     laneId: LaneId = track,
   ) => {
     e.preventDefault();
     if (lockedTracks?.[laneId]) return;
     const dropSec = clientXToTime(e.clientX);
+    const effectId = e.dataTransfer.getData('text/gleedwave-effect-id') as VideoEffectId;
+    if (effectId && onDropEffectOnLane) {
+      const effectLabel = e.dataTransfer.getData('text/gleedwave-effect-label') || effectId;
+      onDropEffectOnLane(effectId, effectLabel, dropSec);
+      return;
+    }
     const stockId = e.dataTransfer.getData('text/gleedwave-stock4k-id');
     if (stockId && onDropStockOnLane) {
       onDropStockOnLane(stockId, laneId, dropSec);
       return;
     }
+    if (track === 'O1') return;
     const assetId = e.dataTransfer.getData('text/gleedwave-asset-id');
     if (!assetId) return;
     onDropAssetOnLane(assetId, track, dropSec, laneId);
-  };
-
-  const handleBladeOrSplitClick = (e: React.MouseEvent<HTMLButtonElement>) => {
-    if (e.shiftKey) {
-      onSelectTool(tool === 'blade' ? 'select' : 'blade');
-      return;
-    }
-    // Check if playhead sits strictly inside any clip; if so split immediately, otherwise toggle Blade tool!
-    const minSlice = 0.2;
-    const hasSplitTarget =
-      safeV1.some((c) => playhead > c.start + minSlice && playhead < c.start + c.duration - minSlice) ||
-      safeV2.some((c) => playhead > c.start + minSlice && playhead < c.start + c.duration - minSlice) ||
-      safeA1.some((c) => playhead > c.start + minSlice && playhead < c.start + c.duration - minSlice) ||
-      safeA2.some((c) => playhead > c.start + minSlice && playhead < c.start + c.duration - minSlice) ||
-      safeT1.some((c) => playhead > c.start + minSlice && playhead < c.start + c.duration - minSlice);
-
-    if (hasSplitTarget) {
-      onSplitAtTime(playhead);
-    } else {
-      onSelectTool(tool === 'blade' ? 'select' : 'blade');
-    }
   };
 
   const renderAudioLane = (
@@ -1031,12 +911,8 @@ export function MagneticTimeline({
     </div>
   );
 
-  const renderTrackHeader = (trackId: LaneId, index: number) => {
+  const renderTrackHeader = (trackId: LaneId) => {
     const rowH = getTrackRowHeight(trackId);
-    const isLocked = Boolean(lockedTracks?.[trackId]);
-    const isDragging = draggingTrackId === trackId;
-    const dropPos =
-      trackDropIndicator?.trackId === trackId ? trackDropIndicator.position : null;
 
     const meta: Record<
       TrackId,
@@ -1207,220 +1083,36 @@ export function MagneticTimeline({
       : null;
     const info = extraInfo ?? meta[trackId as TrackId];
     if (!info) return null;
-    const collapsed = rowH <= 28;
-    const toggleExpand = () => {
-      const m = (TRACK_HEIGHT_PRESETS.M as Record<string, number>)[trackId] ?? 36;
-      const l = (TRACK_HEIGHT_PRESETS.L as Record<string, number>)[trackId] ?? 64;
-      onSetTrackRowHeight?.(trackId, rowH < l - 2 ? Math.max(l, m + 20) : 24);
-    };
+    const isAudioBearing =
+      trackId === 'V1' ||
+      trackId === 'A1' ||
+      trackId === 'A2' ||
+      extra?.kind === 'audio' ||
+      extra?.kind === 'sfx';
     return (
       <div
         key={trackId}
         id={`cut-track-header-${trackId}`}
         data-track-id={trackId}
-        draggable={Boolean(onReorderTracks)}
-        onDragStart={(e) => {
-          setDraggingTrackId(trackId);
-          e.dataTransfer.effectAllowed = 'move';
-          e.dataTransfer.setData('text/gleedwave-track-reorder', trackId);
-        }}
-        onDragOver={(e) => {
-          if (!draggingTrackId || draggingTrackId === trackId) return;
-          e.preventDefault();
-          const rect = e.currentTarget.getBoundingClientRect();
-          const pos = e.clientY - rect.top < rect.height / 2 ? 'before' : 'after';
-          setTrackDropIndicator({ trackId, position: pos });
-        }}
-        onDragLeave={() => {
-          setTrackDropIndicator((prev) => (prev?.trackId === trackId ? null : prev));
-        }}
-        onDrop={(e) => {
-          e.preventDefault();
-          const src =
-            (e.dataTransfer.getData('text/gleedwave-track-reorder') as LaneId) ||
-            draggingTrackId;
-          if (src && src !== trackId) {
-            const rect = e.currentTarget.getBoundingClientRect();
-            const pos = e.clientY - rect.top < rect.height / 2 ? 'before' : 'after';
-            handleTrackDropOnHeader(src, trackId, pos);
-          }
-          setDraggingTrackId(null);
-          setTrackDropIndicator(null);
-        }}
-        onDragEnd={() => {
-          setDraggingTrackId(null);
-          setTrackDropIndicator(null);
-        }}
-        className={`cut-track-header ${info.cls} ${isLocked ? 'locked' : ''} ${isDragging ? 'dragging-track' : ''} ${dropPos ? `drop-${dropPos}` : ''} ${activeLane === trackId ? 'active-lane' : ''}`}
-        onClick={() => onSelectLane?.(trackId)}
+        className={`cut-clean-track-gutter ${isAudioBearing ? 'has-audio' : ''}`}
         style={{
-          borderLeftColor: info.color,
           height: `${rowH}px`,
           minHeight: `${rowH}px`,
         }}
       >
-        <div className="cut-track-left">
-          <span
-            className="cut-track-grip"
-            title={`Drag ${info.code} vertically to reorder track`}
-            aria-hidden="true"
-          >
-            <GripVertical size={10} />
-          </span>
-          <span className="cut-track-type-ico" style={{ color: info.color }}>
-            {info.icon}
-          </span>
-          <div className="cut-track-name">
-            <span className="cut-track-code">
-              {info.code} <small className="cut-track-role">{info.short}</small>
-            </span>
-          </div>
-        </div>
-
-        <div className="vn-track-btns">
-          {onReorderTracks && (
-            <div className="cut-track-reorder-btns">
-              <button
-                id={`cut-track-up-${trackId}`}
-                type="button"
-                className="cut-track-action reorder-arrow"
-                disabled={index === 0}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleMoveTrack(trackId, -1);
-                }}
-                title={`Move ${info.code} track up`}
-                aria-label={`Move ${info.code} track up`}
-              >
-                <ChevronUp size={10} />
-              </button>
-              <button
-                id={`cut-track-down-${trackId}`}
-                type="button"
-                className="cut-track-action reorder-arrow"
-                disabled={index === orderedTracks.length - 1}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleMoveTrack(trackId, 1);
-                }}
-                title={`Move ${info.code} track down`}
-                aria-label={`Move ${info.code} track down`}
-              >
-                <ChevronDown size={10} />
-              </button>
-            </div>
-          )}
+        {isAudioBearing && info.onToggle && (
           <button
-            id={`cut-track-expand-${trackId}`}
+            id={`cut-track-vis-${trackId}`}
             type="button"
-            className={`cut-track-action ${collapsed ? '' : 'expanded-btn'}`}
-            aria-pressed={!collapsed}
-            onClick={(e) => {
-              e.stopPropagation();
-              toggleExpand();
-            }}
-            title={`${collapsed ? 'Expand' : 'Collapse'} ${info.code} track`}
-            aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${info.code} track`}
+            className={`cut-clean-mute-btn ${info.isMutedOrHidden ? 'muted' : ''}`}
+            aria-pressed={info.isMutedOrHidden}
+            onClick={info.onToggle}
+            title={info.toggleTitle}
+            aria-label={info.toggleTitle}
           >
-            <ChevronsUpDown size={10} />
+            {info.isMutedOrHidden ? <VolumeX size={14} /> : <Volume2 size={14} />}
           </button>
-          {info.onAdd && (
-            <button
-              id={info.addId}
-              type="button"
-              className="cut-track-action"
-              onClick={info.onAdd}
-              title={info.addTitle}
-              aria-label={info.addTitle}
-            >
-              <Plus size={11} />
-            </button>
-          )}
-          {info.onToggle && (
-            <button
-              id={`cut-track-vis-${trackId}`}
-              data-legacy-id={info.toggleId}
-              type="button"
-              className={`cut-track-action ${info.isMutedOrHidden ? 'muted' : ''}`}
-              aria-pressed={info.isMutedOrHidden}
-              onClick={info.onToggle}
-              title={info.toggleTitle}
-              aria-label={info.toggleTitle}
-            >
-              {info.isEyeToggle ? (
-                info.isMutedOrHidden ? (
-                  <EyeOff size={11} />
-                ) : (
-                  <Eye size={11} />
-                )
-              ) : info.isMutedOrHidden ? (
-                <VolumeX size={11} />
-              ) : (
-                <Volume2 size={11} />
-              )}
-            </button>
-          )}
-          {(trackId === 'A1' || trackId === 'A2') && onDetectBeats && (
-            <button
-              id={`cut-track-detect-beats-${trackId}`}
-              type="button"
-              className="cut-track-action"
-              onClick={(e) => {
-                e.stopPropagation();
-                onDetectBeats(trackId);
-              }}
-              title={`Detect Beats on ${info.code} (Web Audio transient analysis)`}
-              aria-label={`Detect Beats on ${info.code}`}
-            >
-              <Activity size={11} />
-            </button>
-          )}
-          {onToggleLockTrack && (
-            <button
-              id={`cut-track-lock-${trackId}`}
-              type="button"
-              aria-pressed={isLocked}
-              className={`cut-track-action ${isLocked ? 'locked-btn' : ''}`}
-              onClick={() => onToggleLockTrack(trackId)}
-              title={isLocked ? `Unlock ${info.code}` : `Lock ${info.code}`}
-              aria-label={isLocked ? `Unlock ${info.code}` : `Lock ${info.code}`}
-            >
-              {isLocked ? <Lock size={10} /> : <Unlock size={10} />}
-            </button>
-          )}
-          {extra && onRemoveTrack && (
-            <button
-              id={`cut-track-remove-${trackId}`}
-              type="button"
-              className="cut-track-action"
-              onClick={() => onRemoveTrack(trackId)}
-              title={`Remove ${info.code} track`}
-              aria-label={`Remove ${info.code} track`}
-            >
-              <Trash2 size={10} />
-            </button>
-          )}
-        </div>
-
-        {/* Draggable Bottom Border to Resize Individual Track Height */}
-        <div
-          id={`cut-track-resize-${trackId}`}
-          className="cut-track-resize-handle"
-          role="separator"
-          aria-orientation="horizontal"
-          aria-label={`Resize ${info.code} track height`}
-          title={`Drag to resize ${info.code} height (${rowH}px) · Double-click to reset`}
-          draggable={false}
-          onMouseDown={(e) => e.stopPropagation()}
-          onPointerDown={(e) => startTrackHeightResize(e, trackId)}
-          onDoubleClick={(e) => {
-            e.stopPropagation();
-            onSetTrackRowHeight?.(
-              trackId,
-              (TRACK_HEIGHT_PRESETS.M as Record<string, number>)[trackId] ?? 36,
-            );
-          }}
-        />
+        )}
       </div>
     );
   };
@@ -1478,6 +1170,8 @@ export function MagneticTimeline({
           data-track-lane={laneId}
           className={`cut-lane o1 ${hidden ? 'muted-lane' : ''} ${lockedTracks?.[laneId] ? 'locked-lane' : ''} ${tool === 'blade' ? 'blade-cursor' : ''}`}
           style={{ height: `${rowH}px`, minHeight: `${rowH}px` }}
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => handleLaneDrop(e, 'O1', laneId)}
           onPointerDown={(e) => {
             if (e.target === e.currentTarget) {
               onSelectKeys([]);
@@ -1493,25 +1187,30 @@ export function MagneticTimeline({
                 key={oClip.id}
                 data-clip-track="O1"
                 data-clip-id={oClip.id}
-                className={`cut-clip cut-clip-overlay ${isSel ? 'selected' : ''}`}
+                className={`cut-clip cut-clip-effect-pill ${isSel ? 'selected' : ''}`}
                 style={{
                   left: `${oClip.start * zoom}px`,
-                  width: `${Math.max(44, oClip.duration * zoom - 2)}px`,
+                  width: `${Math.max(88, oClip.duration * zoom - 2)}px`,
                 }}
                 onPointerDown={(e) => handleClipPointerDown(e, 'O1', oClip.id, 'move')}
+                onContextMenu={(e) => openClipContextMenu(e, 'O1', oClip.id, false)}
               >
-                <div className="cut-clip-badge-bar">
-                  <span className="cut-clip-label">{oClip.label}</span>
-                  <span className="cut-clip-dur">{oClip.duration.toFixed(1)}s</span>
+                <span
+                  className="cut-clean-edge-handle left"
+                  onPointerDown={(e) => handleClipPointerDown(e, 'O1', oClip.id, 'trim-left')}
+                >
+                  <ChevronLeft size={9} strokeWidth={2.5} />
+                </span>
+                <div className="cut-effect-pill-body">
+                  <Wand2 size={12} className="cut-effect-pill-ico" />
+                  <span className="cut-effect-pill-label">{oClip.label}</span>
                 </div>
                 <span
-                  className="cut-trim-handle left"
-                  onPointerDown={(e) => handleClipPointerDown(e, 'O1', oClip.id, 'trim-left')}
-                />
-                <span
-                  className="cut-trim-handle right"
+                  className="cut-clean-edge-handle right"
                   onPointerDown={(e) => handleClipPointerDown(e, 'O1', oClip.id, 'trim-right')}
-                />
+                >
+                  <ChevronRight size={9} strokeWidth={2.5} />
+                </span>
               </div>
             );
           })}
@@ -1724,13 +1423,17 @@ export function MagneticTimeline({
                 </div>
 
                 <span
-                  className="cut-trim-handle left"
+                  className="cut-clean-edge-handle left"
                   onPointerDown={(e) => handleClipPointerDown(e, 'V1', clip.id, 'trim-left')}
-                />
+                >
+                  <ChevronLeft size={9} strokeWidth={2.5} />
+                </span>
                 <span
-                  className="cut-trim-handle right"
+                  className="cut-clean-edge-handle right"
                   onPointerDown={(e) => handleClipPointerDown(e, 'V1', clip.id, 'trim-right')}
-                />
+                >
+                  <ChevronRight size={9} strokeWidth={2.5} />
+                </span>
               </div>
 
               {isAdjacentToPrev && (
@@ -1784,262 +1487,6 @@ export function MagneticTimeline({
             <strong>{activeCompoundName}</strong>
           </span>
         </div>
-      )}
-
-      {/* Single Compact Timeline Top Row: Undo/Redo | Trim Modes (V/B/R/T/Y/U) | Snap/Marker/Delete/+Add Track | Timecode | Zoom + S|M|L */}
-      <div
-        id="vn-middle-toolbar"
-        className="vn-middle-toolbar cut-v2-tl-bar"
-        role="toolbar"
-        aria-label="Timeline Editing Toolbar"
-      >
-        <div className="vn-tb-group left">
-          <button
-            id="cut-undo-btn"
-            type="button"
-            className="vn-tb-btn"
-            title="Undo (Cmd/Ctrl+Z)"
-            aria-label="Undo"
-            onClick={onUndo}
-            disabled={!canUndo}
-          >
-            <Undo2 size={14} />
-          </button>
-          <button
-            id="cut-redo-btn"
-            type="button"
-            className="vn-tb-btn"
-            title="Redo (Cmd/Ctrl+Shift+Z)"
-            aria-label="Redo"
-            onClick={onRedo}
-            disabled={!canRedo}
-          >
-            <Redo2 size={14} />
-          </button>
-
-          <span className="cut-tl-sep" aria-hidden="true" />
-
-          {/* Compact 6-Mode Trim Strip: Select (V), Blade (B), Ripple (R), Roll (T), Slip (Y), Slide (U) */}
-          <div className="cut-trim-mode-strip" role="group" aria-label="Trim Modes">
-            {(
-              [
-                ['select', 'Select (V)', MousePointer2],
-                ['blade', 'Blade / Split (B)', Scissors],
-                ['ripple', 'Ripple Trim (R)', ArrowLeftRight],
-                ['roll', 'Roll Trim (T)', SlidersHorizontal],
-                ['slip', 'Slip Clip (Y)', Repeat2],
-                ['slide', 'Slide Clip (U)', MoveHorizontal],
-              ] as [TimelineTool, string, typeof MousePointer2][]
-            ).map(([modeId, modeTitle, Icon]) => (
-              <button
-                key={modeId}
-                id={modeId === 'blade' ? 'cut-split-btn' : `cut-tool-${modeId}-btn`}
-                type="button"
-                className={`vn-tb-btn cut-trim-mode-btn ${tool === modeId ? 'active' : ''}`}
-                aria-pressed={tool === modeId}
-                title={modeTitle}
-                aria-label={modeTitle}
-                onClick={(e) => {
-                  if (modeId === 'blade') {
-                    handleBladeOrSplitClick(e);
-                  } else {
-                    onSelectTool(modeId);
-                  }
-                }}
-              >
-                <Icon size={13} />
-              </button>
-            ))}
-          </div>
-
-          <span className="cut-tl-sep" aria-hidden="true" />
-
-          <button
-            id="cut-snap-toggle-btn"
-            type="button"
-            className={`vn-tb-btn ${snapEnabled ? 'active' : ''}`}
-            aria-pressed={snapEnabled}
-            title={snapEnabled ? 'Magnetic Snapping ON (N)' : 'Magnetic Snapping OFF (N)'}
-            aria-label="Toggle Magnetic Snapping"
-            onClick={onToggleSnap}
-          >
-            <Magnet size={14} />
-          </button>
-          {onToggleMagneticRipple && (
-            <button
-              id="cut-ripple-mode-btn"
-              type="button"
-              className={`vn-tb-btn ${magneticRipple ? 'active' : ''}`}
-              aria-pressed={magneticRipple}
-              title={
-                magneticRipple
-                  ? 'Ripple Mode ON — edits & deletes close gaps across unlocked tracks'
-                  : 'Ripple Mode OFF — click to enable auto-ripple gap closing'
-              }
-              aria-label="Toggle Ripple Mode"
-              onClick={onToggleMagneticRipple}
-            >
-              <ArrowLeftRight size={14} />
-            </button>
-          )}
-          <button
-            id="cut-add-marker-btn"
-            type="button"
-            className="vn-tb-btn"
-            title="Drop Marker at Playhead (M)"
-            aria-label="Drop Timeline Marker"
-            onClick={onAddMarker}
-          >
-            <Bookmark size={14} />
-          </button>
-          <button
-            id="cut-delete-btn"
-            type="button"
-            className="vn-tb-btn danger"
-            title="Delete selected clip(s) (Del)"
-            aria-label="Delete clip"
-            onClick={() => onDeleteSelected()}
-            disabled={safeSelected.length === 0}
-          >
-            <Trash2 size={14} />
-          </button>
-          {onRippleDelete && (
-            <button
-              id="cut-toolbar-ripple-delete-btn"
-              type="button"
-              className="vn-tb-btn danger"
-              title="Ripple Delete (Shift+Backspace) — delete and close gaps across linked unlocked tracks"
-              aria-label="Ripple Delete selected clip"
-              onClick={onRippleDelete}
-              disabled={safeSelected.length === 0}
-            >
-              <ListX size={14} />
-            </button>
-          )}
-          {onAddTrack && (
-            <button
-              id="cut-add-track-btn"
-              type="button"
-              className="cut-add-track-pill"
-              aria-haspopup="menu"
-              aria-expanded={addMenu !== null}
-              aria-label="Add Track"
-              title="Add Track (Video, Text, Overlay, Audio, SFX)"
-              onClick={(e) => {
-                const r = e.currentTarget.getBoundingClientRect();
-                setAddMenu((prev) => (prev ? null : { x: r.left, y: r.bottom + 4 }));
-              }}
-            >
-              <Plus size={12} />
-              <span>Add Track</span>
-            </button>
-          )}
-        </div>
-
-        <div className="cut-v2-tl-timecode mono" aria-label="Timeline Timecode">
-          <span className="cut-v2-tc-cur">{fmtTimecode(playhead)}</span>
-          <span className="cut-v2-tc-sep">/</span>
-          <span className="cut-v2-tc-tot">{fmtTimecode(totalDuration)}</span>
-        </div>
-
-        <div className="vn-tb-group right">
-          <button
-            id="cut-zoom-out-btn"
-            type="button"
-            className="vn-tb-btn"
-            title="Zoom Out"
-            aria-label="Zoom out timeline"
-            onClick={() => onSetZoom(Math.max(30, zoom - 20))}
-          >
-            <ZoomOut size={14} />
-          </button>
-          <button
-            id="cut-zoom-in-btn"
-            type="button"
-            className="vn-tb-btn"
-            title="Zoom In"
-            aria-label="Zoom in timeline"
-            onClick={() => onSetZoom(Math.min(220, zoom + 20))}
-          >
-            <ZoomIn size={14} />
-          </button>
-          <button
-            id="cut-fit-zoom-btn"
-            type="button"
-            className="vn-tb-btn"
-            title="Fit Timeline to Window (Shift+Z)"
-            aria-label="Fit timeline"
-            onClick={() => onFitZoom(scrollRef.current?.clientWidth ?? 760)}
-          >
-            <Maximize2 size={13} />
-          </button>
-          <div
-            className="cut-track-size-presets"
-            role="group"
-            aria-label="Track height density"
-          >
-            {(['S', 'M', 'L'] as const).map((preset) => (
-              <button
-                key={preset}
-                id={`cut-track-size-${preset}`}
-                type="button"
-                className={`cut-track-preset-btn ${activeHeightPreset === preset ? 'active' : ''}`}
-                title={
-                  preset === 'S'
-                    ? 'Compact track heights'
-                    : preset === 'M'
-                      ? 'Default medium track heights'
-                      : 'Expanded tall track heights'
-                }
-                onClick={() => {
-                  if (onApplyTrackHeightPreset) {
-                    onApplyTrackHeightPreset(preset);
-                  } else if (onSetTrackHeight) {
-                    onSetTrackHeight(TRACK_HEIGHT_PRESETS[preset].V1);
-                  }
-                }}
-              >
-                {preset}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {addMenu && onAddTrack && (
-        <>
-          <div className="cut-add-track-scrim" onPointerDown={() => setAddMenu(null)} />
-          <div
-            id="cut-add-track-menu"
-            className="cut-add-track-menu"
-            role="menu"
-            style={{ left: addMenu.x, top: addMenu.y }}
-          >
-            {(
-              [
-                ['video', 'Video / PIP'],
-                ['text', 'Text'],
-                ['overlay', 'Overlay / Elem'],
-                ['audio', 'Audio'],
-                ['sfx', 'SFX'],
-              ] as [ExtraTrackKind, string][]
-            ).map(([kind, label]) => (
-              <button
-                key={kind}
-                id={`cut-add-track-${kind}`}
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  onAddTrack(kind);
-                  setAddMenu(null);
-                }}
-              >
-                <span className="cut-add-track-code">{EXTRA_TRACK_PREFIX[kind]}</span>
-                {label}
-              </button>
-            ))}
-          </div>
-        </>
       )}
 
       {/* Right-Click Clip Context Menu (Compound Clips, J/L Detach Audio, Split, Ripple Delete) */}
@@ -2248,7 +1695,7 @@ export function MagneticTimeline({
         <div className="cut-track-headers">
           <div className="cut-ruler-corner" aria-hidden="true" />
 
-          {orderedTracks.map((trackId, index) => renderTrackHeader(trackId, index))}
+          {orderedTracks.map((trackId) => renderTrackHeader(trackId))}
         </div>
 
         <div ref={scrollRef} className="cut-tracks-scroll">
@@ -2289,15 +1736,20 @@ export function MagneticTimeline({
                 />
               )}
 
-              {rulerTicks.map((sec) => (
-                <div
-                  key={sec}
-                  className="cut-ruler-tick"
-                  style={{ left: `${sec * zoom}px` }}
-                >
-                  {sec}s
-                </div>
-              ))}
+              {rulerTicks.map((sec) => {
+                const m = Math.floor(sec / 60);
+                const s = Math.floor(sec % 60);
+                const lbl = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+                return (
+                  <div
+                    key={sec}
+                    className="cut-ruler-tick"
+                    style={{ left: `${sec * zoom}px` }}
+                  >
+                    {lbl}
+                  </div>
+                );
+              })}
               {safeMarkers.map((marker) => (
                 <button
                   key={marker.id}
