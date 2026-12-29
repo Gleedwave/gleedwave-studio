@@ -40,6 +40,9 @@ import {
   Share2,
   Sun,
   Moon,
+  Paintbrush,
+  Hand,
+  Eraser,
 } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { GleedwaveEmblem } from '../components/GleedwaveBrand';
@@ -60,6 +63,19 @@ import {
   saveBlobToGleedwaveDrive,
 } from '../lib/studioHandoff';
 import type { StudioHandoffState } from '../utils/studioRouter';
+import {
+  DEFAULT_BRUSH_PRESETS,
+  loadCustomBrushes,
+  saveCustomBrushes,
+} from '../board/brushPresets';
+import type { BrushPreset, PaintToolMode } from '../board/brushTypes';
+import { BrushLibraryPopover } from '../board/BrushLibraryPopover';
+import { BoardSideSliders } from '../board/BoardSideSliders';
+import {
+  BoardBrushCanvas,
+  type BoardBrushCanvasHandle,
+} from '../board/BoardBrushCanvas';
+import '../board/boardBrush.css';
 
 declare global {
   interface Window {
@@ -875,11 +891,161 @@ export default function BoardPage() {
     [buildPngBlob, navigate, projectName, showToast],
   );
 
+  const brushCanvasRef = useRef<BoardBrushCanvasHandle | null>(null);
+  const [customBrushes, setCustomBrushes] = useState<BrushPreset[]>(() => loadCustomBrushes());
+  const allBrushes = [...DEFAULT_BRUSH_PRESETS, ...customBrushes];
+  const [paintModeActive, setPaintModeActive] = useState(false);
+  const [paintToolMode, setPaintToolMode] = useState<PaintToolMode>('brush');
+  const [lastNonEyedropperTool, setLastNonEyedropperTool] = useState<'brush' | 'smudge' | 'eraser'>('brush');
+  const [brushLibraryOpen, setBrushLibraryOpen] = useState(false);
+
+  const [brushIdByTool, setBrushIdByTool] = useState<Record<'brush' | 'smudge' | 'eraser', string>>({
+    brush: 'sketch-6b',
+    smudge: 'se-soft-blend',
+    eraser: 'se-textured-eraser',
+  });
+  const [brushSize, setBrushSize] = useState(14);
+  const [brushOpacity, setBrushOpacity] = useState(90);
+  const [brushColor, setBrushColor] = useState('#1e293b');
+  const [paintCanUndo, setPaintCanUndo] = useState(false);
+  const [paintCanRedo, setPaintCanRedo] = useState(false);
+
+  const effectiveToolKey: 'brush' | 'smudge' | 'eraser' =
+    paintToolMode === 'eyedropper' ? lastNonEyedropperTool : paintToolMode;
+  const selectedBrushId = brushIdByTool[effectiveToolKey];
+  const activeBrush =
+    allBrushes.find((b) => b.id === selectedBrushId) ?? DEFAULT_BRUSH_PRESETS[0];
+
+  const handleSelectPaintTool = useCallback(
+    (mode: 'brush' | 'smudge' | 'eraser') => {
+      setTextPanelOpen(false);
+      setHandoffMenuOpen(false);
+      setTemplatesOpen(false);
+      if (paintModeActive && paintToolMode === mode) {
+        setBrushLibraryOpen((v) => !v);
+        return;
+      }
+      setPaintModeActive(true);
+      setPaintToolMode(mode);
+      setLastNonEyedropperTool(mode);
+      if (mode === 'brush') {
+        setBrushLibraryOpen(true);
+      } else {
+        setBrushLibraryOpen(false);
+      }
+      const nextBrush =
+        allBrushes.find((b) => b.id === brushIdByTool[mode]) ?? DEFAULT_BRUSH_PRESETS[0];
+      setBrushSize(Math.round(nextBrush.defaultSize));
+      setBrushOpacity(Math.round(nextBrush.defaultOpacity * 100));
+    },
+    [allBrushes, brushIdByTool, paintModeActive, paintToolMode],
+  );
+
+  const handleSelectBrushPreset = useCallback(
+    (preset: BrushPreset) => {
+      const targetKey: 'brush' | 'smudge' | 'eraser' =
+        paintToolMode === 'eraser'
+          ? 'eraser'
+          : paintToolMode === 'smudge'
+            ? 'smudge'
+            : 'brush';
+      setBrushIdByTool((prev) => ({ ...prev, [targetKey]: preset.id }));
+      setBrushSize(Math.round(preset.defaultSize));
+      setBrushOpacity(Math.round(preset.defaultOpacity * 100));
+      setPaintModeActive(true);
+      setPaintToolMode(targetKey);
+      setLastNonEyedropperTool(targetKey);
+    },
+    [paintToolMode],
+  );
+
+  const handleCreateCustomBrush = useCallback(
+    (preset: BrushPreset) => {
+      setCustomBrushes((prev) => {
+        const next = [...prev, preset];
+        saveCustomBrushes(next);
+        return next;
+      });
+      showToast(`Saved custom brush "${preset.name}".`);
+    },
+    [showToast],
+  );
+
+  const handleDeleteCustomBrush = useCallback(
+    (id: string) => {
+      setCustomBrushes((prev) => {
+        const next = prev.filter((b) => b.id !== id);
+        saveCustomBrushes(next);
+        return next;
+      });
+      setBrushIdByTool((prev) => ({
+        brush: prev.brush === id ? 'sketch-6b' : prev.brush,
+        smudge: prev.smudge === id ? 'se-soft-blend' : prev.smudge,
+        eraser: prev.eraser === id ? 'se-textured-eraser' : prev.eraser,
+      }));
+    },
+    [],
+  );
+
+  const handleToggleEyedropper = useCallback(() => {
+    setBrushLibraryOpen(false);
+    if (paintModeActive && paintToolMode === 'eyedropper') {
+      setPaintToolMode(lastNonEyedropperTool);
+      return;
+    }
+    setPaintModeActive(true);
+    setPaintToolMode('eyedropper');
+  }, [lastNonEyedropperTool, paintModeActive, paintToolMode]);
+
+  const handleSampleColor = useCallback(
+    (hex: string) => {
+      setBrushColor(hex);
+      setPaintToolMode(lastNonEyedropperTool);
+      showToast(`Sampled color ${hex}`);
+    },
+    [lastNonEyedropperTool, showToast],
+  );
+
+  const handleUnifiedUndo = useCallback(() => {
+    if (brushCanvasRef.current?.undo()) return;
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
+  }, []);
+
+  const handleUnifiedRedo = useCallback(() => {
+    if (brushCanvasRef.current?.redo()) return;
+    document.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, shiftKey: true, bubbles: true }),
+    );
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && brushLibraryOpen) {
+        setBrushLibraryOpen(false);
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && paintModeActive) {
+        if (e.shiftKey) {
+          if (brushCanvasRef.current?.redo()) e.preventDefault();
+        } else if (brushCanvasRef.current?.undo()) {
+          e.preventDefault();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [brushLibraryOpen, paintModeActive]);
+
   const handleReset = useCallback(() => {
     if (!excalidrawAPI) return;
     lastSceneSigRef.current = '';
     lastCountRef.current = 0;
     excalidrawAPI.resetScene();
+    brushCanvasRef.current?.clear();
     setElementCount(0);
     setData(DEFAULT_BOARD_STATE);
   }, [excalidrawAPI, setData]);
@@ -890,14 +1056,20 @@ export default function BoardPage() {
     lastCountRef.current = 0;
     createNewProject(DEFAULT_BOARD_STATE, 'Untitled Board');
     excalidrawAPI?.resetScene();
+    brushCanvasRef.current?.clear();
     setElementCount(0);
   }, [createNewProject, excalidrawAPI]);
 
   const handleExcalidrawChange = useCallback(
     (
       elements: readonly { id: string; version: number; versionNonce: number; isDeleted?: boolean }[],
-      appState: { viewBackgroundColor?: string },
+      appState: { viewBackgroundColor?: string; scrollX?: number; scrollY?: number; zoom?: { value?: number } },
     ) => {
+      brushCanvasRef.current?.syncViewport(
+        appState.scrollX ?? 0,
+        appState.scrollY ?? 0,
+        appState.zoom?.value ?? 1,
+      );
       const visible = elements.filter((el) => !el.isDeleted);
       if (visible.length !== lastCountRef.current) {
         lastCountRef.current = visible.length;
@@ -938,6 +1110,8 @@ export default function BoardPage() {
   const isBoardDark = boardDarkOverride ?? false; // Bright airy dotted-grid default with Dark Mode toggle
 
   const handleSelectExcalidrawTool = (tool: 'selection' | 'text' | 'rectangle' | 'freedraw' | 'arrow') => {
+    setPaintModeActive(false);
+    setBrushLibraryOpen(false);
     setActiveBoardTool(tool);
     if (tool === 'text') {
       setTextPanelOpen((v) => !v);
@@ -981,6 +1155,54 @@ export default function BoardPage() {
         </div>
 
         <div className="board-v2-head-right">
+          {/* Procreate-Style Paint Tools: Brush, Smudge, Eraser & Active Color */}
+          <div className="board-v2-procreate-tools" role="toolbar" aria-label="Brush Tools">
+            <button
+              id="board-procreate-brush-btn"
+              type="button"
+              className={`board-v2-procreate-btn ${paintModeActive && paintToolMode === 'brush' ? 'active' : ''}`}
+              onClick={() => handleSelectPaintTool('brush')}
+              title={`Brush Library (${activeBrush.name})`}
+              aria-expanded={brushLibraryOpen && paintToolMode === 'brush'}
+            >
+              <Paintbrush size={14} />
+            </button>
+            <button
+              id="board-procreate-smudge-btn"
+              type="button"
+              className={`board-v2-procreate-btn ${paintModeActive && paintToolMode === 'smudge' ? 'active' : ''}`}
+              onClick={() => handleSelectPaintTool('smudge')}
+              title="Smudge Tool (click again for Brush Library)"
+              aria-expanded={brushLibraryOpen && paintToolMode === 'smudge'}
+            >
+              <Hand size={14} />
+            </button>
+            <button
+              id="board-procreate-eraser-btn"
+              type="button"
+              className={`board-v2-procreate-btn ${paintModeActive && paintToolMode === 'eraser' ? 'active' : ''}`}
+              onClick={() => handleSelectPaintTool('eraser')}
+              title="Eraser Tool (click again for Brush Library)"
+              aria-expanded={brushLibraryOpen && paintToolMode === 'eraser'}
+            >
+              <Eraser size={14} />
+            </button>
+            <label
+              id="board-procreate-color-btn"
+              className="board-v2-color-dot-btn"
+              style={{ background: brushColor }}
+              title={`Brush Color (${brushColor})`}
+            >
+              <input
+                type="color"
+                className="board-v2-color-dot-input"
+                value={brushColor}
+                onChange={(e) => setBrushColor(e.target.value)}
+                aria-label="Pick brush color"
+              />
+            </label>
+          </div>
+
           {/* Collaborator Avatar Stack (+N) */}
           <div className="board-v2-avatar-stack" title="Active Collaborators">
             <span className="board-v2-avatar" style={{ background: '#2563eb' }}>DW</span>
@@ -1206,11 +1428,32 @@ export default function BoardPage() {
           }}
         />
 
+        {/* Procreate-Style Left-Edge Floating Vertical Sliders (Size, Eyedropper, Opacity, Undo/Redo) */}
+        <BoardSideSliders
+          brushSize={brushSize}
+          brushOpacity={brushOpacity}
+          brushColor={brushColor}
+          eyedropperActive={paintModeActive && paintToolMode === 'eyedropper'}
+          canUndo={paintCanUndo || elementCount > 0}
+          canRedo={paintCanRedo || elementCount > 0}
+          onChangeSize={setBrushSize}
+          onChangeOpacity={setBrushOpacity}
+          onChangeColor={(hex) => {
+            setBrushColor(hex);
+            if (paintToolMode === 'eyedropper') {
+              setPaintToolMode(lastNonEyedropperTool);
+            }
+          }}
+          onToggleEyedropper={handleToggleEyedropper}
+          onUndo={handleUnifiedUndo}
+          onRedo={handleUnifiedRedo}
+        />
+
         {/* Left Floating Vertical Tool Pill */}
         <aside className="board-v2-floating-pill" aria-label="Board Tools">
           <button
             type="button"
-            className={`board-v2-pill-btn ${activeBoardTool === 'selection' && !textPanelOpen ? 'active' : ''}`}
+            className={`board-v2-pill-btn ${!paintModeActive && activeBoardTool === 'selection' && !textPanelOpen ? 'active' : ''}`}
             onClick={() => handleSelectExcalidrawTool('selection')}
             title="Select (V)"
           >
@@ -1228,7 +1471,7 @@ export default function BoardPage() {
           </button>
           <button
             type="button"
-            className={`board-v2-pill-btn ${activeBoardTool === 'rectangle' ? 'active' : ''}`}
+            className={`board-v2-pill-btn ${!paintModeActive && activeBoardTool === 'rectangle' ? 'active' : ''}`}
             onClick={() => handleSelectExcalidrawTool('rectangle')}
             title="Sticky Note / Shapes"
           >
@@ -1236,7 +1479,7 @@ export default function BoardPage() {
           </button>
           <button
             type="button"
-            className={`board-v2-pill-btn ${activeBoardTool === 'freedraw' ? 'active' : ''}`}
+            className={`board-v2-pill-btn ${!paintModeActive && activeBoardTool === 'freedraw' ? 'active' : ''}`}
             onClick={() => handleSelectExcalidrawTool('freedraw')}
             title="Freehand Draw"
           >
@@ -1244,7 +1487,7 @@ export default function BoardPage() {
           </button>
           <button
             type="button"
-            className={`board-v2-pill-btn ${activeBoardTool === 'arrow' ? 'active' : ''}`}
+            className={`board-v2-pill-btn ${!paintModeActive && activeBoardTool === 'arrow' ? 'active' : ''}`}
             onClick={() => handleSelectExcalidrawTool('arrow')}
             title="Connector / Arrow"
           >
@@ -1307,8 +1550,9 @@ export default function BoardPage() {
               className="board-v2-bar-btn"
               onClick={() => {
                 const appState = excalidrawAPI?.getAppState();
-                const z = (appState?.zoom?.value ?? 1) * 0.85;
-                excalidrawAPI?.updateScene({ appState: { zoom: { value: Math.max(0.2, z) as never } } });
+                const z = Math.max(0.2, (appState?.zoom?.value ?? 1) * 0.85);
+                excalidrawAPI?.updateScene({ appState: { zoom: { value: z as never } } });
+                brushCanvasRef.current?.syncViewport(appState?.scrollX ?? 0, appState?.scrollY ?? 0, z);
               }}
               title="Zoom Out"
             >
@@ -1319,8 +1563,9 @@ export default function BoardPage() {
               className="board-v2-bar-btn"
               onClick={() => {
                 const appState = excalidrawAPI?.getAppState();
-                const z = (appState?.zoom?.value ?? 1) * 1.15;
-                excalidrawAPI?.updateScene({ appState: { zoom: { value: Math.min(4, z) as never } } });
+                const z = Math.min(4, (appState?.zoom?.value ?? 1) * 1.15);
+                excalidrawAPI?.updateScene({ appState: { zoom: { value: z as never } } });
+                brushCanvasRef.current?.syncViewport(appState?.scrollX ?? 0, appState?.scrollY ?? 0, z);
               }}
               title="Zoom In"
             >
@@ -1340,7 +1585,7 @@ export default function BoardPage() {
             <button
               type="button"
               className="board-v2-bar-btn"
-              onClick={() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }))}
+              onClick={handleUnifiedUndo}
               title="Undo"
             >
               <Undo2 size={14} />
@@ -1348,7 +1593,7 @@ export default function BoardPage() {
             <button
               type="button"
               className="board-v2-bar-btn"
-              onClick={() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, shiftKey: true, bubbles: true }))}
+              onClick={handleUnifiedRedo}
               title="Redo"
             >
               <Redo2 size={14} />
@@ -1391,6 +1636,34 @@ export default function BoardPage() {
             theme={isBoardDark ? 'dark' : 'light'}
             onChange={handleExcalidrawChange}
             UIOptions={BOARD_UI_OPTIONS}
+          />
+          <BoardBrushCanvas
+            ref={brushCanvasRef}
+            active={paintModeActive}
+            toolMode={paintToolMode}
+            brush={activeBrush}
+            color={brushColor}
+            size={brushSize}
+            opacity={brushOpacity / 100}
+            excalidrawAPI={excalidrawAPI}
+            onHistoryChange={(canUndo, canRedo) => {
+              setPaintCanUndo(canUndo);
+              setPaintCanRedo(canRedo);
+            }}
+            onStrokeCommitted={() => {
+              if (brushLibraryOpen) setBrushLibraryOpen(false);
+            }}
+            onSampleColor={handleSampleColor}
+          />
+          <BrushLibraryPopover
+            open={brushLibraryOpen}
+            activeTool={paintToolMode}
+            brushes={allBrushes}
+            selectedBrushId={selectedBrushId}
+            onSelectBrush={handleSelectBrushPreset}
+            onCreateCustomBrush={handleCreateCustomBrush}
+            onDeleteCustomBrush={handleDeleteCustomBrush}
+            onClose={() => setBrushLibraryOpen(false)}
           />
         </div>
 
