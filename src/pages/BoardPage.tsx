@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   Excalidraw,
   convertToExcalidrawElements,
@@ -8,45 +8,51 @@ import {
 import '@excalidraw/excalidraw/index.css';
 import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types';
 import {
-  RotateCcw,
-  Plus,
-  LayoutGrid,
-  FileCode2,
-  FileJson,
-  LayoutTemplate,
+  Menu,
+  Lock,
+  Unlock,
+  Hand,
+  MousePointer2,
+  Square,
+  Diamond,
+  Circle,
+  ArrowRight,
+  Minus,
+  Paintbrush,
+  Type,
   Image as ImageIcon,
+  Eraser,
+  MoreHorizontal,
+  Frame,
+  StickyNote,
+  Pencil,
+  BookOpen,
+  Share2,
+  Undo2,
+  Redo2,
+  HelpCircle,
+  Sun,
+  Moon,
+  FolderOpen,
+  Save,
+  Download,
+  FileCode2,
+  Trash2,
+  Plus,
+  Home,
+  LayoutTemplate,
   Film,
   HardDrive,
   Upload,
-  Type,
-  X,
-  MousePointer2,
-  StickyNote,
-  Pencil,
-  ArrowUpRight,
-  Mic,
-  Video,
-  MonitorUp,
-  MoreHorizontal,
-  HelpCircle,
-  LogOut,
-  Users,
-  MessageSquare,
-  ZoomIn,
-  ZoomOut,
+  Check,
+  Sparkles,
   Grid3X3,
-  Undo2,
-  Redo2,
-  Share2,
-  Sun,
-  Moon,
-  Paintbrush,
-  Hand,
-  Eraser,
+  Magnet,
+  X,
+  Link2,
 } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { GleedwaveEmblem } from '../components/GleedwaveBrand';
-import { updateStudioPrefs } from '../utils/studioTheme';
+import { updateStudioPrefs, useStudioPrefs } from '../utils/studioTheme';
 import { LazyStockPhotoPicker } from '../components/LazyStockPhotoPicker';
 import { TextPresetsPanel } from '../components/TextPresetsPanel';
 import {
@@ -56,7 +62,6 @@ import {
 } from '../lib/textPresets';
 import { fetchStockPhotoAsDataUrl, type StockPhoto } from '../lib/stockPhotos';
 import { useStudioProject } from '../utils/projectStore';
-import { useStudioPrefs } from '../utils/studioTheme';
 import { useBrainStore } from '../utils/brainStore';
 import {
   createStudioHandoff,
@@ -75,7 +80,23 @@ import {
   BoardBrushCanvas,
   type BoardBrushCanvasHandle,
 } from '../board/BoardBrushCanvas';
+import {
+  DEFAULT_STYLE_STATE,
+  type BoardBackgroundMode,
+  type BoardLibraryBlock,
+  type BoardStyleState,
+  type BoardToolId,
+} from '../board/boardTypes';
+import {
+  buildBuiltinLibraryBlocks,
+  loadCustomLibraryBlocks,
+  saveCustomLibraryBlocks,
+} from '../board/boardLibrary';
+import { BoardPropertiesPanel } from '../board/BoardPropertiesPanel';
+import { BoardLibraryDrawer } from '../board/BoardLibraryDrawer';
+import { BoardShortcutsModal } from '../board/BoardShortcutsModal';
 import '../board/boardBrush.css';
+import '../board/boardExcalidraw.css';
 
 declare global {
   interface Window {
@@ -90,333 +111,45 @@ if (typeof window !== 'undefined') {
 interface BoardProjectState {
   elements: readonly Record<string, unknown>[];
   viewBackgroundColor: string;
+  backgroundMode?: BoardBackgroundMode;
 }
 
 const DEFAULT_BOARD_STATE: BoardProjectState = {
   elements: [],
-  viewBackgroundColor: '#ffffff',
+  viewBackgroundColor: 'transparent',
+  backgroundMode: 'blank',
 };
 
 const BOARD_UI_OPTIONS = {
   canvasActions: {
-    loadScene: true,
-    export: { saveFileToDisk: true },
-    saveAsImage: true,
-    changeViewBackgroundColor: true,
-    clearCanvas: true,
+    loadScene: false,
+    export: false as const,
+    saveAsImage: false,
+    changeViewBackgroundColor: false,
+    clearCanvas: false,
+    toggleTheme: false,
   },
 };
 
-type BoardTemplateId = 'architecture' | 'userflow' | 'mindmap' | 'wireframe';
+const DRAWING_TOOLS = new Set<BoardToolId>([
+  'rectangle',
+  'diamond',
+  'ellipse',
+  'arrow',
+  'line',
+  'freedraw',
+  'text',
+]);
 
-function buildBoardTemplateSkeletons(
-  templateId: BoardTemplateId,
-  primary: string,
-  accent: string,
-  secondary: string,
-  brandName: string,
-) {
-  const stroke = primary || '#2563eb';
-  const strokeAlt = secondary || '#0f172a';
-  const accentStroke = accent || '#0ea5e9';
-  const softFill = '#eff6ff';
-  const softAccent = '#f0f9ff';
-  const softNeutral = '#f8fafc';
-
-  if (templateId === 'architecture') {
-    return [
-      {
-        type: 'rectangle',
-        x: 60,
-        y: 120,
-        width: 190,
-        height: 92,
-        strokeColor: stroke,
-        backgroundColor: softFill,
-        fillStyle: 'solid',
-        roundness: { type: 3 },
-        label: { text: `${brandName}\nWeb Client` },
-      },
-      {
-        type: 'arrow',
-        x: 258,
-        y: 166,
-        width: 96,
-        height: 0,
-        strokeColor: strokeAlt,
-      },
-      {
-        type: 'rectangle',
-        x: 364,
-        y: 120,
-        width: 200,
-        height: 92,
-        strokeColor: accentStroke,
-        backgroundColor: softAccent,
-        fillStyle: 'solid',
-        roundness: { type: 3 },
-        label: { text: 'Edge Worker\n& COEP Headers' },
-      },
-      {
-        type: 'arrow',
-        x: 572,
-        y: 145,
-        width: 96,
-        height: -40,
-        strokeColor: strokeAlt,
-      },
-      {
-        type: 'arrow',
-        x: 572,
-        y: 188,
-        width: 96,
-        height: 45,
-        strokeColor: strokeAlt,
-      },
-      {
-        type: 'rectangle',
-        x: 678,
-        y: 65,
-        width: 200,
-        height: 82,
-        strokeColor: stroke,
-        backgroundColor: softNeutral,
-        fillStyle: 'solid',
-        roundness: { type: 3 },
-        label: { text: 'Local WASM Engine\n(FFmpeg / WebGL)' },
-      },
-      {
-        type: 'rectangle',
-        x: 678,
-        y: 190,
-        width: 200,
-        height: 82,
-        strokeColor: strokeAlt,
-        backgroundColor: softNeutral,
-        fillStyle: 'solid',
-        roundness: { type: 3 },
-        label: { text: 'IndexedDB & R2\nDrive Sync' },
-      },
-    ];
-  }
-
-  if (templateId === 'userflow') {
-    return [
-      {
-        type: 'ellipse',
-        x: 60,
-        y: 150,
-        width: 150,
-        height: 76,
-        strokeColor: stroke,
-        backgroundColor: softFill,
-        fillStyle: 'solid',
-        label: { text: 'Start Flow' },
-      },
-      {
-        type: 'arrow',
-        x: 218,
-        y: 188,
-        width: 82,
-        height: 0,
-        strokeColor: strokeAlt,
-      },
-      {
-        type: 'rectangle',
-        x: 308,
-        y: 148,
-        width: 175,
-        height: 80,
-        strokeColor: strokeAlt,
-        backgroundColor: softNeutral,
-        fillStyle: 'solid',
-        roundness: { type: 3 },
-        label: { text: 'Choose Asset\nor Template' },
-      },
-      {
-        type: 'arrow',
-        x: 492,
-        y: 188,
-        width: 80,
-        height: 0,
-        strokeColor: strokeAlt,
-      },
-      {
-        type: 'diamond',
-        x: 580,
-        y: 128,
-        width: 150,
-        height: 120,
-        strokeColor: accentStroke,
-        backgroundColor: softAccent,
-        fillStyle: 'solid',
-        label: { text: 'Ready to\nPublish?' },
-      },
-      {
-        type: 'arrow',
-        x: 738,
-        y: 188,
-        width: 84,
-        height: 0,
-        strokeColor: stroke,
-      },
-      {
-        type: 'rectangle',
-        x: 830,
-        y: 148,
-        width: 170,
-        height: 80,
-        strokeColor: stroke,
-        backgroundColor: softFill,
-        fillStyle: 'solid',
-        roundness: { type: 3 },
-        label: { text: 'Export / Send\nto Studio App' },
-      },
-    ];
-  }
-
-  if (templateId === 'mindmap') {
-    return [
-      {
-        type: 'ellipse',
-        x: 340,
-        y: 200,
-        width: 210,
-        height: 100,
-        strokeColor: stroke,
-        backgroundColor: softFill,
-        fillStyle: 'solid',
-        label: { text: `${brandName}\nCampaign Hub` },
-      },
-      {
-        type: 'rectangle',
-        x: 70,
-        y: 70,
-        width: 180,
-        height: 70,
-        strokeColor: accentStroke,
-        backgroundColor: softAccent,
-        fillStyle: 'solid',
-        roundness: { type: 3 },
-        label: { text: 'Video Cut\n9:16 Reels' },
-      },
-      {
-        type: 'rectangle',
-        x: 640,
-        y: 70,
-        width: 180,
-        height: 70,
-        strokeColor: stroke,
-        backgroundColor: softNeutral,
-        fillStyle: 'solid',
-        roundness: { type: 3 },
-        label: { text: 'Design Posters\n& Thumbnails' },
-      },
-      {
-        type: 'rectangle',
-        x: 70,
-        y: 350,
-        width: 180,
-        height: 70,
-        strokeColor: strokeAlt,
-        backgroundColor: softNeutral,
-        fillStyle: 'solid',
-        roundness: { type: 3 },
-        label: { text: '3D Stage\nHero Renders' },
-      },
-      {
-        type: 'rectangle',
-        x: 640,
-        y: 350,
-        width: 180,
-        height: 70,
-        strokeColor: accentStroke,
-        backgroundColor: softAccent,
-        fillStyle: 'solid',
-        roundness: { type: 3 },
-        label: { text: 'Voiceover &\nSRT Captions' },
-      },
-      { type: 'arrow', x: 355, y: 212, width: -102, height: -72, strokeColor: strokeAlt },
-      { type: 'arrow', x: 535, y: 212, width: 102, height: -72, strokeColor: strokeAlt },
-      { type: 'arrow', x: 355, y: 288, width: -102, height: 68, strokeColor: strokeAlt },
-      { type: 'arrow', x: 535, y: 288, width: 102, height: 68, strokeColor: strokeAlt },
-    ];
-  }
-
-  // Wireframe layout
-  return [
-    {
-      type: 'rectangle',
-      x: 80,
-      y: 40,
-      width: 720,
-      height: 460,
-      strokeColor: strokeAlt,
-      backgroundColor: '#ffffff',
-      fillStyle: 'solid',
-      roundness: { type: 3 },
-    },
-    {
-      type: 'rectangle',
-      x: 104,
-      y: 62,
-      width: 672,
-      height: 48,
-      strokeColor: stroke,
-      backgroundColor: softFill,
-      fillStyle: 'solid',
-      roundness: { type: 3 },
-      label: { text: `${brandName}  ·  Navigation Header` },
-    },
-    {
-      type: 'rectangle',
-      x: 104,
-      y: 128,
-      width: 672,
-      height: 150,
-      strokeColor: accentStroke,
-      backgroundColor: softAccent,
-      fillStyle: 'solid',
-      roundness: { type: 3 },
-      label: { text: 'Hero Headline + Interactive Visual' },
-    },
-    {
-      type: 'rectangle',
-      x: 104,
-      y: 298,
-      width: 212,
-      height: 175,
-      strokeColor: strokeAlt,
-      backgroundColor: softNeutral,
-      fillStyle: 'solid',
-      roundness: { type: 3 },
-      label: { text: 'Feature Card 01' },
-    },
-    {
-      type: 'rectangle',
-      x: 334,
-      y: 298,
-      width: 212,
-      height: 175,
-      strokeColor: strokeAlt,
-      backgroundColor: softNeutral,
-      fillStyle: 'solid',
-      roundness: { type: 3 },
-      label: { text: 'Feature Card 02' },
-    },
-    {
-      type: 'rectangle',
-      x: 564,
-      y: 298,
-      width: 212,
-      height: 175,
-      strokeColor: strokeAlt,
-      backgroundColor: softNeutral,
-      fillStyle: 'solid',
-      roundness: { type: 3 },
-      label: { text: 'Feature Card 03' },
-    },
-  ];
+function isEditableTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  if (!el) return false;
+  return (
+    el.tagName === 'INPUT' ||
+    el.tagName === 'TEXTAREA' ||
+    el.tagName === 'SELECT' ||
+    el.isContentEditable
+  );
 }
 
 export default function BoardPage() {
@@ -426,29 +159,113 @@ export default function BoardPage() {
 
   const [excalidrawAPI, setExcalidrawAPI] =
     useState<ExcalidrawImperativeAPI | null>(null);
-  const [elementCount, setElementCount] = useState(0);
-  const [templatesOpen, setTemplatesOpen] = useState(false);
-  const [handoffMenuOpen, setHandoffMenuOpen] = useState(false);
-  const [handoffBusy, setHandoffBusy] = useState(false);
-  const [stockPickerOpen, setStockPickerOpen] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const imageUploadInputRef = useRef<HTMLInputElement | null>(null);
+  const openFileInputRef = useRef<HTMLInputElement | null>(null);
+  const brushCanvasRef = useRef<BoardBrushCanvasHandle | null>(null);
+
   const loadedProjectIdRef = useRef<string | null>(null);
   const lastSceneSigRef = useRef<string>('');
   const lastCountRef = useRef<number>(0);
   const saveTimerRef = useRef<number | null>(null);
 
-  useEffect(() => {
-    return () => {
-      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
-    };
+  // Theme & Canvas Background
+  const [boardDarkOverride, setBoardDarkOverride] = useState<boolean | null>(null);
+  const isBoardDark = boardDarkOverride ?? prefs.theme === 'dark';
+  const [backgroundMode, setBackgroundMode] = useState<BoardBackgroundMode>('blank');
+  const [snapToGrid, setSnapToGrid] = useState(false);
+  const [smartGuides, setSmartGuides] = useState(true);
+
+  // Active Tool & Selection
+  const [activeTool, setActiveTool] = useState<BoardToolId>('selection');
+  const [toolLocked, setToolLocked] = useState(false);
+  const [zoomPercent, setZoomPercent] = useState(100);
+  const [elementCount, setElementCount] = useState(0);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [hasSelectedText, setHasSelectedText] = useState(false);
+  const [canGroup, setCanGroup] = useState(false);
+  const [canUngroup, setCanUngroup] = useState(false);
+  const [styleState, setStyleState] = useState<BoardStyleState>(DEFAULT_STYLE_STATE);
+
+  // Menus, Drawers & Modals
+  const [mainMenuOpen, setMainMenuOpen] = useState(false);
+  const [shareMenuOpen, setShareMenuOpen] = useState(false);
+  const [moreToolsOpen, setMoreToolsOpen] = useState(false);
+  const [imageMenuOpen, setImageMenuOpen] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [stockPickerOpen, setStockPickerOpen] = useState(false);
+  const [textPanelOpen, setTextPanelOpen] = useState(false);
+  const [handoffBusy, setHandoffBusy] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  // Custom Library Blocks
+  const [customBlocks, setCustomBlocks] = useState<BoardLibraryBlock[]>(() =>
+    loadCustomLibraryBlocks(),
+  );
+  const builtinBlocks = useMemo(
+    () =>
+      buildBuiltinLibraryBlocks(
+        activeKit.primaryColor,
+        activeKit.accentColor,
+        activeKit.secondaryColor,
+        activeKit.name,
+      ),
+    [activeKit.accentColor, activeKit.name, activeKit.primaryColor, activeKit.secondaryColor],
+  );
+
+  // Procreate-Style Brush Engine State
+  const [customBrushes, setCustomBrushes] = useState<BrushPreset[]>(() =>
+    loadCustomBrushes(),
+  );
+  const allBrushes = useMemo(
+    () => [...DEFAULT_BRUSH_PRESETS, ...customBrushes],
+    [customBrushes],
+  );
+  const [paintModeActive, setPaintModeActive] = useState(false);
+  const [paintToolMode, setPaintToolMode] = useState<PaintToolMode>('brush');
+  const [lastNonEyedropperTool, setLastNonEyedropperTool] = useState<
+    'brush' | 'smudge' | 'eraser'
+  >('brush');
+  const [brushLibraryOpen, setBrushLibraryOpen] = useState(false);
+  const [brushIdByTool, setBrushIdByTool] = useState<
+    Record<'brush' | 'smudge' | 'eraser', string>
+  >({
+    brush: 'sketch-6b',
+    smudge: 'se-soft-blend',
+    eraser: 'se-textured-eraser',
+  });
+  const [brushSize, setBrushSize] = useState(14);
+  const [brushOpacity, setBrushOpacity] = useState(90);
+  const [brushColor, setBrushColor] = useState('#1e1e1e');
+  const [paintCanUndo, setPaintCanUndo] = useState(false);
+  const [paintCanRedo, setPaintCanRedo] = useState(false);
+
+  const effectiveBrushKey: 'brush' | 'smudge' | 'eraser' =
+    paintToolMode === 'eyedropper' ? lastNonEyedropperTool : paintToolMode;
+  const selectedBrushId = brushIdByTool[effectiveBrushKey];
+  const activeBrush =
+    allBrushes.find((b) => b.id === selectedBrushId) ?? DEFAULT_BRUSH_PRESETS[0];
+
+  const closeAllMenus = useCallback(() => {
+    setMainMenuOpen(false);
+    setShareMenuOpen(false);
+    setMoreToolsOpen(false);
+    setImageMenuOpen(false);
   }, []);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     window.setTimeout(() => {
       setToast((prev) => (prev === msg ? null : prev));
-    }, 3200);
+    }, 3000);
+  }, []);
+
+  useEffect(() => {
+    document.title = 'Board — Gleedwave Studio';
+    return () => {
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    };
   }, []);
 
   const {
@@ -477,171 +294,653 @@ export default function BoardPage() {
     setProjectName(handoff.studioPrompt.trim().slice(0, 42));
   }, [boardLocation.state, setProjectName]);
 
-  useEffect(() => {
-    window.EXCALIDRAW_ASSET_PATH = '/excalidraw-assets/';
-  }, []);
-
-  // Push hydrated scene elements into Excalidraw once per project switch
+  // Hydrate project scene once per project switch
   useEffect(() => {
     if (!excalidrawAPI || !hydrated) return;
     if (loadedProjectIdRef.current === projectId) return;
     loadedProjectIdRef.current = projectId;
     const safeElements = Array.isArray(data.elements) ? data.elements : [];
-    const bgColor =
-      data.viewBackgroundColor ||
-      (prefs.theme === 'dark' ? '#121212' : '#ffffff');
+    const bgMode = data.backgroundMode ?? 'blank';
+    setBackgroundMode(bgMode);
     lastCountRef.current = safeElements.length;
-    lastSceneSigRef.current = `${safeElements.length}:${bgColor}`;
+    lastSceneSigRef.current = `${safeElements.length}:transparent`;
     excalidrawAPI.updateScene({
       elements: safeElements as unknown as Parameters<
         ExcalidrawImperativeAPI['updateScene']
       >[0]['elements'],
       appState: {
-        viewBackgroundColor: bgColor,
+        viewBackgroundColor: 'transparent',
+        objectsSnapModeEnabled: true,
+        gridModeEnabled: false,
       },
     });
-  }, [excalidrawAPI, hydrated, projectId, data, prefs.theme]);
+  }, [excalidrawAPI, hydrated, projectId, data]);
 
-  const buildPngBlob = useCallback(async (): Promise<Blob | null> => {
-    if (!excalidrawAPI) return null;
-    const elements = excalidrawAPI
-      .getSceneElements()
-      .filter((el) => !el.isDeleted);
-    if (elements.length === 0) {
-      showToast('Draw or insert a diagram template before exporting.');
-      return null;
-    }
-    const appState = excalidrawAPI.getAppState();
-    const files = excalidrawAPI.getFiles();
-    return exportToBlob({
-      elements,
-      appState: {
-        ...appState,
-        exportBackground: true,
-        exportWithDarkMode: prefs.theme === 'dark',
-      },
-      files,
-      mimeType: 'image/png',
-      exportPadding: 24,
+  // Sync theme toggle with Excalidraw & Studio prefs
+  const handleToggleTheme = useCallback(() => {
+    const nextDark = !isBoardDark;
+    setBoardDarkOverride(nextDark);
+    updateStudioPrefs({ theme: nextDark ? 'dark' : 'light' });
+    setBrushColor((prev) => {
+      if (nextDark && prev.toLowerCase() === '#1e1e1e') return '#f8fafc';
+      if (!nextDark && prev.toLowerCase() === '#f8fafc') return '#1e1e1e';
+      return prev;
     });
-  }, [excalidrawAPI, prefs.theme, showToast]);
+  }, [isBoardDark]);
 
-  const handleExportPng = useCallback(async () => {
-    const blob = await buildPngBlob();
-    if (!blob) return;
-    const slug = (projectName.trim() || 'gleedwave-board')
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-');
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `${slug}.png`;
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-    showToast(`Exported ${slug}.png.`);
-  }, [buildPngBlob, projectName, showToast]);
-
-  const handleExportSvg = useCallback(async () => {
-    if (!excalidrawAPI) return;
-    const elements = excalidrawAPI
-      .getSceneElements()
-      .filter((el) => !el.isDeleted);
-    if (elements.length === 0) {
-      showToast('Draw or insert a diagram template before exporting SVG.');
-      return;
-    }
-    const appState = excalidrawAPI.getAppState();
-    const files = excalidrawAPI.getFiles();
-    const svgEl = await exportToSvg({
-      elements,
-      appState: {
-        ...appState,
-        exportBackground: true,
-        exportWithDarkMode: prefs.theme === 'dark',
-      },
-      files,
-      exportPadding: 24,
-    });
-    const serializer = new XMLSerializer();
-    const svgStr = serializer.serializeToString(svgEl);
-    const blob = new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' });
-    const slug = (projectName.trim() || 'gleedwave-board')
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-');
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `${slug}.svg`;
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-    showToast(`Exported ${slug}.svg.`);
-  }, [excalidrawAPI, prefs.theme, projectName, showToast]);
-
-  const handleExportSceneJson = useCallback(() => {
-    if (!excalidrawAPI) return;
-    const elements = excalidrawAPI.getSceneElements();
-    const appState = excalidrawAPI.getAppState();
-    const payload = {
-      type: 'excalidraw',
-      version: 2,
-      source: 'https://studio.gleedwave.ai/board',
-      elements,
-      appState: {
-        viewBackgroundColor: appState.viewBackgroundColor,
-        gridSize: appState.gridSize,
-      },
-    };
-    const slug = (projectName.trim() || 'gleedwave-board')
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-');
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {
-      type: 'application/json',
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `${slug}.excalidraw`;
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-    showToast(`Saved ${slug}.excalidraw scene file.`);
-  }, [excalidrawAPI, projectName, showToast]);
-
-  const handleInsertTemplate = useCallback(
-    (templateId: BoardTemplateId, label: string) => {
-      setTemplatesOpen(false);
-      if (!excalidrawAPI) return;
-      const skeletons = buildBoardTemplateSkeletons(
-        templateId,
-        activeKit.primaryColor,
-        activeKit.accentColor,
-        activeKit.secondaryColor,
-        activeKit.name,
-      );
-      const converted = convertToExcalidrawElements(
-        skeletons as Parameters<typeof convertToExcalidrawElements>[0],
-      );
-      const bg = excalidrawAPI.getAppState().viewBackgroundColor || '#ffffff';
-      const sig =
-        converted.map((e) => `${e.id}:${e.version}:${e.versionNonce}`).join('|') +
-        `|${bg}`;
-      lastSceneSigRef.current = sig;
-      lastCountRef.current = converted.length;
-
-      excalidrawAPI.updateScene({
-        elements: converted,
-      });
-      excalidrawAPI.scrollToContent(converted, { fitToContent: true });
-      setElementCount(converted.length);
-      setData({
-        elements: converted as unknown as readonly Record<string, unknown>[],
-        viewBackgroundColor: bg,
-      });
-      setProjectName(`${label} Diagram`);
-      showToast(`Inserted "${label}" template styled with ${activeKit.name}.`);
+  // Sync background mode
+  const handleChangeBackgroundMode = useCallback(
+    (mode: BoardBackgroundMode) => {
+      setBackgroundMode(mode);
+      if (excalidrawAPI) {
+        excalidrawAPI.updateScene({
+          appState: {
+            viewBackgroundColor: 'transparent',
+            gridModeEnabled: mode === 'grid' && snapToGrid,
+          },
+        });
+      }
+      setData((prev) => ({ ...prev, backgroundMode: mode }));
     },
-    [excalidrawAPI, activeKit, setData, setProjectName, showToast],
+    [excalidrawAPI, setData, snapToGrid],
   );
 
+  // Sync Snap-to-grid and Smart Guides
+  const handleToggleSnapToGrid = useCallback(() => {
+    const next = !snapToGrid;
+    setSnapToGrid(next);
+    if (next && backgroundMode === 'blank') {
+      setBackgroundMode('grid');
+    }
+    excalidrawAPI?.updateScene({
+      appState: {
+        gridModeEnabled: next,
+        gridSize: 20,
+      },
+    });
+  }, [backgroundMode, excalidrawAPI, snapToGrid]);
+
+  const handleToggleSmartGuides = useCallback(() => {
+    const next = !smartGuides;
+    setSmartGuides(next);
+    excalidrawAPI?.updateScene({
+      appState: {
+        objectsSnapModeEnabled: next,
+      },
+    });
+  }, [excalidrawAPI, smartGuides]);
+
+  // Tool selection
+  const selectBoardTool = useCallback(
+    (tool: BoardToolId, options?: { toggleBrushLibrary?: boolean }) => {
+      closeAllMenus();
+
+      if (tool === 'image') {
+        setImageMenuOpen((v) => !v);
+        return;
+      }
+
+      if (tool === 'brush') {
+        if (paintModeActive && paintToolMode === 'brush') {
+          if (options?.toggleBrushLibrary !== false) {
+            setBrushLibraryOpen((v) => !v);
+          }
+          return;
+        }
+        setPaintModeActive(true);
+        setPaintToolMode('brush');
+        setLastNonEyedropperTool('brush');
+        setActiveTool('brush');
+        setTextPanelOpen(false);
+        const nextBrush =
+          allBrushes.find((b) => b.id === brushIdByTool.brush) ??
+          DEFAULT_BRUSH_PRESETS[0];
+        setBrushSize(Math.round(nextBrush.defaultSize));
+        setBrushOpacity(Math.round(nextBrush.defaultOpacity * 100));
+        return;
+      }
+
+      // If Eraser is pressed while in Procreate paint mode and paint strokes exist, let user erase strokes or switch cleanly
+      if (tool === 'eraser' && paintModeActive) {
+        if (paintToolMode === 'eraser') {
+          setPaintModeActive(false);
+          setBrushLibraryOpen(false);
+          setActiveTool('eraser');
+          excalidrawAPI?.setActiveTool({ type: 'eraser', locked: toolLocked });
+        } else {
+          setPaintToolMode('eraser');
+          setLastNonEyedropperTool('eraser');
+          setActiveTool('eraser');
+          setBrushLibraryOpen(false);
+        }
+        return;
+      }
+
+      setPaintModeActive(false);
+      setBrushLibraryOpen(false);
+      setActiveTool(tool);
+
+      try {
+        excalidrawAPI?.setActiveTool({
+          type: tool,
+          locked: toolLocked,
+        } as Parameters<ExcalidrawImperativeAPI['setActiveTool']>[0]);
+      } catch {
+        // Ignore if Excalidraw not mounted yet
+      }
+    },
+    [
+      allBrushes,
+      brushIdByTool.brush,
+      closeAllMenus,
+      excalidrawAPI,
+      paintModeActive,
+      paintToolMode,
+      toolLocked,
+    ],
+  );
+
+  const handleToggleLock = useCallback(() => {
+    const next = !toolLocked;
+    setToolLocked(next);
+    if (!paintModeActive && activeTool !== 'brush' && activeTool !== 'image') {
+      try {
+        excalidrawAPI?.setActiveTool({
+          type: activeTool,
+          locked: next,
+        } as Parameters<ExcalidrawImperativeAPI['setActiveTool']>[0]);
+      } catch {
+        // Ignore
+      }
+    }
+  }, [activeTool, excalidrawAPI, paintModeActive, toolLocked]);
+
+  // Procreate Brush handlers
+  const handleSelectPaintSubtool = useCallback(
+    (mode: 'brush' | 'smudge' | 'eraser') => {
+      if (paintModeActive && paintToolMode === mode) {
+        setBrushLibraryOpen((v) => !v);
+        return;
+      }
+      setPaintModeActive(true);
+      setPaintToolMode(mode);
+      setLastNonEyedropperTool(mode);
+      setActiveTool(mode === 'eraser' ? 'eraser' : 'brush');
+      const nextBrush =
+        allBrushes.find((b) => b.id === brushIdByTool[mode]) ??
+        DEFAULT_BRUSH_PRESETS[0];
+      setBrushSize(Math.round(nextBrush.defaultSize));
+      setBrushOpacity(Math.round(nextBrush.defaultOpacity * 100));
+    },
+    [allBrushes, brushIdByTool, paintModeActive, paintToolMode],
+  );
+
+  const handleSelectBrushPreset = useCallback(
+    (preset: BrushPreset) => {
+      const targetKey: 'brush' | 'smudge' | 'eraser' =
+        paintToolMode === 'eraser'
+          ? 'eraser'
+          : paintToolMode === 'smudge'
+            ? 'smudge'
+            : 'brush';
+      setBrushIdByTool((prev) => ({ ...prev, [targetKey]: preset.id }));
+      setBrushSize(Math.round(preset.defaultSize));
+      setBrushOpacity(Math.round(preset.defaultOpacity * 100));
+      setPaintModeActive(true);
+      setPaintToolMode(targetKey);
+      setLastNonEyedropperTool(targetKey);
+      setActiveTool(targetKey === 'eraser' ? 'eraser' : 'brush');
+    },
+    [paintToolMode],
+  );
+
+  const handleCreateCustomBrush = useCallback(
+    (preset: BrushPreset) => {
+      setCustomBrushes((prev) => {
+        const next = [...prev, preset];
+        saveCustomBrushes(next);
+        return next;
+      });
+      showToast(`Saved custom brush "${preset.name}".`);
+    },
+    [showToast],
+  );
+
+  const handleDeleteCustomBrush = useCallback((id: string) => {
+    setCustomBrushes((prev) => {
+      const next = prev.filter((b) => b.id !== id);
+      saveCustomBrushes(next);
+      return next;
+    });
+    setBrushIdByTool((prev) => ({
+      brush: prev.brush === id ? 'sketch-6b' : prev.brush,
+      smudge: prev.smudge === id ? 'se-soft-blend' : prev.smudge,
+      eraser: prev.eraser === id ? 'se-textured-eraser' : prev.eraser,
+    }));
+  }, []);
+
+  const handleToggleEyedropper = useCallback(() => {
+    setBrushLibraryOpen(false);
+    if (paintModeActive && paintToolMode === 'eyedropper') {
+      setPaintToolMode(lastNonEyedropperTool);
+      return;
+    }
+    setPaintModeActive(true);
+    setPaintToolMode('eyedropper');
+  }, [lastNonEyedropperTool, paintModeActive, paintToolMode]);
+
+  const handleSampleColor = useCallback(
+    (hex: string) => {
+      setBrushColor(hex);
+      setPaintToolMode(lastNonEyedropperTool);
+      showToast(`Sampled color ${hex}`);
+    },
+    [lastNonEyedropperTool, showToast],
+  );
+
+  // Contextual Properties Panel -> Excalidraw update
+  const handleUpdateStyle = useCallback(
+    (patch: Partial<BoardStyleState>) => {
+      setStyleState((prev) => ({ ...prev, ...patch }));
+      if (!excalidrawAPI) return;
+
+      const appStatePatch: Record<string, unknown> = {};
+      if (patch.strokeColor !== undefined) {
+        appStatePatch.currentItemStrokeColor = patch.strokeColor;
+      }
+      if (patch.backgroundColor !== undefined) {
+        appStatePatch.currentItemBackgroundColor = patch.backgroundColor;
+      }
+      if (patch.fillStyle !== undefined) {
+        appStatePatch.currentItemFillStyle = patch.fillStyle;
+      }
+      if (patch.strokeWidth !== undefined) {
+        appStatePatch.currentItemStrokeWidth = patch.strokeWidth;
+      }
+      if (patch.strokeStyle !== undefined) {
+        appStatePatch.currentItemStrokeStyle = patch.strokeStyle;
+      }
+      if (patch.roughness !== undefined) {
+        appStatePatch.currentItemRoughness = patch.roughness;
+      }
+      if (patch.roundness !== undefined) {
+        appStatePatch.currentItemRoundness = patch.roundness;
+      }
+      if (patch.opacity !== undefined) {
+        appStatePatch.currentItemOpacity = patch.opacity;
+      }
+      if (patch.fontFamily !== undefined) {
+        appStatePatch.currentItemFontFamily = patch.fontFamily;
+      }
+      if (patch.fontSize !== undefined) {
+        appStatePatch.currentItemFontSize = patch.fontSize;
+      }
+
+      const currentAppState = excalidrawAPI.getAppState();
+      const selMap = currentAppState.selectedElementIds ?? {};
+      const hasSel = Object.keys(selMap).some((id) => selMap[id]);
+
+      if (!hasSel) {
+        excalidrawAPI.updateScene({
+          appState: appStatePatch as never,
+        });
+        return;
+      }
+
+      const elements = excalidrawAPI.getSceneElements();
+      const nextElements = elements.map((el) => {
+        if (!selMap[el.id] || el.isDeleted) return el;
+        const next: Record<string, unknown> = {
+          ...el,
+          version: (el.version ?? 1) + 1,
+          versionNonce: Math.floor(Math.random() * 2147483647),
+          updated: Date.now(),
+        };
+        if (patch.strokeColor !== undefined) next.strokeColor = patch.strokeColor;
+        if (patch.backgroundColor !== undefined) next.backgroundColor = patch.backgroundColor;
+        if (patch.fillStyle !== undefined) next.fillStyle = patch.fillStyle;
+        if (patch.strokeWidth !== undefined) next.strokeWidth = patch.strokeWidth;
+        if (patch.strokeStyle !== undefined) next.strokeStyle = patch.strokeStyle;
+        if (patch.roughness !== undefined) next.roughness = patch.roughness;
+        if (patch.opacity !== undefined) next.opacity = patch.opacity;
+        if (patch.roundness !== undefined) {
+          next.roundness =
+            patch.roundness === 'round'
+              ? { type: el.type === 'line' || el.type === 'arrow' ? 2 : 3 }
+              : null;
+        }
+        if (el.type === 'text') {
+          if (patch.fontFamily !== undefined) next.fontFamily = patch.fontFamily;
+          if (patch.fontSize !== undefined) next.fontSize = patch.fontSize;
+        }
+        return next;
+      });
+
+      excalidrawAPI.updateScene({
+        elements: nextElements as never,
+        appState: appStatePatch as never,
+      });
+    },
+    [excalidrawAPI],
+  );
+
+  // Layer Ordering, Duplicate, Delete, Group, Ungroup
+  const handleLayerOrder = useCallback(
+    (action: 'sendToBack' | 'sendBackward' | 'bringForward' | 'bringToFront') => {
+      if (!excalidrawAPI) return;
+      const selMap = excalidrawAPI.getAppState().selectedElementIds ?? {};
+      const elements = [...excalidrawAPI.getSceneElements()];
+      const selected = elements.filter((el) => selMap[el.id]);
+      if (selected.length === 0) return;
+
+      let next = elements;
+      if (action === 'sendToBack') {
+        const rest = elements.filter((el) => !selMap[el.id]);
+        next = [...selected, ...rest];
+      } else if (action === 'bringToFront') {
+        const rest = elements.filter((el) => !selMap[el.id]);
+        next = [...rest, ...selected];
+      } else if (action === 'sendBackward') {
+        next = [...elements];
+        for (let i = 1; i < next.length; i += 1) {
+          if (selMap[next[i].id] && !selMap[next[i - 1].id]) {
+            const tmp = next[i - 1];
+            next[i - 1] = next[i];
+            next[i] = tmp;
+          }
+        }
+      } else if (action === 'bringForward') {
+        next = [...elements];
+        for (let i = next.length - 2; i >= 0; i -= 1) {
+          if (selMap[next[i].id] && !selMap[next[i + 1].id]) {
+            const tmp = next[i + 1];
+            next[i + 1] = next[i];
+            next[i] = tmp;
+          }
+        }
+      }
+
+      excalidrawAPI.updateScene({ elements: next as never });
+    },
+    [excalidrawAPI],
+  );
+
+  const handleDuplicateSelected = useCallback(() => {
+    if (!excalidrawAPI) return;
+    const selMap = excalidrawAPI.getAppState().selectedElementIds ?? {};
+    const elements = excalidrawAPI.getSceneElements();
+    const selected = elements.filter((el) => selMap[el.id] && !el.isDeleted);
+    if (selected.length === 0) return;
+
+    const now = Date.now();
+    const newSelectedIds: Record<string, true> = {};
+    const clones = selected.map((el, idx) => {
+      const id = `dup-${now}-${idx}-${Math.random().toString(36).slice(2, 6)}`;
+      newSelectedIds[id] = true;
+      return {
+        ...el,
+        id,
+        x: el.x + 24,
+        y: el.y + 24,
+        seed: Math.floor(Math.random() * 2147483647),
+        version: 1,
+        versionNonce: Math.floor(Math.random() * 2147483647),
+        boundElements: null,
+        updated: now,
+      };
+    });
+
+    excalidrawAPI.updateScene({
+      elements: [...elements, ...clones] as never,
+      appState: { selectedElementIds: newSelectedIds },
+    });
+  }, [excalidrawAPI]);
+
+  const handleDeleteSelected = useCallback(() => {
+    if (!excalidrawAPI) return;
+    const selMap = excalidrawAPI.getAppState().selectedElementIds ?? {};
+    const elements = excalidrawAPI.getSceneElements();
+    const nextElements = elements.map((el) =>
+      selMap[el.id]
+        ? {
+            ...el,
+            isDeleted: true,
+            version: (el.version ?? 1) + 1,
+            versionNonce: Math.floor(Math.random() * 2147483647),
+          }
+        : el,
+    );
+    excalidrawAPI.updateScene({
+      elements: nextElements as never,
+      appState: { selectedElementIds: {} },
+    });
+  }, [excalidrawAPI]);
+
+  const handleGroupSelected = useCallback(() => {
+    if (!excalidrawAPI) return;
+    const selMap = excalidrawAPI.getAppState().selectedElementIds ?? {};
+    const elements = excalidrawAPI.getSceneElements();
+    const groupId = `grp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const nextElements = elements.map((el) =>
+      selMap[el.id] && !el.isDeleted
+        ? {
+            ...el,
+            groupIds: [...(el.groupIds ?? []), groupId],
+            version: (el.version ?? 1) + 1,
+            versionNonce: Math.floor(Math.random() * 2147483647),
+          }
+        : el,
+    );
+    excalidrawAPI.updateScene({ elements: nextElements as never });
+    showToast('Grouped selection.');
+  }, [excalidrawAPI, showToast]);
+
+  const handleUngroupSelected = useCallback(() => {
+    if (!excalidrawAPI) return;
+    const selMap = excalidrawAPI.getAppState().selectedElementIds ?? {};
+    const elements = excalidrawAPI.getSceneElements();
+    const nextElements = elements.map((el) =>
+      selMap[el.id] && !el.isDeleted && (el.groupIds?.length ?? 0) > 0
+        ? {
+            ...el,
+            groupIds: (el.groupIds ?? []).slice(0, -1),
+            version: (el.version ?? 1) + 1,
+            versionNonce: Math.floor(Math.random() * 2147483647),
+          }
+        : el,
+    );
+    excalidrawAPI.updateScene({ elements: nextElements as never });
+    showToast('Ungrouped selection.');
+  }, [excalidrawAPI, showToast]);
+
+  // Unified Undo / Redo
+  const handleUnifiedUndo = useCallback(() => {
+    if (paintModeActive && brushCanvasRef.current?.undo()) return;
+    document.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }),
+    );
+  }, [paintModeActive]);
+
+  const handleUnifiedRedo = useCallback(() => {
+    if (paintModeActive && brushCanvasRef.current?.redo()) return;
+    document.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'z',
+        ctrlKey: true,
+        shiftKey: true,
+        bubbles: true,
+      }),
+    );
+  }, [paintModeActive]);
+
+  // Zoom Controls
+  const applyZoom = useCallback(
+    (nextZoomRaw: number) => {
+      if (!excalidrawAPI) return;
+      const nextZoom = Math.max(0.1, Math.min(5, Number(nextZoomRaw.toFixed(2))));
+      const appState = excalidrawAPI.getAppState();
+      const curZoom = appState.zoom?.value ?? 1;
+      const vpW = appState.width || window.innerWidth;
+      const vpH = appState.height || window.innerHeight;
+      const cx = vpW / 2;
+      const cy = vpH / 2;
+      const sceneX = cx / curZoom - (appState.scrollX ?? 0);
+      const sceneY = cy / curZoom - (appState.scrollY ?? 0);
+      const nextScrollX = cx / nextZoom - sceneX;
+      const nextScrollY = cy / nextZoom - sceneY;
+
+      excalidrawAPI.updateScene({
+        appState: {
+          zoom: { value: nextZoom as never },
+          scrollX: nextScrollX,
+          scrollY: nextScrollY,
+        },
+      });
+      brushCanvasRef.current?.syncViewport(nextScrollX, nextScrollY, nextZoom);
+      setZoomPercent(Math.round(nextZoom * 100));
+    },
+    [excalidrawAPI],
+  );
+
+  // Insert Sticky Note
+  const handleInsertStickyNote = useCallback(() => {
+    closeAllMenus();
+    if (!excalidrawAPI) return;
+    const appState = excalidrawAPI.getAppState();
+    const zoom = appState.zoom?.value || 1;
+    const cx = -(appState.scrollX ?? 0) + (appState.width || window.innerWidth) / (2 * zoom);
+    const cy = -(appState.scrollY ?? 0) + (appState.height || window.innerHeight) / (2 * zoom);
+
+    const created = convertToExcalidrawElements([
+      {
+        type: 'rectangle',
+        x: Math.round(cx - 95),
+        y: Math.round(cy - 80),
+        width: 190,
+        height: 160,
+        strokeColor: '#e67700',
+        backgroundColor: '#ffec99',
+        fillStyle: 'solid',
+        roughness: 1,
+        roundness: { type: 3 },
+        label: { text: 'Sticky note…', fontSize: 18, strokeColor: '#1e1e1e' },
+      },
+    ] as Parameters<typeof convertToExcalidrawElements>[0]);
+
+    const existing = excalidrawAPI.getSceneElements();
+    const primaryEl = created[0];
+    excalidrawAPI.updateScene({
+      elements: [...existing, ...created],
+      appState: primaryEl ? { selectedElementIds: { [primaryEl.id]: true } } : undefined,
+    });
+    selectBoardTool('selection');
+    showToast('Added sticky note.');
+  }, [closeAllMenus, excalidrawAPI, selectBoardTool, showToast]);
+
+  // Insert Library Block
+  const handleInsertLibraryBlock = useCallback(
+    (block: BoardLibraryBlock) => {
+      if (!excalidrawAPI) return;
+      const appState = excalidrawAPI.getAppState();
+      const zoom = appState.zoom?.value || 1;
+      const cx = -(appState.scrollX ?? 0) + (appState.width || window.innerWidth) / (2 * zoom);
+      const cy = -(appState.scrollY ?? 0) + (appState.height || window.innerHeight) / (2 * zoom);
+
+      let newElements: Record<string, unknown>[] = [];
+      if (block.kind === 'skeleton') {
+        newElements = convertToExcalidrawElements(
+          block.items as Parameters<typeof convertToExcalidrawElements>[0],
+        ) as unknown as Record<string, unknown>[];
+      } else {
+        const now = Date.now();
+        newElements = block.items.map((el, idx) => ({
+          ...el,
+          id: `lib-${now}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+          seed: Math.floor(Math.random() * 2147483647),
+          version: 1,
+          versionNonce: Math.floor(Math.random() * 2147483647),
+          updated: now,
+        }));
+      }
+
+      if (newElements.length === 0) return;
+
+      // Center inserted block in current viewport
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const el of newElements) {
+        const x = Number(el.x ?? 0);
+        const y = Number(el.y ?? 0);
+        const w = Math.abs(Number(el.width ?? 100));
+        const h = Math.abs(Number(el.height ?? 60));
+        minX = Math.min(minX, x);
+        minY = Math.min(minY, y);
+        maxX = Math.max(maxX, x + w);
+        maxY = Math.max(maxY, y + h);
+      }
+      const dx = Math.round(cx - (minX + maxX) / 2);
+      const dy = Math.round(cy - (minY + maxY) / 2);
+      const shifted: Record<string, unknown>[] = newElements.map((el) => ({
+        ...el,
+        x: Number(el.x ?? 0) + dx,
+        y: Number(el.y ?? 0) + dy,
+      }));
+
+      const existing = excalidrawAPI.getSceneElements();
+      const nextSel: Record<string, true> = {};
+      for (const el of shifted) {
+        if (typeof el.id === 'string') nextSel[el.id] = true;
+      }
+
+      excalidrawAPI.updateScene({
+        elements: [...existing, ...shifted] as never,
+        appState: { selectedElementIds: nextSel },
+      });
+      setPaintModeActive(false);
+      setActiveTool('selection');
+      showToast(`Inserted "${block.name}".`);
+    },
+    [excalidrawAPI, showToast],
+  );
+
+  const handleSaveSelectionToLibrary = useCallback(
+    (name: string) => {
+      if (!excalidrawAPI) return;
+      const selMap = excalidrawAPI.getAppState().selectedElementIds ?? {};
+      const selected = excalidrawAPI
+        .getSceneElements()
+        .filter((el) => selMap[el.id] && !el.isDeleted);
+      if (selected.length === 0) return;
+
+      const block: BoardLibraryBlock = {
+        id: `custom-block-${Date.now()}`,
+        name,
+        category: 'custom',
+        description: `${selected.length} saved element${selected.length === 1 ? '' : 's'}`,
+        kind: 'elements',
+        items: selected.map((el) => ({ ...el })),
+      };
+      setCustomBlocks((prev) => {
+        const next = [block, ...prev];
+        saveCustomLibraryBlocks(next);
+        return next;
+      });
+      showToast(`Saved "${name}" to Library.`);
+    },
+    [excalidrawAPI, showToast],
+  );
+
+  const handleDeleteCustomBlock = useCallback((id: string) => {
+    setCustomBlocks((prev) => {
+      const next = prev.filter((b) => b.id !== id);
+      saveCustomLibraryBlocks(next);
+      return next;
+    });
+  }, []);
+
+  // Image Insertion (Local upload + Stock photos)
   const insertImageDataUrlToBoard = useCallback(
     (
       dataUrl: string,
@@ -678,10 +977,10 @@ export default function BoardPage() {
 
       const appState = excalidrawAPI.getAppState();
       const zoom = appState.zoom?.value || 1;
-      const vpW = appState.width || 1000;
-      const vpH = appState.height || 700;
-      const centerX = -appState.scrollX + vpW / (2 * zoom);
-      const centerY = -appState.scrollY + vpH / (2 * zoom);
+      const vpW = appState.width || window.innerWidth;
+      const vpH = appState.height || window.innerHeight;
+      const centerX = -(appState.scrollX ?? 0) + vpW / (2 * zoom);
+      const centerY = -(appState.scrollY ?? 0) + vpH / (2 * zoom);
 
       const maxW = Math.min(520, (vpW / zoom) * 0.56);
       const maxH = Math.min(400, (vpH / zoom) * 0.56);
@@ -727,17 +1026,13 @@ export default function BoardPage() {
       };
 
       const existing = excalidrawAPI.getSceneElements();
-      const nextElements = [...existing, newElement];
       excalidrawAPI.updateScene({
-        elements: nextElements as unknown as Parameters<
-          ExcalidrawImperativeAPI['updateScene']
-        >[0]['elements'],
-        appState: {
-          selectedElementIds: { [elementId]: true },
-        },
+        elements: [...existing, newElement] as never,
+        appState: { selectedElementIds: { [elementId]: true } },
       });
-      setElementCount(nextElements.filter((e) => !e.isDeleted).length);
-      showToast(`Inserted "${label}" centered in viewport.`);
+      setPaintModeActive(false);
+      setActiveTool('selection');
+      showToast(`Inserted "${label}".`);
     },
     [excalidrawAPI, showToast],
   );
@@ -762,7 +1057,8 @@ export default function BoardPage() {
         const dims = await new Promise<{ w: number; h: number }>((resolve) => {
           const img = new Image();
           img.crossOrigin = 'anonymous';
-          img.onload = () => resolve({ w: img.naturalWidth || 800, h: img.naturalHeight || 600 });
+          img.onload = () =>
+            resolve({ w: img.naturalWidth || 800, h: img.naturalHeight || 600 });
           img.onerror = () => resolve({ w: 800, h: 600 });
           img.src = dataUrl;
         });
@@ -780,51 +1076,54 @@ export default function BoardPage() {
     [insertImageDataUrlToBoard, showToast],
   );
 
-  const [textPanelOpen, setTextPanelOpen] = useState(false);
-
   const handleInsertBoardTextPreset = useCallback(
     (preset?: TextPreset) => {
       if (!excalidrawAPI) return;
       const appState = excalidrawAPI.getAppState();
       const zoom = appState.zoom?.value || 1;
-      const cx = -appState.scrollX + (appState.width || 960) / (2 * zoom);
-      const cy = -appState.scrollY + (appState.height || 640) / (2 * zoom);
+      const cx = -(appState.scrollX ?? 0) + (appState.width || 960) / (2 * zoom);
+      const cy = -(appState.scrollY ?? 0) + (appState.height || 640) / (2 * zoom);
 
       const primary = preset ? getPresetPrimaryLine(preset) : null;
-      const textContent = preset ? getPresetPlainText(preset) : 'Double-click to edit text';
-      const fontSize = primary ? Math.max(20, Math.min(52, Math.round(primary.fontSize * 0.7))) : 28;
-      const strokeColor = primary?.color || '#1e293b';
+      const textContent = preset
+        ? getPresetPlainText(preset)
+        : 'Double-click to edit text';
+      const fontSize = primary
+        ? Math.max(20, Math.min(52, Math.round(primary.fontSize * 0.7)))
+        : 28;
+      const strokeColor = primary?.color || (isBoardDark ? '#f8fafc' : '#1e1e1e');
 
-      const skeleton = preset && primary?.backgroundColor
-        ? [
-            {
-              type: 'rectangle' as const,
-              x: Math.round(cx - 170),
-              y: Math.round(cy - 44),
-              width: 340,
-              height: 88,
-              strokeColor: primary.strokeColor || primary.backgroundColor,
-              backgroundColor: primary.backgroundColor,
-              fillStyle: 'solid' as const,
-              roundness: { type: 3 },
-              label: {
-                text: textContent,
-                fontSize: Math.min(34, fontSize),
-                strokeColor,
+      const skeleton =
+        preset && primary?.backgroundColor
+          ? [
+              {
+                type: 'rectangle' as const,
+                x: Math.round(cx - 170),
+                y: Math.round(cy - 44),
+                width: 340,
+                height: 88,
+                strokeColor: primary.strokeColor || primary.backgroundColor,
+                backgroundColor: primary.backgroundColor,
+                fillStyle: 'solid' as const,
+                roundness: { type: 3 },
+                label: {
+                  text: textContent,
+                  fontSize: Math.min(34, fontSize),
+                  strokeColor,
+                },
               },
-            },
-          ]
-        : [
-            {
-              type: 'text' as const,
-              x: Math.round(cx - 140),
-              y: Math.round(cy - 24),
-              text: textContent,
-              fontSize,
-              strokeColor,
-              textAlign: 'center' as const,
-            },
-          ];
+            ]
+          : [
+              {
+                type: 'text' as const,
+                x: Math.round(cx - 140),
+                y: Math.round(cy - 24),
+                text: textContent,
+                fontSize,
+                strokeColor,
+                textAlign: 'center' as const,
+              },
+            ];
 
       const created = convertToExcalidrawElements(
         skeleton as Parameters<typeof convertToExcalidrawElements>[0],
@@ -833,14 +1132,171 @@ export default function BoardPage() {
       excalidrawAPI.updateScene({
         elements: [...existing, ...created],
       });
-      showToast(preset ? `Added "${preset.name}" text preset` : 'Added text box');
+      showToast(preset ? `Added "${preset.name}" text preset.` : 'Added text box.');
     },
-    [excalidrawAPI, showToast],
+    [excalidrawAPI, isBoardDark, showToast],
   );
+
+  // Open .excalidraw / .json file
+  const handleOpenSceneFile = useCallback(
+    async (file: File) => {
+      if (!excalidrawAPI) return;
+      try {
+        const text = await file.text();
+        const parsed = JSON.parse(text) as {
+          elements?: Record<string, unknown>[];
+          appState?: Record<string, unknown>;
+        };
+        if (!Array.isArray(parsed.elements)) {
+          showToast('Invalid .excalidraw file.');
+          return;
+        }
+        excalidrawAPI.updateScene({
+          elements: parsed.elements as never,
+          appState: {
+            viewBackgroundColor: 'transparent',
+          },
+        });
+        excalidrawAPI.scrollToContent(parsed.elements as never, { fitToContent: true });
+        setProjectName(file.name.replace(/\.(excalidraw|json)$/i, '') || 'Imported Board');
+        showToast(`Opened "${file.name}".`);
+      } catch {
+        showToast('Could not parse scene file.');
+      }
+    },
+    [excalidrawAPI, setProjectName, showToast],
+  );
+
+  // Export PNG (with optional Procreate brush compositing)
+  const buildPngBlob = useCallback(async (): Promise<Blob | null> => {
+    if (!excalidrawAPI) return null;
+    const elements = excalidrawAPI
+      .getSceneElements()
+      .filter((el) => !el.isDeleted);
+    const brushSnap = brushCanvasRef.current?.getWorldCanvas() ?? null;
+
+    if (elements.length === 0 && !brushSnap) {
+      showToast('Draw on the board before exporting PNG.');
+      return null;
+    }
+
+    const bgHex = isBoardDark ? '#121212' : '#f8f9fa';
+
+    if (elements.length === 0 && brushSnap) {
+      const out = document.createElement('canvas');
+      out.width = brushSnap.canvas.width;
+      out.height = brushSnap.canvas.height;
+      const ctx = out.getContext('2d');
+      if (!ctx) return null;
+      ctx.fillStyle = bgHex;
+      ctx.fillRect(0, 0, out.width, out.height);
+      ctx.drawImage(brushSnap.canvas, 0, 0);
+      return new Promise((resolve) => out.toBlob(resolve, 'image/png'));
+    }
+
+    const appState = excalidrawAPI.getAppState();
+    const files = excalidrawAPI.getFiles();
+    return exportToBlob({
+      elements,
+      appState: {
+        ...appState,
+        viewBackgroundColor: '#ffffff',
+        exportBackground: true,
+        exportWithDarkMode: isBoardDark,
+      },
+      files,
+      mimeType: 'image/png',
+      exportPadding: 24,
+    });
+  }, [excalidrawAPI, isBoardDark, showToast]);
+
+  const handleExportPng = useCallback(async () => {
+    closeAllMenus();
+    const blob = await buildPngBlob();
+    if (!blob) return;
+    const slug = (projectName.trim() || 'gleedwave-board')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-');
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${slug}.png`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    showToast(`Exported ${slug}.png`);
+  }, [buildPngBlob, closeAllMenus, projectName, showToast]);
+
+  const handleExportSvg = useCallback(async () => {
+    closeAllMenus();
+    if (!excalidrawAPI) return;
+    const elements = excalidrawAPI
+      .getSceneElements()
+      .filter((el) => !el.isDeleted);
+    if (elements.length === 0) {
+      showToast('Add shapes or text to the board before exporting SVG.');
+      return;
+    }
+    const appState = excalidrawAPI.getAppState();
+    const files = excalidrawAPI.getFiles();
+    const svgEl = await exportToSvg({
+      elements,
+      appState: {
+        ...appState,
+        viewBackgroundColor: '#ffffff',
+        exportBackground: true,
+        exportWithDarkMode: isBoardDark,
+      },
+      files,
+      exportPadding: 24,
+    });
+    const serializer = new XMLSerializer();
+    const svgStr = serializer.serializeToString(svgEl);
+    const blob = new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' });
+    const slug = (projectName.trim() || 'gleedwave-board')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-');
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${slug}.svg`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    showToast(`Exported ${slug}.svg`);
+  }, [closeAllMenus, excalidrawAPI, isBoardDark, projectName, showToast]);
+
+  const handleSaveBoardFile = useCallback(() => {
+    closeAllMenus();
+    if (!excalidrawAPI) return;
+    const elements = excalidrawAPI.getSceneElements();
+    const appState = excalidrawAPI.getAppState();
+    const payload = {
+      type: 'excalidraw',
+      version: 2,
+      source: 'https://studio.gleedwave.ai/board',
+      elements,
+      appState: {
+        viewBackgroundColor: appState.viewBackgroundColor,
+        gridSize: appState.gridSize,
+      },
+    };
+    const slug = (projectName.trim() || 'gleedwave-board')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-');
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${slug}.excalidraw`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    showToast(`Saved ${slug}.excalidraw`);
+  }, [closeAllMenus, excalidrawAPI, projectName, showToast]);
 
   const handleHandoff = useCallback(
     async (target: 'canvas' | 'photo' | 'cut' | 'drive') => {
-      setHandoffMenuOpen(false);
+      closeAllMenus();
       setHandoffBusy(true);
       try {
         const blob = await buildPngBlob();
@@ -888,552 +1344,890 @@ export default function BoardPage() {
         setHandoffBusy(false);
       }
     },
-    [buildPngBlob, navigate, projectName, showToast],
+    [buildPngBlob, closeAllMenus, navigate, projectName, showToast],
   );
 
-  const brushCanvasRef = useRef<BoardBrushCanvasHandle | null>(null);
-  const [customBrushes, setCustomBrushes] = useState<BrushPreset[]>(() => loadCustomBrushes());
-  const allBrushes = [...DEFAULT_BRUSH_PRESETS, ...customBrushes];
-  const [paintModeActive, setPaintModeActive] = useState(false);
-  const [paintToolMode, setPaintToolMode] = useState<PaintToolMode>('brush');
-  const [lastNonEyedropperTool, setLastNonEyedropperTool] = useState<'brush' | 'smudge' | 'eraser'>('brush');
-  const [brushLibraryOpen, setBrushLibraryOpen] = useState(false);
-
-  const [brushIdByTool, setBrushIdByTool] = useState<Record<'brush' | 'smudge' | 'eraser', string>>({
-    brush: 'sketch-6b',
-    smudge: 'se-soft-blend',
-    eraser: 'se-textured-eraser',
-  });
-  const [brushSize, setBrushSize] = useState(14);
-  const [brushOpacity, setBrushOpacity] = useState(90);
-  const [brushColor, setBrushColor] = useState('#1e293b');
-  const [paintCanUndo, setPaintCanUndo] = useState(false);
-  const [paintCanRedo, setPaintCanRedo] = useState(false);
-
-  const effectiveToolKey: 'brush' | 'smudge' | 'eraser' =
-    paintToolMode === 'eyedropper' ? lastNonEyedropperTool : paintToolMode;
-  const selectedBrushId = brushIdByTool[effectiveToolKey];
-  const activeBrush =
-    allBrushes.find((b) => b.id === selectedBrushId) ?? DEFAULT_BRUSH_PRESETS[0];
-
-  const handleSelectPaintTool = useCallback(
-    (mode: 'brush' | 'smudge' | 'eraser') => {
-      setTextPanelOpen(false);
-      setHandoffMenuOpen(false);
-      setTemplatesOpen(false);
-      if (paintModeActive && paintToolMode === mode) {
-        setBrushLibraryOpen((v) => !v);
-        return;
-      }
-      setPaintModeActive(true);
-      setPaintToolMode(mode);
-      setLastNonEyedropperTool(mode);
-      if (mode === 'brush') {
-        setBrushLibraryOpen(true);
-      } else {
-        setBrushLibraryOpen(false);
-      }
-      const nextBrush =
-        allBrushes.find((b) => b.id === brushIdByTool[mode]) ?? DEFAULT_BRUSH_PRESETS[0];
-      setBrushSize(Math.round(nextBrush.defaultSize));
-      setBrushOpacity(Math.round(nextBrush.defaultOpacity * 100));
-    },
-    [allBrushes, brushIdByTool, paintModeActive, paintToolMode],
-  );
-
-  const handleSelectBrushPreset = useCallback(
-    (preset: BrushPreset) => {
-      const targetKey: 'brush' | 'smudge' | 'eraser' =
-        paintToolMode === 'eraser'
-          ? 'eraser'
-          : paintToolMode === 'smudge'
-            ? 'smudge'
-            : 'brush';
-      setBrushIdByTool((prev) => ({ ...prev, [targetKey]: preset.id }));
-      setBrushSize(Math.round(preset.defaultSize));
-      setBrushOpacity(Math.round(preset.defaultOpacity * 100));
-      setPaintModeActive(true);
-      setPaintToolMode(targetKey);
-      setLastNonEyedropperTool(targetKey);
-    },
-    [paintToolMode],
-  );
-
-  const handleCreateCustomBrush = useCallback(
-    (preset: BrushPreset) => {
-      setCustomBrushes((prev) => {
-        const next = [...prev, preset];
-        saveCustomBrushes(next);
-        return next;
-      });
-      showToast(`Saved custom brush "${preset.name}".`);
-    },
-    [showToast],
-  );
-
-  const handleDeleteCustomBrush = useCallback(
-    (id: string) => {
-      setCustomBrushes((prev) => {
-        const next = prev.filter((b) => b.id !== id);
-        saveCustomBrushes(next);
-        return next;
-      });
-      setBrushIdByTool((prev) => ({
-        brush: prev.brush === id ? 'sketch-6b' : prev.brush,
-        smudge: prev.smudge === id ? 'se-soft-blend' : prev.smudge,
-        eraser: prev.eraser === id ? 'se-textured-eraser' : prev.eraser,
-      }));
-    },
-    [],
-  );
-
-  const handleToggleEyedropper = useCallback(() => {
-    setBrushLibraryOpen(false);
-    if (paintModeActive && paintToolMode === 'eyedropper') {
-      setPaintToolMode(lastNonEyedropperTool);
-      return;
+  const handleCopyShareLink = useCallback(async () => {
+    closeAllMenus();
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      showToast('Copied board link to clipboard.');
+    } catch {
+      showToast('Board URL ready to share.');
     }
-    setPaintModeActive(true);
-    setPaintToolMode('eyedropper');
-  }, [lastNonEyedropperTool, paintModeActive, paintToolMode]);
+  }, [closeAllMenus, showToast]);
 
-  const handleSampleColor = useCallback(
-    (hex: string) => {
-      setBrushColor(hex);
-      setPaintToolMode(lastNonEyedropperTool);
-      showToast(`Sampled color ${hex}`);
-    },
-    [lastNonEyedropperTool, showToast],
-  );
-
-  const handleUnifiedUndo = useCallback(() => {
-    if (brushCanvasRef.current?.undo()) return;
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
-  }, []);
-
-  const handleUnifiedRedo = useCallback(() => {
-    if (brushCanvasRef.current?.redo()) return;
-    document.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, shiftKey: true, bubbles: true }),
-    );
-  }, []);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && brushLibraryOpen) {
-        setBrushLibraryOpen(false);
-        return;
-      }
-      const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
-        return;
-      }
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && paintModeActive) {
-        if (e.shiftKey) {
-          if (brushCanvasRef.current?.redo()) e.preventDefault();
-        } else if (brushCanvasRef.current?.undo()) {
-          e.preventDefault();
-        }
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [brushLibraryOpen, paintModeActive]);
-
-  const handleReset = useCallback(() => {
+  const handleClearCanvas = useCallback(() => {
+    closeAllMenus();
     if (!excalidrawAPI) return;
     lastSceneSigRef.current = '';
     lastCountRef.current = 0;
     excalidrawAPI.resetScene();
+    excalidrawAPI.updateScene({
+      appState: { viewBackgroundColor: 'transparent', objectsSnapModeEnabled: smartGuides },
+    });
     brushCanvasRef.current?.clear();
     setElementCount(0);
-    setData(DEFAULT_BOARD_STATE);
-  }, [excalidrawAPI, setData]);
+    setSelectedIds([]);
+    setData({ ...DEFAULT_BOARD_STATE, backgroundMode });
+    showToast('Cleared canvas.');
+  }, [backgroundMode, closeAllMenus, excalidrawAPI, setData, showToast, smartGuides]);
 
   const handleNewBoard = useCallback(() => {
+    closeAllMenus();
     loadedProjectIdRef.current = null;
     lastSceneSigRef.current = '';
     lastCountRef.current = 0;
     createNewProject(DEFAULT_BOARD_STATE, 'Untitled Board');
     excalidrawAPI?.resetScene();
+    excalidrawAPI?.updateScene({
+      appState: { viewBackgroundColor: 'transparent', objectsSnapModeEnabled: smartGuides },
+    });
     brushCanvasRef.current?.clear();
     setElementCount(0);
-  }, [createNewProject, excalidrawAPI]);
+    setSelectedIds([]);
+    showToast('Created new board.');
+  }, [closeAllMenus, createNewProject, excalidrawAPI, showToast, smartGuides]);
 
+  // Excalidraw onChange -> sync viewport, zoom, active tool, selection, style, and autosave
   const handleExcalidrawChange = useCallback(
     (
-      elements: readonly { id: string; version: number; versionNonce: number; isDeleted?: boolean }[],
-      appState: { viewBackgroundColor?: string; scrollX?: number; scrollY?: number; zoom?: { value?: number } },
+      elements: readonly Record<string, unknown>[],
+      appState: Record<string, unknown>,
     ) => {
-      brushCanvasRef.current?.syncViewport(
-        appState.scrollX ?? 0,
-        appState.scrollY ?? 0,
-        appState.zoom?.value ?? 1,
+      const scrollX = Number(appState.scrollX ?? 0);
+      const scrollY = Number(appState.scrollY ?? 0);
+      const zoomObj = appState.zoom as { value?: number } | undefined;
+      const zoomVal = Number(zoomObj?.value ?? 1);
+
+      // Sync Procreate brush canvas & CSS background grid/dots smoothly (zero re-renders)
+      brushCanvasRef.current?.syncViewport(scrollX, scrollY, zoomVal);
+      if (canvasHostRef.current) {
+        const step = Math.max(8, Math.round(24 * zoomVal));
+        const ox = ((scrollX * zoomVal) % step + step) % step;
+        const oy = ((scrollY * zoomVal) % step + step) % step;
+        canvasHostRef.current.style.setProperty('--ex-bg-step', `${step}px`);
+        canvasHostRef.current.style.setProperty('--ex-bg-x', `${ox.toFixed(1)}px`);
+        canvasHostRef.current.style.setProperty('--ex-bg-y', `${oy.toFixed(1)}px`);
+      }
+
+      const nextZoomPct = Math.round(zoomVal * 100);
+      setZoomPercent((prev) => (prev === nextZoomPct ? prev : nextZoomPct));
+
+      // Sync active tool from Excalidraw (e.g., auto-return to selection after drawing a shape)
+      const exTool = appState.activeTool as { type?: string; locked?: boolean } | undefined;
+      if (!paintModeActive && exTool?.type) {
+        const mapped = exTool.type as BoardToolId;
+        setActiveTool((prev) => (prev === mapped ? prev : mapped));
+        if (typeof exTool.locked === 'boolean') {
+          setToolLocked((prev) => (prev === exTool.locked ? prev : Boolean(exTool.locked)));
+        }
+      }
+
+      // Track selected elements & properties
+      const selMap = (appState.selectedElementIds as Record<string, boolean> | undefined) ?? {};
+      const selKeys = Object.keys(selMap).filter((id) => selMap[id]);
+      setSelectedIds((prev) =>
+        prev.length === selKeys.length && prev.every((v, i) => v === selKeys[i])
+          ? prev
+          : selKeys,
       );
+
       const visible = elements.filter((el) => !el.isDeleted);
+      if (selKeys.length > 0) {
+        const selectedEls = visible.filter((el) => selMap[String(el.id)]);
+        const primary = selectedEls[0];
+        if (primary) {
+          setStyleState((prev) => ({
+            strokeColor: String(primary.strokeColor ?? prev.strokeColor),
+            backgroundColor: String(primary.backgroundColor ?? prev.backgroundColor),
+            fillStyle: (primary.fillStyle as BoardStyleState['fillStyle']) ?? prev.fillStyle,
+            strokeWidth: Number(primary.strokeWidth ?? prev.strokeWidth),
+            strokeStyle:
+              (primary.strokeStyle as BoardStyleState['strokeStyle']) ?? prev.strokeStyle,
+            roughness: Number(primary.roughness ?? prev.roughness),
+            roundness: primary.roundness ? 'round' : 'sharp',
+            opacity: Number(primary.opacity ?? prev.opacity),
+            fontFamily: Number(primary.fontFamily ?? prev.fontFamily),
+            fontSize: Number(primary.fontSize ?? prev.fontSize),
+          }));
+        }
+        setHasSelectedText(selectedEls.some((el) => el.type === 'text'));
+        setCanGroup(selectedEls.length >= 2);
+        setCanUngroup(
+          selectedEls.some(
+            (el) => Array.isArray(el.groupIds) && el.groupIds.length > 0,
+          ),
+        );
+      } else {
+        setHasSelectedText(false);
+        setCanGroup(false);
+        setCanUngroup(false);
+      }
+
       if (visible.length !== lastCountRef.current) {
         lastCountRef.current = visible.length;
         setElementCount(visible.length);
       }
+
       if (loadedProjectIdRef.current !== projectId) return;
-      const bg = appState.viewBackgroundColor || '#ffffff';
-      const sig =
-        visible.map((e) => `${e.id}:${e.version}:${e.versionNonce}`).join('|') +
-        `|${bg}`;
+      const sig = visible
+        .map((e) => `${String(e.id)}:${String(e.version)}:${String(e.versionNonce)}`)
+        .join('|');
       if (sig === lastSceneSigRef.current) return;
       lastSceneSigRef.current = sig;
 
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
       const snapshot = visible.slice();
       saveTimerRef.current = window.setTimeout(() => {
-        setData({
-          elements: snapshot as unknown as readonly Record<string, unknown>[],
-          viewBackgroundColor: bg,
-        });
-      }, 280);
+        setData((prev) => ({
+          ...prev,
+          elements: snapshot,
+          viewBackgroundColor: 'transparent',
+        }));
+      }, 300);
     },
-    [projectId, setData],
+    [paintModeActive, projectId, setData],
   );
 
-  const [activeBoardTool, setActiveBoardTool] = useState<'selection' | 'text' | 'rectangle' | 'freedraw' | 'arrow'>('selection');
-  const [conferenceOpen, setConferenceOpen] = useState(true);
-  const [micOn, setMicOn] = useState(false);
-  const [camOn, setCamOn] = useState(false);
-  const [screenOn, setScreenOn] = useState(false);
-  const [boardNotes, setBoardNotes] = useState([
-    { id: 'n1', author: 'Dingnoei', initials: 'DW', color: '#2563eb', role: 'Host', text: 'Mapped out the core user flow and export pipeline.' },
-    { id: 'n2', author: 'Maya K.', initials: 'MK', color: '#7c5cff', role: 'Design', text: 'Added 105 Text Presets drawer for quick headers.' },
-    { id: 'n3', author: 'Alex L.', initials: 'AL', color: '#10b981', role: 'Eng', text: 'Ready for review — feel free to drop sticky notes.' },
-  ]);
-  const [noteDraft, setNoteDraft] = useState('');
-  const [boardDarkOverride, setBoardDarkOverride] = useState<boolean | null>(null);
-  const isBoardDark = boardDarkOverride ?? false; // Bright airy dotted-grid default with Dark Mode toggle
+  // Keyboard shortcuts (capture phase so Excalidraw+ exact 1..0 & E shortcuts always match)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (brushLibraryOpen) setBrushLibraryOpen(false);
+        if (shortcutsOpen) setShortcutsOpen(false);
+        closeAllMenus();
+        return;
+      }
 
-  const handleSelectExcalidrawTool = (tool: 'selection' | 'text' | 'rectangle' | 'freedraw' | 'arrow') => {
-    setPaintModeActive(false);
-    setBrushLibraryOpen(false);
-    setActiveBoardTool(tool);
-    if (tool === 'text') {
-      setTextPanelOpen((v) => !v);
-    } else {
-      setTextPanelOpen(false);
-    }
-    try {
-      excalidrawAPI?.setActiveTool({ type: tool } as Parameters<ExcalidrawImperativeAPI['setActiveTool']>[0]);
-    } catch {
-      // Ignore if API not mounted yet
-    }
-  };
+      if (isEditableTarget(e.target)) return;
+
+      // Brush undo/redo when paint mode active
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && paintModeActive) {
+        if (e.shiftKey) {
+          if (brushCanvasRef.current?.redo()) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+        } else if (brushCanvasRef.current?.undo()) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+        return;
+      }
+
+      // Reset zoom: Ctrl/Cmd + 0
+      if ((e.metaKey || e.ctrlKey) && e.key === '0') {
+        e.preventDefault();
+        e.stopPropagation();
+        applyZoom(1);
+        return;
+      }
+
+      // Toggle Grid: Ctrl/Cmd + '
+      if ((e.metaKey || e.ctrlKey) && e.key === "'") {
+        e.preventDefault();
+        e.stopPropagation();
+        handleChangeBackgroundMode(backgroundMode === 'grid' ? 'blank' : 'grid');
+        return;
+      }
+
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      const k = e.key.toLowerCase();
+      if (k === '?') {
+        e.preventDefault();
+        e.stopPropagation();
+        setShortcutsOpen((v) => !v);
+        return;
+      }
+      if (k === 'q') {
+        e.preventDefault();
+        e.stopPropagation();
+        handleToggleLock();
+        return;
+      }
+
+      const keyMap: Record<string, BoardToolId> = {
+        '1': 'hand',
+        '2': 'selection',
+        v: 'selection',
+        '3': 'rectangle',
+        r: 'rectangle',
+        '4': 'diamond',
+        d: 'diamond',
+        '5': 'ellipse',
+        o: 'ellipse',
+        '6': 'arrow',
+        a: 'arrow',
+        '7': 'line',
+        l: 'line',
+        '8': 'brush',
+        p: 'brush',
+        '9': 'text',
+        t: 'text',
+        '0': 'image',
+        e: 'eraser',
+        f: 'frame',
+      };
+
+      const targetTool = keyMap[k];
+      if (targetTool) {
+        e.preventDefault();
+        e.stopPropagation();
+        selectBoardTool(targetTool);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [
+    applyZoom,
+    backgroundMode,
+    brushLibraryOpen,
+    closeAllMenus,
+    handleChangeBackgroundMode,
+    handleToggleLock,
+    paintModeActive,
+    selectBoardTool,
+    shortcutsOpen,
+  ]);
+
+  // Contextual Properties Panel visibility: hidden when idle, visible only when a drawing tool or element is selected
+  const showPropertiesPanel =
+    !paintModeActive &&
+    (selectedIds.length > 0 || DRAWING_TOOLS.has(activeTool));
+
+  const TOOLBAR_ITEMS: {
+    id: BoardToolId;
+    label: string;
+    shortcut: string;
+    icon: React.ReactNode;
+  }[] = [
+    { id: 'hand', label: 'Hand (panning tool)', shortcut: '1', icon: <Hand size={16} /> },
+    { id: 'selection', label: 'Selection', shortcut: '2', icon: <MousePointer2 size={16} /> },
+    { id: 'rectangle', label: 'Rectangle', shortcut: '3', icon: <Square size={16} /> },
+    { id: 'diamond', label: 'Diamond', shortcut: '4', icon: <Diamond size={16} /> },
+    { id: 'ellipse', label: 'Ellipse', shortcut: '5', icon: <Circle size={16} /> },
+    { id: 'arrow', label: 'Arrow (magnetic binding)', shortcut: '6', icon: <ArrowRight size={16} /> },
+    { id: 'line', label: 'Line', shortcut: '7', icon: <Minus size={16} /> },
+    {
+      id: 'brush',
+      label: `Freehand Draw / Brush (${activeBrush.name} — click again for Brush Library)`,
+      shortcut: '8',
+      icon: <Paintbrush size={16} />,
+    },
+    { id: 'text', label: 'Text', shortcut: '9', icon: <Type size={16} /> },
+    { id: 'image', label: 'Insert image', shortcut: '0', icon: <ImageIcon size={16} /> },
+    { id: 'eraser', label: 'Eraser', shortcut: 'E', icon: <Eraser size={16} /> },
+  ];
 
   return (
-    <div className={`workspace-page board-v2-shell ${isBoardDark ? 'board-v2-dark' : 'board-v2-light'}`}>
-      {/* Top Header: Logo badge, breadcrumb (> Board / Flowchart), collaborator avatar stack (+N), Share pill, overflow, help, exit */}
-      <header className="board-v2-header" aria-label="Board Header">
-        <div className="board-v2-head-left">
-          <button
-            type="button"
-            className="board-v2-logo-badge"
-            onClick={() => navigate('/')}
-            title="Gleedwave Studio Home"
-          >
-            <GleedwaveEmblem size={20} />
-          </button>
-          <span className="board-v2-breadcrumb">
-            <span className="board-v2-crumb-sep">&gt;</span>
-            <span>Board / Flowchart</span>
-            <span className="board-v2-crumb-sep">/</span>
-          </span>
-          <input
-            type="text"
-            className="board-v2-title-input"
-            value={projectName}
-            onChange={(e) => setProjectName(e.target.value)}
-            aria-label="Board Name"
-            placeholder="Untitled Flowchart"
-          />
-          <span className="board-v2-count-pill mono">{elementCount} items · {saveStatus === 'saving' ? 'Saving…' : 'Saved'}</span>
-        </div>
+    <div
+      className={`ex-board-shell ${isBoardDark ? 'ex-dark' : 'ex-light'}`}
+      onPointerDown={() => {
+        if (mainMenuOpen || shareMenuOpen || moreToolsOpen || imageMenuOpen) {
+          closeAllMenus();
+        }
+      }}
+    >
+      {/* Hidden file inputs */}
+      <input
+        ref={imageUploadInputRef}
+        id="board-upload-image-input"
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (f) void handleUploadLocalImage(f);
+        }}
+      />
+      <input
+        ref={openFileInputRef}
+        id="board-open-scene-input"
+        type="file"
+        accept=".excalidraw,.json,application/json"
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (f) void handleOpenSceneFile(f);
+        }}
+      />
 
-        <div className="board-v2-head-right">
-          {/* Procreate-Style Paint Tools: Brush, Smudge, Eraser & Active Color */}
-          <div className="board-v2-procreate-tools" role="toolbar" aria-label="Brush Tools">
-            <button
-              id="board-procreate-brush-btn"
-              type="button"
-              className={`board-v2-procreate-btn ${paintModeActive && paintToolMode === 'brush' ? 'active' : ''}`}
-              onClick={() => handleSelectPaintTool('brush')}
-              title={`Brush Library (${activeBrush.name})`}
-              aria-expanded={brushLibraryOpen && paintToolMode === 'brush'}
-            >
-              <Paintbrush size={14} />
-            </button>
-            <button
-              id="board-procreate-smudge-btn"
-              type="button"
-              className={`board-v2-procreate-btn ${paintModeActive && paintToolMode === 'smudge' ? 'active' : ''}`}
-              onClick={() => handleSelectPaintTool('smudge')}
-              title="Smudge Tool (click again for Brush Library)"
-              aria-expanded={brushLibraryOpen && paintToolMode === 'smudge'}
-            >
-              <Hand size={14} />
-            </button>
-            <button
-              id="board-procreate-eraser-btn"
-              type="button"
-              className={`board-v2-procreate-btn ${paintModeActive && paintToolMode === 'eraser' ? 'active' : ''}`}
-              onClick={() => handleSelectPaintTool('eraser')}
-              title="Eraser Tool (click again for Brush Library)"
-              aria-expanded={brushLibraryOpen && paintToolMode === 'eraser'}
-            >
-              <Eraser size={14} />
-            </button>
-            <label
-              id="board-procreate-color-btn"
-              className="board-v2-color-dot-btn"
-              style={{ background: brushColor }}
-              title={`Brush Color (${brushColor})`}
-            >
-              <input
-                type="color"
-                className="board-v2-color-dot-input"
-                value={brushColor}
-                onChange={(e) => setBrushColor(e.target.value)}
-                aria-label="Pick brush color"
-              />
-            </label>
-          </div>
-
-          {/* Collaborator Avatar Stack (+N) */}
-          <div className="board-v2-avatar-stack" title="Active Collaborators">
-            <span className="board-v2-avatar" style={{ background: '#2563eb' }}>DW</span>
-            <span className="board-v2-avatar" style={{ background: '#7c5cff' }}>MK</span>
-            <span className="board-v2-avatar" style={{ background: '#10b981' }}>AL</span>
-            <span className="board-v2-avatar more">+2</span>
-          </div>
-
-          {/* Share Pill Button (Handoff & Export) */}
-          <div className="studio-handoff-anchor">
-            <button
-              id="board-handoff-menu-btn"
-              type="button"
-              className="board-v2-share-pill"
-              disabled={!excalidrawAPI || handoffBusy}
-              onClick={() => {
-                setHandoffMenuOpen((v) => !v);
-                setTemplatesOpen(false);
-              }}
-              aria-expanded={handoffMenuOpen}
-            >
-              <Share2 size={13} />
-              <span>Share</span>
-            </button>
-            {handoffMenuOpen && (
-              <div className="studio-handoff-menu" role="menu">
-                <div className="studio-handoff-head">Export &amp; Cross-App Handoff</div>
-                <button
-                  id="board-export-btn"
-                  type="button"
-                  className="studio-handoff-item"
-                  onClick={() => void handleExportPng()}
-                >
-                  <ImageIcon size={14} />
-                  <span>
-                    <strong>Export PNG</strong>
-                    <small>Download crisp high-DPI diagram PNG</small>
-                  </span>
-                </button>
-                <button
-                  id="board-export-svg-btn"
-                  type="button"
-                  className="studio-handoff-item"
-                  onClick={() => void handleExportSvg()}
-                >
-                  <FileCode2 size={14} />
-                  <span>
-                    <strong>Export SVG</strong>
-                    <small>Scalable vector diagram</small>
-                  </span>
-                </button>
-                <button
-                  id="board-export-json-btn"
-                  type="button"
-                  className="studio-handoff-item"
-                  onClick={handleExportSceneJson}
-                >
-                  <FileJson size={14} />
-                  <span>
-                    <strong>Save .excalidraw</strong>
-                    <small>Editable scene JSON</small>
-                  </span>
-                </button>
-                <div className="studio-handoff-sep" />
-                <button
-                  id="board-send-canvas-btn"
-                  type="button"
-                  className="studio-handoff-item"
-                  onClick={() => void handleHandoff('canvas')}
-                >
-                  <LayoutTemplate size={14} />
-                  <span>
-                    <strong>Send PNG to Design</strong>
-                    <small>Drop diagram into a slide or poster</small>
-                  </span>
-                </button>
-                <button
-                  id="board-send-photo-btn"
-                  type="button"
-                  className="studio-handoff-item"
-                  onClick={() => void handleHandoff('photo')}
-                >
-                  <ImageIcon size={14} />
-                  <span>
-                    <strong>Touch Up in Photo</strong>
-                    <small>Add filters or brand watermark</small>
-                  </span>
-                </button>
-                <button
-                  id="board-send-cut-btn"
-                  type="button"
-                  className="studio-handoff-item"
-                  onClick={() => void handleHandoff('cut')}
-                >
-                  <Film size={14} />
-                  <span>
-                    <strong>Send to Cut</strong>
-                    <small>Use diagram as a video explainer slide</small>
-                  </span>
-                </button>
-                <button
-                  id="board-save-drive-btn"
-                  type="button"
-                  className="studio-handoff-item"
-                  onClick={() => void handleHandoff('drive')}
-                >
-                  <HardDrive size={14} />
-                  <span>
-                    <strong>Save to Drive</strong>
-                    <small>Upload PNG to drive.gleedwave.ai</small>
-                  </span>
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* Overflow / Templates Menu */}
-          <div className="studio-handoff-anchor">
-            <button
-              id="board-templates-btn"
-              type="button"
-              className="board-v2-icon-btn"
-              onClick={() => {
-                setTemplatesOpen((v) => !v);
-                setHandoffMenuOpen(false);
-              }}
-              title="Diagram Templates & Board Actions"
-              aria-expanded={templatesOpen}
-            >
-              <MoreHorizontal size={15} />
-            </button>
-            {templatesOpen && (
-              <div className="studio-handoff-menu" role="menu">
-                <div className="studio-handoff-head">Starter Diagrams ({activeKit.name})</div>
-                {(
-                  [
-                    ['architecture', 'System Architecture', 'Client → Edge → Native Engine'],
-                    ['userflow', 'User Flow', 'Start → Action → Decision → Export'],
-                    ['mindmap', 'Campaign Mindmap', 'Central hub + 4 Studio channels'],
-                    ['wireframe', 'UI Wireframe', 'Nav, Hero & 3-column card grid'],
-                  ] as const
-                ).map(([id, label, desc]) => (
-                  <button
-                    key={id}
-                    id={`board-tpl-${id}`}
-                    type="button"
-                    className="studio-handoff-item"
-                    onClick={() => handleInsertTemplate(id, label)}
-                  >
-                    <LayoutGrid size={14} />
-                    <span>
-                      <strong>{label}</strong>
-                      <small>{desc}</small>
-                    </span>
-                  </button>
-                ))}
-                <div className="studio-handoff-sep" />
-                <button type="button" className="studio-handoff-item" onClick={handleNewBoard}>
-                  <Plus size={14} />
-                  <span><strong>New Board</strong></span>
-                </button>
-                <button type="button" className="studio-handoff-item" onClick={handleReset}>
-                  <RotateCcw size={14} />
-                  <span><strong>Clear Canvas</strong></span>
-                </button>
-              </div>
-            )}
-          </div>
-
-          <button
-            type="button"
-            className={`board-v2-icon-btn ${conferenceOpen ? 'active' : ''}`}
-            onClick={() => setConferenceOpen((v) => !v)}
-            title="Toggle Conference & Comments Sidebar"
-          >
-            <MessageSquare size={15} />
-          </button>
-
-          <button
-            type="button"
-            className="board-v2-icon-btn"
-            onClick={() => {
-              const nextDark = !isBoardDark;
-              setBoardDarkOverride(nextDark);
-              updateStudioPrefs({ theme: nextDark ? 'dark' : 'light' });
-            }}
-            title={`Switch to ${isBoardDark ? 'Light' : 'Dark'} Board`}
-          >
-            {isBoardDark ? <Sun size={15} /> : <Moon size={15} />}
-          </button>
-
-          <button
-            type="button"
-            className="board-v2-icon-btn"
-            onClick={() => window.dispatchEvent(new CustomEvent('gleedwave:open-help'))}
-            title="Help & Shortcuts"
-          >
-            <HelpCircle size={15} />
-          </button>
-
-          <button
-            type="button"
-            className="board-v2-icon-btn"
-            onClick={() => navigate('/')}
-            title="Exit to Studio Home"
-          >
-            <LogOut size={15} />
-          </button>
-        </div>
-      </header>
-
-      <div className="board-container board-v2-canvas-wrap">
-        <input
-          ref={imageUploadInputRef}
-          id="board-upload-image-input"
-          type="file"
-          accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
-          style={{ display: 'none' }}
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            e.target.value = '';
-            if (f) void handleUploadLocalImage(f);
+      {/* Full-bleed Infinite Canvas Stage */}
+      <div
+        ref={canvasHostRef}
+        className={`ex-canvas-stage bg-${backgroundMode}`}
+      >
+        <Excalidraw
+          excalidrawAPI={setExcalidrawAPI}
+          theme={isBoardDark ? 'dark' : 'light'}
+          onChange={handleExcalidrawChange as never}
+          UIOptions={BOARD_UI_OPTIONS}
+          initialData={{
+            appState: {
+              viewBackgroundColor: 'transparent',
+              objectsSnapModeEnabled: true,
+              currentItemStrokeColor: DEFAULT_STYLE_STATE.strokeColor,
+              currentItemBackgroundColor: DEFAULT_STYLE_STATE.backgroundColor,
+              currentItemFillStyle: DEFAULT_STYLE_STATE.fillStyle,
+              currentItemStrokeWidth: DEFAULT_STYLE_STATE.strokeWidth,
+              currentItemStrokeStyle: DEFAULT_STYLE_STATE.strokeStyle,
+              currentItemRoughness: DEFAULT_STYLE_STATE.roughness,
+              currentItemOpacity: DEFAULT_STYLE_STATE.opacity,
+            },
           }}
         />
 
-        {/* Procreate-Style Left-Edge Floating Vertical Sliders (Size, Eyedropper, Opacity, Undo/Redo) */}
+        {/* Procreate-Style Brush Paint Canvas Overlay */}
+        <BoardBrushCanvas
+          ref={brushCanvasRef}
+          active={paintModeActive}
+          toolMode={paintToolMode}
+          brush={activeBrush}
+          color={brushColor}
+          size={brushSize}
+          opacity={brushOpacity / 100}
+          excalidrawAPI={excalidrawAPI}
+          onHistoryChange={(canUndo, canRedo) => {
+            setPaintCanUndo(canUndo);
+            setPaintCanRedo(canRedo);
+          }}
+          onStrokeCommitted={() => {
+            if (brushLibraryOpen) setBrushLibraryOpen(false);
+          }}
+          onSampleColor={handleSampleColor}
+        />
+      </div>
+
+      {/* ====================================================================
+          TOP-LEFT: Hamburger Menu
+          ==================================================================== */}
+      <div className="ex-corner-top-left" onPointerDown={(e) => e.stopPropagation()}>
+        <button
+          id="board-hamburger-btn"
+          type="button"
+          className={`ex-surface-btn ${mainMenuOpen ? 'active' : ''}`}
+          onClick={() => {
+            setMainMenuOpen((v) => !v);
+            setShareMenuOpen(false);
+            setMoreToolsOpen(false);
+            setImageMenuOpen(false);
+          }}
+          aria-label="Board menu"
+          aria-expanded={mainMenuOpen}
+          title="Menu"
+        >
+          <Menu size={17} />
+        </button>
+
+        {mainMenuOpen && (
+          <div id="board-main-menu" className="ex-dropdown-card ex-menu-left" role="menu">
+            <div className="ex-menu-title-block">
+              <input
+                type="text"
+                className="ex-menu-board-title"
+                value={projectName}
+                onChange={(e) => setProjectName(e.target.value)}
+                aria-label="Board title"
+                placeholder="Untitled Board"
+              />
+              <span className="ex-menu-save-meta">
+                {elementCount} items · {saveStatus === 'saving' ? 'Saving…' : 'Saved'}
+              </span>
+            </div>
+
+            <div className="ex-menu-sep" />
+
+            <button
+              id="board-menu-open-btn"
+              type="button"
+              className="ex-menu-item"
+              onClick={() => {
+                closeAllMenus();
+                openFileInputRef.current?.click();
+              }}
+            >
+              <FolderOpen size={15} />
+              <span>Open file…</span>
+            </button>
+            <button
+              id="board-menu-save-btn"
+              type="button"
+              className="ex-menu-item"
+              onClick={handleSaveBoardFile}
+            >
+              <Save size={15} />
+              <span>Save to board (.excalidraw)</span>
+            </button>
+            <button
+              id="board-menu-export-png-btn"
+              type="button"
+              className="ex-menu-item"
+              onClick={() => void handleExportPng()}
+            >
+              <Download size={15} />
+              <span>Export PNG</span>
+            </button>
+            <button
+              id="board-menu-export-svg-btn"
+              type="button"
+              className="ex-menu-item"
+              onClick={() => void handleExportSvg()}
+            >
+              <FileCode2 size={15} />
+              <span>Export SVG</span>
+            </button>
+
+            <div className="ex-menu-sep" />
+
+            <button
+              id="board-menu-new-btn"
+              type="button"
+              className="ex-menu-item"
+              onClick={handleNewBoard}
+            >
+              <Plus size={15} />
+              <span>New board</span>
+            </button>
+            <button
+              id="board-menu-clear-btn"
+              type="button"
+              className="ex-menu-item danger"
+              onClick={handleClearCanvas}
+            >
+              <Trash2 size={15} />
+              <span>Clear canvas</span>
+            </button>
+
+            <div className="ex-menu-sep" />
+
+            {/* Canvas Background Mode (Blank / Dots / Grid) */}
+            <div className="ex-menu-section-label">Canvas background</div>
+            <div className="ex-seg-group" role="group" aria-label="Canvas background mode">
+              {(
+                [
+                  ['blank', 'Blank'],
+                  ['dots', 'Dots'],
+                  ['grid', 'Grid'],
+                ] as [BoardBackgroundMode, string][]
+              ).map(([mode, label]) => (
+                <button
+                  key={mode}
+                  id={`board-bg-mode-${mode}`}
+                  type="button"
+                  className={`ex-seg-btn ${backgroundMode === mode ? 'active' : ''}`}
+                  onClick={() => handleChangeBackgroundMode(mode)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {/* Snap to Grid & Smart Guides */}
+            <button
+              type="button"
+              className="ex-menu-item"
+              onClick={handleToggleSnapToGrid}
+            >
+              <Grid3X3 size={15} />
+              <span>Snap to grid</span>
+              {snapToGrid && <Check size={14} className="ex-menu-check" />}
+            </button>
+            <button
+              type="button"
+              className="ex-menu-item"
+              onClick={handleToggleSmartGuides}
+            >
+              <Magnet size={15} />
+              <span>Smart guides</span>
+              {smartGuides && <Check size={14} className="ex-menu-check" />}
+            </button>
+
+            <div className="ex-menu-sep" />
+
+            {/* Theme Toggle */}
+            <div className="ex-menu-theme-row">
+              <span className="ex-menu-section-label" style={{ padding: 0 }}>
+                Theme
+              </span>
+              <div className="ex-seg-group compact">
+                <button
+                  id="board-theme-light-btn"
+                  type="button"
+                  className={`ex-seg-btn ${!isBoardDark ? 'active' : ''}`}
+                  onClick={() => {
+                    if (isBoardDark) handleToggleTheme();
+                  }}
+                  title="Light mode"
+                >
+                  <Sun size={13} />
+                  <span>Light</span>
+                </button>
+                <button
+                  id="board-theme-dark-btn"
+                  type="button"
+                  className={`ex-seg-btn ${isBoardDark ? 'active' : ''}`}
+                  onClick={() => {
+                    if (!isBoardDark) handleToggleTheme();
+                  }}
+                  title="Dark mode"
+                >
+                  <Moon size={13} />
+                  <span>Dark</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="ex-menu-sep" />
+
+            <button
+              type="button"
+              className="ex-menu-item"
+              onClick={() => navigate('/')}
+            >
+              <Home size={15} />
+              <span>Back to Studio Home</span>
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* ====================================================================
+          TOP-CENTER: Floating Rounded Tool Pill
+          ==================================================================== */}
+      <nav
+        id="board-top-tool-pill"
+        className="ex-top-toolbar"
+        aria-label="Drawing tools"
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        {/* Lock tool toggle */}
+        <button
+          id="board-tool-lock"
+          type="button"
+          className={`ex-tool-btn ${toolLocked ? 'active' : ''}`}
+          onClick={handleToggleLock}
+          title={toolLocked ? 'Unlock active tool (Q)' : 'Keep selected tool active after drawing (Q)'}
+          aria-pressed={toolLocked}
+          aria-label="Lock active tool"
+        >
+          {toolLocked ? <Lock size={15} /> : <Unlock size={15} />}
+        </button>
+
+        <div className="ex-tool-sep" />
+
+        {TOOLBAR_ITEMS.map((item) => {
+          const isActive =
+            item.id === 'brush'
+              ? paintModeActive && paintToolMode !== 'eraser'
+              : item.id === 'eraser'
+                ? (paintModeActive && paintToolMode === 'eraser') ||
+                  (!paintModeActive && activeTool === 'eraser')
+                : item.id === 'image'
+                  ? imageMenuOpen
+                  : !paintModeActive && activeTool === item.id;
+
+          return (
+            <div key={item.id} className="ex-tool-slot">
+              <button
+                id={`board-tool-${item.id}`}
+                type="button"
+                className={`ex-tool-btn ${isActive ? 'active' : ''}`}
+                onClick={() => selectBoardTool(item.id)}
+                title={`${item.label} — ${item.shortcut}`}
+                aria-label={item.label}
+                aria-pressed={isActive}
+              >
+                {item.icon}
+                <span className="ex-tool-key">{item.shortcut}</span>
+              </button>
+
+              {/* Insert Image Mini Popover */}
+              {item.id === 'image' && imageMenuOpen && (
+                <div className="ex-dropdown-card ex-tool-popover" role="menu">
+                  <button
+                    id="board-insert-local-img-btn"
+                    type="button"
+                    className="ex-menu-item"
+                    onClick={() => {
+                      setImageMenuOpen(false);
+                      imageUploadInputRef.current?.click();
+                    }}
+                  >
+                    <Upload size={14} />
+                    <span>Upload image…</span>
+                  </button>
+                  <button
+                    id="board-insert-stock-img-btn"
+                    type="button"
+                    className="ex-menu-item"
+                    onClick={() => {
+                      setImageMenuOpen(false);
+                      setStockPickerOpen(true);
+                    }}
+                  >
+                    <Sparkles size={14} />
+                    <span>Stock photos…</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          );
+        })}
+
+        <div className="ex-tool-sep" />
+
+        {/* More Tools (Frames, Sticky Notes, Vector Freedraw, Text Presets) */}
+        <div className="ex-tool-slot">
+          <button
+            id="board-tool-more"
+            type="button"
+            className={`ex-tool-btn ${
+              moreToolsOpen || activeTool === 'frame' || activeTool === 'freedraw'
+                ? 'active'
+                : ''
+            }`}
+            onClick={() => {
+              setMoreToolsOpen((v) => !v);
+              setImageMenuOpen(false);
+              setMainMenuOpen(false);
+              setShareMenuOpen(false);
+            }}
+            title="More tools (Frames, Sticky Notes, Text Presets)"
+            aria-label="More tools"
+            aria-expanded={moreToolsOpen}
+          >
+            <MoreHorizontal size={16} />
+          </button>
+
+          {moreToolsOpen && (
+            <div id="board-more-tools-menu" className="ex-dropdown-card ex-tool-popover right" role="menu">
+              <button
+                id="board-tool-frame"
+                type="button"
+                className={`ex-menu-item ${activeTool === 'frame' ? 'active' : ''}`}
+                onClick={() => selectBoardTool('frame')}
+              >
+                <Frame size={14} />
+                <span>Frame (Slide)</span>
+                <kbd className="ex-menu-kbd">F</kbd>
+              </button>
+              <button
+                id="board-tool-sticky"
+                type="button"
+                className="ex-menu-item"
+                onClick={handleInsertStickyNote}
+              >
+                <StickyNote size={14} />
+                <span>Sticky note</span>
+              </button>
+              <button
+                id="board-tool-vector-pencil"
+                type="button"
+                className={`ex-menu-item ${!paintModeActive && activeTool === 'freedraw' ? 'active' : ''}`}
+                onClick={() => selectBoardTool('freedraw')}
+              >
+                <Pencil size={14} />
+                <span>Vector pencil</span>
+              </button>
+              <div className="ex-menu-sep" />
+              <button
+                id="board-tool-text-presets"
+                type="button"
+                className="ex-menu-item"
+                onClick={() => {
+                  setMoreToolsOpen(false);
+                  setTextPanelOpen((v) => !v);
+                }}
+              >
+                <Type size={14} />
+                <span>Text presets (105)</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </nav>
+
+      {/* Compact Floating Brush Bar (shown ONLY when Draw/Brush mode is active) */}
+      {paintModeActive && (
+        <div
+          id="board-active-brush-bar"
+          className="ex-brush-subbar"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <button
+            id="board-open-brush-library-btn"
+            type="button"
+            className={`ex-brush-lib-trigger ${brushLibraryOpen ? 'active' : ''}`}
+            onClick={() => setBrushLibraryOpen((v) => !v)}
+          >
+            <Paintbrush size={13} />
+            <span>{activeBrush.name}</span>
+            <span className="ex-brush-lib-pill">Library</span>
+          </button>
+          <div className="ex-tool-sep" />
+          <button
+            type="button"
+            className={`ex-brush-mode-btn ${paintToolMode === 'brush' ? 'active' : ''}`}
+            onClick={() => handleSelectPaintSubtool('brush')}
+            title="Paint Brush"
+          >
+            Brush
+          </button>
+          <button
+            type="button"
+            className={`ex-brush-mode-btn ${paintToolMode === 'smudge' ? 'active' : ''}`}
+            onClick={() => handleSelectPaintSubtool('smudge')}
+            title="Smudge Blend"
+          >
+            Smudge
+          </button>
+          <button
+            type="button"
+            className={`ex-brush-mode-btn ${paintToolMode === 'eraser' ? 'active' : ''}`}
+            onClick={() => handleSelectPaintSubtool('eraser')}
+            title="Brush Eraser"
+          >
+            Erase
+          </button>
+          <label className="ex-brush-color-chip" title={`Brush color ${brushColor}`}>
+            <span style={{ backgroundColor: brushColor }} />
+            <input
+              type="color"
+              value={brushColor}
+              onChange={(e) => setBrushColor(e.target.value)}
+              aria-label="Brush color"
+            />
+          </label>
+        </div>
+      )}
+
+      {/* ====================================================================
+          TOP-RIGHT: Share + Library Controls
+          ==================================================================== */}
+      <div className="ex-corner-top-right" onPointerDown={(e) => e.stopPropagation()}>
+        <div className="ex-anchor">
+          <button
+            id="board-share-btn"
+            type="button"
+            className="ex-share-btn"
+            disabled={!excalidrawAPI || handoffBusy}
+            onClick={() => {
+              setShareMenuOpen((v) => !v);
+              setMainMenuOpen(false);
+              setMoreToolsOpen(false);
+              setImageMenuOpen(false);
+            }}
+            aria-expanded={shareMenuOpen}
+          >
+            <Share2 size={14} />
+            <span>Share</span>
+          </button>
+
+          {shareMenuOpen && (
+            <div id="board-share-menu" className="ex-dropdown-card ex-menu-right" role="menu">
+              <div className="ex-menu-section-label">Share &amp; Export</div>
+              <button
+                type="button"
+                className="ex-menu-item"
+                onClick={() => void handleCopyShareLink()}
+              >
+                <Link2 size={14} />
+                <span>Copy board link</span>
+              </button>
+              <button
+                id="board-share-export-png"
+                type="button"
+                className="ex-menu-item"
+                onClick={() => void handleExportPng()}
+              >
+                <Download size={14} />
+                <span>Export PNG image</span>
+              </button>
+              <button
+                id="board-share-export-svg"
+                type="button"
+                className="ex-menu-item"
+                onClick={() => void handleExportSvg()}
+              >
+                <FileCode2 size={14} />
+                <span>Export SVG vector</span>
+              </button>
+              <button
+                type="button"
+                className="ex-menu-item"
+                onClick={handleSaveBoardFile}
+              >
+                <Save size={14} />
+                <span>Save .excalidraw file</span>
+              </button>
+              <div className="ex-menu-sep" />
+              <div className="ex-menu-section-label">Send to Studio</div>
+              <button
+                type="button"
+                className="ex-menu-item"
+                onClick={() => void handleHandoff('canvas')}
+              >
+                <LayoutTemplate size={14} />
+                <span>Open in Design</span>
+              </button>
+              <button
+                type="button"
+                className="ex-menu-item"
+                onClick={() => void handleHandoff('photo')}
+              >
+                <ImageIcon size={14} />
+                <span>Touch up in Photo</span>
+              </button>
+              <button
+                type="button"
+                className="ex-menu-item"
+                onClick={() => void handleHandoff('cut')}
+              >
+                <Film size={14} />
+                <span>Send to Cut</span>
+              </button>
+              <button
+                type="button"
+                className="ex-menu-item"
+                onClick={() => void handleHandoff('drive')}
+              >
+                <HardDrive size={14} />
+                <span>Save to Drive</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        <button
+          id="board-library-toggle-btn"
+          type="button"
+          className={`ex-library-toggle-btn ${libraryOpen ? 'active' : ''}`}
+          onClick={() => {
+            setLibraryOpen((v) => !v);
+            closeAllMenus();
+          }}
+          aria-expanded={libraryOpen}
+          title="Toggle shape & diagram library"
+        >
+          <BookOpen size={15} />
+          <span>Library</span>
+        </button>
+      </div>
+
+      {/* ====================================================================
+          LEFT CONTEXTUAL PANEL (Hidden when idle; Brush Sliders when Drawing)
+          ==================================================================== */}
+      {paintModeActive ? (
         <BoardSideSliders
           brushSize={brushSize}
           brushOpacity={brushOpacity}
           brushColor={brushColor}
-          eyedropperActive={paintModeActive && paintToolMode === 'eyedropper'}
+          eyedropperActive={paintToolMode === 'eyedropper'}
           canUndo={paintCanUndo || elementCount > 0}
           canRedo={paintCanRedo || elementCount > 0}
           onChangeSize={setBrushSize}
@@ -1448,295 +2242,164 @@ export default function BoardPage() {
           onUndo={handleUnifiedUndo}
           onRedo={handleUnifiedRedo}
         />
+      ) : (
+        <BoardPropertiesPanel
+          visible={showPropertiesPanel}
+          activeTool={activeTool}
+          selectedCount={selectedIds.length}
+          hasSelectedText={hasSelectedText}
+          canGroup={canGroup}
+          canUngroup={canUngroup}
+          styleState={styleState}
+          onUpdateStyle={handleUpdateStyle}
+          onLayerOrder={handleLayerOrder}
+          onDuplicate={handleDuplicateSelected}
+          onDelete={handleDeleteSelected}
+          onGroup={handleGroupSelected}
+          onUngroup={handleUngroupSelected}
+        />
+      )}
 
-        {/* Left Floating Vertical Tool Pill */}
-        <aside className="board-v2-floating-pill" aria-label="Board Tools">
-          <button
-            type="button"
-            className={`board-v2-pill-btn ${!paintModeActive && activeBoardTool === 'selection' && !textPanelOpen ? 'active' : ''}`}
-            onClick={() => handleSelectExcalidrawTool('selection')}
-            title="Select (V)"
-          >
-            <MousePointer2 size={16} />
-          </button>
-          <button
-            id="board-text-presets-btn"
-            type="button"
-            className={`board-v2-pill-btn ${textPanelOpen ? 'active' : ''}`}
-            onClick={() => handleSelectExcalidrawTool('text')}
-            title="Text & 105 Styled Text Presets"
-            aria-expanded={textPanelOpen}
-          >
-            <Type size={16} />
-          </button>
-          <button
-            type="button"
-            className={`board-v2-pill-btn ${!paintModeActive && activeBoardTool === 'rectangle' ? 'active' : ''}`}
-            onClick={() => handleSelectExcalidrawTool('rectangle')}
-            title="Sticky Note / Shapes"
-          >
-            <StickyNote size={16} />
-          </button>
-          <button
-            type="button"
-            className={`board-v2-pill-btn ${!paintModeActive && activeBoardTool === 'freedraw' ? 'active' : ''}`}
-            onClick={() => handleSelectExcalidrawTool('freedraw')}
-            title="Freehand Draw"
-          >
-            <Pencil size={16} />
-          </button>
-          <button
-            type="button"
-            className={`board-v2-pill-btn ${!paintModeActive && activeBoardTool === 'arrow' ? 'active' : ''}`}
-            onClick={() => handleSelectExcalidrawTool('arrow')}
-            title="Connector / Arrow"
-          >
-            <ArrowUpRight size={16} />
-          </button>
-          <div className="board-v2-pill-sep" />
-          <button
-            id="board-insert-photo-btn"
-            type="button"
-            className="board-v2-pill-btn"
-            disabled={!excalidrawAPI}
-            onClick={() => setStockPickerOpen(true)}
-            title="Insert Stock Photo"
-          >
-            <ImageIcon size={16} />
-          </button>
-          <button
-            id="board-upload-image-btn"
-            type="button"
-            className="board-v2-pill-btn"
-            disabled={!excalidrawAPI}
-            onClick={() => imageUploadInputRef.current?.click()}
-            title="Upload Local Image"
-          >
-            <Upload size={16} />
-          </button>
-        </aside>
+      {/* Procreate-Style Brush Library Popover */}
+      <BrushLibraryPopover
+        open={brushLibraryOpen}
+        activeTool={paintToolMode}
+        brushes={allBrushes}
+        selectedBrushId={selectedBrushId}
+        onSelectBrush={handleSelectBrushPreset}
+        onCreateCustomBrush={handleCreateCustomBrush}
+        onDeleteCustomBrush={handleDeleteCustomBrush}
+        onClose={() => setBrushLibraryOpen(false)}
+      />
 
-        {/* Bottom-Left Floating Control Bars (Media/Collab + Zoom/Grid/Undo/Redo) */}
-        <div className="board-v2-bottom-left" aria-label="Collaboration and Canvas Controls">
-          <div className="board-v2-float-bar">
-            <button
-              type="button"
-              className={`board-v2-bar-btn ${micOn ? 'active' : ''}`}
-              onClick={() => setMicOn((v) => !v)}
-              title={micOn ? 'Mute Microphone' : 'Unmute Microphone'}
-            >
-              <Mic size={14} />
-            </button>
-            <button
-              type="button"
-              className={`board-v2-bar-btn ${camOn ? 'active' : ''}`}
-              onClick={() => setCamOn((v) => !v)}
-              title={camOn ? 'Turn Camera Off' : 'Turn Camera On'}
-            >
-              <Video size={14} />
-            </button>
-            <button
-              type="button"
-              className={`board-v2-bar-btn ${screenOn ? 'active' : ''}`}
-              onClick={() => setScreenOn((v) => !v)}
-              title={screenOn ? 'Stop Screen Share' : 'Share Screen'}
-            >
-              <MonitorUp size={14} />
-            </button>
-          </div>
-          <div className="board-v2-float-bar">
-            <button
-              type="button"
-              className="board-v2-bar-btn"
-              onClick={() => {
-                const appState = excalidrawAPI?.getAppState();
-                const z = Math.max(0.2, (appState?.zoom?.value ?? 1) * 0.85);
-                excalidrawAPI?.updateScene({ appState: { zoom: { value: z as never } } });
-                brushCanvasRef.current?.syncViewport(appState?.scrollX ?? 0, appState?.scrollY ?? 0, z);
-              }}
-              title="Zoom Out"
-            >
-              <ZoomOut size={14} />
-            </button>
-            <button
-              type="button"
-              className="board-v2-bar-btn"
-              onClick={() => {
-                const appState = excalidrawAPI?.getAppState();
-                const z = Math.min(4, (appState?.zoom?.value ?? 1) * 1.15);
-                excalidrawAPI?.updateScene({ appState: { zoom: { value: z as never } } });
-                brushCanvasRef.current?.syncViewport(appState?.scrollX ?? 0, appState?.scrollY ?? 0, z);
-              }}
-              title="Zoom In"
-            >
-              <ZoomIn size={14} />
-            </button>
-            <button
-              type="button"
-              className="board-v2-bar-btn"
-              onClick={() => {
-                const cur = excalidrawAPI?.getAppState()?.gridSize ?? null;
-                excalidrawAPI?.updateScene({ appState: { gridSize: cur ? null : 20 } as never });
-              }}
-              title="Toggle Dotted Grid"
-            >
-              <Grid3X3 size={14} />
-            </button>
-            <button
-              type="button"
-              className="board-v2-bar-btn"
-              onClick={handleUnifiedUndo}
-              title="Undo"
-            >
-              <Undo2 size={14} />
-            </button>
-            <button
-              type="button"
-              className="board-v2-bar-btn"
-              onClick={handleUnifiedRedo}
-              title="Redo"
-            >
-              <Redo2 size={14} />
-            </button>
-          </div>
-        </div>
-
-        {/* Shared 105 Text Presets Drawer */}
-        {textPanelOpen && (
-          <aside
-            id="board-text-presets-drawer"
-            aria-label="Board text presets"
-            className="board-v2-text-drawer"
-          >
-            <div className="board-v2-drawer-head">
+      {/* Optional Text Presets Floating Drawer */}
+      {textPanelOpen && (
+        <aside
+          id="board-text-presets-drawer"
+          className="ex-text-presets-drawer"
+          aria-label="Text Presets"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <div className="ex-library-head">
+            <div className="ex-library-title">
+              <Type size={15} />
               <span>Text Presets (105)</span>
-              <button
-                type="button"
-                className="studio-icon-btn"
-                onClick={() => setTextPanelOpen(false)}
-                aria-label="Close text presets"
-              >
-                <X size={14} />
-              </button>
             </div>
-            <div style={{ flex: 1, minHeight: 0 }}>
-              <TextPresetsPanel
-                surface={isBoardDark ? 'dark' : 'light'}
-                addButtonLabel="Add a text box"
-                onAddTextBox={() => handleInsertBoardTextPreset()}
-                onSelectPreset={(preset) => handleInsertBoardTextPreset(preset)}
-              />
-            </div>
-          </aside>
-        )}
+            <button
+              type="button"
+              className="ex-icon-sm"
+              onClick={() => setTextPanelOpen(false)}
+              aria-label="Close text presets"
+            >
+              <X size={15} />
+            </button>
+          </div>
+          <div style={{ flex: 1, minHeight: 0 }}>
+            <TextPresetsPanel
+              surface={isBoardDark ? 'dark' : 'light'}
+              addButtonLabel="Add a text box"
+              onAddTextBox={() => handleInsertBoardTextPreset()}
+              onSelectPreset={(preset) => handleInsertBoardTextPreset(preset)}
+            />
+          </div>
+        </aside>
+      )}
 
-        <div className="board-v2-excalidraw-host">
-          <Excalidraw
-            excalidrawAPI={setExcalidrawAPI}
-            theme={isBoardDark ? 'dark' : 'light'}
-            onChange={handleExcalidrawChange}
-            UIOptions={BOARD_UI_OPTIONS}
-          />
-          <BoardBrushCanvas
-            ref={brushCanvasRef}
-            active={paintModeActive}
-            toolMode={paintToolMode}
-            brush={activeBrush}
-            color={brushColor}
-            size={brushSize}
-            opacity={brushOpacity / 100}
-            excalidrawAPI={excalidrawAPI}
-            onHistoryChange={(canUndo, canRedo) => {
-              setPaintCanUndo(canUndo);
-              setPaintCanRedo(canRedo);
-            }}
-            onStrokeCommitted={() => {
-              if (brushLibraryOpen) setBrushLibraryOpen(false);
-            }}
-            onSampleColor={handleSampleColor}
-          />
-          <BrushLibraryPopover
-            open={brushLibraryOpen}
-            activeTool={paintToolMode}
-            brushes={allBrushes}
-            selectedBrushId={selectedBrushId}
-            onSelectBrush={handleSelectBrushPreset}
-            onCreateCustomBrush={handleCreateCustomBrush}
-            onDeleteCustomBrush={handleDeleteCustomBrush}
-            onClose={() => setBrushLibraryOpen(false)}
-          />
+      {/* ====================================================================
+          RIGHT DRAWER: Reusable Shape & Diagram Library
+          ==================================================================== */}
+      <BoardLibraryDrawer
+        open={libraryOpen}
+        builtinBlocks={builtinBlocks}
+        customBlocks={customBlocks}
+        selectedCount={selectedIds.length}
+        onInsertBlock={handleInsertLibraryBlock}
+        onSaveSelectionToLibrary={handleSaveSelectionToLibrary}
+        onDeleteCustomBlock={handleDeleteCustomBlock}
+        onClose={() => setLibraryOpen(false)}
+      />
+
+      {/* ====================================================================
+          BOTTOM-LEFT: Zoom Pill + Undo / Redo Pill
+          ==================================================================== */}
+      <div className="ex-corner-bottom-left" onPointerDown={(e) => e.stopPropagation()}>
+        <div className="ex-pill-group" aria-label="Zoom controls">
+          <button
+            id="board-zoom-out-btn"
+            type="button"
+            className="ex-pill-btn"
+            onClick={() => applyZoom((zoomPercent / 100) / 1.15)}
+            title="Zoom out"
+            aria-label="Zoom out"
+          >
+            −
+          </button>
+          <button
+            id="board-zoom-reset-btn"
+            type="button"
+            className="ex-pill-zoom-readout"
+            onClick={() => applyZoom(1)}
+            title="Reset zoom to 100% (Ctrl+0)"
+          >
+            {zoomPercent}%
+          </button>
+          <button
+            id="board-zoom-in-btn"
+            type="button"
+            className="ex-pill-btn"
+            onClick={() => applyZoom((zoomPercent / 100) * 1.15)}
+            title="Zoom in"
+            aria-label="Zoom in"
+          >
+            +
+          </button>
         </div>
 
-        {/* Right Collapsible Conference / Comments Sidebar */}
-        {conferenceOpen && (
-          <aside className="board-v2-conference" aria-label="Conference and Comments">
-            <div className="board-v2-conf-head">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <Users size={15} />
-                <strong>Conference</strong>
-                <span className="board-v2-conf-badge">{boardNotes.length}</span>
-              </div>
-              <button
-                type="button"
-                className="studio-icon-btn"
-                onClick={() => setConferenceOpen(false)}
-                aria-label="Collapse Conference Sidebar"
-              >
-                <X size={14} />
-              </button>
-            </div>
-            <div className="board-v2-conf-chips">
-              {boardNotes.map((n) => (
-                <span key={n.id} className="board-v2-conf-chip">
-                  <span className="board-v2-chip-dot" style={{ background: n.color }}>{n.initials}</span>
-                  <span>{n.author}</span>
-                </span>
-              ))}
-            </div>
-            <div className="board-v2-conf-cards">
-              {boardNotes.map((n) => (
-                <div key={n.id} className="board-v2-note-card">
-                  <div className="board-v2-note-head">
-                    <span className="board-v2-avatar sm" style={{ background: n.color }}>{n.initials}</span>
-                    <strong>{n.author}</strong>
-                    <span className="board-v2-note-role">{n.role}</span>
-                  </div>
-                  <p>{n.text}</p>
-                </div>
-              ))}
-            </div>
-            <form
-              className="board-v2-conf-form"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const trimmed = noteDraft.trim();
-                if (!trimmed) return;
-                setBoardNotes((prev) => [
-                  ...prev,
-                  {
-                    id: `n-${Date.now()}`,
-                    author: prefs.displayName || 'You',
-                    initials: (prefs.displayName || 'YO').slice(0, 2).toUpperCase(),
-                    color: '#2563eb',
-                    role: 'Now',
-                    text: trimmed,
-                  },
-                ]);
-                setNoteDraft('');
-              }}
-            >
-              <input
-                type="text"
-                value={noteDraft}
-                onChange={(e) => setNoteDraft(e.target.value)}
-                placeholder="Add a board comment…"
-                aria-label="Add board comment"
-              />
-              <button type="submit">Post</button>
-            </form>
-          </aside>
-        )}
+        <div className="ex-pill-group" aria-label="History controls">
+          <button
+            id="board-undo-btn"
+            type="button"
+            className="ex-pill-btn"
+            onClick={handleUnifiedUndo}
+            title="Undo (Ctrl+Z)"
+            aria-label="Undo"
+          >
+            <Undo2 size={15} />
+          </button>
+          <button
+            id="board-redo-btn"
+            type="button"
+            className="ex-pill-btn"
+            onClick={handleUnifiedRedo}
+            title="Redo (Ctrl+Shift+Z)"
+            aria-label="Redo"
+          >
+            <Redo2 size={15} />
+          </button>
+        </div>
       </div>
+
+      {/* ====================================================================
+          BOTTOM-RIGHT: Help / Keyboard Shortcuts (?)
+          ==================================================================== */}
+      <div className="ex-corner-bottom-right" onPointerDown={(e) => e.stopPropagation()}>
+        <button
+          id="board-help-btn"
+          type="button"
+          className={`ex-surface-btn ${shortcutsOpen ? 'active' : ''}`}
+          onClick={() => setShortcutsOpen((v) => !v)}
+          title="Keyboard shortcuts (?)"
+          aria-label="Keyboard shortcuts"
+        >
+          <HelpCircle size={17} />
+        </button>
+      </div>
+
+      {/* Modals */}
+      <BoardShortcutsModal
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
+      />
 
       <LazyStockPhotoPicker
         variant="modal"
@@ -1748,7 +2411,7 @@ export default function BoardPage() {
       />
 
       {toast && (
-        <div className="studio-handoff-toast" role="status">
+        <div className="ex-toast" role="status">
           {toast}
         </div>
       )}

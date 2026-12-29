@@ -29,6 +29,7 @@ export interface BoardBrushCanvasHandle {
   clear: () => void;
   syncViewport: (scrollX: number, scrollY: number, zoom: number) => void;
   hasStrokes: () => boolean;
+  getWorldCanvas: () => { canvas: HTMLCanvasElement; offsetX: number; offsetY: number } | null;
 }
 
 interface BoardBrushCanvasProps {
@@ -227,6 +228,14 @@ export const BoardBrushCanvas = forwardRef<BoardBrushCanvasHandle, BoardBrushCan
         },
         hasStrokes() {
           return undoStackRef.current.length > 0;
+        },
+        getWorldCanvas() {
+          if (!worldCanvasRef.current || undoStackRef.current.length === 0) return null;
+          return {
+            canvas: worldCanvasRef.current,
+            offsetX: WORLD_OFFSET_X,
+            offsetY: WORLD_OFFSET_Y,
+          };
         },
       }),
       [ensureWorldCanvases, notifyHistory, scheduleRender],
@@ -453,18 +462,32 @@ export const BoardBrushCanvas = forwardRef<BoardBrushCanvasHandle, BoardBrushCan
         if (!active || !excalidrawAPI) return;
         const appState = excalidrawAPI.getAppState();
         const curZoom = appState.zoom?.value ?? 1;
+        const curScrollX = appState.scrollX ?? 0;
+        const curScrollY = appState.scrollY ?? 0;
         if (e.ctrlKey || e.metaKey) {
           e.preventDefault();
-          const factor = e.deltaY < 0 ? 1.08 : 0.92;
-          const nextZoom = Math.max(0.2, Math.min(4, curZoom * factor));
+          const rect = displayCanvasRef.current?.getBoundingClientRect();
+          const cx = rect ? e.clientX - rect.left : 0;
+          const cy = rect ? e.clientY - rect.top : 0;
+          const factor = e.deltaY < 0 ? 1.1 : 0.91;
+          const nextZoom = Math.max(0.1, Math.min(5, curZoom * factor));
+          // Keep scene point under cursor fixed
+          const sceneX = cx / curZoom - curScrollX;
+          const sceneY = cy / curZoom - curScrollY;
+          const nextScrollX = cx / nextZoom - sceneX;
+          const nextScrollY = cy / nextZoom - sceneY;
           excalidrawAPI.updateScene({
-            appState: { zoom: { value: nextZoom as never } },
+            appState: {
+              zoom: { value: nextZoom as never },
+              scrollX: nextScrollX,
+              scrollY: nextScrollY,
+            },
           });
-          viewportRef.current.zoom = nextZoom;
+          viewportRef.current = { scrollX: nextScrollX, scrollY: nextScrollY, zoom: nextZoom };
           scheduleRender();
         } else {
-          const nextScrollX = (appState.scrollX ?? 0) - e.deltaX / curZoom;
-          const nextScrollY = (appState.scrollY ?? 0) - e.deltaY / curZoom;
+          const nextScrollX = curScrollX - e.deltaX / curZoom;
+          const nextScrollY = curScrollY - e.deltaY / curZoom;
           excalidrawAPI.updateScene({
             appState: { scrollX: nextScrollX, scrollY: nextScrollY },
           });

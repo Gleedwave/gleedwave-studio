@@ -66,6 +66,14 @@ export function App() {
             </Suspense>
           }
         />
+        <Route
+          path="board"
+          element={
+            <Suspense fallback={<RouteLoading />}>
+              <BoardPage />
+            </Suspense>
+          }
+        />
         <Route element={<StudioLayout />}>
           <Route index element={<StudioHome />} />
           <Route
@@ -137,14 +145,6 @@ export function App() {
           <Route
             path="canvas/edit/:projectId"
             element={<LegacyCanvasRedirect to="/design/edit" />}
-          />
-          <Route
-            path="board"
-            element={
-              <Suspense fallback={<RouteLoading />}>
-                <BoardPage />
-              </Suspense>
-            }
           />
           <Route
             path="photo"
