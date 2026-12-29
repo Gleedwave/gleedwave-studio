@@ -1177,20 +1177,26 @@ export function ProgramViewer({
                     />
                   </div>
                 )}
+                <span className="cut-split-corner-badge before" aria-hidden="true">
+                  BEFORE (Raw Source)
+                </span>
+                <span className="cut-split-corner-badge after" aria-hidden="true">
+                  AFTER (Graded / LUT)
+                </span>
                 <div
                   id="cut-split-wipe-divider"
                   className="cut-split-wipe-line"
                   style={{ left: `${splitWipePos}%` }}
-                  title="Drag to compare Original vs Graded"
+                  title="Drag to compare Before vs After"
                   onPointerDown={(e) => {
                     e.stopPropagation();
                     e.currentTarget.setPointerCapture(e.pointerId);
                     interactionRef.current = { kind: 'split-wipe' };
                   }}
                 >
-                  <span className="cut-split-wipe-tag before">ORIGINAL</span>
+                  <span className="cut-split-wipe-tag before">BEFORE</span>
                   <span className="cut-split-wipe-knob">↔</span>
-                  <span className="cut-split-wipe-tag after">GRADED</span>
+                  <span className="cut-split-wipe-tag after">AFTER</span>
                 </div>
               </>
             )}

@@ -441,7 +441,7 @@ export interface AudioClip {
   keyframes?: Partial<Record<'volume', KeyframePoint[]>>;
 }
 
-export type ViewerZoomMode = 'fit' | '50' | '100';
+export type ViewerZoomMode = 'fit' | '50' | '100' | '200';
 
 export interface TextGradientSpec {
   enabled: boolean;

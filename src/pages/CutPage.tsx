@@ -138,6 +138,7 @@ import {
   restoreCutTimelineSession,
 } from '../cut/cutAssetDb';
 import { CutCollapsibleSuiteRail } from '../cut/CutSuiteSwitcher';
+import { DesktopCutWorkspace } from '../cut/DesktopCutWorkspace';
 import {
   detectWebCodecsCapabilities,
   type WebCodecsCapabilities,
@@ -430,6 +431,20 @@ export default function CutPage() {
     importCube: importSharedCubeFile,
     removePreset: deleteSharedColorPreset,
   } = useColorPresetsStore();
+
+  const [isDesktopProLayout, setIsDesktopProLayout] = useState<boolean>(() =>
+    typeof window !== 'undefined'
+      ? window.matchMedia('(min-width: 1200px)').matches
+      : true,
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mql = window.matchMedia('(min-width: 1200px)');
+    const onChange = (e: MediaQueryListEvent) => setIsDesktopProLayout(e.matches);
+    setIsDesktopProLayout(mql.matches);
+    mql.addEventListener('change', onChange);
+    return () => mql.removeEventListener('change', onChange);
+  }, []);
 
   const [handoffMenuOpen, setHandoffMenuOpen] = useState(false);
   const [suiteRailExpanded, setSuiteRailExpanded] = useState(false);
@@ -4951,6 +4966,159 @@ export default function CutPage() {
       <audio ref={audioA1Ref} style={{ display: 'none' }} />
       <audio ref={audioA2Ref} style={{ display: 'none' }} />
 
+      {isDesktopProLayout ? (
+        <DesktopCutWorkspace
+          projectName={projectName}
+          hasUnsavedChanges={past.length > 0}
+          canUndo={past.length > 0}
+          canRedo={future.length > 0}
+          onUndo={handleUndo}
+          onRedo={handleRedo}
+          onNavigateHome={() => navigate('/')}
+          onSaveProject={() => void handleSaveProject()}
+          onOpenProject={() => projectFileInputRef.current?.click()}
+          onOpenShortcuts={() => setShowShortcutsModal(true)}
+          proxyMode={proxyMode}
+          onToggleProxyMode={() => {
+            setProxyMode((v) => {
+              const next = !v;
+              showCutToast(
+                next
+                  ? 'Proxy (720p) ON — scrubbing lightweight proxies; exports use originals.'
+                  : 'Proxy (720p) OFF — previewing full-resolution originals.',
+              );
+              return next;
+            });
+          }}
+          safeGuides={safeGuides}
+          onToggleSafeGuides={() => patchPersisted({ safeGuides: !safeGuides })}
+          autoReframe={autoReframe}
+          onToggleAutoReframe={() => {
+            const next = !autoReframe;
+            const focus = next
+              ? computeSmartReframeFocus(videoRef.current ?? imageRef.current)
+              : { x: 50, y: 50 };
+            patchPersisted({
+              autoReframe: next,
+              reframeMode: next ? 'fill' : 'fit',
+              reframeFocusX: focus.x,
+              reframeFocusY: focus.y,
+            });
+          }}
+          webCodecsCaps={webCodecsCaps}
+          isolated={isolated}
+          mediaBin={mediaBin}
+          mediaBinById={mediaBinById}
+          v1Clips={v1Clips}
+          v2Clips={v2Clips}
+          a1Clips={a1Clips}
+          a2Clips={a2Clips}
+          t1Clips={t1Clips}
+          o1Clips={o1Clips}
+          activeV1Clip={activeV1Clip}
+          activeV1Asset={activeV1Asset}
+          gradingTargetV1={gradingTargetV1}
+          selectedKeys={selectedKeys}
+          onSelectKeys={setSelectedKeys}
+          playhead={playhead}
+          totalDuration={totalDuration}
+          shuttleRate={shuttleRate}
+          loopPlayback={loopPlayback}
+          inPoint={inPoint}
+          outPoint={outPoint}
+          timelineTool={timelineTool}
+          snapEnabled={snapEnabled}
+          zoom={zoom}
+          v2Visible={v2Visible}
+          channels={channels}
+          meterLevels={meterLevels}
+          onSelectTool={setTimelineTool}
+          onToggleSnap={() => patchPersisted({ snapEnabled: !snapEnabled })}
+          onSetZoom={(nextZoom) => patchPersisted({ zoom: nextZoom })}
+          onToggleV2Visible={() => patchPersisted({ v2Visible: !v2Visible })}
+          onUpdateChannel={updateChannel}
+          onSetPlayhead={(t) => {
+            setShuttleRate(0);
+            setPlayhead(t);
+          }}
+          onTogglePlay={handleTogglePlay}
+          onPrevCut={handlePrevCut}
+          onNextCut={handleNextCut}
+          onToggleLoop={() => setLoopPlayback((v) => !v)}
+          onSetInPoint={handleSetInPoint}
+          onSetOutPoint={handleSetOutPoint}
+          onAddStockClip={(clip) => void handleAddStockClip(clip)}
+          onAddAssetToTimeline={(asset, track) => addAssetToTimeline(asset, track)}
+          onTriggerImport={() => mediaInputRef.current?.click()}
+          onOpenStockPhotos={() => {
+            setStockPhotoTarget('V1');
+            setStockPickerOpen(true);
+          }}
+          onSplitAtTime={handleSplitAtTime}
+          onDeleteSelected={() => handleDeleteSelected(false)}
+          onAddQuickText={() => handleAddTitlePreset(TITLE_PRESETS[0].clip)}
+          onAddOverlayPreset={handleAddOverlayPreset}
+          onOpenAudioMixer={() => setAudioMixerOpen(true)}
+          onStartClipEditHistory={() => {
+            dragSnapshotRef.current = currentSnapshot();
+          }}
+          onUpdateClipTiming={(track, clipId, patch) => {
+            if (track === 'V1') {
+              setV1Clips((prev) =>
+                (prev ?? []).map((c) => (c.id === clipId ? { ...c, ...patch } : c)),
+              );
+            } else if (track === 'V2') {
+              setV2Clips((prev) =>
+                (prev ?? []).map((c) => (c.id === clipId ? { ...c, ...patch } : c)),
+              );
+            } else if (track === 'A1') {
+              setA1Clips((prev) =>
+                (prev ?? []).map((c) => (c.id === clipId ? { ...c, ...patch } : c)),
+              );
+            } else if (track === 'A2') {
+              setA2Clips((prev) =>
+                (prev ?? []).map((c) => (c.id === clipId ? { ...c, ...patch } : c)),
+              );
+            }
+          }}
+          onFinishClipDrag={(_track, moved) => {
+            if (moved && dragSnapshotRef.current) {
+              pushHistory(dragSnapshotRef.current);
+            }
+            dragSnapshotRef.current = null;
+          }}
+          viewerNode={renderProgramViewer({ allowSourceToggle: false, hideTransport: true })}
+          videoRef={videoRef}
+          imageRef={imageRef}
+          splitWipeEnabled={splitWipeEnabled}
+          onToggleSplitWipe={() => setSplitWipeEnabled((v) => !v)}
+          viewerZoom={viewerZoom}
+          onChangeViewerZoom={setViewerZoom}
+          scopeRedrawTick={scopeRedrawTick}
+          onPatchV1Color={patchV1Color}
+          onPatchV1={patchV1Clip}
+          onApplyLutPreset={handleApplyLutPreset}
+          onImportCubeFile={(file) => void handleImportCubeFile(file)}
+          onResetGrade={(clipId) => {
+            pushHistory(currentSnapshot());
+            patchV1Color(clipId, structuredClone(DEFAULT_COLOR_GRADE));
+            patchV1Clip(clipId, { colorPresetId: null, effects: [] }, false);
+            showCutToast('Reset color grade.');
+          }}
+          deliver={deliver}
+          onChangeDeliver={(next) => patchPersisted({ deliver: next })}
+          queue={queue}
+          progress={progress}
+          statusMessage={statusMessage}
+          onAddToQueue={handleAddQueueJob}
+          onRemoveFromQueue={(id) => setQueue((prev) => prev.filter((q) => q.id !== id))}
+          onRenderQueue={() => void handleRenderAllQueue()}
+          onRenderImmediate={() => void executeDeliverJob(deliver)}
+          onOpenExportModal={() => setExportModalOpen(true)}
+          loadingStockId={loadingStockId}
+        />
+      ) : (
+        <>
       {/* 1. Clean 52px Obsidian Top Header Bar: Left (CUT logo + wordmark) | Center (Project Title) | Right (16:9 Aspect, Share, Export Video) */}
       <header className="vn-top-bar resolve-pro-bar minimal-bar cut-v2-header" aria-label="Project Header">
         {/* LEFT: Studio CUT Logo Mark + Brand Wordmark + Project Menu */}
@@ -5968,6 +6136,8 @@ export default function CutPage() {
 
           </>
       </div>
+        </>
+      )}
 
 
       {/* Fairlight Audio Mixer Modal (opened from Header or Audio Inspector) */}
