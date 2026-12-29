@@ -1,4 +1,9 @@
-import { buildShapeFillDef, buildShapeInnerSvg, isHexDark } from './shapeSvg';
+import {
+  applyImageClipMaskToCanvas,
+  buildShapeFillDef,
+  buildShapeInnerSvg,
+  isHexDark,
+} from './shapeSvg';
 import type { CanvasLayer, CanvasPageData, ExportFormat, ExportSettings } from './types';
 import { preloadFontsForCanvasLayers } from '../../utils/fontLibrary';
 import { resolveEffectiveTextDirection } from '../../lib/multilingualFonts';
@@ -204,12 +209,31 @@ async function renderImageToCanvas(
   const img = await loadImage(layer.src);
   if (!img) return;
 
+  const featherPct =
+    typeof layer.featherBottom === 'number' && layer.featherBottom > 0
+      ? Math.min(60, Math.max(0, layer.featherBottom))
+      : 0;
+  const hasClipMask = Boolean(layer.clipMask && layer.clipMask !== 'none');
+  const needsOffscreen = featherPct > 0 || (hasClipMask && Boolean(layer.shadow?.enabled));
+
+  let targetCtx = ctx;
+  let offscreen: HTMLCanvasElement | null = null;
+  if (needsOffscreen && typeof document !== 'undefined') {
+    offscreen = document.createElement('canvas');
+    offscreen.width = Math.max(1, Math.round(layer.w));
+    offscreen.height = Math.max(1, Math.round(layer.h));
+    const octx = offscreen.getContext('2d');
+    if (octx) targetCtx = octx;
+  }
+
   const rad = Math.min(layer.radius ?? 0, layer.w / 2, layer.h / 2);
-  ctx.save();
-  if (rad > 0) {
-    ctx.beginPath();
-    ctx.roundRect(0, 0, layer.w, layer.h, rad);
-    ctx.clip();
+  targetCtx.save();
+  if (hasClipMask) {
+    applyImageClipMaskToCanvas(targetCtx, layer.clipMask, layer.w, layer.h);
+  } else if (rad > 0) {
+    targetCtx.beginPath();
+    targetCtx.roundRect(0, 0, layer.w, layer.h, rad);
+    targetCtx.clip();
   }
 
   const f = layer.filters ?? { brightness: 100, contrast: 100, saturation: 100, blur: 0 };
@@ -220,20 +244,35 @@ async function renderImageToCanvas(
     f.blur > 0 ? `blur(${f.blur}px)` : '',
   ].filter(Boolean);
   if (filterParts.length > 0) {
-    ctx.filter = filterParts.join(' ');
+    targetCtx.filter = filterParts.join(' ');
   }
 
   if (layer.flipH || layer.flipV) {
-    ctx.translate(layer.flipH ? layer.w : 0, layer.flipV ? layer.h : 0);
-    ctx.scale(layer.flipH ? -1 : 1, layer.flipV ? -1 : 1);
+    targetCtx.translate(layer.flipH ? layer.w : 0, layer.flipV ? layer.h : 0);
+    targetCtx.scale(layer.flipH ? -1 : 1, layer.flipV ? -1 : 1);
   }
 
   const iw = img.naturalWidth || layer.w;
   const ih = img.naturalHeight || layer.h;
   const fit = layer.fit ?? 'cover';
+  const cr = layer.cropRect;
+  const hasCrop = Boolean(
+    cr && cr.w > 0.01 && cr.h > 0.01 && (cr.w < 0.999 || cr.h < 0.999 || cr.x > 0.001 || cr.y > 0.001),
+  );
 
-  if (fit === 'fill') {
-    ctx.drawImage(img, 0, 0, layer.w, layer.h);
+  if (hasCrop && cr) {
+    const sx = cr.x * iw;
+    const sy = cr.y * ih;
+    const sw = cr.w * iw;
+    const sh = cr.h * ih;
+    const scaleRatio = Math.max(layer.w / sw, layer.h / sh);
+    const dw = sw * scaleRatio;
+    const dh = sh * scaleRatio;
+    const dx = (layer.w - dw) / 2;
+    const dy = (layer.h - dh) / 2;
+    targetCtx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
+  } else if (fit === 'fill') {
+    targetCtx.drawImage(img, 0, 0, layer.w, layer.h);
   } else {
     const scaleRatio =
       fit === 'contain'
@@ -243,9 +282,53 @@ async function renderImageToCanvas(
     const dh = ih * scaleRatio;
     const dx = (layer.w - dw) / 2;
     const dy = (layer.h - dh) / 2;
-    ctx.drawImage(img, dx, dy, dw, dh);
+    targetCtx.drawImage(img, dx, dy, dw, dh);
   }
-  ctx.restore();
+  targetCtx.restore();
+
+  // Subtle film/paper grain overlay if enabled
+  if (typeof layer.grainOpacity === 'number' && layer.grainOpacity > 0) {
+    targetCtx.save();
+    if (hasClipMask) {
+      applyImageClipMaskToCanvas(targetCtx, layer.clipMask, layer.w, layer.h);
+    }
+    targetCtx.globalAlpha = Math.min(0.35, layer.grainOpacity * 0.65);
+    const step = 6;
+    for (let gy = 0; gy < layer.h; gy += step) {
+      for (let gx = 0; gx < layer.w; gx += step) {
+        const n = ((gx * 73856093) ^ (gy * 19349663)) & 255;
+        targetCtx.fillStyle = n > 127 ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.22)';
+        targetCtx.fillRect(gx, gy, step, step);
+      }
+    }
+    targetCtx.restore();
+  }
+
+  // Apply bottom alpha feather mask on offscreen buffer
+  if (offscreen && targetCtx !== ctx) {
+    if (featherPct > 0) {
+      targetCtx.save();
+      targetCtx.globalCompositeOperation = 'destination-in';
+      const grad = targetCtx.createLinearGradient(0, 0, 0, layer.h);
+      const stopStart = Math.max(0, 1 - featherPct / 100);
+      grad.addColorStop(0, 'rgba(0,0,0,1)');
+      grad.addColorStop(stopStart, 'rgba(0,0,0,1)');
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      targetCtx.fillStyle = grad;
+      targetCtx.fillRect(0, 0, layer.w, layer.h);
+      targetCtx.restore();
+    }
+
+    ctx.save();
+    if (layer.shadow?.enabled) {
+      ctx.shadowColor = layer.shadow.color;
+      ctx.shadowBlur = layer.shadow.blur;
+      ctx.shadowOffsetX = layer.shadow.offsetX;
+      ctx.shadowOffsetY = layer.shadow.offsetY;
+    }
+    ctx.drawImage(offscreen, 0, 0, layer.w, layer.h);
+    ctx.restore();
+  }
 }
 
 async function loadVideoFrameElement(layer: CanvasLayer): Promise<HTMLVideoElement | null> {

@@ -53,11 +53,25 @@ export interface LayerShadow {
   offsetY: number;
 }
 
+export type ImageClipMask =
+  | 'none'
+  | 'torn-paper'
+  | 'diagonal-slash'
+  | 'chevron-band'
+  | 'arch';
+
+export interface NormalizedCropRect {
+  x: number; // 0..1
+  y: number; // 0..1
+  w: number; // 0.05..1
+  h: number; // 0.05..1
+}
+
 export interface ImageFilters {
   brightness: number; // 0..200, default 100
   contrast: number; // 0..200, default 100
   saturation: number; // 0..200, default 100
-  blur: number; // 0..24 px, default 0
+  blur: number; // 0..60 px, default 0
 }
 
 export type LayerAnimationType =
@@ -136,6 +150,10 @@ export interface CanvasLayer {
   flipH?: boolean;
   flipV?: boolean;
   filters?: ImageFilters;
+  cropRect?: NormalizedCropRect; // Normalized 0..1 source crop for synchronized multi-frame & strips
+  featherBottom?: number; // 0..60% bottom alpha feather fade
+  clipMask?: ImageClipMask; // Editorial polygon / torn-paper SVG clip mask
+  grainOpacity?: number; // 0..0.4 subtle film/paper grain overlay
 
   // Video properties
   muted?: boolean;
@@ -145,6 +163,9 @@ export interface CanvasLayer {
 
   // Motion & Animation properties (Short Video Templates)
   animation?: LayerAnimation;
+
+  // Smart Trend template semantic role tag (for live inspector updates)
+  smartRole?: string;
 
   // Shared shadow
   shadow?: LayerShadow;
@@ -687,7 +708,13 @@ function normalizeLayer(l: Record<string, unknown>): CanvasLayer {
     base.layerBlur = typeof l.layerBlur === 'number' ? l.layerBlur : undefined;
     base.flipH = Boolean(l.flipH);
     base.flipV = Boolean(l.flipV);
-  } else if (kind === 'image' || kind === 'video') {
+  }
+
+  if (typeof l.smartRole === 'string' && l.smartRole) {
+    base.smartRole = l.smartRole;
+  }
+
+  if (kind === 'image' || kind === 'video') {
     base.src = typeof l.src === 'string' ? l.src : '';
     base.assetId = typeof l.assetId === 'string' ? l.assetId : undefined;
     base.fit =
@@ -702,6 +729,38 @@ function normalizeLayer(l: Record<string, unknown>): CanvasLayer {
       saturation: typeof f.saturation === 'number' ? f.saturation : 100,
       blur: typeof f.blur === 'number' ? f.blur : 0,
     };
+    if (l.cropRect && typeof l.cropRect === 'object') {
+      const cr = l.cropRect as Record<string, unknown>;
+      if (
+        typeof cr.x === 'number' &&
+        typeof cr.y === 'number' &&
+        typeof cr.w === 'number' &&
+        typeof cr.h === 'number' &&
+        cr.w > 0.01 &&
+        cr.h > 0.01
+      ) {
+        base.cropRect = {
+          x: Math.max(0, Math.min(0.99, cr.x)),
+          y: Math.max(0, Math.min(0.99, cr.y)),
+          w: Math.max(0.05, Math.min(1, cr.w)),
+          h: Math.max(0.05, Math.min(1, cr.h)),
+        };
+      }
+    }
+    if (typeof l.featherBottom === 'number' && l.featherBottom > 0) {
+      base.featherBottom = Math.min(60, Math.max(0, l.featherBottom));
+    }
+    if (
+      l.clipMask === 'torn-paper' ||
+      l.clipMask === 'diagonal-slash' ||
+      l.clipMask === 'chevron-band' ||
+      l.clipMask === 'arch'
+    ) {
+      base.clipMask = l.clipMask;
+    }
+    if (typeof l.grainOpacity === 'number' && l.grainOpacity > 0) {
+      base.grainOpacity = Math.min(0.4, Math.max(0, l.grainOpacity));
+    }
     if (kind === 'video') {
       base.muted = typeof l.muted === 'boolean' ? l.muted : false;
       base.loop = typeof l.loop === 'boolean' ? l.loop : true;

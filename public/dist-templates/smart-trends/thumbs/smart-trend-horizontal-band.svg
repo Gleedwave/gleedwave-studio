@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 300">
+        <defs>
+          <linearGradient id="hb-sky" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#475569"/>
+            <stop offset="100%" stop-color="#cbd5e1"/>
+          </linearGradient>
+        </defs>
+        <rect width="240" height="300" fill="#f7f6f3"/>
+        <rect width="240" height="144" fill="url(#hb-sky)"/>
+        <polygon points="18,128 222,116 222,180 18,192" fill="#94a3b8" opacity="0.88"/>
+        <g transform="translate(120 162) scale(1.12)" opacity="0.96">
+      <ellipse cx="0" cy="-38" rx="18" ry="20" fill="#0f172a"/>
+      <path d="M-42 64 C-40 10 -24 -8 0 -8 C24 -8 40 10 42 64 Z" fill="#0f172a"/>
+    </g>
+        <line x1="94" y1="232" x2="146" y2="232" stroke="#c2410c" stroke-width="2"/>
+        <text x="120" y="256" text-anchor="middle" font-family="Georgia, serif" font-size="21" font-weight="700" fill="#111827" letter-spacing="2">HORIZON</text>
+        <text x="120" y="276" text-anchor="middle" font-family="monospace" font-size="8" fill="#64748b" letter-spacing="2">FIELD NOTES</text>
+      </svg>

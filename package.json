@@ -11,6 +11,7 @@
     "preview": "vite preview",
     "templates:r2": "node scripts/migrate-templates-r2.mjs",
     "templates:scale": "node scripts/generate-template-variants.mjs",
+    "templates:smart-trends": "node scripts/export-smart-trends-r2.mjs",
     "stage:r2": "node scripts/upload-stage-models-r2.mjs"
   },
   "dependencies": {

@@ -76,6 +76,24 @@ import { LeftAssetRail, type LeftRailTab } from '../components/canvas/LeftAssetR
 import { TopPropertyBar, type AlignEdge } from '../components/canvas/TopPropertyBar';
 import { ArtboardStage } from '../components/canvas/ArtboardStage';
 import { ExportModal } from '../components/canvas/ExportModal';
+import { SmartTrendInspector } from '../components/canvas/SmartTrendInspector';
+import {
+  analyzePhotoForSmartTrends,
+  createSampleEditorialPortraitDataUrl,
+  getContrastTextColor,
+  sampleRegionContrastColor,
+  type SmartPhotoAnalysis,
+} from '../components/canvas/smartPhotoAnalyzer';
+import {
+  buildR2SmartTrendExportBundle,
+  buildSmartTrendPage,
+  createDefaultSmartTrendParams,
+  getSmartTrendMeta,
+  type SmartTrendAspect,
+  type SmartTrendParams,
+  type SmartTrendTemplateId,
+} from '../components/canvas/smartTrendTemplates';
+import type { BackgroundRemovalProgress } from '../utils/backgroundRemoval';
 import { preloadGoogleFonts } from '../lib/googleFonts';
 import type { TextPreset } from '../lib/textPresets';
 import '../components/canvas/canvas.css';
@@ -134,6 +152,7 @@ export default function CanvasPage() {
     const requested = searchParams.get('tab') as LeftRailTab | null;
     const valid: LeftRailTab[] = [
       'design',
+      'trends',
       'brand',
       'elements',
       'photos',
@@ -149,6 +168,26 @@ export default function CanvasPage() {
   const [showCheckerboard, setShowCheckerboard] = useState(false);
   const [showGuides, setShowGuides] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+
+  // Smart Trend Templates Engine state (cached client-side analysis + live right inspector)
+  const [activeSmartTrendId, setActiveSmartTrendId] = useState<SmartTrendTemplateId | null>(null);
+  const [smartTrendInspectorOpen, setSmartTrendInspectorOpen] = useState(false);
+  const [smartTrendAnalysis, setSmartTrendAnalysis] = useState<SmartPhotoAnalysis | null>(null);
+  const [smartTrendProgress, setSmartTrendProgress] =
+    useState<BackgroundRemovalProgress | null>(null);
+  const [smartTrendParams, setSmartTrendParams] = useState<SmartTrendParams>(() =>
+    createDefaultSmartTrendParams(
+      'smart-trend-text-behind',
+      {
+        dominant: '#4a6b8a',
+        mutedBg: '#eeebe4',
+        accent: '#c2410c',
+        darkText: '#14181f',
+        lightText: '#faf9f6',
+      },
+      '4:5',
+    ),
+  );
 
   // Top bar dropdowns & modals
   const [resizeMenuOpen, setResizeMenuOpen] = useState(false);
@@ -873,6 +912,229 @@ export default function CanvasPage() {
       ),
     }));
   };
+
+  // ---- Smart Trend Templates Engine (1-Click Cached AI Layouts) ----
+
+  const applyBuiltSmartTrendPage = useCallback(
+    (
+      templateId: SmartTrendTemplateId,
+      analysis: SmartPhotoAnalysis,
+      params: SmartTrendParams,
+      recordHistory = true,
+    ) => {
+      const activeId = docRef.current.activePageId;
+      const builtPage = buildSmartTrendPage(templateId, analysis, params, activeId);
+      const nextDoc: CanvasDocument = {
+        ...docRef.current,
+        templateId,
+        templateCategory: getSmartTrendMeta(templateId).category,
+        templateMediaType: 'static',
+        pages: docRef.current.pages.map((p) => (p.id === activeId ? builtPage : p)),
+      };
+      if (recordHistory) {
+        commitDocChange(() => nextDoc);
+      } else {
+        setDoc(nextDoc);
+      }
+      setSelectedIds([]);
+      setActiveSmartTrendId(templateId);
+      setSmartTrendInspectorOpen(true);
+    },
+    [commitDocChange, setDoc],
+  );
+
+  const runSmartTrendWithSource = useCallback(
+    async (
+      templateId: SmartTrendTemplateId,
+      source: string,
+      imageId: string,
+      aspectOverride?: SmartTrendAspect,
+    ) => {
+      try {
+        const analysis = await analyzePhotoForSmartTrends(source, {
+          imageId,
+          onProgress: (p) => {
+            setSmartTrendProgress(p.stage === 'done' ? null : p);
+          },
+        });
+        setSmartTrendProgress(null);
+        setSmartTrendAnalysis(analysis);
+
+        const targetAspect = aspectOverride ?? smartTrendParams.aspect ?? '4:5';
+        let autoHeadlineColor: string | undefined;
+        if (templateId === 'smart-trend-text-behind') {
+          const regionY = Math.max(0.08, Math.min(0.45, analysis.subjectBounds.normTopY + 0.04));
+          autoHeadlineColor = await sampleRegionContrastColor(
+            analysis.sourceDataUrl,
+            { x: 0.12, y: regionY, w: 0.76, h: 0.24 },
+            analysis.palette.darkText,
+            analysis.palette.lightText,
+          );
+        }
+
+        const nextParams = createDefaultSmartTrendParams(
+          templateId,
+          analysis.palette,
+          targetAspect,
+          autoHeadlineColor,
+        );
+        setSmartTrendParams(nextParams);
+        applyBuiltSmartTrendPage(templateId, analysis, nextParams, true);
+        const meta = getSmartTrendMeta(templateId);
+        showToast(`Applied "${meta.name}" (${targetAspect}) — right inspector ready.`);
+      } catch {
+        setSmartTrendProgress(null);
+        showToast('Could not analyze photo for Smart Trend template.');
+      }
+    },
+    [smartTrendParams.aspect, applyBuiltSmartTrendPage, showToast],
+  );
+
+  const handleApplySmartTrendTemplate = useCallback(
+    async (templateId: SmartTrendTemplateId, photoOverride?: File | UploadedAsset) => {
+      // 1. Explicit File dropped or selected
+      if (photoOverride && photoOverride instanceof File) {
+        const asset = await ingestImageFile(photoOverride, 'upload');
+        setUploads((prev) => [asset, ...prev]);
+        await runSmartTrendWithSource(templateId, asset.dataUrl, asset.id);
+        return;
+      }
+
+      // 2. Explicit UploadedAsset selected
+      if (photoOverride && 'dataUrl' in photoOverride) {
+        await runSmartTrendWithSource(templateId, photoOverride.dataUrl, photoOverride.id);
+        return;
+      }
+
+      // 3. Cached analysis already exists -> instant 0ms template switch (never re-runs BG removal!)
+      if (smartTrendAnalysis) {
+        let autoHeadlineColor: string | undefined;
+        if (templateId === 'smart-trend-text-behind') {
+          const regionY = Math.max(
+            0.08,
+            Math.min(0.45, smartTrendAnalysis.subjectBounds.normTopY + 0.04),
+          );
+          autoHeadlineColor = await sampleRegionContrastColor(
+            smartTrendAnalysis.sourceDataUrl,
+            { x: 0.12, y: regionY, w: 0.76, h: 0.24 },
+            smartTrendAnalysis.palette.darkText,
+            smartTrendAnalysis.palette.lightText,
+          );
+        }
+        const nextParams = createDefaultSmartTrendParams(
+          templateId,
+          smartTrendAnalysis.palette,
+          smartTrendParams.aspect,
+          autoHeadlineColor,
+        );
+        setSmartTrendParams(nextParams);
+        applyBuiltSmartTrendPage(templateId, smartTrendAnalysis, nextParams, true);
+        showToast(`Switched to "${getSmartTrendMeta(templateId).name}" (cached cutout).`);
+        return;
+      }
+
+      // 4. Use latest uploaded image if available, else generate instant editorial sample portrait
+      const latestImage = uploads.find(
+        (u) => u.mediaType !== 'video' && !u.mimeType.startsWith('video/'),
+      );
+      if (latestImage) {
+        await runSmartTrendWithSource(templateId, latestImage.dataUrl, latestImage.id);
+        return;
+      }
+
+      const sampleUrl = createSampleEditorialPortraitDataUrl();
+      if (sampleUrl) {
+        await runSmartTrendWithSource(templateId, sampleUrl, 'sample-editorial-portrait');
+      }
+    },
+    [
+      smartTrendAnalysis,
+      smartTrendParams.aspect,
+      uploads,
+      runSmartTrendWithSource,
+      applyBuiltSmartTrendPage,
+      showToast,
+    ],
+  );
+
+  const handleDropSmartTrendPhoto = useCallback(
+    async (file: File) => {
+      const targetTemplate: SmartTrendTemplateId =
+        activeSmartTrendId ?? 'smart-trend-text-behind';
+      await handleApplySmartTrendTemplate(targetTemplate, file);
+    },
+    [activeSmartTrendId, handleApplySmartTrendTemplate],
+  );
+
+  const handleSelectSmartTrendUpload = useCallback(
+    async (asset: UploadedAsset) => {
+      const targetTemplate: SmartTrendTemplateId =
+        activeSmartTrendId ?? 'smart-trend-text-behind';
+      await handleApplySmartTrendTemplate(targetTemplate, asset);
+    },
+    [activeSmartTrendId, handleApplySmartTrendTemplate],
+  );
+
+  const handleUpdateSmartTrendParams = useCallback(
+    (patch: Partial<SmartTrendParams>) => {
+      setSmartTrendParams((prev) => {
+        const next = { ...prev, ...patch };
+        if (activeSmartTrendId && smartTrendAnalysis) {
+          applyBuiltSmartTrendPage(activeSmartTrendId, smartTrendAnalysis, next, false);
+        }
+        return next;
+      });
+    },
+    [activeSmartTrendId, smartTrendAnalysis, applyBuiltSmartTrendPage],
+  );
+
+  const handleSelectSmartTrendAspect = useCallback(
+    (aspect: SmartTrendAspect) => {
+      handleUpdateSmartTrendParams({ aspect });
+    },
+    [handleUpdateSmartTrendParams],
+  );
+
+  const handleAutoContrastHeadline = useCallback(async () => {
+    if (!smartTrendAnalysis || !activeSmartTrendId) return;
+    let nextColor: string;
+    if (activeSmartTrendId === 'smart-trend-text-behind') {
+      const regionY = Math.max(
+        0.08,
+        Math.min(0.45, smartTrendAnalysis.subjectBounds.normTopY + 0.04),
+      );
+      nextColor = await sampleRegionContrastColor(
+        smartTrendAnalysis.sourceDataUrl,
+        { x: 0.12, y: regionY, w: 0.76, h: 0.24 },
+        smartTrendAnalysis.palette.darkText,
+        smartTrendAnalysis.palette.lightText,
+      );
+    } else {
+      nextColor = getContrastTextColor(
+        smartTrendParams.bgColor,
+        smartTrendAnalysis.palette.darkText,
+        smartTrendAnalysis.palette.lightText,
+      );
+    }
+    handleUpdateSmartTrendParams({ headlineColor: nextColor });
+    showToast(`Headline auto-contrast set to ${nextColor}.`);
+  }, [
+    smartTrendAnalysis,
+    activeSmartTrendId,
+    smartTrendParams.bgColor,
+    handleUpdateSmartTrendParams,
+    showToast,
+  ]);
+
+  const handleExportSmartTrendR2Json = useCallback(() => {
+    const bundle = buildR2SmartTrendExportBundle(smartTrendAnalysis ?? undefined);
+    const blob = new Blob([JSON.stringify(bundle, null, 2)], {
+      type: 'application/json',
+    });
+    triggerBlobDownload(blob, 'smart-trends-r2-templates.json');
+    showToast('Exported all 8 Smart Trend templates (R2 schemaVersion 2 JSON).');
+  }, [smartTrendAnalysis, showToast]);
+
 
   const handleReplaceSelectedVideo = async (file: File) => {
     if (selectedIds.length !== 1) return;
@@ -1925,6 +2187,22 @@ export default function CanvasPage() {
             }));
             setSelectedIds((prev) => prev.filter((x) => x !== id));
           }}
+          activeSmartTrendId={activeSmartTrendId}
+          smartTrendAspect={smartTrendParams.aspect}
+          smartTrendAnalysis={smartTrendAnalysis}
+          smartTrendProgress={smartTrendProgress}
+          onSelectSmartTrendAspect={handleSelectSmartTrendAspect}
+          onApplySmartTrendTemplate={(tplId, photoOverride) => {
+            void handleApplySmartTrendTemplate(tplId, photoOverride);
+          }}
+          onDropSmartTrendPhoto={(file) => {
+            void handleDropSmartTrendPhoto(file);
+          }}
+          onSelectSmartTrendUpload={(asset) => {
+            void handleSelectSmartTrendUpload(asset);
+          }}
+          onOpenSmartTrendInspector={() => setSmartTrendInspectorOpen(true)}
+          onExportSmartTrendR2Json={handleExportSmartTrendR2Json}
         />
 
         {/* Right Canvas Column: Contextual Property Bar directly above Artboard Stage & Bottom Bar */}
@@ -1974,11 +2252,57 @@ export default function CanvasPage() {
               void handleInsertStockPhoto(photo, pt, true);
             }}
             onDropFiles={(files, pt) => {
+              const first = files[0];
+              if (
+                activeSmartTrendId &&
+                files.length === 1 &&
+                first &&
+                first.type.startsWith('image/')
+              ) {
+                void handleDropSmartTrendPhoto(first);
+                return;
+              }
               void handleDropStageFiles(files, pt);
             }}
-            onDropUploadAsset={handleDropUploadAsset}
+            onDropUploadAsset={(assetId, pt) => {
+              if (activeSmartTrendId) {
+                const asset = uploads.find((u) => u.id === assetId);
+                if (asset && asset.mediaType !== 'video' && !asset.mimeType.startsWith('video/')) {
+                  void handleSelectSmartTrendUpload(asset);
+                  return;
+                }
+              }
+              handleDropUploadAsset(assetId, pt);
+            }}
           />
         </div>
+
+        {/* Right Smart Trend Inspector (live editing without re-running background removal) */}
+        {activeSmartTrendId && (
+          <SmartTrendInspector
+            open={smartTrendInspectorOpen}
+            onClose={() => setSmartTrendInspectorOpen(false)}
+            templateId={activeSmartTrendId}
+            analysis={smartTrendAnalysis}
+            params={smartTrendParams}
+            analyzingProgress={smartTrendProgress}
+            uploads={uploads}
+            onSwitchTemplate={(id) => {
+              void handleApplySmartTrendTemplate(id);
+            }}
+            onUpdateParams={handleUpdateSmartTrendParams}
+            onSwapPhotoFile={(file) => {
+              void handleDropSmartTrendPhoto(file);
+            }}
+            onSwapPhotoAsset={(asset) => {
+              void handleSelectSmartTrendUpload(asset);
+            }}
+            onAutoContrastHeadline={() => {
+              void handleAutoContrastHeadline();
+            }}
+            onExportR2Json={handleExportSmartTrendR2Json}
+          />
+        )}
       </div>
 
       {quickToast && (

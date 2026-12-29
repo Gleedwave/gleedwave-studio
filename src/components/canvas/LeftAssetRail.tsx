@@ -25,6 +25,7 @@ import {
   Sparkles,
   ExternalLink,
   MonitorSmartphone,
+  Wand2,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import {
@@ -42,6 +43,13 @@ import { UPLOAD_ASSET_DRAG_MIME } from './ArtboardStage';
 import { TemplateMediaThumb } from './TemplateMediaThumb';
 import { QrBarcodePanel } from './QrBarcodePanel';
 import { MockupGeneratorPanel } from './MockupGeneratorPanel';
+import { SmartTrendsPanel } from './SmartTrendsPanel';
+import type {
+  SmartTrendAspect,
+  SmartTrendTemplateId,
+} from './smartTrendTemplates';
+import type { SmartPhotoAnalysis } from './smartPhotoAnalyzer';
+import type { BackgroundRemovalProgress } from '../../utils/backgroundRemoval';
 import { buildShapeInnerSvg } from './shapeSvg';
 import { formatBytes } from './canvasStorage';
 import {
@@ -63,6 +71,7 @@ import type { TextPreset } from '../../lib/textPresets';
 
 export type LeftRailTab =
   | 'design'
+  | 'trends'
   | 'brand'
   | 'elements'
   | 'photos'
@@ -121,10 +130,25 @@ interface LeftAssetRailProps {
   onRenameLayer: (id: string, name: string) => void;
   onMoveLayerOrder: (id: string, dir: 'up' | 'down') => void;
   onDeleteLayer: (id: string) => void;
+  // Smart Trend Templates props
+  activeSmartTrendId?: SmartTrendTemplateId | null;
+  smartTrendAspect?: SmartTrendAspect;
+  smartTrendAnalysis?: SmartPhotoAnalysis | null;
+  smartTrendProgress?: BackgroundRemovalProgress | null;
+  onSelectSmartTrendAspect?: (aspect: SmartTrendAspect) => void;
+  onApplySmartTrendTemplate?: (
+    templateId: SmartTrendTemplateId,
+    photoOverride?: File | UploadedAsset,
+  ) => void;
+  onDropSmartTrendPhoto?: (file: File) => void;
+  onSelectSmartTrendUpload?: (asset: UploadedAsset) => void;
+  onOpenSmartTrendInspector?: () => void;
+  onExportSmartTrendR2Json?: () => void;
 }
 
 const RAIL_TABS: { id: LeftRailTab; label: string; icon: typeof LayoutTemplate }[] = [
   { id: 'design', label: 'Design', icon: LayoutTemplate },
+  { id: 'trends', label: 'Trends', icon: Wand2 },
   { id: 'brand', label: 'Brand', icon: Sparkles },
   { id: 'elements', label: 'Elements', icon: Shapes },
   { id: 'photos', label: 'Photos', icon: ImageIcon },
@@ -245,6 +269,16 @@ export function LeftAssetRail({
   onRenameLayer,
   onMoveLayerOrder,
   onDeleteLayer,
+  activeSmartTrendId = null,
+  smartTrendAspect = '4:5',
+  smartTrendAnalysis = null,
+  smartTrendProgress = null,
+  onSelectSmartTrendAspect,
+  onApplySmartTrendTemplate,
+  onDropSmartTrendPhoto,
+  onSelectSmartTrendUpload,
+  onOpenSmartTrendInspector,
+  onExportSmartTrendR2Json,
 }: LeftAssetRailProps) {
   const { collection, activeKit, selectKit } = useSharedBrandKit();
   const [tplSearch, setTplSearch] = useState('');
@@ -409,6 +443,25 @@ export function LeftAssetRail({
           </div>
 
           <div className="cnv-drawer-scroll">
+            {/* SMART TRENDS (1-CLICK AI TEMPLATES) TAB */}
+            {activeTab === 'trends' && (
+              <SmartTrendsPanel
+                activeTemplateId={activeSmartTrendId}
+                activeAspect={smartTrendAspect}
+                activeAnalysis={smartTrendAnalysis}
+                analyzingProgress={smartTrendProgress}
+                uploads={uploads}
+                onSelectAspect={(aspect) => onSelectSmartTrendAspect?.(aspect)}
+                onApplyTemplate={(tplId, photoOverride) =>
+                  onApplySmartTrendTemplate?.(tplId, photoOverride)
+                }
+                onDropPhoto={(file) => onDropSmartTrendPhoto?.(file)}
+                onSelectUploadPhoto={(asset) => onSelectSmartTrendUpload?.(asset)}
+                onOpenInspector={() => onOpenSmartTrendInspector?.()}
+                onExportR2Json={() => onExportSmartTrendR2Json?.()}
+              />
+            )}
+
             {/* DESIGN (TEMPLATES) TAB */}
             {activeTab === 'design' && (
               <div className="cnv-drawer-stack">

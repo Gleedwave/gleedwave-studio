@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 300">
+        <defs>
+          <linearGradient id="tb-bg" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#3b6ea5"/>
+            <stop offset="65%" stop-color="#d4a373"/>
+            <stop offset="100%" stop-color="#1e293b"/>
+          </linearGradient>
+        </defs>
+        <rect width="240" height="300" fill="url(#tb-bg)"/>
+        <text x="120" y="138" text-anchor="middle" font-family="Impact, sans-serif" font-size="60" font-weight="900" fill="#ffffff" letter-spacing="3">BEYOND</text>
+        <g transform="translate(120 210) scale(1.45)" opacity="1">
+      <ellipse cx="0" cy="-38" rx="18" ry="20" fill="#0f172a"/>
+      <path d="M-42 64 C-40 10 -24 -8 0 -8 C24 -8 40 10 42 64 Z" fill="#0f172a"/>
+    </g>
+        <rect y="220" width="240" height="80" fill="url(#tb-bg)" opacity="0.45"/>
+        <text x="120" y="280" text-anchor="middle" font-family="monospace" font-size="9" fill="#f8fafc" letter-spacing="2">AUTUMN EDITORIAL</text>
+      </svg>

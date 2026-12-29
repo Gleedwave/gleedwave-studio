@@ -5,6 +5,7 @@ import {
   buildShapeFillDef,
   buildShapeInnerSvg,
   buildTextureOverlayCss,
+  getImageClipPathCss,
 } from './shapeSvg';
 import type { CanvasLayer, CanvasPageData } from './types';
 
@@ -370,14 +371,39 @@ export function LayerVisual({
         ? `scale(${layer.flipH ? -1 : 1}, ${layer.flipV ? -1 : 1})`
         : undefined;
 
-    return (
+    const clipPathCss = getImageClipPathCss(layer.clipMask);
+    const hasClipMask = Boolean(clipPathCss);
+    const featherPct =
+      typeof layer.featherBottom === 'number' && layer.featherBottom > 0
+        ? Math.min(60, Math.max(0, layer.featherBottom))
+        : 0;
+    const featherMaskCss =
+      featherPct > 0
+        ? `linear-gradient(to bottom, #000 0%, #000 ${100 - featherPct}%, transparent 100%)`
+        : undefined;
+
+    const cr = layer.cropRect;
+    const hasCrop = Boolean(cr && cr.w > 0.01 && cr.h > 0.01 && (cr.w < 0.999 || cr.h < 0.999 || cr.x > 0.001 || cr.y > 0.001));
+    const grainOp =
+      typeof layer.grainOpacity === 'number' && layer.grainOpacity > 0
+        ? Math.min(0.4, layer.grainOpacity)
+        : 0;
+
+    // For clipped masks (e.g. torn-paper), apply shadow on an outer wrapper using drop-shadow
+    // so the shadow follows the exact torn/polygon edge instead of the rectangular box.
+    const innerContent = (
       <div
         style={{
+          position: 'relative',
           width: '100%',
           height: '100%',
-          borderRadius: (layer.radius ?? 0) * scale,
+          borderRadius: hasClipMask ? 0 : (layer.radius ?? 0) * scale,
           overflow: 'hidden',
-          boxShadow: shadowCss,
+          boxShadow: hasClipMask ? undefined : shadowCss,
+          clipPath: clipPathCss,
+          WebkitClipPath: clipPathCss,
+          maskImage: featherMaskCss,
+          WebkitMaskImage: featherMaskCss,
           background: layer.src ? 'transparent' : 'rgba(148,163,184,0.2)',
         }}
       >
@@ -387,19 +413,65 @@ export function LayerVisual({
             alt={layer.name}
             draggable={false}
             crossOrigin="anonymous"
-            style={{
-              width: '100%',
-              height: '100%',
-              objectFit: layer.fit ?? 'cover',
-              display: 'block',
-              transform: flipTransform,
-              filter: filterParts || undefined,
-              pointerEvents: 'none',
-            }}
+            style={
+              hasCrop && cr
+                ? {
+                    position: 'absolute',
+                    width: `${(1 / cr.w) * 100}%`,
+                    height: `${(1 / cr.h) * 100}%`,
+                    left: `${-(cr.x / cr.w) * 100}%`,
+                    top: `${-(cr.y / cr.h) * 100}%`,
+                    objectFit: 'cover',
+                    display: 'block',
+                    transform: flipTransform,
+                    filter: filterParts || undefined,
+                    pointerEvents: 'none',
+                  }
+                : {
+                    width: '100%',
+                    height: '100%',
+                    objectFit: layer.fit ?? 'cover',
+                    display: 'block',
+                    transform: flipTransform,
+                    filter: filterParts || undefined,
+                    pointerEvents: 'none',
+                  }
+            }
           />
         ) : null}
+        {grainOp > 0 && (
+          <div
+            aria-hidden="true"
+            style={{
+              position: 'absolute',
+              inset: 0,
+              pointerEvents: 'none',
+              opacity: grainOp,
+              mixBlendMode: 'overlay',
+              backgroundImage:
+                'url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%27140%27 height=%27140%27%3E%3Cfilter id=%27n%27%3E%3CfeTurbulence type=%27fractalNoise%27 baseFrequency=%270.85%27 numOctaves=%273%27 stitchTiles=%27stitch%27/%3E%3C/filter%3E%3Crect width=%27100%25%27 height=%27100%25%27 filter=%27url(%23n)%27 opacity=%270.9%27/%3E%3C/svg%3E")',
+              backgroundSize: '140px 140px',
+            }}
+          />
+        )}
       </div>
     );
+
+    if (hasClipMask && shadowCss) {
+      return (
+        <div
+          style={{
+            width: '100%',
+            height: '100%',
+            filter: `drop-shadow(${shadowCss})`,
+          }}
+        >
+          {innerContent}
+        </div>
+      );
+    }
+
+    return innerContent;
   }
 
   if (layer.kind === 'video') {

@@ -420,3 +420,96 @@ export function isHexDark(hex: string): boolean {
   const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
   return lum < 0.45;
 }
+
+/**
+ * Normalized 0..100 polygon vertices for editorial image clip masks.
+ * Shared by live DOM rendering (CSS clip-path) and Canvas 2D export so both match pixel-for-pixel.
+ */
+const TORN_PAPER_POINTS: [number, number][] = [
+  // Top deckle edge (left -> right)
+  [1.8, 2.6], [5.4, 1.1], [9.2, 2.8], [13.5, 1.4], [18.0, 2.9], [22.4, 1.2],
+  [27.1, 2.5], [31.8, 1.0], [36.5, 2.7], [41.2, 1.3], [46.0, 2.8], [50.8, 1.1],
+  [55.6, 2.6], [60.4, 1.4], [65.1, 2.9], [70.0, 1.2], [74.8, 2.7], [79.5, 1.3],
+  [84.3, 2.8], [89.1, 1.1], [93.8, 2.5], [98.2, 1.8],
+  // Right deckle edge (top -> bottom)
+  [99.1, 8.2], [97.8, 15.0], [99.3, 22.4], [97.9, 30.2], [99.2, 38.0],
+  [97.7, 46.5], [99.1, 54.8], [97.8, 63.2], [99.2, 71.5], [97.9, 79.8],
+  [99.0, 88.2], [97.9, 96.8],
+  // Bottom deckle edge (right -> left)
+  [94.2, 98.4], [89.6, 97.1], [84.8, 98.9], [80.0, 97.3], [75.2, 98.7],
+  [70.3, 97.2], [65.5, 98.8], [60.7, 97.4], [55.9, 98.9], [51.0, 97.1],
+  [46.2, 98.7], [41.4, 97.3], [36.6, 98.8], [31.8, 97.2], [27.0, 98.6],
+  [22.2, 97.4], [17.4, 98.9], [12.6, 97.2], [7.8, 98.6], [3.1, 97.4],
+  // Left deckle edge (bottom -> top)
+  [1.2, 91.5], [2.4, 83.2], [1.0, 75.0], [2.3, 66.5], [0.9, 58.0],
+  [2.2, 49.5], [1.0, 41.0], [2.4, 32.5], [1.1, 24.0], [2.3, 15.5], [1.2, 8.0],
+];
+
+const DIAGONAL_SLASH_POINTS: [number, number][] = [
+  [0, 12],
+  [100, 0],
+  [100, 88],
+  [0, 100],
+];
+
+const CHEVRON_BAND_POINTS: [number, number][] = [
+  [0, 8],
+  [50, 0],
+  [100, 8],
+  [100, 92],
+  [50, 100],
+  [0, 92],
+];
+
+export function getImageClipPolygonPoints(
+  clipMask?: CanvasLayer['clipMask'],
+): [number, number][] | null {
+  if (!clipMask || clipMask === 'none') return null;
+  if (clipMask === 'torn-paper') return TORN_PAPER_POINTS;
+  if (clipMask === 'diagonal-slash') return DIAGONAL_SLASH_POINTS;
+  if (clipMask === 'chevron-band') return CHEVRON_BAND_POINTS;
+  return null;
+}
+
+export function getImageClipPathCss(
+  clipMask?: CanvasLayer['clipMask'],
+): string | undefined {
+  if (!clipMask || clipMask === 'none') return undefined;
+  if (clipMask === 'arch') {
+    return 'inset(0% round 50% 50% 0% 0%)';
+  }
+  const pts = getImageClipPolygonPoints(clipMask);
+  if (!pts) return undefined;
+  return `polygon(${pts.map(([x, y]) => `${x}% ${y}%`).join(', ')})`;
+}
+
+export function applyImageClipMaskToCanvas(
+  ctx: CanvasRenderingContext2D,
+  clipMask: CanvasLayer['clipMask'],
+  w: number,
+  h: number,
+): boolean {
+  if (!clipMask || clipMask === 'none') return false;
+  if (clipMask === 'arch') {
+    const r = Math.min(w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(0, h);
+    ctx.lineTo(0, r);
+    ctx.arc(w / 2, r, r, Math.PI, 0, false);
+    ctx.lineTo(w, h);
+    ctx.closePath();
+    ctx.clip();
+    return true;
+  }
+  const pts = getImageClipPolygonPoints(clipMask);
+  if (!pts || pts.length < 3) return false;
+  ctx.beginPath();
+  ctx.moveTo((pts[0][0] / 100) * w, (pts[0][1] / 100) * h);
+  for (let i = 1; i < pts.length; i += 1) {
+    ctx.lineTo((pts[i][0] / 100) * w, (pts[i][1] / 100) * h);
+  }
+  ctx.closePath();
+  ctx.clip();
+  return true;
+}
+
