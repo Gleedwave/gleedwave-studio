@@ -128,6 +128,20 @@ const DETAIL_SLIDERS: SliderSpec[] = [
   { key: 'colorNoiseReduction', label: 'Color Noise Reduction', min: 0, max: 100 },
 ];
 
+const CREATIVE_EFFECTS_SLIDERS: SliderSpec[] = [
+  { key: 'blur', label: 'Gaussian Blur', min: 0, max: 20, step: 0.5 },
+  { key: 'motionBlur', label: 'Motion Blur', min: 0, max: 40, step: 1 },
+  { key: 'glow', label: 'Glow / Bloom', min: 0, max: 100 },
+  { key: 'duotone', label: 'Duotone', min: 0, max: 100 },
+  { key: 'sepia', label: 'Sepia', min: 0, max: 100 },
+  { key: 'halftone', label: 'Halftone', min: 0, max: 100 },
+  { key: 'pixelate', label: 'Pixelate', min: 0, max: 100 },
+  { key: 'invert', label: 'Invert', min: 0, max: 100 },
+  { key: 'grayscale', label: 'Grayscale', min: 0, max: 100 },
+  { key: 'vignette', label: 'Vignette', min: -100, max: 100 },
+  { key: 'chromaticAberration', label: 'Chromatic Aberration', min: 0, max: 100 },
+];
+
 export function AdjustmentsPanel({
   targetLayer,
   theme,
@@ -158,6 +172,7 @@ export function AdjustmentsPanel({
   const [openMixer, setOpenMixer] = useState(false);
   const [openGrading, setOpenGrading] = useState(true);
   const [openEffects, setOpenEffects] = useState(false);
+  const [openCreativeEffects, setOpenCreativeEffects] = useState(false);
   const [openDetail, setOpenDetail] = useState(false);
 
   const adj: ColorAdjustments = useMemo(
@@ -724,7 +739,83 @@ export function AdjustmentsPanel({
         )}
       </div>
 
-      {/* 7. Accordion: DETAIL */}
+      {/* 7. Accordion: CREATIVE EFFECTS (moved from LUTs/Presets) */}
+      <div className="lr-accordion" data-testid="photo-accordion-creative-effects">
+        <button
+          id="photo-accordion-creative-effects-btn"
+          type="button"
+          className="lr-accordion-trigger"
+          aria-expanded={openCreativeEffects}
+          onClick={() => setOpenCreativeEffects((v) => !v)}
+        >
+          {openCreativeEffects ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+          <span>Creative Effects</span>
+        </button>
+        {openCreativeEffects && (
+          <div className="lr-accordion-body">
+            <div className="photo-slider-list">
+              {CREATIVE_EFFECTS_SLIDERS.map((spec) => {
+                const val = (adj[spec.key] as number | undefined) ?? 0;
+                const isModified = val !== 0;
+                return (
+                  <div key={spec.key} className="photo-slider-row lr-slider-row">
+                    <div className="photo-slider-head">
+                      <span>{spec.label}</span>
+                      <button
+                        type="button"
+                        className={`photo-slider-val mono ${isModified ? 'modified' : ''}`}
+                        title="Click to reset"
+                        onClick={() => {
+                          onBeginEdit();
+                          onChangeAdjustment(spec.key, 0 as never);
+                        }}
+                      >
+                        {val}
+                      </button>
+                    </div>
+                    <input
+                      id={`photo-fx-${spec.key}`}
+                      type="range"
+                      min={spec.min}
+                      max={spec.max}
+                      step={spec.step ?? 1}
+                      value={val}
+                      disabled={showBefore}
+                      onPointerDown={onBeginEdit}
+                      onChange={(e) =>
+                        onChangeAdjustment(spec.key, Number(e.target.value) as never)
+                      }
+                      className="photo-range lr-slider"
+                    />
+                    {spec.key === 'duotone' && val > 0 && (
+                      <div className="photo-grid-2" style={{ marginTop: 4 }}>
+                        <label className="photo-color-chip">
+                          <input
+                            type="color"
+                            value={adj.duotoneDark ?? '#0f172a'}
+                            onChange={(e) => onChangeAdjustment('duotoneDark', e.target.value)}
+                          />
+                          <span className="mono">Dark</span>
+                        </label>
+                        <label className="photo-color-chip">
+                          <input
+                            type="color"
+                            value={adj.duotoneLight ?? '#38bdf8'}
+                            onChange={(e) => onChangeAdjustment('duotoneLight', e.target.value)}
+                          />
+                          <span className="mono">Light</span>
+                        </label>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 8. Accordion: DETAIL */}
       <div className="lr-accordion" data-testid="photo-accordion-detail">
         <button
           id="photo-accordion-detail-btn"

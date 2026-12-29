@@ -4070,3 +4070,223 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* ============================================================
+   Presets Live Photo Preview Cards
+   ============================================================ */
+
+.photo-preset-live-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.photo-preset-card-wrap {
+  position: relative;
+}
+
+.photo-preset-live-card {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border-radius: 9px;
+  overflow: hidden;
+  border: 1px solid var(--ph-border);
+  background: var(--ph-input-bg);
+  color: var(--ph-ink);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.14s ease, transform 0.14s ease, box-shadow 0.14s ease;
+}
+
+.photo-preset-live-card:hover {
+  border-color: var(--ph-accent, #3b82f6);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.12);
+}
+
+.photo-preset-live-card.active {
+  border-color: var(--ph-accent, #3b82f6);
+  box-shadow: 0 0 0 1.5px var(--ph-accent, #3b82f6);
+}
+
+.photo-preset-live-thumb {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  background: var(--ph-surface-2, #1e293b);
+  overflow: hidden;
+}
+
+.photo-preset-live-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.photo-preset-lut-badge {
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 0.56rem;
+  font-weight: 700;
+  font-style: normal;
+  background: rgba(15, 23, 42, 0.78);
+  color: #f8fafc;
+  backdrop-filter: blur(4px);
+}
+
+.photo-preset-active-badge {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 17px;
+  height: 17px;
+  border-radius: 999px;
+  background: var(--ph-accent, #2563eb);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+}
+
+.photo-preset-live-label {
+  padding: 5px 7px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ph-ink);
+}
+
+.photo-preset-card-del {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(15, 23, 42, 0.72);
+  color: #f8fafc;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.14s ease, background 0.14s ease;
+}
+
+.photo-preset-card-wrap:hover .photo-preset-card-del {
+  opacity: 1;
+}
+
+.photo-preset-card-del:hover {
+  background: #dc2626;
+}
+
+/* ============================================================
+   Nested Attached Mask Layers inside Main Layers Panel
+   ============================================================ */
+
+.photo-layer-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.photo-layer-mask-children {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-left: 14px;
+  border-left: 1.5px solid var(--ph-border);
+  margin-left: 10px;
+}
+
+.photo-layer-mask-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--ph-border);
+  background: var(--ph-surface-2, rgba(148, 163, 184, 0.08));
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.photo-layer-mask-row:hover {
+  border-color: var(--ph-border-strong);
+}
+
+.photo-layer-mask-row.selected {
+  border-color: var(--ph-accent, #3b82f6);
+  background: color-mix(in srgb, var(--ph-accent, #3b82f6) 10%, transparent);
+}
+
+.photo-layer-mask-row.is-hidden {
+  opacity: 0.55;
+}
+
+.photo-layer-mask-row.drag-over {
+  border-color: var(--ph-accent, #3b82f6);
+  box-shadow: 0 0 0 1px var(--ph-accent, #3b82f6);
+}
+
+.photo-layer-mask-top,
+.photo-layer-mask-bottom {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.photo-layer-mask-bottom {
+  justify-content: space-between;
+  padding-left: 14px;
+}
+
+.photo-layer-mask-branch {
+  font-size: 0.7rem;
+  color: var(--ph-muted);
+  flex-shrink: 0;
+}
+
+.photo-layer-badge.kind-mask {
+  background: rgba(168, 85, 247, 0.14);
+  color: #a855f7;
+}
+
+.lr-mask-layers-link {
+  margin-top: 8px;
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px dashed var(--ph-border-strong, var(--ph-border));
+  background: transparent;
+  color: var(--ph-muted);
+  font-size: 0.69rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+
+.lr-mask-layers-link:hover {
+  color: var(--ph-accent, #2563eb);
+  border-color: var(--ph-accent, #2563eb);
+  background: color-mix(in srgb, var(--ph-accent, #2563eb) 7%, transparent);
+}
+

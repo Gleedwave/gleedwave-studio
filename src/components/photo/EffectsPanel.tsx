@@ -1,63 +1,43 @@
-import { useRef, type ChangeEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Check, Image as ImageIcon, Trash2, Upload, X } from 'lucide-react';
-import type { SharedColorPreset } from '../../lib/colorPresets';
+import { scalePhotoAdjustments, type SharedColorPreset } from '../../lib/colorPresets';
 import {
   DEFAULT_ADJUSTMENTS,
-  type ColorAdjustments,
   type ImageLayer,
 } from './types';
+import { getColorGradingProcessor, loadHtmlImage } from './renderPipeline';
 
 interface EffectsPanelProps {
   targetLayer: ImageLayer | null;
   presets: SharedColorPreset[];
   showBefore: boolean;
   onBeginEdit: () => void;
-  onChangeAdjustment: <K extends keyof ColorAdjustments>(
-    key: K,
-    value: ColorAdjustments[K],
-  ) => void;
   onApplyPreset: (preset: SharedColorPreset) => void;
+  onHoverPreset?: (preset: SharedColorPreset | null) => void;
   onChangeLutIntensity: (intensity: number) => void;
   onClearActiveLut: () => void;
   onImportCubeFile: (file: File) => void;
   onDeleteCustomPreset: (id: string) => void;
 }
 
-interface EffectSliderSpec {
-  key: keyof ColorAdjustments;
-  label: string;
-  min: number;
-  max: number;
-  step?: number;
-}
-
-const CREATIVE_EFFECTS: EffectSliderSpec[] = [
-  { key: 'blur', label: 'Gaussian Blur', min: 0, max: 20, step: 0.5 },
-  { key: 'motionBlur', label: 'Motion Blur', min: 0, max: 40, step: 1 },
-  { key: 'glow', label: 'Glow / Bloom', min: 0, max: 100 },
-  { key: 'duotone', label: 'Duotone', min: 0, max: 100 },
-  { key: 'sepia', label: 'Sepia', min: 0, max: 100 },
-  { key: 'halftone', label: 'Halftone', min: 0, max: 100 },
-  { key: 'pixelate', label: 'Pixelate', min: 0, max: 100 },
-  { key: 'invert', label: 'Invert', min: 0, max: 100 },
-  { key: 'grayscale', label: 'Grayscale', min: 0, max: 100 },
-  { key: 'vignette', label: 'Vignette', min: -100, max: 100 },
-  { key: 'chromaticAberration', label: 'Chromatic Aberration', min: 0, max: 100 },
-];
+const THUMB_W = 144;
+const THUMB_H = 92;
 
 export function EffectsPanel({
   targetLayer,
   presets,
   showBefore,
   onBeginEdit,
-  onChangeAdjustment,
   onApplyPreset,
+  onHoverPreset,
   onChangeLutIntensity,
   onClearActiveLut,
   onImportCubeFile,
   onDeleteCustomPreset,
 }: EffectsPanelProps) {
   const cubeInputRef = useRef<HTMLInputElement | null>(null);
+  const [thumbMap, setThumbMap] = useState<Record<string, string>>({});
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
 
   const handleCubeInputChange = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -65,24 +45,94 @@ export function EffectsPanel({
     if (file) onImportCubeFile(file);
   };
 
+  // Generate real live preview thumbnails rendered directly from the currently loaded photo
+  useEffect(() => {
+    if (!targetLayer?.src) {
+      setThumbMap({});
+      return;
+    }
+
+    let cancelled = false;
+
+    loadHtmlImage(targetLayer.src)
+      .then((img) => {
+        if (cancelled) return;
+        const baseCanvas = document.createElement('canvas');
+        baseCanvas.width = THUMB_W;
+        baseCanvas.height = THUMB_H;
+        const bctx = baseCanvas.getContext('2d');
+        if (!bctx) return;
+
+        // Center-crop cover fit into thumbnail canvas
+        const iw = Math.max(1, img.naturalWidth || img.width);
+        const ih = Math.max(1, img.naturalHeight || img.height);
+        const scale = Math.max(THUMB_W / iw, THUMB_H / ih);
+        const dw = iw * scale;
+        const dh = ih * scale;
+        const dx = (THUMB_W - dw) / 2;
+        const dy = (THUMB_H - dh) / 2;
+        bctx.drawImage(img, dx, dy, dw, dh);
+
+        const processor = getColorGradingProcessor();
+        const workCanvas = document.createElement('canvas');
+        workCanvas.width = THUMB_W;
+        workCanvas.height = THUMB_H;
+
+        const nextThumbs: Record<string, string> = {};
+        for (const preset of presets) {
+          if (cancelled) return;
+          try {
+            const adj = preset.cubeLut
+              ? { ...DEFAULT_ADJUSTMENTS }
+              : { ...DEFAULT_ADJUSTMENTS, ...scalePhotoAdjustments(preset.photoAdjustments, 100) };
+            const lutState = preset.cubeLut
+              ? { id: preset.id, name: preset.name, intensity: 100, cubeLut: preset.cubeLut }
+              : null;
+            const graded = processor.process(baseCanvas, adj, workCanvas, lutState);
+            nextThumbs[preset.id] = graded.toDataURL('image/jpeg', 0.82);
+          } catch {
+            // Fallback to ungraded base thumb if tainted
+            try {
+              nextThumbs[preset.id] = baseCanvas.toDataURL('image/jpeg', 0.8);
+            } catch {
+              // ignore
+            }
+          }
+        }
+        if (!cancelled) {
+          setThumbMap(nextThumbs);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setThumbMap({});
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [targetLayer?.src, presets]);
+
+  // Clear hover preview on unmount
+  useEffect(() => {
+    return () => {
+      onHoverPreset?.(null);
+    };
+  }, [onHoverPreset]);
+
   if (!targetLayer) {
     return (
       <div className="photo-empty-state">
         <ImageIcon size={20} />
         <strong>No Image Layer</strong>
-        <span>Import a photo to apply 3D LUTs, presets, and creative effects.</span>
+        <span>Import a photo to preview and apply Presets &amp; 3D LUTs.</span>
       </div>
     );
   }
 
-  const adj: ColorAdjustments = {
-    ...DEFAULT_ADJUSTMENTS,
-    ...(targetLayer.adjustments ?? {}),
-  };
   const activeLut = targetLayer.activeLut ?? null;
 
   return (
-    <>
+    <div data-testid="photo-presets-panel">
       <input
         ref={cubeInputRef}
         id="photo-cube-lut-input"
@@ -92,7 +142,7 @@ export function EffectsPanel({
         style={{ display: 'none' }}
       />
 
-      {/* Presets & Client-Side .cube LUT Import */}
+      {/* Presets & Client-Side .cube LUT Import (Live Photo Thumbnails Only) */}
       <div className="photo-drawer-section">
         <div className="photo-section-head-row">
           <span className="photo-section-label">Presets &amp; 3D LUTs</span>
@@ -108,7 +158,7 @@ export function EffectsPanel({
         </div>
 
         {activeLut && (
-          <div className="photo-active-lut-card">
+          <div className="photo-active-lut-card" data-testid="photo-preset-intensity-card">
             <div className="photo-section-head-row">
               <span className="photo-active-lut-name">
                 <strong>{activeLut.name}</strong>
@@ -120,8 +170,8 @@ export function EffectsPanel({
                 type="button"
                 className="photo-row-btn"
                 onClick={onClearActiveLut}
-                title="Clear active LUT"
-                aria-label="Clear active LUT"
+                title="Clear active preset"
+                aria-label="Clear active preset"
               >
                 <X size={12} />
               </button>
@@ -146,36 +196,79 @@ export function EffectsPanel({
           </div>
         )}
 
-        <div className="photo-preset-strip">
+        <div
+          className="photo-preset-live-grid"
+          data-testid="photo-preset-live-grid"
+          onMouseLeave={() => {
+            setHoveredId(null);
+            onHoverPreset?.(null);
+          }}
+        >
           {presets.map((preset) => {
             const isActive = activeLut?.id === preset.id;
+            const isHovered = hoveredId === preset.id;
             const isCustom = !preset.isBuiltIn;
+            const thumbUrl = thumbMap[preset.id];
             return (
               <div
                 key={preset.id}
-                className={`photo-look-chip-wrap ${isActive ? 'active' : ''}`}
+                className={`photo-preset-card-wrap ${isActive ? 'active' : ''} ${isHovered ? 'hovered' : ''}`}
               >
                 <button
                   id={`photo-preset-${preset.id}`}
                   type="button"
-                  className={`photo-look-chip ${isActive ? 'active' : ''}`}
-                  onClick={() => onApplyPreset(preset)}
+                  className={`photo-preset-live-card ${isActive ? 'active' : ''}`}
+                  onMouseEnter={() => {
+                    setHoveredId(preset.id);
+                    onHoverPreset?.(preset);
+                  }}
+                  onFocus={() => {
+                    setHoveredId(preset.id);
+                    onHoverPreset?.(preset);
+                  }}
+                  onBlur={() => {
+                    setHoveredId((cur) => (cur === preset.id ? null : cur));
+                    onHoverPreset?.(null);
+                  }}
+                  onClick={() => {
+                    setHoveredId(null);
+                    onHoverPreset?.(null);
+                    onApplyPreset(preset);
+                  }}
                   title={preset.description || preset.name}
                 >
-                  <span
-                    className="photo-look-swatch"
-                    style={{
-                      background: `linear-gradient(135deg, ${preset.swatch[0]}, ${preset.swatch[1]}, ${preset.swatch[2]})`,
-                    }}
-                  />
-                  <span className="photo-look-name">{preset.name}</span>
-                  {preset.cubeLut && <em className="photo-lut-pill mono">LUT</em>}
-                  {isActive && <Check size={11} className="photo-look-check" />}
+                  <span className="photo-preset-live-thumb">
+                    {thumbUrl ? (
+                      <img
+                        src={thumbUrl}
+                        alt={`${preset.name} live preview`}
+                        draggable={false}
+                      />
+                    ) : (
+                      <img
+                        src={targetLayer.src}
+                        alt={`${preset.name} preview`}
+                        crossOrigin={
+                          targetLayer.src.startsWith('data:') || targetLayer.src.startsWith('blob:')
+                            ? undefined
+                            : 'anonymous'
+                        }
+                        draggable={false}
+                      />
+                    )}
+                    {preset.cubeLut && <em className="photo-preset-lut-badge mono">3D LUT</em>}
+                    {isActive && (
+                      <span className="photo-preset-active-badge" aria-hidden="true">
+                        <Check size={10} />
+                      </span>
+                    )}
+                  </span>
+                  <span className="photo-preset-live-label">{preset.name}</span>
                 </button>
                 {isCustom && (
                   <button
                     type="button"
-                    className="photo-look-del"
+                    className="photo-preset-card-del"
                     onClick={(e) => {
                       e.stopPropagation();
                       onDeleteCustomPreset(preset.id);
@@ -191,67 +284,7 @@ export function EffectsPanel({
           })}
         </div>
       </div>
-
-      {/* Creative Effects */}
-      <div className="photo-drawer-section">
-        <div className="photo-section-label">Creative Effects</div>
-        <div className="photo-slider-list">
-          {CREATIVE_EFFECTS.map((spec) => {
-            const val = (adj[spec.key] as number | undefined) ?? 0;
-            const isModified = val !== 0;
-            return (
-              <div key={spec.key} className="photo-slider-row">
-                <div className="photo-slider-head">
-                  <span>{spec.label}</span>
-                  <button
-                    type="button"
-                    className={`photo-slider-val mono ${isModified ? 'modified' : ''}`}
-                    title="Click to reset"
-                    onClick={() => {
-                      onBeginEdit();
-                      onChangeAdjustment(spec.key, 0 as never);
-                    }}
-                  >
-                    {val}
-                  </button>
-                </div>
-                <input
-                  id={`photo-fx-${spec.key}`}
-                  type="range"
-                  min={spec.min}
-                  max={spec.max}
-                  step={spec.step ?? 1}
-                  value={val}
-                  disabled={showBefore}
-                  onPointerDown={onBeginEdit}
-                  onChange={(e) => onChangeAdjustment(spec.key, Number(e.target.value) as never)}
-                  className="photo-range"
-                />
-                {spec.key === 'duotone' && val > 0 && (
-                  <div className="photo-grid-2" style={{ marginTop: 4 }}>
-                    <label className="photo-color-chip">
-                      <input
-                        type="color"
-                        value={adj.duotoneDark ?? '#0f172a'}
-                        onChange={(e) => onChangeAdjustment('duotoneDark', e.target.value)}
-                      />
-                      <span className="mono">Dark</span>
-                    </label>
-                    <label className="photo-color-chip">
-                      <input
-                        type="color"
-                        value={adj.duotoneLight ?? '#38bdf8'}
-                        onChange={(e) => onChangeAdjustment('duotoneLight', e.target.value)}
-                      />
-                      <span className="mono">Light</span>
-                    </label>
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </div>
-    </>
+    </div>
   );
 }
+

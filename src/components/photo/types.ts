@@ -26,7 +26,8 @@ export type RetouchTool =
   | 'mask-brush'
   | 'mask-color-picker'
   | 'layer-mask-brush'
-  | 'layer-mask-eraser';
+  | 'layer-mask-eraser'
+  | 'skin-smooth-brush';
 
 export interface RetouchBrushSettings {
   size: number; // 2..200 px
@@ -246,6 +247,26 @@ export interface ActiveLutState {
   cubeLut?: CubeLutData | null;
 }
 
+export interface SkinSmoothConfig {
+  enabled: boolean;
+  /** Smoothing strength 0..100 */
+  amount: number;
+  /** Fine skin pore / micro-texture preservation 0..100 */
+  texture: number;
+  /** When true, only smooths areas painted with the Smooth Skin brush */
+  brushMode: boolean;
+  /** Normalized 0..1 brush dabs when brushMode is enabled */
+  brushStrokes?: LocalMaskBrushStroke[];
+}
+
+export const DEFAULT_SKIN_SMOOTH: SkinSmoothConfig = {
+  enabled: false,
+  amount: 55,
+  texture: 45,
+  brushMode: false,
+  brushStrokes: [],
+};
+
 export interface ImageLayer extends BaseLayer {
   kind: 'image';
   /** Data URL or same-origin/CORS-safe image URL (original image is never overwritten) */
@@ -258,6 +279,8 @@ export interface ImageLayer extends BaseLayer {
   activeLut?: ActiveLutState | null;
   /** Non-destructive Lightroom-style local adjustment masks (Radial, Linear, Sky, Subject, Brush, etc.) */
   localMasks?: PhotoLocalMask[];
+  /** Non-destructive client-side edge-preserving skin smoothing retouch */
+  skinSmooth?: SkinSmoothConfig | null;
   /** Optional photo frame mask shape that clips the image */
   frameMask?: FrameMaskKind;
   /** Present on dedicated Sky Replace layers */

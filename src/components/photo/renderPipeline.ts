@@ -18,10 +18,12 @@ import {
   type ColorAdjustments,
   type LayerMaskData,
   type PhotoLocalMask,
+  type SkinSmoothConfig,
   type SkyForegroundMatch,
   type SkyLayerConfig,
 } from './types';
 import { applyColorGradingToImageData, applyLocalMasksToImageData } from './colorEngine';
+import { applySkinSmoothing } from './retouchEngine';
 import { applyCubeLutToImageData, webgl2AdjustmentRenderer } from './webglAdjustments';
 
 export interface ColorGradingProcessor {
@@ -623,6 +625,7 @@ export function useProcessedLayerImage(
   localMasks?: PhotoLocalMask[],
   skyConfig?: SkyLayerConfig | null,
   skyForegroundMatch?: SkyForegroundMatch | null,
+  skinSmooth?: SkinSmoothConfig | null,
 ): HTMLImageElement | HTMLCanvasElement | null {
   const [baseImage, setBaseImage] = useState<HTMLImageElement | null>(() => {
     const cached = loadedImageCache.get(src);
@@ -632,6 +635,7 @@ export function useProcessedLayerImage(
   const [surface, setSurface] = useState<HTMLImageElement | HTMLCanvasElement | null>(null);
   const gradeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const maskCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const skinCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -685,6 +689,7 @@ export function useProcessedLayerImage(
   const localMasksKey = localMasks && localMasks.length > 0 ? JSON.stringify(localMasks) : 'none';
   const skyKey = skyConfig ? JSON.stringify(skyConfig) : 'none';
   const fgMatchKey = skyForegroundMatch ? JSON.stringify(skyForegroundMatch) : 'none';
+  const skinKey = skinSmooth?.enabled ? JSON.stringify(skinSmooth) : 'none';
 
   useEffect(() => {
     if (!baseImage) {
@@ -694,6 +699,12 @@ export function useProcessedLayerImage(
 
     const hasLut = Boolean(activeLut?.cubeLut && activeLut.intensity > 0);
     const hasLocal = hasActiveLocalMasks(localMasks);
+    const needsSkinSmooth = Boolean(
+      !bypassAdjustments &&
+        skinSmooth?.enabled &&
+        skinSmooth.amount > 0 &&
+        (!skinSmooth.brushMode || (skinSmooth.brushStrokes?.length ?? 0) > 0),
+    );
     const needsGrading =
       !bypassAdjustments && (!isNeutralAdjustments(effectiveAdj) || hasLut || hasLocal);
     const needsMask = Boolean(mask?.enabled && maskImage);
@@ -704,7 +715,7 @@ export function useProcessedLayerImage(
         (skyForegroundMatch.lighting > 0 || skyForegroundMatch.color > 0),
     );
 
-    if (!needsGrading && !needsMask && !needsSky && !needsFgMatch) {
+    if (!needsSkinSmooth && !needsGrading && !needsMask && !needsSky && !needsFgMatch) {
       setSurface(baseImage);
       return;
     }
@@ -719,6 +730,13 @@ export function useProcessedLayerImage(
         const targetH = mask?.height || baseImage.naturalHeight || baseImage.height || 1080;
         unmaskedSkySurface = renderSkyLayerSurface(baseImage, skyConfig, targetW, targetH);
         current = unmaskedSkySurface;
+      }
+
+      if (needsSkinSmooth && skinSmooth) {
+        if (!skinCanvasRef.current) {
+          skinCanvasRef.current = document.createElement('canvas');
+        }
+        current = applySkinSmoothing(current, skinSmooth, skinCanvasRef.current);
       }
 
       if (needsGrading) {
@@ -767,7 +785,7 @@ export function useProcessedLayerImage(
 
     return () => window.cancelAnimationFrame(rafId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [baseImage, maskImage, adjKey, lutKey, maskKey, localMasksKey, skyKey, fgMatchKey, bypassAdjustments]);
+  }, [baseImage, maskImage, adjKey, lutKey, maskKey, localMasksKey, skyKey, fgMatchKey, skinKey, bypassAdjustments]);
 
   return surface;
 }

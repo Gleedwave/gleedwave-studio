@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import {
   AlignJustify,
   Brush,
@@ -28,7 +27,6 @@ interface MaskingPanelProps {
   showMaskOverlay: boolean;
   maskBrushRadius: number;
   maskColorPickActive: boolean;
-  onSelectMask: (id: string | null) => void;
   onToggleMaskOverlay: () => void;
   onCreateMask: (kind: LocalMaskKind) => void;
   onUpdateMask: (id: string, patch: Partial<PhotoLocalMask>, recordHistory?: boolean) => void;
@@ -41,6 +39,7 @@ interface MaskingPanelProps {
   onDeleteMask: (id: string) => void;
   onChangeMaskBrushRadius: (r: number) => void;
   onToggleMaskColorPick: () => void;
+  onOpenLayersTab: () => void;
   onBeginEdit: () => void;
 }
 
@@ -117,7 +116,6 @@ export function MaskingPanel({
   showMaskOverlay,
   maskBrushRadius,
   maskColorPickActive,
-  onSelectMask,
   onToggleMaskOverlay,
   onCreateMask,
   onUpdateMask,
@@ -126,11 +124,9 @@ export function MaskingPanel({
   onDeleteMask,
   onChangeMaskBrushRadius,
   onToggleMaskColorPick,
+  onOpenLayersTab,
   onBeginEdit,
 }: MaskingPanelProps) {
-  const [renamingId, setRenamingId] = useState<string | null>(null);
-  const [renameDraft, setRenameDraft] = useState('');
-
   if (!targetLayer) {
     return (
       <div className="photo-empty-state">
@@ -148,7 +144,19 @@ export function MaskingPanel({
     <div className="lr-masking-panel" data-testid="photo-masking-panel">
       {/* Create New Mask 2x4 Grid */}
       <div className="lr-mask-section">
-        <div className="lr-mask-heading">Create New Mask</div>
+        <div className="lr-mask-list-header">
+          <span className="lr-mask-heading">Create New Mask</span>
+          <button
+            id="photo-mask-overlay-toggle"
+            type="button"
+            className={`photo-icon-mini ${showMaskOverlay ? 'active' : ''}`}
+            aria-pressed={showMaskOverlay}
+            onClick={onToggleMaskOverlay}
+            title={showMaskOverlay ? 'Hide red rubylith mask overlay' : 'Show red rubylith mask overlay'}
+          >
+            {showMaskOverlay ? <Eye size={12} /> : <EyeOff size={12} />}
+          </button>
+        </div>
         <div className="lr-mask-create-grid" data-testid="photo-mask-create-grid">
           {CREATE_MASK_BUTTONS.map(({ kind, label, Icon }) => (
             <button
@@ -164,108 +172,20 @@ export function MaskingPanel({
             </button>
           ))}
         </div>
-      </div>
 
-      {/* Active Masks List */}
-      <div className="lr-mask-section">
-        <div className="lr-mask-list-header">
-          <span className="lr-mask-heading">Masks</span>
-          <button
-            id="photo-mask-overlay-toggle"
-            type="button"
-            className={`photo-icon-mini ${showMaskOverlay ? 'active' : ''}`}
-            aria-pressed={showMaskOverlay}
-            onClick={onToggleMaskOverlay}
-            title={showMaskOverlay ? 'Hide red rubylith mask overlay' : 'Show red rubylith mask overlay'}
-          >
-            {showMaskOverlay ? <Eye size={12} /> : <EyeOff size={12} />}
-          </button>
-        </div>
-
-        {masks.length === 0 ? (
-          <div className="lr-mask-empty">
-            Choose a mask type above (e.g. Radial, Linear, or Sky) to make local adjustments.
-          </div>
-        ) : (
-          <div className="lr-mask-list" data-testid="photo-mask-list">
-            {masks.map((mask) => {
-              const Icon = getMaskKindIcon(mask.kind);
-              const isSelected = activeMask?.id === mask.id;
-              return (
-                <div
-                  key={mask.id}
-                  data-mask-id={mask.id}
-                  className={`lr-mask-item ${isSelected ? 'active' : ''} ${!mask.visible ? 'muted' : ''}`}
-                  onClick={() => onSelectMask(mask.id)}
-                >
-                  <Icon size={13} className="lr-mask-item-icon" />
-                  {renamingId === mask.id ? (
-                    <input
-                      type="text"
-                      className="lr-mask-rename-input"
-                      value={renameDraft}
-                      autoFocus
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={(e) => setRenameDraft(e.target.value)}
-                      onBlur={() => {
-                        const trimmed = renameDraft.trim();
-                        if (trimmed) onUpdateMask(mask.id, { name: trimmed }, true);
-                        setRenamingId(null);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          const trimmed = renameDraft.trim();
-                          if (trimmed) onUpdateMask(mask.id, { name: trimmed }, true);
-                          setRenamingId(null);
-                        } else if (e.key === 'Escape') {
-                          setRenamingId(null);
-                        }
-                      }}
-                    />
-                  ) : (
-                    <span
-                      className="lr-mask-item-name"
-                      onDoubleClick={(e) => {
-                        e.stopPropagation();
-                        setRenamingId(mask.id);
-                        setRenameDraft(mask.name);
-                      }}
-                      title="Double-click to rename mask"
-                    >
-                      {mask.name}
-                    </span>
-                  )}
-                  <div className="lr-mask-item-actions">
-                    <button
-                      type="button"
-                      className="lr-mask-mini-btn"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onUpdateMask(mask.id, { visible: !mask.visible }, true);
-                      }}
-                      title={mask.visible ? 'Hide mask effect' : 'Show mask effect'}
-                      aria-label={mask.visible ? `Hide ${mask.name}` : `Show ${mask.name}`}
-                    >
-                      {mask.visible ? <Eye size={11} /> : <EyeOff size={11} />}
-                    </button>
-                    <button
-                      type="button"
-                      className="lr-mask-mini-btn danger"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onDeleteMask(mask.id);
-                      }}
-                      title="Delete mask"
-                      aria-label={`Delete ${mask.name}`}
-                    >
-                      <Trash2 size={11} />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
+        <button
+          id="photo-mask-open-layers-btn"
+          type="button"
+          className="lr-mask-layers-link"
+          onClick={onOpenLayersTab}
+        >
+          <Layers size={12} />
+          <span>
+            {masks.length === 0
+              ? 'New masks are added to the Layers panel'
+              : `Manage ${masks.length} mask ${masks.length === 1 ? 'layer' : 'layers'} in Layers`}
+          </span>
+        </button>
       </div>
 
       {/* Selected Mask Operations & Per-Mask Sliders */}
@@ -277,7 +197,7 @@ export function MaskingPanel({
                 const ActiveIcon = getMaskKindIcon(activeMask.kind);
                 return <ActiveIcon size={13} />;
               })()}
-              <span>{getMaskKindTitle(activeMask.kind)}</span>
+              <span>{activeMask.name}</span>
               <button
                 type="button"
                 className="photo-icon-mini"

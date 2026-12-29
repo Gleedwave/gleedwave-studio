@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  AlignJustify,
   ArrowDown,
   ArrowRight,
   ArrowUp,
@@ -9,6 +10,8 @@ import {
   ChevronLeft,
   Circle,
   CircleDashed,
+  CloudSun,
+  Contrast,
   Copy,
   Crop,
   Eraser,
@@ -29,9 +32,11 @@ import {
   Minus,
   MousePointer2,
   PanelLeftOpen,
+  Pipette,
   RotateCcw,
   RotateCw,
   Shapes,
+  Sliders,
   SlidersHorizontal,
   Sparkles,
   Square,
@@ -41,6 +46,7 @@ import {
   Triangle,
   Type,
   Unlock,
+  User,
   Wand2,
   X,
 } from 'lucide-react';
@@ -52,6 +58,7 @@ import type { SharedColorPreset } from '../../lib/colorPresets';
 import {
   BLEND_MODES,
   DEFAULT_DOCUMENT_BORDER,
+  DEFAULT_SKIN_SMOOTH,
   type BackgroundGradientConfig,
   type CanvasTheme,
   type ColorAdjustments,
@@ -66,6 +73,7 @@ import {
   type LayerMaskData,
   type LibraryCollection,
   type LibraryViewMode,
+  type SkinSmoothConfig,
   type SkyLayerConfig,
   type LocalMaskAdjustments,
   type LocalMaskKind,
@@ -162,26 +170,36 @@ interface LeftRailProps {
   ) => void;
   onPatchAdjustments: (patch: Partial<ColorAdjustments>) => void;
   onApplyColorPreset: (preset: SharedColorPreset) => void;
+  onHoverColorPreset?: (preset: SharedColorPreset | null) => void;
   onChangeLutIntensity: (intensity: number) => void;
   onClearActiveLut: () => void;
   onImportCubeFile: (file: File) => void;
   onDeleteCustomPreset: (id: string) => void;
   onResetAdjustments: () => void;
+  // Smooth Skin Retouch
+  onUpdateSkinSmooth: (patch: Partial<SkinSmoothConfig>, recordHistory?: boolean) => void;
   // Local Masking
   selectedMaskId: string | null;
   showMaskOverlay: boolean;
   maskBrushRadius: number;
-  onSelectMask: (id: string | null) => void;
+  onSelectMask: (id: string | null, layerId?: string) => void;
   onToggleMaskOverlay: () => void;
   onCreateMask: (kind: LocalMaskKind) => void;
-  onUpdateMask: (id: string, patch: Partial<PhotoLocalMask>, recordHistory?: boolean) => void;
+  onUpdateMask: (
+    id: string,
+    patch: Partial<PhotoLocalMask>,
+    recordHistory?: boolean,
+    layerId?: string,
+  ) => void;
   onUpdateMaskAdjustment: <K extends keyof LocalMaskAdjustments>(
     id: string,
     key: K,
     value: LocalMaskAdjustments[K],
   ) => void;
   onResetMaskAdjustments: (id: string) => void;
-  onDeleteMask: (id: string) => void;
+  onDeleteMask: (id: string, layerId?: string) => void;
+  onReorderMasks: (layerId: string, fromIdx: number, toIdx: number) => void;
+  onMoveMaskStep: (layerId: string, maskId: string, delta: 1 | -1) => void;
   onChangeMaskBrushRadius: (r: number) => void;
   onToggleMaskColorPick: () => void;
   // Layers
@@ -227,13 +245,34 @@ const RAIL_TABS: { id: PhotoLeftTab; label: string; title: string; Icon: typeof 
   { id: 'adjust', label: 'Edit', title: 'Edit (Light, Color, Effects, Detail)', Icon: SlidersHorizontal },
   { id: 'masking', label: 'Masking', title: 'Local Adjustment Masks', Icon: CircleDashed },
   { id: 'transform', label: 'Crop', title: 'Crop, Rotate & Resize', Icon: Crop },
-  { id: 'effects', label: 'LUTs', title: 'Filters, Presets & 3D LUTs', Icon: Sparkles },
-  { id: 'retouch', label: 'Retouch', title: 'Brush, Heal & Cutout', Icon: Brush },
+  { id: 'effects', label: 'Presets', title: 'Presets', Icon: Sparkles },
+  { id: 'retouch', label: 'Magic', title: 'Magic', Icon: Wand2 },
   { id: 'text', label: 'Text', title: 'Text & 105 Presets', Icon: Type },
   { id: 'shapes', label: 'Shapes', title: 'Vector Shapes', Icon: Shapes },
   { id: 'frames', label: 'Frames', title: 'Frames & Borders', Icon: Frame },
   { id: 'layers', label: 'Layers', title: 'Layers Stack', Icon: Layers },
 ];
+
+function getLocalMaskIcon(kind: LocalMaskKind) {
+  switch (kind) {
+    case 'subject':
+      return User;
+    case 'sky':
+      return CloudSun;
+    case 'background':
+      return Layers;
+    case 'brush':
+      return Brush;
+    case 'linear':
+      return AlignJustify;
+    case 'radial':
+      return Circle;
+    case 'luminance':
+      return Sliders;
+    case 'color':
+      return Pipette;
+  }
+}
 
 const CROP_ASPECTS: { id: CropAspectPreset; label: string }[] = [
   { id: 'free', label: 'Free' },
@@ -340,11 +379,13 @@ export function LeftRail({
   onChangeAdjustment,
   onPatchAdjustments,
   onApplyColorPreset,
+  onHoverColorPreset,
   onChangeLutIntensity,
   onClearActiveLut,
   onImportCubeFile,
   onDeleteCustomPreset,
   onResetAdjustments,
+  onUpdateSkinSmooth,
   selectedMaskId,
   showMaskOverlay,
   maskBrushRadius,
@@ -355,6 +396,8 @@ export function LeftRail({
   onUpdateMaskAdjustment,
   onResetMaskAdjustments,
   onDeleteMask,
+  onReorderMasks,
+  onMoveMaskStep,
   onChangeMaskBrushRadius,
   onToggleMaskColorPick,
   layers,
@@ -394,8 +437,12 @@ export function LeftRail({
 }: LeftRailProps) {
   const [dragFromBottomIdx, setDragFromBottomIdx] = useState<number | null>(null);
   const [dragOverBottomIdx, setDragOverBottomIdx] = useState<number | null>(null);
+  const [dragMaskState, setDragMaskState] = useState<{ layerId: string; fromIdx: number } | null>(null);
+  const [dragOverMaskIdx, setDragOverMaskIdx] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
+  const [renamingMaskId, setRenamingMaskId] = useState<string | null>(null);
+  const [renameMaskDraft, setRenameMaskDraft] = useState('');
   const [framesSubTab, setFramesSubTab] = useState<'frames' | 'borders'>('frames');
 
   // Resize form state synced with current document size
@@ -409,13 +456,22 @@ export function LeftRail({
   }, [docWidth, docHeight]);
 
   const topDownLayers = [...layers].reverse();
+  const totalMaskCount = layers.reduce(
+    (sum, l) => sum + (l.kind === 'image' ? (l.localMasks?.length ?? 0) : 0),
+    0,
+  );
+  const totalLayersAndMasksCount = layers.length + totalMaskCount;
   const activeBorder = { ...DEFAULT_DOCUMENT_BORDER, ...border };
   const skewLayer = selectedLayer ?? targetImageLayer;
   const activeMeta = RAIL_TABS.find((t) => t.id === activeTab) ?? RAIL_TABS[0];
+  const skinSmooth: SkinSmoothConfig = {
+    ...DEFAULT_SKIN_SMOOTH,
+    ...(targetImageLayer?.skinSmooth ?? {}),
+  };
 
   return (
     <div className={`photo-left-area photo-v2-left-area ${collapsed ? 'drawer-collapsed' : ''}`}>
-      {/* Far-Left Vertical Icon Rail — 8 unique, non-duplicated tabs */}
+      {/* Far-Left Vertical Icon Rail — 10 unique, non-duplicated tabs */}
       <nav className="photo-icon-rail photo-v2-icon-rail" aria-label="Photo editor tools">
         {RAIL_TABS.map(({ id, label, title, Icon }) => {
           const isActive = !collapsed && activeTab === id;
@@ -437,8 +493,10 @@ export function LeftRail({
             >
               <Icon size={17} />
               <span>{label}</span>
-              {id === 'layers' && layers.length > 0 && (
-                <em className="photo-rail-count">{layers.length}</em>
+              {id === 'layers' && totalLayersAndMasksCount > 0 && (
+                <em className="photo-rail-count" data-testid="photo-layers-count-badge">
+                  {totalLayersAndMasksCount}
+                </em>
               )}
             </button>
           );
@@ -505,22 +563,9 @@ export function LeftRail({
               />
             )}
 
-            {/* 1. TRANSFORM / EDIT (Geometry & Quick Fix ONLY — zero Light/Color/LUT duplicates) */}
+            {/* 1. TRANSFORM / CROP (Geometry ONLY — starts directly with Crop) */}
             {activeTab === 'transform' && (
               <>
-                <div className="photo-drawer-section">
-                  <div className="photo-section-label">One-Click Fix</div>
-                  <button
-                    id="photo-auto-fix-btn"
-                    type="button"
-                    className="photo-prop-btn primary full"
-                    disabled={!targetImageLayer}
-                    onClick={onAutoFix}
-                  >
-                    <Wand2 size={14} /> Auto-Fix Tone &amp; Contrast
-                  </button>
-                </div>
-
                 {/* Crop */}
                 <div className="photo-drawer-section">
                   <div className="photo-section-head-row">
@@ -813,7 +858,7 @@ export function LeftRail({
               />
             )}
 
-            {/* 2b. MASKING (Create New Mask 2x4 Grid, Active Masks, Ops & Per-Mask Sliders) */}
+            {/* 2b. MASKING (Create New Mask 2x4 Grid, Active Mask Ops & Per-Mask Sliders) */}
             {activeTab === 'masking' && (
               <MaskingPanel
                 targetLayer={targetImageLayer}
@@ -821,7 +866,6 @@ export function LeftRail({
                 showMaskOverlay={showMaskOverlay}
                 maskBrushRadius={maskBrushRadius}
                 maskColorPickActive={activeTool === 'mask-color-picker'}
-                onSelectMask={onSelectMask}
                 onToggleMaskOverlay={onToggleMaskOverlay}
                 onCreateMask={onCreateMask}
                 onUpdateMask={onUpdateMask}
@@ -830,19 +874,20 @@ export function LeftRail({
                 onDeleteMask={onDeleteMask}
                 onChangeMaskBrushRadius={onChangeMaskBrushRadius}
                 onToggleMaskColorPick={onToggleMaskColorPick}
+                onOpenLayersTab={() => onSelectTab('layers')}
                 onBeginEdit={onBeginAdjustment}
               />
             )}
 
-            {/* 3. FILTERS & EFFECTS (Presets, 3D LUTs & Creative Effects) */}
+            {/* 3. PRESETS (Live Photo Preview Presets & 3D LUTs Only) */}
             {activeTab === 'effects' && (
               <EffectsPanel
                 targetLayer={targetImageLayer}
                 presets={colorPresets}
                 showBefore={showBefore}
                 onBeginEdit={onBeginAdjustment}
-                onChangeAdjustment={onChangeAdjustment}
                 onApplyPreset={onApplyColorPreset}
+                onHoverPreset={onHoverColorPreset}
                 onChangeLutIntensity={onChangeLutIntensity}
                 onClearActiveLut={onClearActiveLut}
                 onImportCubeFile={onImportCubeFile}
@@ -850,7 +895,7 @@ export function LeftRail({
               />
             )}
 
-            {/* 4. RETOUCH (Brush, Eraser, Spot Heal, Clone Stamp, Magic Wand, Cutout) */}
+            {/* 4. MAGIC (Retouching Tools, Smooth Skin Retouch, AI Background Remove, AI Sky Replace) */}
             {activeTab === 'retouch' && (
               <>
                 <div className="photo-drawer-section">
@@ -878,6 +923,155 @@ export function LeftRail({
                       </button>
                     ))}
                   </div>
+                </div>
+
+                {/* Smooth Skin Retouch (Client-side edge-preserving bilateral smoothing + optional brush mask) */}
+                <div className="photo-drawer-section" data-testid="photo-smooth-skin-section">
+                  <div className="photo-section-head-row">
+                    <span className="photo-section-label">Smooth Skin Retouch</span>
+                    <button
+                      id="photo-skin-smooth-toggle"
+                      type="button"
+                      className={`photo-inline-toggle ${skinSmooth.enabled ? 'active' : ''}`}
+                      disabled={!targetImageLayer}
+                      aria-pressed={skinSmooth.enabled}
+                      onClick={() => {
+                        const nextEnabled = !skinSmooth.enabled;
+                        onUpdateSkinSmooth({ enabled: nextEnabled }, true);
+                        if (!nextEnabled && activeTool === 'skin-smooth-brush') {
+                          onSelectTool('select');
+                        } else if (nextEnabled && skinSmooth.brushMode) {
+                          onSelectTool('skin-smooth-brush');
+                        }
+                      }}
+                    >
+                      <Sparkles size={11} />
+                      <span>{skinSmooth.enabled ? 'On' : 'Off'}</span>
+                    </button>
+                  </div>
+
+                  <button
+                    id="photo-skin-smooth-oneclick-btn"
+                    type="button"
+                    className={`photo-prop-btn full ${skinSmooth.enabled ? 'primary' : ''}`}
+                    disabled={!targetImageLayer}
+                    onClick={() => {
+                      const nextEnabled = !skinSmooth.enabled;
+                      onUpdateSkinSmooth({ enabled: nextEnabled }, true);
+                      if (!nextEnabled && activeTool === 'skin-smooth-brush') {
+                        onSelectTool('select');
+                      } else if (nextEnabled && skinSmooth.brushMode) {
+                        onSelectTool('skin-smooth-brush');
+                      }
+                    }}
+                  >
+                    <Sparkles size={14} />{' '}
+                    {skinSmooth.enabled ? 'Smooth Skin Active' : 'Enable Smooth Skin'}
+                  </button>
+
+                  {skinSmooth.enabled && (
+                    <div className="photo-slider-list" style={{ marginTop: 10 }}>
+                      <div className="photo-slider-row">
+                        <div className="photo-slider-head">
+                          <span>Amount</span>
+                          <span className="photo-slider-val mono">{skinSmooth.amount}%</span>
+                        </div>
+                        <input
+                          id="photo-skin-smooth-amount"
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={skinSmooth.amount}
+                          onPointerDown={onBeginAdjustment}
+                          onChange={(e) =>
+                            onUpdateSkinSmooth({ amount: Number(e.target.value) }, false)
+                          }
+                          className="photo-range"
+                        />
+                      </div>
+
+                      <div className="photo-slider-row">
+                        <div className="photo-slider-head">
+                          <span>Texture</span>
+                          <span className="photo-slider-val mono">{skinSmooth.texture}%</span>
+                        </div>
+                        <input
+                          id="photo-skin-smooth-texture"
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={skinSmooth.texture}
+                          onPointerDown={onBeginAdjustment}
+                          onChange={(e) =>
+                            onUpdateSkinSmooth({ texture: Number(e.target.value) }, false)
+                          }
+                          className="photo-range"
+                        />
+                      </div>
+
+                      <div className="photo-seg-2" style={{ marginTop: 4 }}>
+                        <button
+                          id="photo-skin-smooth-mode-auto"
+                          type="button"
+                          className={!skinSmooth.brushMode ? 'active' : ''}
+                          onClick={() => {
+                            onUpdateSkinSmooth({ brushMode: false }, true);
+                            if (activeTool === 'skin-smooth-brush') {
+                              onSelectTool('select');
+                            }
+                          }}
+                        >
+                          Auto Skin
+                        </button>
+                        <button
+                          id="photo-skin-smooth-mode-brush"
+                          type="button"
+                          className={skinSmooth.brushMode ? 'active' : ''}
+                          onClick={() => {
+                            onUpdateSkinSmooth({ brushMode: true }, true);
+                            onSelectTool('skin-smooth-brush');
+                          }}
+                        >
+                          Brush Mask
+                        </button>
+                      </div>
+
+                      {skinSmooth.brushMode && (
+                        <div className="photo-stack-gap" style={{ marginTop: 6 }}>
+                          <div className="photo-slider-row">
+                            <div className="photo-slider-head">
+                              <span>Brush Size</span>
+                              <span className="photo-slider-val mono">{brushSettings.size}px</span>
+                            </div>
+                            <input
+                              id="photo-skin-smooth-brush-size"
+                              type="range"
+                              min={8}
+                              max={160}
+                              value={brushSettings.size}
+                              onChange={(e) =>
+                                onUpdateBrushSettings({ size: Number(e.target.value) })
+                              }
+                              className="photo-range"
+                            />
+                          </div>
+                          <p className="photo-mask-hint">
+                            Paint directly over skin areas ({skinSmooth.brushStrokes?.length ?? 0} dabs).
+                          </p>
+                          {(skinSmooth.brushStrokes?.length ?? 0) > 0 && (
+                            <button
+                              id="photo-skin-smooth-clear-btn"
+                              type="button"
+                              className="photo-prop-btn full"
+                              onClick={() => onUpdateSkinSmooth({ brushStrokes: [] }, true)}
+                            >
+                              Clear Skin Mask Paint
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {(activeTool === 'brush' ||
@@ -1366,161 +1560,409 @@ export function LeftRail({
                       const isSelected = layer.id === selectedLayerId;
                       const isDragOver = dragOverBottomIdx === bottomIdx;
                       return (
-                        <div
-                          key={layer.id}
-                          role="listitem"
-                          data-layer-id={layer.id}
-                          draggable={renamingId !== layer.id}
-                          onDragStart={() => setDragFromBottomIdx(bottomIdx)}
-                          onDragOver={(e) => {
-                            e.preventDefault();
-                            if (dragOverBottomIdx !== bottomIdx) {
-                              setDragOverBottomIdx(bottomIdx);
-                            }
-                          }}
-                          onDragLeave={() => {
-                            if (dragOverBottomIdx === bottomIdx) setDragOverBottomIdx(null);
-                          }}
-                          onDrop={(e) => {
-                            e.preventDefault();
-                            if (
-                              dragFromBottomIdx !== null &&
-                              dragFromBottomIdx !== bottomIdx
-                            ) {
-                              onReorderLayers(dragFromBottomIdx, bottomIdx);
-                            }
-                            setDragFromBottomIdx(null);
-                            setDragOverBottomIdx(null);
-                          }}
-                          onDragEnd={() => {
-                            setDragFromBottomIdx(null);
-                            setDragOverBottomIdx(null);
-                          }}
-                          onClick={() => onSelectLayer(layer.id)}
-                          className={`photo-layer-row ${isSelected ? 'selected' : ''} ${!layer.visible ? 'is-hidden' : ''} ${layer.locked ? 'is-locked' : ''} ${isDragOver ? 'drag-over' : ''}`}
-                        >
-                          <div className="photo-layer-top">
-                            <span className="photo-layer-grip" title="Drag to reorder z-index">
-                              <GripVertical size={12} />
-                            </span>
+                        <div key={layer.id} className="photo-layer-group">
+                          <div
+                            role="listitem"
+                            data-layer-id={layer.id}
+                            draggable={renamingId !== layer.id}
+                            onDragStart={() => setDragFromBottomIdx(bottomIdx)}
+                            onDragOver={(e) => {
+                              e.preventDefault();
+                              if (dragOverBottomIdx !== bottomIdx) {
+                                setDragOverBottomIdx(bottomIdx);
+                              }
+                            }}
+                            onDragLeave={() => {
+                              if (dragOverBottomIdx === bottomIdx) setDragOverBottomIdx(null);
+                            }}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              if (
+                                dragFromBottomIdx !== null &&
+                                dragFromBottomIdx !== bottomIdx
+                              ) {
+                                onReorderLayers(dragFromBottomIdx, bottomIdx);
+                              }
+                              setDragFromBottomIdx(null);
+                              setDragOverBottomIdx(null);
+                            }}
+                            onDragEnd={() => {
+                              setDragFromBottomIdx(null);
+                              setDragOverBottomIdx(null);
+                            }}
+                            onClick={() => onSelectLayer(layer.id)}
+                            className={`photo-layer-row ${isSelected ? 'selected' : ''} ${!layer.visible ? 'is-hidden' : ''} ${layer.locked ? 'is-locked' : ''} ${isDragOver ? 'drag-over' : ''}`}
+                          >
+                            <div className="photo-layer-top">
+                              <span className="photo-layer-grip" title="Drag to reorder z-index">
+                                <GripVertical size={12} />
+                              </span>
 
-                            <span className={`photo-layer-badge kind-${layer.kind}`}>
-                              {layer.kind === 'image' && <ImageIcon size={12} />}
-                              {layer.kind === 'text' && <Type size={12} />}
-                              {layer.kind === 'shape' && <Shapes size={12} />}
-                              {layer.kind === 'adjustment' && <SlidersHorizontal size={12} />}
-                            </span>
+                              <span className={`photo-layer-badge kind-${layer.kind}`}>
+                                {layer.kind === 'image' && <ImageIcon size={12} />}
+                                {layer.kind === 'text' && <Type size={12} />}
+                                {layer.kind === 'shape' && <Shapes size={12} />}
+                                {layer.kind === 'adjustment' && <SlidersHorizontal size={12} />}
+                              </span>
 
-                            <div
-                              className="photo-layer-info"
-                              onDoubleClick={(e) => {
-                                e.stopPropagation();
-                                setRenamingId(layer.id);
-                                setRenameDraft(layer.name);
-                              }}
-                            >
-                              {renamingId === layer.id ? (
-                                <input
-                                  autoFocus
-                                  className="photo-layer-rename-input"
-                                  value={renameDraft}
-                                  onChange={(e) => setRenameDraft(e.target.value)}
-                                  onBlur={() => {
-                                    const clean = renameDraft.trim();
-                                    if (clean) onRenameLayer(layer.id, clean);
-                                    setRenamingId(null);
-                                  }}
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Enter') {
+                              <div
+                                className="photo-layer-info"
+                                onDoubleClick={(e) => {
+                                  e.stopPropagation();
+                                  setRenamingId(layer.id);
+                                  setRenameDraft(layer.name);
+                                }}
+                              >
+                                {renamingId === layer.id ? (
+                                  <input
+                                    autoFocus
+                                    className="photo-layer-rename-input"
+                                    value={renameDraft}
+                                    onChange={(e) => setRenameDraft(e.target.value)}
+                                    onBlur={() => {
                                       const clean = renameDraft.trim();
                                       if (clean) onRenameLayer(layer.id, clean);
                                       setRenamingId(null);
-                                    } else if (e.key === 'Escape') {
-                                      setRenamingId(null);
-                                    }
-                                  }}
-                                />
-                              ) : (
-                                <span className="photo-layer-name" title={layer.name}>
-                                  {layer.clippedToBelow ? '↳ ' : ''}
-                                  {layer.name}
-                                </span>
-                              )}
+                                    }}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        const clean = renameDraft.trim();
+                                        if (clean) onRenameLayer(layer.id, clean);
+                                        setRenamingId(null);
+                                      } else if (e.key === 'Escape') {
+                                        setRenamingId(null);
+                                      }
+                                    }}
+                                  />
+                                ) : (
+                                  <span className="photo-layer-name" title={layer.name}>
+                                    {layer.clippedToBelow ? '↳ ' : ''}
+                                    {layer.name}
+                                  </span>
+                                )}
+                              </div>
+
+                              <div
+                                className="photo-layer-actions"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <button
+                                  type="button"
+                                  className={`photo-row-btn ${!layer.visible ? 'is-off' : ''}`}
+                                  onClick={() => onToggleVisibility(layer.id)}
+                                  title={layer.visible ? 'Hide layer' : 'Show layer'}
+                                  aria-label={layer.visible ? 'Hide layer' : 'Show layer'}
+                                >
+                                  {layer.visible ? <Eye size={12} /> : <EyeOff size={12} />}
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`photo-row-btn ${layer.locked ? 'is-active' : ''}`}
+                                  onClick={() => onToggleLock(layer.id)}
+                                  title={layer.locked ? 'Unlock layer' : 'Lock layer'}
+                                  aria-label={layer.locked ? 'Unlock layer' : 'Lock layer'}
+                                >
+                                  {layer.locked ? <Lock size={12} /> : <Unlock size={12} />}
+                                </button>
+                              </div>
                             </div>
 
                             <div
-                              className="photo-layer-actions"
+                              className="photo-layer-bottom"
                               onClick={(e) => e.stopPropagation()}
                             >
-                              <button
-                                type="button"
-                                className={`photo-row-btn ${!layer.visible ? 'is-off' : ''}`}
-                                onClick={() => onToggleVisibility(layer.id)}
-                                title={layer.visible ? 'Hide layer' : 'Show layer'}
-                                aria-label={layer.visible ? 'Hide layer' : 'Show layer'}
-                              >
-                                {layer.visible ? <Eye size={12} /> : <EyeOff size={12} />}
-                              </button>
-                              <button
-                                type="button"
-                                className={`photo-row-btn ${layer.locked ? 'is-active' : ''}`}
-                                onClick={() => onToggleLock(layer.id)}
-                                title={layer.locked ? 'Unlock layer' : 'Lock layer'}
-                                aria-label={layer.locked ? 'Unlock layer' : 'Lock layer'}
-                              >
-                                {layer.locked ? <Lock size={12} /> : <Unlock size={12} />}
-                              </button>
+                              <span className="photo-layer-sub mono">
+                                z{bottomIdx + 1} · {layer.opacity}% · {layer.blendMode}
+                              </span>
+                              <div className="photo-layer-actions">
+                                <button
+                                  type="button"
+                                  className="photo-row-btn"
+                                  disabled={bottomIdx === layers.length - 1}
+                                  onClick={() => onMoveLayerStep(layer.id, 1)}
+                                  title="Move layer up"
+                                  aria-label="Move layer up"
+                                >
+                                  <ArrowUp size={12} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="photo-row-btn"
+                                  disabled={bottomIdx === 0}
+                                  onClick={() => onMoveLayerStep(layer.id, -1)}
+                                  title="Move layer down"
+                                  aria-label="Move layer down"
+                                >
+                                  <ArrowDown size={12} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="photo-row-btn"
+                                  onClick={() => onDuplicateLayer(layer.id)}
+                                  title="Duplicate layer"
+                                  aria-label="Duplicate layer"
+                                >
+                                  <Copy size={12} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="photo-row-btn danger"
+                                  onClick={() => onDeleteLayer(layer.id)}
+                                  title="Delete layer"
+                                  aria-label="Delete layer"
+                                >
+                                  <Trash2 size={12} />
+                                </button>
+                              </div>
                             </div>
                           </div>
 
-                          <div
-                            className="photo-layer-bottom"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <span className="photo-layer-sub mono">
-                              z{bottomIdx + 1} · {layer.opacity}% · {layer.blendMode}
-                            </span>
-                            <div className="photo-layer-actions">
-                              <button
-                                type="button"
-                                className="photo-row-btn"
-                                disabled={bottomIdx === layers.length - 1}
-                                onClick={() => onMoveLayerStep(layer.id, 1)}
-                                title="Move layer up"
-                                aria-label="Move layer up"
-                              >
-                                <ArrowUp size={12} />
-                              </button>
-                              <button
-                                type="button"
-                                className="photo-row-btn"
-                                disabled={bottomIdx === 0}
-                                onClick={() => onMoveLayerStep(layer.id, -1)}
-                                title="Move layer down"
-                                aria-label="Move layer down"
-                              >
-                                <ArrowDown size={12} />
-                              </button>
-                              <button
-                                type="button"
-                                className="photo-row-btn"
-                                onClick={() => onDuplicateLayer(layer.id)}
-                                title="Duplicate layer"
-                                aria-label="Duplicate layer"
-                              >
-                                <Copy size={12} />
-                              </button>
-                              <button
-                                type="button"
-                                className="photo-row-btn danger"
-                                onClick={() => onDeleteLayer(layer.id)}
-                                title="Delete layer"
-                                aria-label="Delete layer"
-                              >
-                                <Trash2 size={12} />
-                              </button>
+                          {/* Nested / Attached Local Adjustment Masks */}
+                          {layer.kind === 'image' && (layer.localMasks?.length ?? 0) > 0 && (
+                            <div
+                              className="photo-layer-mask-children"
+                              data-testid={`photo-layer-masks-${layer.id}`}
+                            >
+                              {(layer.localMasks ?? []).map((mask, maskIdx, allMasks) => {
+                                const MaskIcon = getLocalMaskIcon(mask.kind);
+                                const isMaskSelected = selectedMaskId === mask.id;
+                                const isMaskDragOver = dragOverMaskIdx === mask.id;
+                                return (
+                                  <div
+                                    key={mask.id}
+                                    role="listitem"
+                                    data-testid="photo-layer-mask-item"
+                                    data-mask-id={mask.id}
+                                    data-parent-layer-id={layer.id}
+                                    draggable={renamingMaskId !== mask.id}
+                                    onDragStart={(e) => {
+                                      e.stopPropagation();
+                                      setDragMaskState({ layerId: layer.id, fromIdx: maskIdx });
+                                    }}
+                                    onDragOver={(e) => {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      if (dragOverMaskIdx !== mask.id) setDragOverMaskIdx(mask.id);
+                                    }}
+                                    onDragLeave={() => {
+                                      if (dragOverMaskIdx === mask.id) setDragOverMaskIdx(null);
+                                    }}
+                                    onDrop={(e) => {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      if (
+                                        dragMaskState &&
+                                        dragMaskState.layerId === layer.id &&
+                                        dragMaskState.fromIdx !== maskIdx
+                                      ) {
+                                        onReorderMasks(layer.id, dragMaskState.fromIdx, maskIdx);
+                                      }
+                                      setDragMaskState(null);
+                                      setDragOverMaskIdx(null);
+                                    }}
+                                    onDragEnd={() => {
+                                      setDragMaskState(null);
+                                      setDragOverMaskIdx(null);
+                                    }}
+                                    onClick={() => onSelectMask(mask.id, layer.id)}
+                                    className={`photo-layer-mask-row ${isMaskSelected ? 'selected' : ''} ${!mask.visible ? 'is-hidden' : ''} ${isMaskDragOver ? 'drag-over' : ''}`}
+                                  >
+                                    <div className="photo-layer-mask-top">
+                                      <span className="photo-layer-mask-branch" aria-hidden="true">
+                                        ↳
+                                      </span>
+                                      <span className="photo-layer-badge kind-mask">
+                                        <MaskIcon size={11} />
+                                      </span>
+                                      <div
+                                        className="photo-layer-info"
+                                        onDoubleClick={(e) => {
+                                          e.stopPropagation();
+                                          setRenamingMaskId(mask.id);
+                                          setRenameMaskDraft(mask.name);
+                                        }}
+                                      >
+                                        {renamingMaskId === mask.id ? (
+                                          <input
+                                            autoFocus
+                                            className="photo-layer-rename-input"
+                                            value={renameMaskDraft}
+                                            onClick={(e) => e.stopPropagation()}
+                                            onChange={(e) => setRenameMaskDraft(e.target.value)}
+                                            onBlur={() => {
+                                              const clean = renameMaskDraft.trim();
+                                              if (clean) {
+                                                onUpdateMask(mask.id, { name: clean }, true, layer.id);
+                                              }
+                                              setRenamingMaskId(null);
+                                            }}
+                                            onKeyDown={(e) => {
+                                              if (e.key === 'Enter') {
+                                                const clean = renameMaskDraft.trim();
+                                                if (clean) {
+                                                  onUpdateMask(mask.id, { name: clean }, true, layer.id);
+                                                }
+                                                setRenamingMaskId(null);
+                                              } else if (e.key === 'Escape') {
+                                                setRenamingMaskId(null);
+                                              }
+                                            }}
+                                          />
+                                        ) : (
+                                          <span className="photo-layer-name" title={mask.name}>
+                                            {mask.name}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div
+                                        className="photo-layer-actions"
+                                        onClick={(e) => e.stopPropagation()}
+                                      >
+                                        <button
+                                          type="button"
+                                          className={`photo-row-btn ${!mask.visible ? 'is-off' : ''}`}
+                                          onClick={() =>
+                                            onUpdateMask(
+                                              mask.id,
+                                              { visible: !mask.visible },
+                                              true,
+                                              layer.id,
+                                            )
+                                          }
+                                          title={mask.visible ? 'Hide mask' : 'Show mask'}
+                                          aria-label={
+                                            mask.visible ? `Hide ${mask.name}` : `Show ${mask.name}`
+                                          }
+                                        >
+                                          {mask.visible ? <Eye size={11} /> : <EyeOff size={11} />}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className={`photo-row-btn ${mask.inverted ? 'is-active' : ''}`}
+                                          onClick={() =>
+                                            onUpdateMask(
+                                              mask.id,
+                                              { inverted: !mask.inverted },
+                                              true,
+                                              layer.id,
+                                            )
+                                          }
+                                          title={mask.inverted ? 'Uninvert mask' : 'Invert mask'}
+                                          aria-label={`Invert ${mask.name}`}
+                                        >
+                                          <Contrast size={11} />
+                                        </button>
+                                      </div>
+                                    </div>
+
+                                    <div
+                                      className="photo-layer-mask-bottom"
+                                      onClick={(e) => e.stopPropagation()}
+                                    >
+                                      <span className="photo-layer-sub mono">
+                                        Mask · {mask.kind}
+                                        {mask.inverted ? ' · inverted' : ''}
+                                      </span>
+                                      <div className="photo-layer-actions">
+                                        <button
+                                          type="button"
+                                          className="photo-row-btn"
+                                          disabled={maskIdx === 0}
+                                          onClick={() => onMoveMaskStep(layer.id, mask.id, -1)}
+                                          title="Move mask up"
+                                          aria-label={`Move ${mask.name} up`}
+                                        >
+                                          <ArrowUp size={11} />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="photo-row-btn"
+                                          disabled={maskIdx === allMasks.length - 1}
+                                          onClick={() => onMoveMaskStep(layer.id, mask.id, 1)}
+                                          title="Move mask down"
+                                          aria-label={`Move ${mask.name} down`}
+                                        >
+                                          <ArrowDown size={11} />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="photo-row-btn"
+                                          onClick={() => {
+                                            onSelectMask(mask.id, layer.id);
+                                            onSelectTab('masking');
+                                          }}
+                                          title="Adjust mask sliders"
+                                          aria-label={`Adjust ${mask.name}`}
+                                        >
+                                          <SlidersHorizontal size={11} />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="photo-row-btn danger"
+                                          onClick={() => onDeleteMask(mask.id, layer.id)}
+                                          title="Delete mask"
+                                          aria-label={`Delete ${mask.name}`}
+                                        >
+                                          <Trash2 size={11} />
+                                        </button>
+                                      </div>
+                                    </div>
+                                  </div>
+                                );
+                              })}
                             </div>
-                          </div>
+                          )}
+
+                          {/* Attached AI Cutout / Pixel Mask row (if present) */}
+                          {layer.mask?.maskDataUrl && (
+                            <div className="photo-layer-mask-children">
+                              <div
+                                role="listitem"
+                                className={`photo-layer-mask-row ${!layer.mask.enabled ? 'is-hidden' : ''}`}
+                              >
+                                <div className="photo-layer-mask-top">
+                                  <span className="photo-layer-mask-branch" aria-hidden="true">
+                                    ↳
+                                  </span>
+                                  <span className="photo-layer-badge kind-mask">
+                                    <CircleDashed size={11} />
+                                  </span>
+                                  <div className="photo-layer-info">
+                                    <span className="photo-layer-name">
+                                      {layer.mask.kind === 'sky' ? 'Sky Mask' : 'Cutout Mask'}
+                                    </span>
+                                  </div>
+                                  <div
+                                    className="photo-layer-actions"
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    <button
+                                      type="button"
+                                      className={`photo-row-btn ${!layer.mask.enabled ? 'is-off' : ''}`}
+                                      onClick={() =>
+                                        onUpdateLayerMask(
+                                          layer.id,
+                                          { enabled: !layer.mask?.enabled },
+                                          true,
+                                        )
+                                      }
+                                      title={layer.mask.enabled ? 'Disable pixel mask' : 'Enable pixel mask'}
+                                    >
+                                      {layer.mask.enabled ? <Eye size={11} /> : <EyeOff size={11} />}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="photo-row-btn danger"
+                                      onClick={() => onRemoveLayerMask(layer.id)}
+                                      title="Remove pixel mask"
+                                    >
+                                      <Trash2 size={11} />
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          )}
                         </div>
                       );
                     })}

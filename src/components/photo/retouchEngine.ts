@@ -3,7 +3,7 @@
  * Zero WASM bloat — 100% COEP-safe and client-side.
  */
 
-import type { FrameMaskKind, PhotoLayer, RetouchBrushSettings } from './types';
+import type { FrameMaskKind, PhotoLayer, RetouchBrushSettings, SkinSmoothConfig } from './types';
 
 export interface Point2D {
   x: number;
@@ -492,3 +492,230 @@ export async function ensureDocumentFontsLoaded(layers: PhotoLayer[]): Promise<v
     // Ignore font loading errors on unsupported environments
   }
 }
+
+/**
+ * Fast client-side edge-preserving separable bilateral skin-tone smoothing.
+ * - Detects skin tones smoothly in YCbCr + RGB space across all complexions.
+ * - Preserves sharp facial features (eyes, eyelashes, eyebrows, lips, hair) via range-weighted bilateral passes + local gradient protection.
+ * - Preserves natural skin pores/micro-texture via the `texture` (0..100) slider.
+ * - Supports optional `brushMode` so users can paint only over skin areas.
+ */
+export function applySkinSmoothing(
+  source: HTMLImageElement | HTMLCanvasElement,
+  config: SkinSmoothConfig,
+  targetCanvas?: HTMLCanvasElement,
+): HTMLCanvasElement {
+  const w =
+    source instanceof HTMLImageElement
+      ? Math.max(1, source.naturalWidth || source.width)
+      : Math.max(1, source.width);
+  const h =
+    source instanceof HTMLImageElement
+      ? Math.max(1, source.naturalHeight || source.height)
+      : Math.max(1, source.height);
+
+  const out = targetCanvas ?? document.createElement('canvas');
+  if (out.width !== w) out.width = w;
+  if (out.height !== h) out.height = h;
+  const ctx = out.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return out;
+
+  ctx.clearRect(0, 0, w, h);
+  ctx.drawImage(source, 0, 0, w, h);
+
+  if (!config.enabled || config.amount <= 0) return out;
+  if (config.brushMode && (!config.brushStrokes || config.brushStrokes.length === 0)) {
+    return out;
+  }
+
+  let imgData: ImageData;
+  try {
+    imgData = ctx.getImageData(0, 0, w, h);
+  } catch {
+    // Cross-origin tainted canvas guard
+    return out;
+  }
+
+  const src = imgData.data;
+  const totalPx = w * h;
+  const strength = Math.max(0, Math.min(1, config.amount / 100));
+  const textureKeep = Math.max(0, Math.min(1, config.texture / 100));
+
+  // Build optional painted brush mask (0..1 per pixel)
+  let brushMask: Float32Array | null = null;
+  if (config.brushMode && config.brushStrokes && config.brushStrokes.length > 0) {
+    const maskCanvas = document.createElement('canvas');
+    maskCanvas.width = w;
+    maskCanvas.height = h;
+    const mctx = maskCanvas.getContext('2d', { willReadFrequently: true });
+    if (mctx) {
+      const minDim = Math.min(w, h);
+      for (const dab of config.brushStrokes) {
+        const cx = dab.x * w;
+        const cy = dab.y * h;
+        const r = Math.max(4, dab.r * minDim);
+        const grad = mctx.createRadialGradient(cx, cy, r * 0.2, cx, cy, r);
+        if (dab.erase) {
+          mctx.globalCompositeOperation = 'destination-out';
+          grad.addColorStop(0, 'rgba(0,0,0,1)');
+          grad.addColorStop(1, 'rgba(0,0,0,0)');
+        } else {
+          mctx.globalCompositeOperation = 'source-over';
+          grad.addColorStop(0, 'rgba(255,255,255,0.85)');
+          grad.addColorStop(1, 'rgba(255,255,255,0)');
+        }
+        mctx.fillStyle = grad;
+        mctx.beginPath();
+        mctx.arc(cx, cy, r, 0, Math.PI * 2);
+        mctx.fill();
+      }
+      const mData = mctx.getImageData(0, 0, w, h).data;
+      brushMask = new Float32Array(totalPx);
+      for (let p = 0; p < totalPx; p++) {
+        brushMask[p] = mData[p * 4 + 3] / 255;
+      }
+    }
+  }
+
+  // Adaptive radius based on image size (kept fast for interactive 1080p+ editing)
+  const radius = Math.max(2, Math.min(6, Math.round(Math.min(w, h) / 220) + 2));
+  const rangeSigma = 18 + strength * 26;
+  const invTwoRangeSq = 1 / (2 * rangeSigma * rangeSigma);
+  const invTwoSpaceSq = 1 / (2 * radius * radius * 0.65);
+
+  const spaceWeights = new Float32Array(radius * 2 + 1);
+  for (let k = -radius; k <= radius; k++) {
+    spaceWeights[k + radius] = Math.exp(-(k * k) * invTwoSpaceSq);
+  }
+
+  // Precompute luma for fast range weighting & edge protection
+  const luma = new Float32Array(totalPx);
+  for (let p = 0; p < totalPx; p++) {
+    const i = p * 4;
+    luma[p] = 0.299 * src[i] + 0.587 * src[i + 1] + 0.114 * src[i + 2];
+  }
+
+  // Pass 1: Horizontal edge-preserving bilateral filter
+  const tmpR = new Float32Array(totalPx);
+  const tmpG = new Float32Array(totalPx);
+  const tmpB = new Float32Array(totalPx);
+
+  for (let y = 0; y < h; y++) {
+    const rowOff = y * w;
+    for (let x = 0; x < w; x++) {
+      const p = rowOff + x;
+      const cL = luma[p];
+      let sumR = 0;
+      let sumG = 0;
+      let sumB = 0;
+      let sumW = 0;
+
+      const xMin = Math.max(0, x - radius);
+      const xMax = Math.min(w - 1, x + radius);
+      for (let nx = xMin; nx <= xMax; nx++) {
+        const np = rowOff + nx;
+        const dl = luma[np] - cL;
+        const wgt = spaceWeights[nx - x + radius] * Math.exp(-(dl * dl) * invTwoRangeSq);
+        const ni = np * 4;
+        sumR += src[ni] * wgt;
+        sumG += src[ni + 1] * wgt;
+        sumB += src[ni + 2] * wgt;
+        sumW += wgt;
+      }
+
+      const invW = sumW > 1e-6 ? 1 / sumW : 1;
+      tmpR[p] = sumR * invW;
+      tmpG[p] = sumG * invW;
+      tmpB[p] = sumB * invW;
+    }
+  }
+
+  // Pass 2: Vertical edge-preserving bilateral filter + skin-tone & edge-preserving blend
+  const smoothstep = (e0: number, e1: number, x: number) => {
+    const t = Math.max(0, Math.min(1, (x - e0) / Math.max(1e-5, e1 - e0)));
+    return t * t * (3 - 2 * t);
+  };
+
+  for (let y = 0; y < h; y++) {
+    const rowOff = y * w;
+    const yMin = Math.max(0, y - radius);
+    const yMax = Math.min(h - 1, y + radius);
+    const yUp = Math.max(0, y - 1) * w;
+    const yDn = Math.min(h - 1, y + 1) * w;
+
+    for (let x = 0; x < w; x++) {
+      const p = rowOff + x;
+      const i = p * 4;
+      if (src[i + 3] === 0) continue;
+
+      let maskW = 1;
+      if (brushMask) {
+        maskW = brushMask[p];
+        if (maskW <= 0.004) continue;
+      } else {
+        // Broad YCbCr skin-tone detector with smooth falloff (supports light through deep skin tones)
+        const r = src[i];
+        const g = src[i + 1];
+        const b = src[i + 2];
+        const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
+        const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+        const cbW = smoothstep(72, 86, cb) * (1 - smoothstep(122, 134, cb));
+        const crW = smoothstep(128, 138, cr) * (1 - smoothstep(168, 180, cr));
+        const warmW = smoothstep(-6, 12, r - b);
+        maskW = cbW * crW * warmW;
+        if (maskW <= 0.004) continue;
+      }
+
+      const cL = luma[p];
+      let sumR = 0;
+      let sumG = 0;
+      let sumB = 0;
+      let sumW = 0;
+
+      for (let ny = yMin; ny <= yMax; ny++) {
+        const np = ny * w + x;
+        const dl = luma[np] - cL;
+        const wgt = spaceWeights[ny - y + radius] * Math.exp(-(dl * dl) * invTwoRangeSq);
+        sumR += tmpR[np] * wgt;
+        sumG += tmpG[np] * wgt;
+        sumB += tmpB[np] * wgt;
+        sumW += wgt;
+      }
+
+      const invW = sumW > 1e-6 ? 1 / sumW : 1;
+      const bilR = sumR * invW;
+      const bilG = sumG * invW;
+      const bilB = sumB * invW;
+
+      // Local gradient edge protection (keeps eyes, eyelashes, lips, hair strands crisp)
+      const xL = x > 0 ? x - 1 : x;
+      const xR = x < w - 1 ? x + 1 : x;
+      const gx = luma[rowOff + xR] - luma[rowOff + xL];
+      const gy = luma[yDn + x] - luma[yUp + x];
+      const gradMag = Math.hypot(gx, gy);
+      const edgeProtect = Math.exp(-(gradMag * gradMag) / (2 * 26 * 26));
+
+      // High-frequency pore/texture restoration
+      const origR = src[i];
+      const origG = src[i + 1];
+      const origB = src[i + 2];
+      const texMix = textureKeep * 0.48;
+      const smoothR = bilR + (origR - bilR) * texMix;
+      const smoothG = bilG + (origG - bilG) * texMix;
+      const smoothB = bilB + (origB - bilB) * texMix;
+
+      const alpha = strength * maskW * (0.25 + 0.75 * edgeProtect);
+      const outR = origR + (smoothR - origR) * alpha;
+      const outG = origG + (smoothG - origG) * alpha;
+      const outB = origB + (smoothB - origB) * alpha;
+
+      src[i] = outR < 0 ? 0 : outR > 255 ? 255 : Math.round(outR);
+      src[i + 1] = outG < 0 ? 0 : outG > 255 ? 255 : Math.round(outG);
+      src[i + 2] = outB < 0 ? 0 : outB > 255 ? 255 : Math.round(outB);
+    }
+  }
+
+  ctx.putImageData(imgData, 0, 0);
+  return out;
+}
+

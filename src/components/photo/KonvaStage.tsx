@@ -115,6 +115,7 @@ interface KonvaStageProps {
   onSampleWhiteBalance?: (r: number, g: number, b: number) => void;
   onSampleMaskColor?: (r01: number, g01: number, b01: number) => void;
   onPaintMaskBrushDab?: (u: number, v: number, r: number) => void;
+  onPaintSkinSmoothDab?: (u: number, v: number, r: number) => void;
   onToggleSnap: () => void;
   onToggleGrid: () => void;
   onTogglePanTool: () => void;
@@ -218,6 +219,7 @@ function ImageLayerContent({
     layer.localMasks,
     layer.skyConfig,
     layer.skyForegroundMatch,
+    layer.skinSmooth,
   );
 
   const imageSource = liveRetouchCanvas ?? surface ?? undefined;
@@ -638,6 +640,7 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
     onSampleWhiteBalance,
     onSampleMaskColor,
     onPaintMaskBrushDab,
+    onPaintSkinSmoothDab,
     onToggleSnap,
     onToggleGrid,
     onTogglePanTool,
@@ -1088,6 +1091,19 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
         return;
       }
 
+      // Smooth Skin brush painting (non-destructive normalized dabs)
+      if (activeTool === 'skin-smooth-brush' && onPaintSkinSmoothDab) {
+        const u = Math.max(0, Math.min(1, pt.x / Math.max(1, targetImageLayer.naturalWidth)));
+        const v = Math.max(0, Math.min(1, pt.y / Math.max(1, targetImageLayer.naturalHeight)));
+        const minDim = Math.max(1, Math.min(targetImageLayer.width, targetImageLayer.height));
+        const r = Math.max(0.015, Math.min(0.25, (brushSettings.size / 2) / minDim));
+        onBeginInteraction();
+        onPaintSkinSmoothDab(u, v, r);
+        retouchLayerIdRef.current = targetImageLayer.id;
+        retouchLastPtRef.current = pt;
+        return;
+      }
+
       // Interactive Layer Mask Brush (reveal white) / Eraser (hide transparent)
       if (
         (activeTool === 'layer-mask-brush' || activeTool === 'layer-mask-eraser') &&
@@ -1224,6 +1240,7 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
       onMagicSelectionChange,
       cloneSource,
       onPaintMaskBrushDab,
+      onPaintSkinSmoothDab,
       onBeginInteraction,
       maskBrushRadius,
       onSampleWhiteBalance,
@@ -1240,6 +1257,22 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
         const u = Math.max(0, Math.min(1, pt.x / Math.max(1, targetImageLayer.naturalWidth)));
         const v = Math.max(0, Math.min(1, pt.y / Math.max(1, targetImageLayer.naturalHeight)));
         onPaintMaskBrushDab(u, v, maskBrushRadius);
+        return;
+      }
+
+      if (
+        activeTool === 'skin-smooth-brush' &&
+        onPaintSkinSmoothDab &&
+        targetImageLayer &&
+        retouchLayerIdRef.current
+      ) {
+        const pt = clientToLayerPixel(clientX, clientY, targetImageLayer);
+        if (!pt) return;
+        const u = Math.max(0, Math.min(1, pt.x / Math.max(1, targetImageLayer.naturalWidth)));
+        const v = Math.max(0, Math.min(1, pt.y / Math.max(1, targetImageLayer.naturalHeight)));
+        const minDim = Math.max(1, Math.min(targetImageLayer.width, targetImageLayer.height));
+        const r = Math.max(0.015, Math.min(0.25, (brushSettings.size / 2) / minDim));
+        onPaintSkinSmoothDab(u, v, r);
         return;
       }
 
@@ -1295,11 +1328,19 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
         tick: Date.now(),
       });
     },
-    [targetImageLayer, clientToLayerPixel, brushSettings, activeTool, onPaintMaskBrushDab, maskBrushRadius],
+    [
+      targetImageLayer,
+      clientToLayerPixel,
+      brushSettings,
+      activeTool,
+      onPaintMaskBrushDab,
+      onPaintSkinSmoothDab,
+      maskBrushRadius,
+    ],
   );
 
   const finishRetouch = useCallback(() => {
-    if (activeTool === 'mask-brush') {
+    if (activeTool === 'mask-brush' || activeTool === 'skin-smooth-brush') {
       retouchLayerIdRef.current = null;
       retouchLastPtRef.current = null;
       return;
@@ -1402,7 +1443,8 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
       activeTool === 'clone-stamp' ||
       activeTool === 'magic-wand' ||
       activeTool === 'layer-mask-brush' ||
-      activeTool === 'layer-mask-eraser');
+      activeTool === 'layer-mask-eraser' ||
+      activeTool === 'skin-smooth-brush');
 
   const handleContainerPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (isPanMode || e.button === 1) {

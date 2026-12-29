@@ -45,6 +45,7 @@ import {
   DEFAULT_DOCUMENT_BORDER,
   DEFAULT_LOCAL_MASK_ADJUSTMENTS,
   DEFAULT_RETOUCH_SETTINGS,
+  DEFAULT_SKIN_SMOOTH,
   createDefaultLocalMask,
   createLayerId,
   hasActiveLocalMasks,
@@ -79,6 +80,7 @@ import {
   type RetouchTool,
   type ShapeKind,
   type ShapeLayer,
+  type SkinSmoothConfig,
   type SkyLayerConfig,
   type TextLayer,
 } from '../components/photo/types';
@@ -379,6 +381,8 @@ export default function PhotoPage() {
   const [selectedMaskId, setSelectedMaskId] = useState<string | null>(null);
   const [showMaskOverlay, setShowMaskOverlay] = useState<boolean>(true);
   const [maskBrushRadius, setMaskBrushRadius] = useState<number>(0.08);
+  // Live hover preview for Presets tab
+  const [hoveredPreset, setHoveredPreset] = useState<SharedColorPreset | null>(null);
   const [projectPhotos, setProjectPhotos] = useState<FilmstripPhotoItem[]>(() => {
     const snap = extractSnapshot(state);
     return [
@@ -2337,9 +2341,9 @@ export default function PhotoPage() {
   );
 
   const handleUpdateLocalMask = useCallback(
-    (maskId: string, patch: Partial<PhotoLocalMask>, recordHistory = false) => {
-      if (!targetImageLayer) return;
-      const targetId = targetImageLayer.id;
+    (maskId: string, patch: Partial<PhotoLocalMask>, recordHistory = false, layerId?: string) => {
+      const targetId = layerId ?? targetImageLayer?.id;
+      if (!targetId) return;
       commitDocChange(
         (prev) => ({
           ...prev,
@@ -2396,9 +2400,9 @@ export default function PhotoPage() {
   );
 
   const handleDeleteLocalMask = useCallback(
-    (maskId: string) => {
-      if (!targetImageLayer) return;
-      const targetId = targetImageLayer.id;
+    (maskId: string, layerId?: string) => {
+      const targetId = layerId ?? targetImageLayer?.id;
+      if (!targetId) return;
       commitDocChange((prev) => ({
         ...prev,
         layers: prev.layers.map((l) => {
@@ -2415,6 +2419,130 @@ export default function PhotoPage() {
     },
     [targetImageLayer, commitDocChange, activeTool, showToast],
   );
+
+  const handleReorderLocalMasks = useCallback(
+    (layerId: string, fromIdx: number, toIdx: number) => {
+      if (fromIdx === toIdx) return;
+      commitDocChange((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) => {
+          if (l.id !== layerId || l.kind !== 'image') return l;
+          const list = [...(l.localMasks ?? [])];
+          if (fromIdx < 0 || fromIdx >= list.length || toIdx < 0 || toIdx >= list.length) {
+            return l;
+          }
+          const [moved] = list.splice(fromIdx, 1);
+          list.splice(toIdx, 0, moved);
+          return { ...l, localMasks: list };
+        }),
+      }));
+    },
+    [commitDocChange],
+  );
+
+  const handleMoveLocalMaskStep = useCallback(
+    (layerId: string, maskId: string, delta: 1 | -1) => {
+      commitDocChange((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) => {
+          if (l.id !== layerId || l.kind !== 'image') return l;
+          const list = [...(l.localMasks ?? [])];
+          const idx = list.findIndex((m) => m.id === maskId);
+          if (idx < 0) return l;
+          const nextIdx = idx + delta;
+          if (nextIdx < 0 || nextIdx >= list.length) return l;
+          const [moved] = list.splice(idx, 1);
+          list.splice(nextIdx, 0, moved);
+          return { ...l, localMasks: list };
+        }),
+      }));
+    },
+    [commitDocChange],
+  );
+
+  const handleUpdateSkinSmooth = useCallback(
+    (patch: Partial<SkinSmoothConfig>, recordHistory = false) => {
+      if (!targetImageLayer) return;
+      const targetId = targetImageLayer.id;
+      commitDocChange(
+        (prev) => ({
+          ...prev,
+          layers: prev.layers.map((l) => {
+            if (l.id !== targetId || l.kind !== 'image') return l;
+            const current: SkinSmoothConfig = {
+              ...DEFAULT_SKIN_SMOOTH,
+              ...(l.skinSmooth ?? {}),
+            };
+            return {
+              ...l,
+              skinSmooth: { ...current, ...patch },
+            };
+          }),
+        }),
+        recordHistory,
+      );
+    },
+    [targetImageLayer, commitDocChange],
+  );
+
+  const handlePaintSkinSmoothDab = useCallback(
+    (u: number, v: number, r: number) => {
+      if (!targetImageLayer) return;
+      const targetId = targetImageLayer.id;
+      setProjectState((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) => {
+          if (l.id !== targetId || l.kind !== 'image') return l;
+          const current: SkinSmoothConfig = {
+            ...DEFAULT_SKIN_SMOOTH,
+            ...(l.skinSmooth ?? {}),
+          };
+          return {
+            ...l,
+            skinSmooth: {
+              ...current,
+              enabled: true,
+              brushMode: true,
+              brushStrokes: [...(current.brushStrokes ?? []).slice(-220), { x: u, y: v, r }],
+            },
+          };
+        }),
+      }));
+    },
+    [targetImageLayer, setProjectState],
+  );
+
+  const stageLayers = useMemo<PhotoLayer[]>(() => {
+    if (!hoveredPreset || leftTab !== 'effects' || !targetImageLayer) {
+      return state.layers;
+    }
+    const targetId = targetImageLayer.id;
+    return state.layers.map((l) => {
+      if (l.id !== targetId || l.kind !== 'image') return l;
+      if (hoveredPreset.cubeLut) {
+        return {
+          ...l,
+          adjustments: { ...DEFAULT_ADJUSTMENTS },
+          activeLut: {
+            id: hoveredPreset.id,
+            name: hoveredPreset.name,
+            intensity: 100,
+            cubeLut: hoveredPreset.cubeLut,
+          },
+        };
+      }
+      return {
+        ...l,
+        adjustments: scalePhotoAdjustments(hoveredPreset.photoAdjustments, 100),
+        activeLut: {
+          id: hoveredPreset.id,
+          name: hoveredPreset.name,
+          intensity: 100,
+          cubeLut: null,
+        },
+      };
+    });
+  }, [state.layers, hoveredPreset, leftTab, targetImageLayer]);
 
   const handlePaintMaskBrushDab = useCallback(
     (u: number, v: number, r: number) => {
@@ -3059,6 +3187,7 @@ export default function PhotoPage() {
           onChangeAdjustment={handleChangeAdjustment}
           onPatchAdjustments={handlePatchAdjustments}
           onApplyColorPreset={handleApplyColorPreset}
+          onHoverColorPreset={setHoveredPreset}
           onChangeLutIntensity={handleChangeLutIntensity}
           onClearActiveLut={handleClearActiveLut}
           onImportCubeFile={(file) => void handleImportCubeFile(file)}
@@ -3069,12 +3198,19 @@ export default function PhotoPage() {
             }
           }}
           onResetAdjustments={handleResetAdjustments}
+          onUpdateSkinSmooth={handleUpdateSkinSmooth}
           selectedMaskId={activeLocalMask?.id ?? null}
           showMaskOverlay={showMaskOverlay}
           maskBrushRadius={maskBrushRadius}
-          onSelectMask={(id) => {
+          onSelectMask={(id, layerId) => {
+            if (layerId) {
+              setProjectState((prev) => ({ ...prev, selectedLayerId: layerId }));
+            }
             setSelectedMaskId(id);
-            const found = targetImageLayer?.localMasks?.find((m) => m.id === id);
+            const parentLayer = layerId
+              ? state.layers.find((l): l is ImageLayer => l.id === layerId && l.kind === 'image')
+              : targetImageLayer;
+            const found = parentLayer?.localMasks?.find((m) => m.id === id);
             if (found?.kind === 'brush') setActiveTool('mask-brush');
             else if (activeTool === 'mask-brush' || activeTool === 'mask-color-picker') {
               setActiveTool('select');
@@ -3086,6 +3222,8 @@ export default function PhotoPage() {
           onUpdateMaskAdjustment={handleUpdateLocalMaskAdjustment}
           onResetMaskAdjustments={handleResetLocalMaskAdjustments}
           onDeleteMask={handleDeleteLocalMask}
+          onReorderMasks={handleReorderLocalMasks}
+          onMoveMaskStep={handleMoveLocalMaskStep}
           onChangeMaskBrushRadius={setMaskBrushRadius}
           onToggleMaskColorPick={() =>
             setActiveTool((cur) =>
@@ -3099,7 +3237,6 @@ export default function PhotoPage() {
           onAddAdjustmentLayer={handleAddAdjustmentLayer}
           onSelectLayer={(id) => {
             setProjectState((prev) => ({ ...prev, selectedLayerId: id }));
-            setRightCollapsed(false);
           }}
           onUpdateLayer={handleUpdateLayer}
           onToggleVisibility={(id) => {
@@ -3174,7 +3311,7 @@ export default function PhotoPage() {
             transparentBackground={state.transparentBackground}
             backgroundGradient={state.backgroundGradient}
             border={state.border}
-            layers={state.layers}
+            layers={stageLayers}
             selectedLayerId={state.selectedLayerId}
             adjustments={state.adjustments}
             bypassAdjustments={showBefore}
@@ -3203,6 +3340,7 @@ export default function PhotoPage() {
             onSampleWhiteBalance={handleSampleWhiteBalance}
             onSampleMaskColor={handleSampleMaskColor}
             onPaintMaskBrushDab={handlePaintMaskBrushDab}
+            onPaintSkinSmoothDab={handlePaintSkinSmoothDab}
             onToggleSnap={() =>
               setProjectState((prev) => ({ ...prev, snapEnabled: !prev.snapEnabled }))
             }
