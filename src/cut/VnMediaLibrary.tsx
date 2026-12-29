@@ -29,7 +29,6 @@ import {
   type CaptionStyle,
   type MediaAsset,
   type OverlayClip,
-  type SplitScreenLayoutState,
   type TextClip,
   type TransitionKind,
   type VideoClip,
@@ -45,8 +44,6 @@ import {
   captureBaseFrameCanvas,
   renderTransitionThumbDataUrl,
 } from './liveEffectThumbs';
-import { SplitScreenTemplatesPanel } from './SplitScreenTemplatesPanel';
-import type { SplitScreenTemplate } from './splitScreenTemplates';
 import type { BrandKit } from '../utils/brainStore';
 import type { StockPhoto } from '../lib/stockPhotos';
 import { LazyStockPhotoPicker } from '../components/LazyStockPhotoPicker';
@@ -95,15 +92,6 @@ interface VnMediaLibraryProps {
   playhead: number;
   videoRef?: RefObject<HTMLVideoElement | null>;
   imageRef?: RefObject<HTMLImageElement | null>;
-  splitScreenLayout?: SplitScreenLayoutState | null;
-  onSelectSplitTemplate?: (template: SplitScreenTemplate) => void;
-  onUpdateSplitLayout?: (patch: Partial<SplitScreenLayoutState>) => void;
-  onClearSplitLayout?: () => void;
-  onAssignSplitSlotAsset?: (slotIndex: number, asset: MediaAsset) => void;
-  onAssignSplitSlotStock?: (slotIndex: number, stock: Stock4kClip) => void;
-  onClearSplitSlot?: (slotIndex: number) => void;
-  onSwapSplitSlots?: (slotA: number, slotB: number) => void;
-  onOpenPhotosForSplitSlot?: (slotIndex: number) => void;
   captionCues: CaptionCue[];
   captionStyle: CaptionStyle;
   captionsVisible: boolean;
@@ -162,15 +150,6 @@ export function VnMediaLibrary({
   playhead,
   videoRef,
   imageRef,
-  splitScreenLayout = null,
-  onSelectSplitTemplate,
-  onUpdateSplitLayout,
-  onClearSplitLayout,
-  onAssignSplitSlotAsset,
-  onAssignSplitSlotStock,
-  onClearSplitSlot,
-  onSwapSplitSlots,
-  onOpenPhotosForSplitSlot,
   stockPhotoTarget = 'V1',
   onChangeStockPhotoTarget,
   onSelectStockPhoto,
@@ -323,9 +302,9 @@ export function VnMediaLibrary({
       aria-label="Media and Asset Browser"
     >
       {/* ====================================================================
-          1. MEDIA / LIBRARY TAB — Reference Library | Media Pill Switcher + Search + Grid
+          1. MEDIA / TEMPLATE TAB — Reference Library | Media Pill Switcher + Search + Grid
           ==================================================================== */}
-      {activeTab === 'media' && (
+      {(activeTab === 'media' || activeTab === 'templates') && (
         <div className="cut-v2-lib-body" id="edit-media-pool-section">
           {/* Segmented Pill Switcher: Library | Media */}
           <div className="cut-v2-pill-switcher" role="tablist" aria-label="Library or My Media">
@@ -358,7 +337,7 @@ export function VnMediaLibrary({
               id="cut-media-search-input"
               type="text"
               placeholder={
-                requestedSubTab === 'templates'
+                activeTab === 'templates' || requestedSubTab === 'templates'
                   ? 'Search Templates'
                   : mediaPill === 'library'
                     ? 'Search 4K Library'
@@ -565,24 +544,6 @@ export function VnMediaLibrary({
             )}
           </div>
         </div>
-      )}
-
-      {/* ====================================================================
-          1b. TEMPLATES TAB — 30 Interactive Split-Screen & Multi-Clip Layouts
-          ==================================================================== */}
-      {activeTab === 'templates' && (
-        <SplitScreenTemplatesPanel
-          activeLayout={splitScreenLayout}
-          mediaBin={mediaBin}
-          onSelectTemplate={(tpl) => onSelectSplitTemplate?.(tpl)}
-          onUpdateLayout={(patch) => onUpdateSplitLayout?.(patch)}
-          onClearLayout={() => onClearSplitLayout?.()}
-          onAssignSlotAsset={(slotIdx, asset) => onAssignSplitSlotAsset?.(slotIdx, asset)}
-          onAssignSlotStock={(slotIdx, stock) => onAssignSplitSlotStock?.(slotIdx, stock)}
-          onClearSlot={(slotIdx) => onClearSplitSlot?.(slotIdx)}
-          onSwapSlots={(a, b) => onSwapSplitSlots?.(a, b)}
-          onOpenPhotosForSlot={onOpenPhotosForSplitSlot}
-        />
       )}
 
       {/* ====================================================================

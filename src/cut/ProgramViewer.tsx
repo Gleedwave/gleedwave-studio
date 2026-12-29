@@ -40,7 +40,6 @@ import {
   type OverlayClip,
   type ProxyQuality,
   type ReframeMode,
-  type SplitScreenLayoutState,
   type TextClip,
   type VideoClip,
   type VideoEffectId,
@@ -49,12 +48,6 @@ import {
   fmtMonitorTime,
   fmtTimecode,
 } from './types';
-import {
-  SPLIT_SCREEN_TEMPLATE_BY_ID,
-  polygonToCssClipPath,
-  polygonToSvgPoints,
-} from './splitScreenTemplates';
-import { STOCK_4K_CLIPS } from './stock4kCatalog';
 import type { CompositeLayer } from './compositing';
 import { buildLiveGradeCss } from './colorUtils';
 import { drawTextClip, ensureClipFontLoaded, measureTextClip, textScaleForWidth } from './textEngine';
@@ -92,9 +85,6 @@ interface ProgramViewerProps {
   splitWipePos?: number;
   onToggleSplitWipe?: () => void;
   onChangeSplitWipePos?: (pct: number) => void;
-  splitScreenLayout?: SplitScreenLayoutState | null;
-  onDropMediaIntoSplitSlot?: (slotIndex: number, payload: { assetId?: string; stockId?: string }) => void;
-  onClickSplitSlot?: (slotIndex: number) => void;
   proxyQuality?: ProxyQuality;
   aspectRatio?: AspectRatioPreset;
   onChangeAspectRatio?: (ratio: AspectRatioPreset) => void;
@@ -223,9 +213,6 @@ export function ProgramViewer({
   splitWipePos = 50,
   onToggleSplitWipe,
   onChangeSplitWipePos,
-  splitScreenLayout = null,
-  onDropMediaIntoSplitSlot,
-  onClickSplitSlot,
   proxyQuality = 'full',
   aspectRatio = '16:9',
   onChangeAspectRatio,
@@ -274,7 +261,6 @@ export function ProgramViewer({
     x: null,
     y: null,
   });
-  const [dragOverSlot, setDragOverSlot] = useState<number | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [reframePopoverOpen, setReframePopoverOpen] = useState(false);
 
@@ -1108,136 +1094,6 @@ export function ProgramViewer({
                 </div>
               </>
             )}
-
-            {/* Active Split-Screen Multi-Slot Container (CSS polygon masks matching Canvas 2D export 1:1) */}
-            {splitScreenLayout && (() => {
-              const tpl = SPLIT_SCREEN_TEMPLATE_BY_ID[splitScreenLayout.templateId];
-              if (!tpl) return null;
-              return (
-                <div
-                  id="cut-split-screen-stage"
-                  className="cut-split-screen-stage"
-                  style={{ background: splitScreenLayout.borderColor || '#0f172a' }}
-                >
-                  {tpl.slots.map((slotDef) => {
-                    const slotMedia = splitScreenLayout.slots.find(
-                      (s) => s.slotIndex === slotDef.index,
-                    );
-                    const asset = slotMedia?.mediaId
-                      ? mediaBinById?.get(slotMedia.mediaId) ?? null
-                      : null;
-                    const stockClip =
-                      !asset && slotMedia?.mediaId?.startsWith('stock:')
-                        ? STOCK_4K_CLIPS.find(
-                            (c) => c.id === slotMedia.mediaId!.slice('stock:'.length),
-                          ) ?? null
-                        : null;
-                    const slotVideoUrl =
-                      asset && asset.kind !== 'image'
-                        ? asset.url
-                        : stockClip?.videoUrl ?? null;
-                    const slotPosterUrl =
-                      asset?.thumbnails?.[0] ??
-                      slotMedia?.posterUrl ??
-                      stockClip?.posterUrl;
-                    const isFilled = Boolean(asset || stockClip || slotMedia?.posterUrl);
-                    const clipPath = polygonToCssClipPath(slotDef.polygon);
-                    const isOver = dragOverSlot === slotDef.index;
-                    return (
-                      <div
-                        key={slotDef.index}
-                        id={`cut-split-canvas-slot-${slotDef.index}`}
-                        className={`cut-split-canvas-slot ${isFilled ? 'filled' : 'empty'} ${isOver ? 'drag-over' : ''}`}
-                        style={{ clipPath }}
-                        onDragOver={(e) => {
-                          e.preventDefault();
-                          if (dragOverSlot !== slotDef.index) setDragOverSlot(slotDef.index);
-                        }}
-                        onDragLeave={() => setDragOverSlot(null)}
-                        onDrop={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          setDragOverSlot(null);
-                          const assetId = e.dataTransfer.getData('text/gleedwave-asset-id');
-                          const stockId = e.dataTransfer.getData('text/gleedwave-stock4k-id');
-                          if ((assetId || stockId) && onDropMediaIntoSplitSlot) {
-                            onDropMediaIntoSplitSlot(slotDef.index, {
-                              assetId: assetId || undefined,
-                              stockId: stockId || undefined,
-                            });
-                          }
-                        }}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onClickSplitSlot?.(slotDef.index);
-                        }}
-                        title={`Slot ${slotDef.index} — Drop video/photo or click to fill`}
-                      >
-                        <div
-                          className="cut-split-slot-content"
-                          style={{
-                            left: `${slotDef.bounds.x}%`,
-                            top: `${slotDef.bounds.y}%`,
-                            width: `${slotDef.bounds.w}%`,
-                            height: `${slotDef.bounds.h}%`,
-                          }}
-                        >
-                          {slotVideoUrl ? (
-                            <SplitScreenSlotVideo
-                              src={slotVideoUrl}
-                              posterUrl={slotPosterUrl}
-                              crossOrigin={stockClip ? 'anonymous' : undefined}
-                              playhead={playhead}
-                              shuttleRate={shuttleRate}
-                            />
-                          ) : asset && asset.kind === 'image' ? (
-                            <img
-                              src={asset.url}
-                              alt={asset.name}
-                              className="cut-split-slot-media"
-                              draggable={false}
-                            />
-                          ) : slotMedia?.posterUrl ? (
-                            <img
-                              src={slotMedia.posterUrl}
-                              alt={slotMedia.name || `Slot ${slotDef.index}`}
-                              className="cut-split-slot-media"
-                              crossOrigin="anonymous"
-                              draggable={false}
-                            />
-                          ) : (
-                            <div className="cut-split-slot-placeholder">
-                              <span className="cut-split-slot-badge mono">{slotDef.index}</span>
-                              <span>Drop Video / Photo {slotDef.index}</span>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                  {/* Crisp SVG border lines matching borderWidth & borderColor */}
-                  {splitScreenLayout.borderWidth > 0 && (
-                    <svg
-                      viewBox="0 0 100 100"
-                      preserveAspectRatio="none"
-                      className="cut-split-border-svg"
-                      aria-hidden="true"
-                    >
-                      {tpl.slots.map((slotDef) => (
-                        <polygon
-                          key={slotDef.index}
-                          points={polygonToSvgPoints(slotDef.polygon, 100, 100)}
-                          fill="none"
-                          stroke={splitScreenLayout.borderColor || '#0f172a'}
-                          strokeWidth={(splitScreenLayout.borderWidth / 720) * 100 * 1.4}
-                          vectorEffect="non-scaling-stroke"
-                        />
-                      ))}
-                    </svg>
-                  )}
-                </div>
-              );
-            })()}
 
             {/* Multi-lane compositing: lanes below V1 (z 1) and above V1 (z 12), ordered by timeline track order */}
             {[true, false].map((below) => {
@@ -2155,147 +2011,6 @@ export function ProgramViewer({
         </div>
       )}
     </section>
-  );
-}
-
-
-/**
- * Live <video> element for a Split-Screen template slot.
- * Calls play()/pause() on transport transitions instead of relying on the
- * static `autoPlay` attribute, and only corrects currentTime when paused,
- * scrubbing, or when playback drift exceeds 0.25s (avoiding per-frame
- * decode-thrashing).
- */
-function SplitScreenSlotVideo({
-  src,
-  posterUrl,
-  crossOrigin,
-  playhead,
-  shuttleRate,
-}: {
-  src: string;
-  posterUrl?: string;
-  crossOrigin?: 'anonymous' | 'use-credentials';
-  playhead: number;
-  shuttleRate: number;
-}) {
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const playPendingRef = useRef(false);
-  const stateRef = useRef({ playhead, shuttleRate });
-  useEffect(() => {
-    stateRef.current = { playhead, shuttleRate };
-  }, [playhead, shuttleRate]);
-
-  const computeSync = (el: HTMLVideoElement, time: number) => {
-    const dur = el.duration;
-    const hasFiniteDur = Number.isFinite(dur) && dur > 0.05;
-    const target = hasFiniteDur ? ((time % dur) + dur) % dur : Math.max(0, time);
-    let drift = Math.abs(el.currentTime - target);
-    if (hasFiniteDur && drift > dur / 2) {
-      drift = dur - drift;
-    }
-    return { target, drift };
-  };
-
-  const startPlay = (el: HTMLVideoElement) => {
-    if (!el.paused || playPendingRef.current) return;
-    playPendingRef.current = true;
-    const promise = el.play();
-    if (promise && typeof promise.then === 'function') {
-      void promise
-        .catch(() => {})
-        .finally(() => {
-          playPendingRef.current = false;
-        });
-    } else {
-      playPendingRef.current = false;
-    }
-  };
-
-  // Attach metadata/readiness listeners once per src so remote or newly-dropped
-  // videos sync and begin playing as soon as metadata arrives.
-  useEffect(() => {
-    const el = videoRef.current;
-    if (!el) return;
-    playPendingRef.current = false;
-
-    const handleReady = () => {
-      const { playhead: curPlayhead, shuttleRate: curRate } = stateRef.current;
-      const { target, drift } = computeSync(el, curPlayhead);
-      if (el.readyState >= 1 && !el.seeking) {
-        const threshold = curRate > 0 ? 0.25 : 0.03;
-        if (drift > threshold) {
-          try {
-            el.currentTime = target;
-          } catch {
-            // metadata not seekable yet
-          }
-        }
-      }
-      if (curRate > 0) {
-        const rate = Math.max(0.25, Math.min(4, curRate));
-        if (el.playbackRate !== rate) el.playbackRate = rate;
-        startPlay(el);
-      } else if (!el.paused) {
-        el.pause();
-      }
-    };
-
-    el.addEventListener('loadedmetadata', handleReady);
-    el.addEventListener('canplay', handleReady);
-    return () => {
-      el.removeEventListener('loadedmetadata', handleReady);
-      el.removeEventListener('canplay', handleReady);
-      if (!el.paused) el.pause();
-      playPendingRef.current = false;
-    };
-  }, [src]);
-
-  // Sync play/pause, playbackRate, and drift/scrub seeking to timeline state.
-  useEffect(() => {
-    const el = videoRef.current;
-    if (!el) return;
-
-    const { target, drift } = computeSync(el, playhead);
-
-    if (shuttleRate > 0) {
-      const rate = Math.max(0.25, Math.min(4, shuttleRate));
-      if (el.playbackRate !== rate) el.playbackRate = rate;
-      if (el.readyState >= 1 && !el.seeking && drift > 0.25) {
-        try {
-          el.currentTime = target;
-        } catch {
-          // ignore while loading
-        }
-      }
-      startPlay(el);
-    } else {
-      if (!el.paused) {
-        el.pause();
-      }
-      playPendingRef.current = false;
-      if (el.readyState >= 1 && !el.seeking && drift > 0.03) {
-        try {
-          el.currentTime = target;
-        } catch {
-          // ignore while loading
-        }
-      }
-    }
-  }, [src, playhead, shuttleRate]);
-
-  return (
-    <video
-      ref={videoRef}
-      src={src}
-      poster={posterUrl}
-      crossOrigin={crossOrigin}
-      className="cut-split-slot-media"
-      muted
-      loop
-      playsInline
-      preload="auto"
-    />
   );
 }
 

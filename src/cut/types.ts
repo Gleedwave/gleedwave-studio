@@ -509,26 +509,6 @@ export interface TextBackgroundSpec {
   padY?: number; // px at 720p ref (default 14)
 }
 
-export interface SplitScreenSlotMedia {
-  slotIndex: number; // 1-based
-  mediaId: string | null;
-  name?: string;
-  kind?: 'video' | 'image';
-  posterUrl?: string;
-  zoom?: number;
-  offsetX?: number;
-  offsetY?: number;
-}
-
-export interface SplitScreenLayoutState {
-  templateId: string;
-  borderWidth: number; // 0 .. 16 px
-  borderColor: string;
-  slots: SplitScreenSlotMedia[];
-  start: number;
-  duration: number;
-}
-
 export interface OverlayClip {
   id: string;
   track: 'O1';
@@ -655,7 +635,6 @@ export interface CutPersistedState {
   reframeMode: ReframeMode;
   reframeFocusX: number; // 0..100 (%)
   reframeFocusY: number; // 0..100 (%)
-  splitScreen?: SplitScreenLayoutState | null;
   v2Visible?: boolean;
   t1Visible: boolean;
   t1Clips: TextClip[];
@@ -1515,10 +1494,6 @@ export function normalizeCutPersistedState(raw: unknown): CutPersistedState {
       0,
       Math.min(100, asFiniteNumber(r.reframeFocusY, DEFAULT_CUT_PERSISTED_STATE.reframeFocusY)),
     ),
-    splitScreen:
-      r.splitScreen && typeof r.splitScreen === 'object'
-        ? (r.splitScreen as SplitScreenLayoutState)
-        : null,
     v2Visible: asBoolean(r.v2Visible, true),
     t1Visible: asBoolean(r.t1Visible, DEFAULT_CUT_PERSISTED_STATE.t1Visible),
     t1Clips,

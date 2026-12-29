@@ -129,7 +129,7 @@ const CUT_FILTER_THUMB_PRESETS: {
   { id: 'art', label: 'Art', category: 'live', patch: { vibrance: 32, contrast: 122, saturation: 124, sharpen: 20 } },
   { id: 'blue', label: 'Blue', category: 'live', patch: { temperature: -38, contrast: 114, saturation: 90, shadows: -10 } },
   { id: 'food', label: 'Food', category: 'food-travel', patch: { temperature: 22, saturation: 128, contrast: 110, sharpen: 15 } },
-  { id: 'warm', label: 'Warm', category: 'food-travel', patch: { temperature: 34, tint: 10, contrast: 116, saturation: 115 } },
+  { id: 'warn', label: 'Warn', category: 'food-travel', patch: { temperature: 34, tint: 10, contrast: 116, saturation: 115 } },
 ];
 
 const RIGHT_RAIL_ITEMS: { id: RightRailTabId; label: string; Icon: typeof Palette }[] = [
@@ -246,10 +246,12 @@ export function VnInspectorPanel({
   const [liveFrameUrl, setLiveFrameUrl] = useState<string | null>(null);
   const [liveFxThumbs, setLiveFxThumbs] = useState<Record<string, string>>({});
   const [scopeMode, setScopeMode] = useState<ScopeMode>('waveform');
+  const [wbSwatchHex, setWbSwatchHex] = useState<string>('#ffffff');
   const [openGroups, setOpenGroups] = useState({
     wb: true,
     tone: true,
     creative: true,
+    filters: true,
     proColor: false,
     scopes: false,
     wheels: false,
@@ -571,6 +573,37 @@ export function VnInspectorPanel({
                   </div>
                   {openGroups.wb && (
                     <div className="cut-v2-sec-body">
+                      <div className="cut-v2-slider-row cut-v2-wb-color-row">
+                        <span>Color</span>
+                        <label className="cut-v2-wb-picker" title="Pick white balance target color">
+                          <Pipette size={13} />
+                          <span
+                            className="cut-v2-wb-swatch"
+                            style={{ backgroundColor: wbSwatchHex }}
+                            aria-hidden="true"
+                          />
+                          <input
+                            id="cut-wb-color-input"
+                            type="color"
+                            value={wbSwatchHex}
+                            aria-label="White balance color"
+                            onChange={(e) => {
+                              const hex = e.target.value;
+                              setWbSwatchHex(hex);
+                              if (!activeV1) return;
+                              const r = parseInt(hex.slice(1, 3), 16);
+                              const g = parseInt(hex.slice(3, 5), 16);
+                              const b = parseInt(hex.slice(5, 7), 16);
+                              const temp = Math.max(-100, Math.min(100, Math.round(((r - b) / 255) * 100)));
+                              const tint = Math.max(
+                                -100,
+                                Math.min(100, Math.round((((r + b) / 2 - g) / 255) * 100)),
+                              );
+                              onPatchV1Color(activeV1.id, { temperature: temp, tint });
+                            }}
+                          />
+                        </label>
+                      </div>
                       <label className="cut-v2-slider-row">
                         <span>Temperature</span>
                         <input
@@ -764,6 +797,95 @@ export function VnInspectorPanel({
                         />
                         <span className="cut-v2-num-box mono">{Math.round((activeV1?.opacity ?? 1) * 100)}</span>
                       </label>
+                    </div>
+                  )}
+                </section>
+
+                {/* Filters (3x3 live thumbnail preview grid) */}
+                <section className="cut-v2-sec" id="cut-adjust-filters-section">
+                  <div className="cut-v2-sec-head">
+                    <button
+                      type="button"
+                      className="cut-v2-sec-title"
+                      onClick={() => toggleGroup('filters')}
+                    >
+                      <span>Filters</span>
+                    </button>
+                    <div className="cut-v2-sec-actions">
+                      <button
+                        type="button"
+                        className="cut-v2-sec-reset-txt"
+                        onClick={() => {
+                          setActiveFilterId('none');
+                          if (activeV1) {
+                            onPatchV1Color(activeV1.id, { ...DEFAULT_COLOR_GRADE });
+                            onPatchV1(activeV1.id, { colorPresetId: null, colorPresetIntensity: 100 }, true);
+                          }
+                        }}
+                      >
+                        Reset
+                      </button>
+                      <button
+                        type="button"
+                        className="cut-v2-sec-chev"
+                        aria-label="Toggle Filters"
+                        onClick={() => toggleGroup('filters')}
+                      >
+                        {openGroups.filters ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                      </button>
+                    </div>
+                  </div>
+                  {openGroups.filters && (
+                    <div className="cut-v2-sec-body">
+                      <div
+                        className="cut-v2-filter-grid"
+                        role="listbox"
+                        aria-label="Quick Color Filters"
+                      >
+                        {CUT_FILTER_THUMB_PRESETS.map((preset) => {
+                          const css = filterCssMap[preset.id];
+                          const isActive =
+                            activeFilterId === preset.id ||
+                            (preset.id === 'none' && !activeV1?.colorPresetId && activeFilterId === 'none') ||
+                            activeV1?.colorPresetId === preset.id;
+                          return (
+                            <button
+                              key={preset.id}
+                              id={`cut-adjust-filter-${preset.id}`}
+                              type="button"
+                              role="option"
+                              aria-selected={isActive}
+                              className={`cut-v2-filter-thumb ${isActive ? 'active' : ''}`}
+                              onClick={() =>
+                                applyUnifiedFilter({
+                                  id: preset.id,
+                                  label: preset.label,
+                                  category: preset.category,
+                                  patch: preset.patch,
+                                })
+                              }
+                            >
+                              <span className="cut-v2-filter-frame">
+                                {filterThumbSrc ? (
+                                  <img
+                                    src={filterThumbSrc}
+                                    alt={preset.label}
+                                    crossOrigin="anonymous"
+                                    draggable={false}
+                                    style={{ filter: css?.filter }}
+                                  />
+                                ) : (
+                                  <span
+                                    className="cut-v2-filter-swatch"
+                                    style={{ filter: css?.filter }}
+                                  />
+                                )}
+                              </span>
+                              <span className="cut-v2-filter-lbl">{preset.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
                   )}
                 </section>

@@ -24,7 +24,6 @@ import {
   evaluateDuckingGainAtTime,
 } from './openReelEngines';
 import { drawOverlayClip, loadOverlayImage } from './overlayRender';
-import { SPLIT_SCREEN_TEMPLATE_BY_ID } from './splitScreenTemplates';
 import type { CaptionCue, CaptionStyle } from './srtUtils';
 import { drawTextClip, ensureClipFontLoaded, textScaleForWidth } from './textEngine';
 import {
@@ -37,7 +36,6 @@ import {
   type MediaAsset,
   type OverlayClip,
   type ReframeMode,
-  type SplitScreenLayoutState,
   type TextClip,
   type VideoClip,
 } from './types';
@@ -59,7 +57,6 @@ export interface MediaBunnyExportArgs {
   captionCues: CaptionCue[];
   captionStyle: CaptionStyle;
   captionsVisible: boolean;
-  splitScreen?: SplitScreenLayoutState | null;
   reframeMode: ReframeMode;
   inPoint?: number | null;
   outPoint?: number | null;
@@ -489,9 +486,6 @@ export async function exportTimelineWithMediaBunny(
   const neededIds = new Set<string>();
   args.v1Clips.forEach((c) => neededIds.add(c.mediaId));
   args.v2Clips.forEach((c) => neededIds.add(c.mediaId));
-  args.splitScreen?.slots.forEach((s) => {
-    if (s.mediaId) neededIds.add(s.mediaId);
-  });
 
   for (const id of neededIds) {
     const asset = args.mediaBin.get(id);
@@ -553,52 +547,6 @@ export async function exportTimelineWithMediaBunny(
       ctx.fillRect(0, 0, outW, outH);
       ctx.restore();
 
-      // Split-Screen template rendering (when active)
-      const splitTpl = args.splitScreen
-        ? SPLIT_SCREEN_TEMPLATE_BY_ID[args.splitScreen.templateId] ?? null
-        : null;
-      if (args.splitScreen && splitTpl) {
-        ctx.save();
-        ctx.fillStyle = args.splitScreen.borderColor || '#0f172a';
-        ctx.fillRect(0, 0, outW, outH);
-        for (const slot of splitTpl.slots) {
-          const slotMedia = args.splitScreen.slots.find((s) => s.slotIndex === slot.index);
-          const el = slotMedia?.mediaId ? loadedMedia.get(slotMedia.mediaId) : null;
-          if (!el) continue;
-          if (el instanceof HTMLVideoElement) {
-            await seekVideoElement(el, absTime % Math.max(0.5, el.duration || 10));
-          }
-          ctx.save();
-          ctx.beginPath();
-          slot.polygon.forEach(([px, py], idx) => {
-            const x = (px / 100) * outW;
-            const y = (py / 100) * outH;
-            if (idx === 0) ctx.moveTo(x, y);
-            else ctx.lineTo(x, y);
-          });
-          ctx.closePath();
-          ctx.clip();
-          drawFittedMedia(ctx, el, outW, outH, 'fill');
-          ctx.restore();
-        }
-        if (args.splitScreen.borderWidth > 0) {
-          ctx.strokeStyle = args.splitScreen.borderColor || '#0f172a';
-          ctx.lineWidth = Math.max(1, (args.splitScreen.borderWidth / 720) * outH);
-          for (const slot of splitTpl.slots) {
-            ctx.beginPath();
-            slot.polygon.forEach(([px, py], idx) => {
-              const x = (px / 100) * outW;
-              const y = (py / 100) * outH;
-              if (idx === 0) ctx.moveTo(x, y);
-              else ctx.lineTo(x, y);
-            });
-            ctx.closePath();
-            ctx.stroke();
-          }
-        }
-        ctx.restore();
-      }
-
       // Composite all visual lanes bottom → top
       for (const lane of stack) {
         if (!isLaneVisible(lane, vis)) continue;
@@ -610,7 +558,6 @@ export async function exportTimelineWithMediaBunny(
         if (lane.kind === 'video') {
           for (const raw of clips) {
             const clip = raw as VideoClip;
-            if (args.splitScreen && lane.id === 'V1') continue;
             const el = loadedMedia.get(clip.mediaId);
             if (!el) continue;
 
