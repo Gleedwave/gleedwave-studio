@@ -18,13 +18,15 @@ import {
 } from 'lucide-react';
 import type { Keyframe, Transform } from '../cut-v2/core/schema.ts';
 import { evaluateTransform } from '../cut-v2/compositor/keyframes.ts';
-import { DEFAULT_CHROMA_KEY, applyChromaKey } from '../cut-v2/compositor/chromaKey.ts';
+import { DEFAULT_CHROMA_KEY } from '../cut-v2/compositor/chromaKey.ts';
 import type { ChromaKeyParams } from '../cut-v2/compositor/chromaKey.ts';
 import { applyMask } from '../cut-v2/compositor/masks.ts';
 import type { MaskParams, MaskShape } from '../cut-v2/compositor/masks.ts';
+import { createWebGLRenderer } from '../cut-v2/compositor/webglRenderer.ts';
+import type { VideoFrameRenderer } from '../cut-v2/compositor/webglRenderer.ts';
 import { parseCubeLut } from '../cut-v2/color/lutParser.ts';
 import type { ParsedLut } from '../cut-v2/color/lutParser.ts';
-import { DEFAULT_COLOR_GRADE, applyColorGrade } from '../cut-v2/color/colorPipeline.ts';
+import { DEFAULT_COLOR_GRADE } from '../cut-v2/color/colorPipeline.ts';
 import type { ColorGrade } from '../cut-v2/color/colorPipeline.ts';
 import { computeVideoScopes } from '../cut-v2/color/scopes.ts';
 import type { VideoScopesResult } from '../cut-v2/color/scopes.ts';
@@ -217,22 +219,12 @@ function buildMaskShape(shapeType: MaskShapeType): MaskShape {
   }
 }
 
-function drawCheckerboard(ctx: CanvasRenderingContext2D, w: number, h: number, cell = 12): void {
-  ctx.fillStyle = '#09090b';
-  ctx.fillRect(0, 0, w, h);
-  ctx.fillStyle = '#18181f';
-  for (let y = 0; y < h; y += cell) {
-    const rowShift = (Math.floor(y / cell) % 2) * cell;
-    for (let x = rowShift; x < w; x += cell * 2) {
-      ctx.fillRect(x, y, cell, cell);
-    }
-  }
-}
-
 export function CutV2Page() {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const offscreenCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const scopeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const rendererRef = useRef<VideoFrameRenderer | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -240,6 +232,7 @@ export function CutV2Page() {
   const audioCtxRef = useRef<AudioContext | null>(null);
   const stripNodesRef = useRef<ChannelStripNodes | null>(null);
 
+  const [rendererBackend, setRendererBackend] = useState<'webgl2' | 'canvas2d'>('canvas2d');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('color');
@@ -470,82 +463,107 @@ export function CutV2Page() {
     return () => cancelAnimationFrame(rafId);
   }, [isPlaying, durationMs, mediaKind]);
 
-  // Render preview canvas with optional offscreen VFX (chromaKey -> mask), evaluated transform, colorPipeline, and scopes
+  // Initialize WebGL2 renderer (with automatic Canvas2D fallback) and dispose cleanly on unmount
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return;
-
-    const drawSourceClip = (targetCtx: CanvasRenderingContext2D) => {
-      if (mediaKind === 'video' && videoRef.current && videoRef.current.readyState >= 2) {
-        targetCtx.drawImage(videoRef.current, 0, 0, PREVIEW_W, PREVIEW_H);
-      } else if (mediaKind === 'image' && imageRef.current && imageRef.current.complete) {
-        targetCtx.drawImage(imageRef.current, 0, 0, PREVIEW_W, PREVIEW_H);
-      } else {
-        drawProceduralDemoFrame(targetCtx, PREVIEW_W, PREVIEW_H, playheadMs);
-      }
+    const renderer = createWebGLRenderer(canvas);
+    renderer.resize(PREVIEW_W, PREVIEW_H);
+    rendererRef.current = renderer;
+    setRendererBackend(renderer.backend);
+    return () => {
+      renderer.dispose();
+      rendererRef.current = null;
     };
+  }, []);
 
-    const hasVfx = chromaKey.enabled || maskEnabled;
+  // Upload parsed .cube LUT to TEXTURE_3D whenever the active LUT changes
+  useEffect(() => {
+    rendererRef.current?.setLut(activeLut);
+  }, [activeLut, rendererBackend]);
 
-    ctx.save();
-    if (hasVfx) {
-      drawCheckerboard(ctx, PREVIEW_W, PREVIEW_H);
+  // Render active frame through single-pass WebGL2 (or Canvas2D fallback) + live scopes
+  useEffect(() => {
+    const previewCanvas = canvasRef.current;
+    const renderer = rendererRef.current;
+    if (!previewCanvas || !renderer) return;
+
+    // Stage active clip + keyframed transform onto a reusable 2D canvas
+    let srcCanvas = offscreenCanvasRef.current;
+    if (!srcCanvas) {
+      srcCanvas = document.createElement('canvas');
+      srcCanvas.width = PREVIEW_W;
+      srcCanvas.height = PREVIEW_H;
+      offscreenCanvasRef.current = srcCanvas;
+    }
+    const srcCtx = srcCanvas.getContext('2d', { willReadFrequently: true });
+    if (!srcCtx) return;
+
+    srcCtx.save();
+    srcCtx.clearRect(0, 0, PREVIEW_W, PREVIEW_H);
+    srcCtx.translate(PREVIEW_W / 2 + evaluatedTransform.x, PREVIEW_H / 2 + evaluatedTransform.y);
+    srcCtx.rotate((evaluatedTransform.rotation * Math.PI) / 180);
+    srcCtx.scale(evaluatedTransform.scaleX, evaluatedTransform.scaleY);
+    srcCtx.globalAlpha = evaluatedTransform.opacity;
+    srcCtx.translate(-PREVIEW_W / 2, -PREVIEW_H / 2);
+
+    if (mediaKind === 'video' && videoRef.current && videoRef.current.readyState >= 2) {
+      srcCtx.drawImage(videoRef.current, 0, 0, PREVIEW_W, PREVIEW_H);
+    } else if (mediaKind === 'image' && imageRef.current && imageRef.current.complete) {
+      srcCtx.drawImage(imageRef.current, 0, 0, PREVIEW_W, PREVIEW_H);
     } else {
-      ctx.fillStyle = '#09090b';
-      ctx.fillRect(0, 0, PREVIEW_W, PREVIEW_H);
+      drawProceduralDemoFrame(srcCtx, PREVIEW_W, PREVIEW_H, playheadMs);
+    }
+    srcCtx.restore();
+
+    // Polygon masks fall back to CPU SDF masking since the WebGL2 shader handles rect/ellipse
+    const isPolygonMask = maskEnabled && maskShapeType === 'polygon';
+    if (isPolygonMask) {
+      const stagedFrame = srcCtx.getImageData(0, 0, PREVIEW_W, PREVIEW_H);
+      applyMask(stagedFrame, maskParams, { inPlace: true });
+      srcCtx.putImageData(stagedFrame, 0, 0);
     }
 
-    // Apply keyframed transform around frame center
-    ctx.translate(PREVIEW_W / 2 + evaluatedTransform.x, PREVIEW_H / 2 + evaluatedTransform.y);
-    ctx.rotate((evaluatedTransform.rotation * Math.PI) / 180);
-    ctx.scale(evaluatedTransform.scaleX, evaluatedTransform.scaleY);
-    ctx.globalAlpha = evaluatedTransform.opacity;
-    ctx.translate(-PREVIEW_W / 2, -PREVIEW_H / 2);
-
-    if (hasVfx) {
-      // Reuse a single offscreen canvas buffer for chroma key -> mask pixel pass
-      let offCanvas = offscreenCanvasRef.current;
-      if (!offCanvas) {
-        offCanvas = document.createElement('canvas');
-        offCanvas.width = PREVIEW_W;
-        offCanvas.height = PREVIEW_H;
-        offscreenCanvasRef.current = offCanvas;
-      }
-      const offCtx = offCanvas.getContext('2d', { willReadFrequently: true });
-      if (offCtx) {
-        offCtx.clearRect(0, 0, PREVIEW_W, PREVIEW_H);
-        drawSourceClip(offCtx);
-        const clipFrame = offCtx.getImageData(0, 0, PREVIEW_W, PREVIEW_H);
-        if (chromaKey.enabled) {
-          applyChromaKey(clipFrame, chromaKey, { inPlace: true });
-        }
-        if (maskEnabled) {
-          applyMask(clipFrame, maskParams, { inPlace: true });
-        }
-        offCtx.putImageData(clipFrame, 0, 0);
-        ctx.drawImage(offCanvas, 0, 0);
-      }
-    } else {
-      // Fast path: skip offscreen buffer & pixel pass completely when VFX are disabled
-      drawSourceClip(ctx);
-    }
-    ctx.restore();
-
-    // Run CPU colorPipeline + scopes
-    const frame = ctx.getImageData(0, 0, PREVIEW_W, PREVIEW_H);
-    applyColorGrade(frame, effectiveGrade, { inPlace: true });
-    ctx.putImageData(frame, 0, 0);
-
-    const nextScopes = computeVideoScopes(frame, {
-      waveformWidth: 96,
-      waveformBins: 48,
-      vectorscopeSize: 64,
-      maxSamplePixels: 16_384,
+    // Single-pass GPU render: Chroma Key -> SDF Mask -> Exposure -> WB/Tint -> LGG -> Saturation -> 3D LUT
+    renderer.render(srcCanvas, {
+      grade: effectiveGrade,
+      chromaKey,
+      mask: maskEnabled && !isPolygonMask ? maskParams : null,
     });
-    setScopes(nextScopes);
-  }, [playheadMs, mediaKind, evaluatedTransform, effectiveGrade, chromaKey, maskEnabled, maskParams]);
+
+    // Downsample rendered output for live scopes without full-res readback
+    let scopeCanvas = scopeCanvasRef.current;
+    if (!scopeCanvas) {
+      scopeCanvas = document.createElement('canvas');
+      scopeCanvas.width = 160;
+      scopeCanvas.height = 90;
+      scopeCanvasRef.current = scopeCanvas;
+    }
+    const scopeCtx = scopeCanvas.getContext('2d', { willReadFrequently: true });
+    if (scopeCtx) {
+      scopeCtx.clearRect(0, 0, 160, 90);
+      scopeCtx.drawImage(previewCanvas, 0, 0, 160, 90);
+      const scopeFrame = scopeCtx.getImageData(0, 0, 160, 90);
+      setScopes(
+        computeVideoScopes(scopeFrame, {
+          waveformWidth: 96,
+          waveformBins: 48,
+          vectorscopeSize: 64,
+          maxSamplePixels: 14_400,
+        })
+      );
+    }
+  }, [
+    playheadMs,
+    mediaKind,
+    evaluatedTransform,
+    effectiveGrade,
+    chromaKey,
+    maskEnabled,
+    maskShapeType,
+    maskParams,
+    rendererBackend,
+  ]);
 
   // Scrubbing video element when paused
   const handleScrub = (ms: number) => {
@@ -854,8 +872,36 @@ export function CutV2Page() {
                 flexWrap: 'wrap',
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <span style={{ fontSize: 12, fontWeight: 600, color: '#e2e8f0' }}>{mediaName}</span>
+                <span
+                  data-testid="renderer-backend-badge"
+                  title={
+                    rendererBackend === 'webgl2'
+                      ? 'Single-pass WebGL2 GPU renderer active'
+                      : 'Canvas2D CPU fallback renderer active'
+                  }
+                  style={{
+                    fontSize: 10,
+                    fontWeight: 700,
+                    letterSpacing: '0.05em',
+                    textTransform: 'uppercase',
+                    padding: '2px 7px',
+                    borderRadius: 999,
+                    border: '1px solid',
+                    borderColor:
+                      rendererBackend === 'webgl2'
+                        ? 'rgba(52, 211, 153, 0.45)'
+                        : 'rgba(251, 191, 36, 0.45)',
+                    background:
+                      rendererBackend === 'webgl2'
+                        ? 'rgba(16, 185, 129, 0.14)'
+                        : 'rgba(245, 158, 11, 0.14)',
+                    color: rendererBackend === 'webgl2' ? '#6ee7b7' : '#fcd34d',
+                  }}
+                >
+                  {rendererBackend === 'webgl2' ? 'WebGL2' : 'CPU'}
+                </span>
                 <span style={{ fontSize: 11, color: '#64748b' }}>
                   Scale {evaluatedTransform.scaleX.toFixed(2)}x · Rot {evaluatedTransform.rotation.toFixed(1)}°
                 </span>
@@ -887,7 +933,10 @@ export function CutV2Page() {
                 position: 'relative',
                 width: '100%',
                 aspectRatio: '16 / 9',
-                background: '#09090b',
+                background:
+                  chromaKey.enabled || maskEnabled
+                    ? 'repeating-conic-gradient(#18181f 0% 25%, #09090b 0% 50%) 50% / 20px 20px'
+                    : '#09090b',
                 borderRadius: 10,
                 border: '1px solid #1f2430',
                 overflow: 'hidden',
