@@ -27,6 +27,8 @@ import {
   MonitorSmartphone,
   Wand2,
   Crown,
+  FileText,
+  LayoutGrid,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import {
@@ -328,14 +330,17 @@ export function LeftAssetRail({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
 
-  const { designCategories, designFormats } = useMemo(() => {
+  const { designCategories, designFormats, designCategoryCounts } = useMemo(() => {
     const presentSet = new Set<string>();
     const formatSet = new Set<string>();
+    const counts = new Map<string, number>();
     for (const entry of catalogEntries) {
       presentSet.add(entry.category);
+      counts.set(entry.category, (counts.get(entry.category) ?? 0) + 1);
       const ratio = entry.aspectRatio || entry.aspect_ratio;
       if (ratio) formatSet.add(ratio);
     }
+    counts.set('All', catalogEntries.length);
     const corePresent = CORE_TEMPLATE_CATEGORIES.filter((c) => presentSet.has(c));
     const extras = [...presentSet]
       .filter((c) => c !== 'All' && !(CORE_TEMPLATE_CATEGORIES as readonly string[]).includes(c))
@@ -347,7 +352,7 @@ export function LeftAssetRail({
       ...PREFERRED_FORMATS.filter((f) => formatSet.has(f)),
       ...[...formatSet].filter((f) => !(PREFERRED_FORMATS as readonly string[]).includes(f)).sort(),
     ];
-    return { designCategories: cats, designFormats: fmts };
+    return { designCategories: cats, designFormats: fmts, designCategoryCounts: counts };
   }, [catalogEntries]);
 
   const filteredCatalog = useMemo(
@@ -490,14 +495,32 @@ export function LeftAssetRail({
                   />
                 </div>
 
-                <div className="cnv-pill-row">
+                <div className="cnv-pill-row" role="tablist" aria-label="Template categories">
                   {designCategories.map((cat) => {
                     const slug = cat.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+                    const CatIcon =
+                      cat === 'All'
+                        ? LayoutTemplate
+                        : cat === 'Logos'
+                          ? Sparkles
+                          : cat === 'Flyers & Signs' || cat === 'Flyer / Poster' || cat === 'Resume / CV'
+                            ? FileText
+                            : cat === 'Collages'
+                              ? LayoutGrid
+                              : cat === 'YouTube Thumbnail'
+                                ? Film
+                                : cat === 'Instagram Post' || cat === 'Instagram/TikTok Story'
+                                  ? ImageIcon
+                                  : Shapes;
+                    const count = designCategoryCounts.get(cat);
                     return (
                       <button
                         key={cat}
                         id={`canvas-cat-${slug}`}
                         type="button"
+                        role="tab"
+                        aria-selected={tplCategory === cat}
+                        data-category={cat}
                         className={`cnv-filter-pill ${tplCategory === cat ? 'active' : ''}`}
                         onClick={() => {
                           userOverrodeCatRef.current = true;
@@ -506,7 +529,11 @@ export function LeftAssetRail({
                           onTemplateCategoryChange?.(cat);
                         }}
                       >
+                        <CatIcon size={12} aria-hidden="true" />
                         <span>{cat}</span>
+                        {typeof count === 'number' && count > 0 && (
+                          <span className="cnv-filter-pill-count">({count})</span>
+                        )}
                       </button>
                     );
                   })}

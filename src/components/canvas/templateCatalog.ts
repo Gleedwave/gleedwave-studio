@@ -25,6 +25,9 @@ export const TEMPLATES_BASE_URL =
     .replace(/\/+$/, '') || DEFAULT_PUBLIC_R2_BASE;
 
 export const CORE_TEMPLATE_CATEGORIES = [
+  'Logos',
+  'Flyers & Signs',
+  'Collages',
   'Instagram Post',
   'Instagram/TikTok Story',
   'YouTube Thumbnail',
@@ -72,6 +75,7 @@ export interface TemplateCatalogEntry {
   headline?: string;
   swatches?: string[];
   pageCount?: number;
+  quickFillFamily?: 'logo' | 'flyer' | 'collage';
 }
 
 export function resolveTemplateAssetUrl(relOrAbsolute?: string): string | undefined {
@@ -219,6 +223,12 @@ function normalizeEntry(raw: Record<string, unknown>): TemplateCatalogEntry {
     headline: typeof raw.headline === 'string' ? raw.headline : undefined,
     swatches: Array.isArray(raw.swatches) ? raw.swatches.map(String) : undefined,
     pageCount,
+    quickFillFamily:
+      raw.quickFillFamily === 'logo' ||
+      raw.quickFillFamily === 'flyer' ||
+      raw.quickFillFamily === 'collage'
+        ? raw.quickFillFamily
+        : undefined,
   };
 }
 
@@ -420,6 +430,7 @@ export function instantiateTemplateDocument(
     templateId,
     templateCategory: templateCategory ?? templateDoc.templateCategory,
     templateMediaType: templateMediaType ?? templateDoc.templateMediaType,
+    ...(templateDoc.quickFill ? { quickFill: structuredClone(templateDoc.quickFill) } : {}),
     activePageId: pages[0]?.id ?? createId('page'),
     pages,
   };

@@ -93,6 +93,30 @@ interface CollectionDef {
 
 const FEATURED_COLLECTIONS: CollectionDef[] = [
   {
+    id: 'starter-logos',
+    title: 'Logos',
+    subtitle: '20 original badges, monograms & marks',
+    bg: 'linear-gradient(135deg, #ede9fe 0%, #ddd6fe 100%)',
+    ink: '#3b0764',
+    filterCategory: 'Logos',
+  },
+  {
+    id: 'starter-flyers-signs',
+    title: 'Flyers & Signs',
+    subtitle: '20 store signs, menus, events & promos',
+    bg: 'linear-gradient(135deg, #fef3c7 0%, #fde68a 100%)',
+    ink: '#78350f',
+    filterCategory: 'Flyers & Signs',
+  },
+  {
+    id: 'starter-collages',
+    title: 'Collages',
+    subtitle: '20 photo grids, polaroids & vision boards',
+    bg: 'linear-gradient(135deg, #fce7f3 0%, #fbcfe8 100%)',
+    ink: '#831843',
+    filterCategory: 'Collages',
+  },
+  {
     id: 'social-packs',
     title: 'Instagram Posts',
     subtitle: 'Square 1:1 & 4:5 feed posts',
@@ -530,14 +554,17 @@ export default function CanvasHomePage() {
 
   const deferredGallerySearch = useDeferredValue(gallerySearch);
 
-  const { galleryCategories, galleryFormats } = useMemo(() => {
+  const { galleryCategories, galleryFormats, galleryCategoryCounts } = useMemo(() => {
     const presentSet = new Set<string>();
     const formatSet = new Set<string>();
+    const counts = new Map<string, number>();
     for (const entry of catalog) {
       presentSet.add(entry.category);
+      counts.set(entry.category, (counts.get(entry.category) ?? 0) + 1);
       const ratio = entry.aspectRatio || entry.aspect_ratio;
       if (ratio) formatSet.add(ratio);
     }
+    counts.set('All', catalog.length);
     const corePresent = CORE_TEMPLATE_CATEGORIES.filter((c) => presentSet.has(c));
     const extras = [...presentSet]
       .filter((c) => c !== 'All' && !(CORE_TEMPLATE_CATEGORIES as readonly string[]).includes(c))
@@ -548,7 +575,7 @@ export default function CanvasHomePage() {
       ...PREFERRED_GALLERY_FORMATS.filter((f) => formatSet.has(f)),
       ...[...formatSet].filter((f) => !(PREFERRED_GALLERY_FORMATS as readonly string[]).includes(f)).sort(),
     ];
-    return { galleryCategories: cats, galleryFormats: fmts };
+    return { galleryCategories: cats, galleryFormats: fmts, galleryCategoryCounts: counts };
   }, [catalog]);
 
   const [galleryTier, setGalleryTier] = useState<'all' | 'free' | 'pro'>('all');
@@ -1794,14 +1821,34 @@ export default function CanvasHomePage() {
           <section className="cnvh-section" aria-label="Template gallery">
             <div ref={galleryRef} id="canvas-home-template-gallery" className="cnvh-gallery-panel">
               <div className="cnvh-gallery-toolbar">
-                <div className="cnvh-gallery-chips">
+                <div className="cnvh-gallery-chips" role="tablist" aria-label="Template categories">
                   {galleryCategories.map((cat) => {
                     const slug = cat.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+                    const CatIcon =
+                      cat === 'All'
+                        ? LayoutTemplate
+                        : cat === 'Logos'
+                          ? Sparkles
+                          : cat === 'Flyers & Signs' || cat === 'Flyer / Poster' || cat === 'Resume / CV'
+                            ? FileText
+                            : cat === 'Collages'
+                              ? LayoutGrid
+                              : cat === 'Presentation Slide'
+                                ? Presentation
+                                : cat === 'YouTube Thumbnail'
+                                  ? Play
+                                  : cat === 'Instagram Post' || cat === 'Instagram/TikTok Story'
+                                    ? ImageIcon
+                                    : Shapes;
+                    const count = galleryCategoryCounts.get(cat);
                     return (
                       <button
                         key={cat}
                         id={`canvas-home-cat-${slug}`}
                         type="button"
+                        role="tab"
+                        aria-selected={galleryCategory === cat}
+                        data-category={cat}
                         className={`cnvh-cat-chip ${galleryCategory === cat ? 'active' : ''}`}
                         onClick={() => {
                           setGalleryCategory(cat);
@@ -1809,7 +1856,11 @@ export default function CanvasHomePage() {
                           setActiveCollectionId(null);
                         }}
                       >
+                        <CatIcon size={13} aria-hidden="true" />
                         <span>{cat}</span>
+                        {typeof count === 'number' && count > 0 && (
+                          <span className="cnvh-cat-chip-count">({count})</span>
+                        )}
                       </button>
                     );
                   })}

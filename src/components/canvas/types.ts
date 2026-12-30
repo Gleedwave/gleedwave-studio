@@ -193,11 +193,35 @@ export interface CanvasPageData {
   layers: CanvasLayer[];
 }
 
+export type QuickFillFamily = 'logo' | 'flyer' | 'collage';
+
+export interface QuickFillPalettePreset {
+  id: string;
+  name: string;
+  bg: string;
+  bgEnd?: string;
+  primary: string;
+  accent: string;
+  ink: string;
+  muted?: string;
+  card?: string;
+}
+
+export interface QuickFillConfig {
+  family: QuickFillFamily;
+  supportsTransparentBg?: boolean;
+  palettes?: QuickFillPalettePreset[];
+  photoSlotCount?: number;
+  defaultGap?: number;
+  qrPlaceholderUrl?: string;
+}
+
 export interface CanvasDocument {
   schemaVersion: 2;
   templateId?: string;
   templateCategory?: string;
   templateMediaType?: 'static' | 'video';
+  quickFill?: QuickFillConfig;
   activePageId: string;
   pages: CanvasPageData[];
 }
@@ -512,6 +536,23 @@ export function normalizeCanvasDocument(
         ? obj.activePageId
         : pages[0].id;
 
+    let quickFill: QuickFillConfig | undefined;
+    if (obj.quickFill && typeof obj.quickFill === 'object') {
+      const qf = obj.quickFill as Record<string, unknown>;
+      if (qf.family === 'logo' || qf.family === 'flyer' || qf.family === 'collage') {
+        quickFill = {
+          family: qf.family,
+          ...(typeof qf.supportsTransparentBg === 'boolean'
+            ? { supportsTransparentBg: qf.supportsTransparentBg }
+            : {}),
+          ...(Array.isArray(qf.palettes) ? { palettes: qf.palettes as QuickFillPalettePreset[] } : {}),
+          ...(typeof qf.photoSlotCount === 'number' ? { photoSlotCount: qf.photoSlotCount } : {}),
+          ...(typeof qf.defaultGap === 'number' ? { defaultGap: qf.defaultGap } : {}),
+          ...(typeof qf.qrPlaceholderUrl === 'string' ? { qrPlaceholderUrl: qf.qrPlaceholderUrl } : {}),
+        };
+      }
+    }
+
     return {
       schemaVersion: 2,
       templateId: typeof obj.templateId === 'string' ? obj.templateId : undefined,
@@ -523,6 +564,7 @@ export function normalizeCanvasDocument(
         obj.templateMediaType === 'video' || obj.templateMediaType === 'static'
           ? obj.templateMediaType
           : undefined,
+      ...(quickFill ? { quickFill } : {}),
       activePageId,
       pages,
     };

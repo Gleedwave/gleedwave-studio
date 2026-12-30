@@ -48,6 +48,7 @@ import {
   type CanvasPageData,
   type ExportFormat,
   type PageBackground,
+  type QuickFillPalettePreset,
   type StarterTemplate,
   type UploadedAsset,
 } from '../components/canvas/types';
@@ -82,6 +83,7 @@ import { TopPropertyBar, type AlignEdge } from '../components/canvas/TopProperty
 import { ArtboardStage } from '../components/canvas/ArtboardStage';
 import { ExportModal } from '../components/canvas/ExportModal';
 import { SmartTrendInspector } from '../components/canvas/SmartTrendInspector';
+import { QuickFillInspector } from '../components/canvas/QuickFillInspector';
 import {
   analyzePhotoForSmartTrends,
   createSampleEditorialPortraitDataUrl,
@@ -212,6 +214,9 @@ export default function CanvasPage() {
   // Smart Trend Templates Engine state (cached client-side analysis + live right inspector)
   const [activeSmartTrendId, setActiveSmartTrendId] = useState<SmartTrendTemplateId | null>(null);
   const [smartTrendInspectorOpen, setSmartTrendInspectorOpen] = useState(false);
+  const [quickFillOpen, setQuickFillOpen] = useState(false);
+  const collageBaseRectsRef = useRef<Map<string, { x: number; y: number; w: number; h: number }>>(new Map());
+  const quickFillLastTemplateRef = useRef<string | undefined>(undefined);
   const [smartTrendAnalysis, setSmartTrendAnalysis] = useState<SmartPhotoAnalysis | null>(null);
   const [smartTrendProgress, setSmartTrendProgress] =
     useState<BackgroundRemovalProgress | null>(null);
@@ -595,6 +600,12 @@ export default function CanvasPage() {
       commitDocChange(() => instantiated);
       setProjectName(entry.title);
       setSelectedIds([]);
+      collageBaseRectsRef.current.clear();
+      if (instantiated.quickFill && typeof window !== 'undefined' && window.innerWidth >= 900) {
+        setQuickFillOpen(true);
+      } else {
+        setQuickFillOpen(false);
+      }
       const next = new URLSearchParams(window.location.search);
       next.set('category', entry.category);
       if (entry.type === 'video') next.set('mediaType', 'video');
@@ -603,6 +614,177 @@ export default function CanvasPage() {
     } finally {
       setLoadingTemplateId(null);
     }
+  };
+
+  // Auto-open Quick Fill when navigating directly to a starter-pack project on desktop
+  useEffect(() => {
+    if (doc.templateId && doc.templateId !== quickFillLastTemplateRef.current) {
+      quickFillLastTemplateRef.current = doc.templateId;
+      collageBaseRectsRef.current.clear();
+      if (doc.quickFill && typeof window !== 'undefined' && window.innerWidth >= 900) {
+        setQuickFillOpen(true);
+      }
+    }
+  }, [doc.templateId, doc.quickFill]);
+
+  const handleQuickFillApplyPalette = (pal: QuickFillPalettePreset) => {
+    commitDocChange((prev) => ({
+      ...prev,
+      pages: prev.pages.map((p) => {
+        if (p.id !== activePage.id) return p;
+        const nextBg: PageBackground =
+          p.background.mode === 'transparent'
+            ? { ...p.background, colorA: pal.bg, colorB: pal.bgEnd ?? pal.bg }
+            : {
+                ...p.background,
+                mode: pal.bgEnd ? 'linear' : 'solid',
+                colorA: pal.bg,
+                colorB: pal.bgEnd ?? pal.bg,
+              };
+        const nextLayers = p.layers.map((l) => {
+          const role = l.smartRole || '';
+          if (role === 'logo-brand' || role === 'logo-monogram') {
+            return { ...l, color: pal.ink };
+          }
+          if (role === 'logo-tagline') {
+            return { ...l, color: pal.muted ?? pal.accent };
+          }
+          if (role === 'logo-frame') {
+            return {
+              ...l,
+              stroke: l.stroke && l.stroke !== 'transparent' ? pal.primary : l.stroke,
+              fill: l.fill && l.fill !== 'transparent' && l.fill !== '#ffffff' ? pal.primary : l.fill,
+            };
+          }
+          if (role === 'logo-accent' || role === 'flyer-accent') {
+            return {
+              ...l,
+              fill: l.fill && l.fill !== 'transparent' ? pal.accent : l.fill,
+              stroke: l.stroke && l.stroke !== 'transparent' ? pal.accent : l.stroke,
+            };
+          }
+          if (role === 'logo-icon' && l.customSvg) {
+            const oldPrimary = l.fill || '#0f172a';
+            const updatedSvg = l.customSvg
+              .split(oldPrimary)
+              .join(pal.primary);
+            return { ...l, fill: pal.primary, customSvg: updatedSvg };
+          }
+          if (role === 'flyer-card' && pal.card) {
+            return { ...l, fill: pal.card };
+          }
+          if (role === 'flyer-headline') {
+            return { ...l, color: pal.ink };
+          }
+          if (role === 'flyer-subheadline') {
+            return { ...l, color: pal.muted ?? pal.ink };
+          }
+          if (role === 'flyer-contact') {
+            return { ...l, color: pal.accent };
+          }
+          return l;
+        });
+        return { ...p, background: nextBg, layers: nextLayers };
+      }),
+    }));
+    showToast(`Applied ${pal.name} palette`);
+  };
+
+  const handleQuickFillToggleTransparentBg = (transparent: boolean) => {
+    setShowCheckerboard(transparent);
+    commitDocChange((prev) => ({
+      ...prev,
+      pages: prev.pages.map((p) => {
+        if (p.id !== activePage.id) return p;
+        return {
+          ...p,
+          background: {
+            ...p.background,
+            mode: transparent ? 'transparent' : 'solid',
+          },
+          layers: p.layers.map((l) =>
+            l.smartRole === 'logo-bg-decor' ? { ...l, visible: !transparent } : l,
+          ),
+        };
+      }),
+    }));
+  };
+
+  const handleQuickFillReplaceSlotFile = async (layerId: string, file: File) => {
+    try {
+      const asset = await ingestImageFile(file, 'upload');
+      setUploads((prev) => [asset, ...prev.filter((u) => u.id !== asset.id)]);
+      commitDocChange((prev) => ({
+        ...prev,
+        pages: prev.pages.map((p) =>
+          p.id !== activePage.id
+            ? p
+            : {
+                ...p,
+                layers: p.layers.map((l) =>
+                  l.id === layerId
+                    ? { ...l, kind: 'image' as const, src: asset.dataUrl, fit: 'cover' as const }
+                    : l,
+                ),
+              },
+        ),
+      }));
+      showToast(`Updated photo slot`);
+    } catch {
+      showToast('Could not read selected image');
+    }
+  };
+
+  const handleQuickFillReplaceSlotUrl = (layerId: string, src: string) => {
+    commitDocChange((prev) => ({
+      ...prev,
+      pages: prev.pages.map((p) =>
+        p.id !== activePage.id
+          ? p
+          : {
+              ...p,
+              layers: p.layers.map((l) =>
+                l.id === layerId
+                  ? { ...l, kind: 'image' as const, src, fit: l.smartRole === 'flyer-qr-slot' ? ('contain' as const) : ('cover' as const) }
+                  : l,
+              ),
+            },
+      ),
+    }));
+  };
+
+  const handleQuickFillCollageGap = (nextGap: number) => {
+    const baseGap = doc.quickFill?.defaultGap ?? 18;
+    const delta = (nextGap - baseGap) * 0.5;
+    if (collageBaseRectsRef.current.size === 0) {
+      for (const l of activePage.layers) {
+        if (l.smartRole?.startsWith('collage-slot-') || l.smartRole?.startsWith('collage-frame-')) {
+          collageBaseRectsRef.current.set(l.id, { x: l.x, y: l.y, w: l.w, h: l.h });
+        }
+      }
+    }
+    commitDocChange((prev) => ({
+      ...prev,
+      pages: prev.pages.map((p) => {
+        if (p.id !== activePage.id) return p;
+        return {
+          ...p,
+          layers: p.layers.map((l) => {
+            const orig = collageBaseRectsRef.current.get(l.id);
+            if (!orig) return l;
+            const nextW = Math.max(40, Math.round(orig.w - delta * 2));
+            const nextH = Math.max(40, Math.round(orig.h - delta * 2));
+            return {
+              ...l,
+              x: Math.round(orig.x + (orig.w - nextW) / 2),
+              y: Math.round(orig.y + (orig.h - nextH) / 2),
+              w: nextW,
+              h: nextH,
+            };
+          }),
+        };
+      }),
+    }));
   };
 
   const handleApplyBuiltInTemplate = (tpl: StarterTemplate) => {
@@ -2101,11 +2283,24 @@ export default function CanvasPage() {
           )}
         </div>
 
-        {/* Right: Engine pill, Surround toggle, Full Screen toggle, Export */}
+        {/* Right: Quick Fill toggle, Engine pill, Surround toggle, Full Screen toggle, Export */}
         <div
           className="cnv-topbar-right"
           onPointerDown={(e) => e.stopPropagation()}
         >
+          {doc.quickFill && (
+            <button
+              id="design-quick-fill-toggle-btn"
+              type="button"
+              className={`cnv-top-btn ${quickFillOpen ? 'accent' : ''}`}
+              onClick={() => setQuickFillOpen((v) => !v)}
+              title="Toggle Quick Fill Inspector"
+            >
+              <Sparkles size={13} />
+              <span>Quick Fill</span>
+            </button>
+          )}
+
           <span
             id="design-engine-pill"
             className={`cnv-engine-pill ${webGpuReady ? 'webgpu' : 'wasm'}`}
@@ -2484,8 +2679,8 @@ export default function CanvasPage() {
           />
         </div>
 
-        {/* Right Image Inspector (when an image layer is selected & not in Smart Trend Inspector) */}
-        {selectedImageLayer && !smartTrendInspectorOpen && !isFullScreen && (
+        {/* Right Image Inspector (when an image layer is selected & not in Smart Trend / Quick Fill Inspector) */}
+        {selectedImageLayer && !smartTrendInspectorOpen && !(doc.quickFill && quickFillOpen) && !isFullScreen && (
           <aside
             id="design-image-inspector"
             className="cnv-right-img-inspector"
@@ -2564,6 +2759,32 @@ export default function CanvasPage() {
               void handleAutoContrastHeadline();
             }}
             onExportR2Json={handleExportSmartTrendR2Json}
+          />
+        )}
+
+        {/* Right Quick Fill Inspector (Starter-Pack Logos, Flyers & Signs, Collages) */}
+        {doc.quickFill && !smartTrendInspectorOpen && !isFullScreen && (
+          <QuickFillInspector
+            open={quickFillOpen}
+            onClose={() => setQuickFillOpen(false)}
+            quickFill={doc.quickFill}
+            page={activePage}
+            uploads={uploads}
+            onUpdateLayerText={(layerId, nextText) =>
+              handleUpdateLayer(layerId, { text: nextText })
+            }
+            onApplyPalette={handleQuickFillApplyPalette}
+            onToggleTransparentBg={handleQuickFillToggleTransparentBg}
+            onReplaceSlotPhotoFile={(layerId, file) => {
+              void handleQuickFillReplaceSlotFile(layerId, file);
+            }}
+            onReplaceSlotPhotoUrl={handleQuickFillReplaceSlotUrl}
+            onUpdateBackground={handleUpdateBackground}
+            onUpdateCollageGap={handleQuickFillCollageGap}
+            onExportTransparentPng={() => {
+              setExportModalFormat('png');
+              setExportModalOpen(true);
+            }}
           />
         )}
       </div>

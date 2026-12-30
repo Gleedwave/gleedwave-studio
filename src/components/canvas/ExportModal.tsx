@@ -60,7 +60,7 @@ export function ExportModal({
     format: initialFormat,
     scale: 2,
     quality: 0.92,
-    transparentBg: false,
+    transparentBg: activePage.background.mode === 'transparent',
     scope: 'current',
   });
   const [estimate, setEstimate] = useState<{ key: string; bytes: number } | null>(null);
