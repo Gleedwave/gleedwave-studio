@@ -1815,7 +1815,7 @@ export function DesktopPhotoWorkspace({
                         className="dp-crop-aspect-btn"
                         onClick={() => onToggleExpand(true)}
                       >
-                        Expand
+                        Extend
                       </button>
                     )}
                     <button type="button" className="dp-crop-apply-btn" onClick={onApplyCrop}>
@@ -1827,7 +1827,7 @@ export function DesktopPhotoWorkspace({
                   </div>
                 )}
 
-                {/* Canvas Expand Bar when expanding */}
+                {/* Background Extend Bar when extending */}
                 {expandActive && !cropRect && onSelectExpandPreset && onApplyExpand && onCancelExpand && (
                   <div className="dp-crop-toolbar" data-testid="desktop-expand-toolbar">
                     {(['16:9', '9:16', '1:1', '4:5', '+20%'] as CanvasExpandPreset[]).map(
@@ -1849,7 +1849,7 @@ export function DesktopPhotoWorkspace({
                       disabled={expandBusy || !targetImageLayer}
                       onClick={onApplyExpand}
                     >
-                      {expandBusy ? 'Expanding…' : 'Expand'}
+                      {expandBusy ? 'Extending…' : 'Extend'}
                     </button>
                     <button
                       type="button"
@@ -2685,18 +2685,18 @@ export function DesktopPhotoWorkspace({
                     </div>
                   )}
 
-                  {/* 8. Canvas Expand (AI Outpaint via LaMa) Card */}
+                  {/* 8. Background Extend (AI Outpaint via LaMa) Card */}
                   {onToggleExpand && onSelectExpandPreset && onApplyExpand && onCancelExpand && (
                     <div className="dp-card" data-testid="desktop-expand-card">
                       <div className="dp-card-head">
-                        <span className="dp-card-title">Canvas Expand</span>
+                        <span className="dp-card-title">Background Extend</span>
                         <label className="dp-switch">
                           <input
                             type="checkbox"
                             checked={expandActive}
                             disabled={expandBusy || !targetImageLayer}
                             onChange={(e) => onToggleExpand(e.target.checked)}
-                            aria-label="Toggle Canvas Expand"
+                            aria-label="Toggle Background Extend"
                             data-testid="desktop-expand-toggle"
                           />
                           <span className="dp-switch-track" />
@@ -2724,11 +2724,16 @@ export function DesktopPhotoWorkspace({
                           role="status"
                           aria-live="polite"
                           data-testid="expand-status"
+                          style={
+                            !expandStatus && !(expandActive && expandPadding)
+                              ? { color: '#71717a' }
+                              : undefined
+                          }
                         >
                           {expandStatus ??
                             (expandActive && expandPadding && targetImageLayer
                               ? `${targetImageLayer.naturalWidth + expandPadding.left + expandPadding.right} × ${targetImageLayer.naturalHeight + expandPadding.top + expandPadding.bottom}px`
-                              : '')}
+                              : 'Best for skies, walls & simple backdrops')}
                         </div>
                         {expandActive && (
                           <div className="dp-pill-group full">
@@ -2747,7 +2752,7 @@ export function DesktopPhotoWorkspace({
                               onClick={onApplyExpand}
                               data-testid="desktop-expand-apply"
                             >
-                              <Maximize2 size={12} /> {expandBusy ? 'Expanding…' : 'Expand'}
+                              <Maximize2 size={12} /> {expandBusy ? 'Extending…' : 'Extend'}
                             </button>
                           </div>
                         )}

@@ -1179,8 +1179,8 @@ export default function PhotoPage() {
       setExpandBusy(true);
       setExpandStatus(
         lamaSessionState.loaded
-          ? 'Expanding canvas...'
-          : 'Preparing AI Expand (one-time)...',
+          ? 'Extending background...'
+          : 'Preparing Background Extend (one-time)...',
       );
 
       try {
@@ -1209,7 +1209,7 @@ export default function PhotoPage() {
         srcCanvas.width = srcW;
         srcCanvas.height = srcH;
         const sctx = srcCanvas.getContext('2d');
-        if (!sctx) throw new Error('Canvas 2D context unavailable for Canvas Expand.');
+        if (!sctx) throw new Error('Canvas 2D context unavailable for Background Extend.');
         sctx.drawImage(img, 0, 0, srcW, srcH);
 
         let outCanvas: HTMLCanvasElement;
@@ -1229,16 +1229,16 @@ export default function PhotoPage() {
               }
             },
             signal: controller.signal,
-            featherPx: 4,
+            featherPx: 10,
           });
           if (controller.signal.aborted) return;
           outCanvas = res.canvas;
           setActiveAiBackend(`LaMa · ${res.backend.toUpperCase()}`);
         } catch (lamaErr) {
           if (lamaErr instanceof Error && lamaErr.name === 'AbortError') return;
-          console.warn('LaMa Canvas Expand failed, using edge-mirrored blend fallback:', lamaErr);
+          console.warn('LaMa Background Extend failed, using edge blend fallback:', lamaErr);
           usedFallback = true;
-          setExpandStatus('AI Expand offline — used edge blend');
+          setExpandStatus('Background Extend offline — used edge blend');
           outCanvas = expandMod.applyExpandedFallbackBlend(srcCanvas, expansion);
         }
 
@@ -1290,16 +1290,16 @@ export default function PhotoPage() {
           stageRef.current?.fitToScreen(finalDocW, finalDocH),
         );
         if (usedFallback) {
-          showToast(`Expanded canvas to ${newNatW} × ${newNatH}px (offline edge blend).`);
+          showToast(`Extended background to ${newNatW} × ${newNatH}px (offline edge blend).`);
         } else {
           setExpandStatus(null);
-          showToast(`Expanded canvas to ${newNatW} × ${newNatH}px.`);
+          showToast(`Extended background to ${newNatW} × ${newNatH}px.`);
         }
       } catch (err) {
         if (err instanceof Error && err.name === 'AbortError') return;
-        console.error('Canvas Expand failed:', err);
+        console.error('Background Extend failed:', err);
         setExpandStatus(null);
-        showToast(err instanceof Error ? err.message : 'Canvas Expand failed.');
+        showToast(err instanceof Error ? err.message : 'Background Extend failed.');
       } finally {
         if (!controller.signal.aborted) {
           setExpandBusy(false);

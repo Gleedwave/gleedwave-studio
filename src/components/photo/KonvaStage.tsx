@@ -2217,7 +2217,7 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
               </>
             )}
 
-          {/* Canvas Expand Outpainting Frame Preview */}
+          {/* Background Extend Outpainting Frame Preview */}
           {expandPreview &&
             targetImageLayer &&
             expandPreview.layerId === targetImageLayer.id &&

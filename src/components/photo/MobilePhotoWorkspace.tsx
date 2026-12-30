@@ -821,14 +821,14 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
     if (activeCategory === 'crop') {
       const expandTargetText =
         expandActive && expandPadding && targetImageLayer
-          ? `${targetImageLayer.naturalWidth + expandPadding.left + expandPadding.right} × ${targetImageLayer.naturalHeight + expandPadding.top + expandPadding.bottom}px`
-          : '';
+          ? `${targetImageLayer.naturalWidth + expandPadding.left + expandPadding.right} × ${targetImageLayer.naturalHeight + expandPadding.top + expandPadding.bottom}px · Best for skies, walls & simple backdrops`
+          : 'Best for skies, walls & simple backdrops';
       return (
         <section
           className="lr-m-context-strip"
           data-testid="mobile-context-strip"
           data-category="crop"
-          aria-label={expandActive ? 'Canvas Expand' : 'Crop and Straighten'}
+          aria-label={expandActive ? 'Background Extend' : 'Crop and Straighten'}
         >
           {expandActive ? (
             <div
@@ -862,7 +862,7 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
                   disabled={expandBusy || !targetImageLayer}
                   onClick={() => onToggleExpand(!expandActive)}
                 >
-                  Expand
+                  Extend
                 </button>
               )}
               {expandActive && onSelectExpandPreset ? (
@@ -950,7 +950,7 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
                   if (Math.abs(straightenDeg) > 0.05) onChangeStraighten(0);
                   onChangeActiveCategory(null);
                 }}
-                aria-label={expandActive ? 'Cancel expand' : 'Cancel crop'}
+                aria-label={expandActive ? 'Cancel extend' : 'Cancel crop'}
               >
                 <X size={15} />
               </button>
@@ -968,7 +968,7 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
                   if (cropRect) onApplyCrop();
                   onChangeActiveCategory(null);
                 }}
-                aria-label={expandActive ? 'Expand canvas' : 'Apply crop'}
+                aria-label={expandActive ? 'Extend background' : 'Apply crop'}
               >
                 <Check size={15} />
               </button>
