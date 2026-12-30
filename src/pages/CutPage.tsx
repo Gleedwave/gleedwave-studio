@@ -9,7 +9,7 @@ import {
   type ChangeEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import type { StudioHandoffState } from '../utils/studioRouter';
 import type { FFmpeg } from '@ffmpeg/ffmpeg';
 import {
@@ -5400,8 +5400,27 @@ export default function CutPage() {
           </div>
         </div>
 
-        {/* RIGHT: 16:9 Aspect Selector | Outlined Share | Solid Purple Export Video */}
+        {/* RIGHT: Try new editor | 16:9 Aspect Selector | Outlined Share | Solid Purple Export Video */}
         <div className="cut-v2-header-right">
+          <Link
+            to="/cut"
+            title="Switch to the new Gleedwave Cut editor"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              padding: '5px 10px',
+              borderRadius: 7,
+              border: '1px solid rgba(37, 99, 235, 0.45)',
+              background: 'rgba(37, 99, 235, 0.14)',
+              color: '#93c5fd',
+              fontSize: 11.5,
+              fontWeight: 600,
+              textDecoration: 'none',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            Try new editor
+          </Link>
           <select
             id="cut-aspect-ratio-select"
             className="cut-v2-aspect-select"

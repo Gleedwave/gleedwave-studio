@@ -950,6 +950,26 @@ export function CutV2Page() {
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <Link
+            to="/cut-legacy"
+            title="Switch to the classic Cut editor"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              padding: '5px 9px',
+              borderRadius: 7,
+              border: '1px solid #1f2430',
+              background: 'transparent',
+              color: '#94a3b8',
+              fontSize: 11.5,
+              fontWeight: 500,
+              textDecoration: 'none',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            Classic editor
+          </Link>
+
           <span
             style={{
               fontFamily: '"JetBrains Mono", monospace',

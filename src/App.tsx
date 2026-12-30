@@ -47,15 +47,16 @@ export function App() {
           path="cut"
           element={
             <Suspense fallback={<RouteLoading />}>
-              <CutPage />
+              <CutV2Page />
             </Suspense>
           }
         />
+        <Route path="cut-v2" element={<Navigate to="/cut" replace />} />
         <Route
-          path="cut-v2"
+          path="cut-legacy"
           element={
             <Suspense fallback={<RouteLoading />}>
-              <CutV2Page />
+              <CutPage />
             </Suspense>
           }
         />
