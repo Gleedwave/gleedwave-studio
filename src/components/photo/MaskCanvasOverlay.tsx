@@ -7,6 +7,7 @@ interface MaskCanvasOverlayProps {
   top: number;
   width: number;
   height: number;
+  overlayStyle?: 'rubylith' | 'bw';
   onBeginEdit: () => void;
   onUpdateMask: (id: string, patch: Partial<PhotoLocalMask>, recordHistory?: boolean) => void;
 }
@@ -26,6 +27,7 @@ export function MaskCanvasOverlay({
   top,
   width,
   height,
+  overlayStyle = 'rubylith',
   onBeginEdit,
   onUpdateMask,
 }: MaskCanvasOverlayProps) {
@@ -391,6 +393,7 @@ export function MaskCanvasOverlay({
         <AlphaGridRubylithCanvas
           alphaGrid={mask.alphaGrid}
           inverted={isInverted}
+          overlayStyle={overlayStyle}
           width={width}
           height={height}
         />
@@ -402,11 +405,13 @@ export function MaskCanvasOverlay({
 function AlphaGridRubylithCanvas({
   alphaGrid,
   inverted,
+  overlayStyle,
   width,
   height,
 }: {
   alphaGrid: { w: number; h: number; data: number[] };
   inverted: boolean;
+  overlayStyle: 'rubylith' | 'bw';
   width: number;
   height: number;
 }) {
@@ -425,17 +430,26 @@ function AlphaGridRubylithCanvas({
     for (let i = 0; i < alphaGrid.w * alphaGrid.h; i++) {
       const raw = src[i] ?? 0;
       const a = inverted ? 255 - raw : raw;
-      out[i * 4] = 244;
-      out[i * 4 + 1] = 63;
-      out[i * 4 + 2] = 94;
-      out[i * 4 + 3] = Math.round(a * 0.42);
+      if (overlayStyle === 'bw') {
+        out[i * 4] = a;
+        out[i * 4 + 1] = a;
+        out[i * 4 + 2] = a;
+        out[i * 4 + 3] = 235;
+      } else {
+        out[i * 4] = 244;
+        out[i * 4 + 1] = 63;
+        out[i * 4 + 2] = 94;
+        out[i * 4 + 3] = Math.round(a * 0.44);
+      }
     }
     ctx.putImageData(img, 0, 0);
-  }, [alphaGrid, inverted]);
+  }, [alphaGrid, inverted, overlayStyle]);
 
   return (
     <canvas
       ref={canvasRef}
+      data-testid="mask-rubylith-canvas"
+      data-overlay-style={overlayStyle}
       style={{
         position: 'absolute',
         inset: 0,

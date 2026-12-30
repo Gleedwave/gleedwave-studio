@@ -644,7 +644,15 @@ export interface PhotoLocalMask {
   lumaMin: number; // 0..100
   lumaMax: number; // 0..100
   targetColor: [number, number, number]; // 0..1 RGB
-  colorRange: number; // 5..100
+  colorRange: number; // 1..100 (Refine)
+  colorSamples?: {
+    id: string;
+    rgb: [number, number, number];
+    lab: [number, number, number];
+    spread?: [number, number, number];
+    mode: 'add' | 'subtract';
+  }[];
+  shadowInvariant?: boolean;
   // Brush strokes (when kind === 'brush')
   strokes?: LocalMaskBrushStroke[];
   // Compact raster alpha grid (0..255) for AI Object & People Part masks

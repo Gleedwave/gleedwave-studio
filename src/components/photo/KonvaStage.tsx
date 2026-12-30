@@ -147,10 +147,18 @@ interface KonvaStageProps {
   straightenPreviewDeg?: number;
   activeLocalMask?: PhotoLocalMask | null;
   showMaskOverlay?: boolean;
+  maskOverlayStyle?: 'rubylith' | 'bw';
   maskBrushRadius?: number;
   onUpdateLocalMask?: (id: string, patch: Partial<PhotoLocalMask>, recordHistory?: boolean) => void;
   onSampleWhiteBalance?: (r: number, g: number, b: number) => void;
   onSampleMaskColor?: (r01: number, g01: number, b01: number) => void;
+  onSampleMaskRegion?: (
+    u0: number,
+    v0: number,
+    u1?: number,
+    v1?: number,
+    isSubtract?: boolean,
+  ) => void;
   onPaintMaskBrushDab?: (u: number, v: number, r: number) => void;
   onPaintSkinSmoothDab?: (u: number, v: number, r: number) => void;
   onToggleSnap: () => void;
@@ -693,10 +701,12 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
     straightenPreviewDeg = 0,
     activeLocalMask = null,
     showMaskOverlay = true,
+    maskOverlayStyle = 'rubylith',
     maskBrushRadius = 0.08,
     onUpdateLocalMask,
     onSampleWhiteBalance,
     onSampleMaskColor,
+    onSampleMaskRegion,
     onPaintMaskBrushDab,
     onPaintSkinSmoothDab,
     onToggleSnap,
@@ -767,6 +777,19 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
     panX: number;
     panY: number;
   } | null>(null);
+
+  const [sampleDragBox, setSampleDragBox] = useState<{
+    x0: number;
+    y0: number;
+    x1: number;
+    y1: number;
+    u0: number;
+    v0: number;
+    u1: number;
+    v1: number;
+    altKey: boolean;
+  } | null>(null);
+  const sampleDragRef = useRef<typeof sampleDragBox>(null);
 
   // Mobile gesture refs (pinch-zoom, 2-finger pan, double-tap fit/zoom, press-and-hold original)
   const userTransformedRef = useRef(false);
@@ -1792,6 +1815,27 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
       };
       return;
     }
+    if (
+      activeTool === 'mask-color-picker' &&
+      onSampleMaskRegion &&
+      targetImageLayer &&
+      e.button === 0 &&
+      !hitOverlayControl
+    ) {
+      const rect = containerRef.current?.getBoundingClientRect();
+      const pt = clientToLayerPixel(e.clientX, e.clientY, targetImageLayer);
+      if (rect && pt) {
+        const u = Math.max(0, Math.min(1, pt.x / Math.max(1, targetImageLayer.naturalWidth)));
+        const v = Math.max(0, Math.min(1, pt.y / Math.max(1, targetImageLayer.naturalHeight)));
+        const lx = e.clientX - rect.left;
+        const ly = e.clientY - rect.top;
+        const box = { x0: lx, y0: ly, x1: lx, y1: ly, u0: u, v0: v, u1: u, v1: v, altKey: e.altKey };
+        sampleDragRef.current = box;
+        setSampleDragBox(box);
+        e.preventDefault();
+        return;
+      }
+    }
     if (isRetouchTool && e.button === 0) {
       if (target.closest('.photo-stage-hud') || target.closest('.photo-crop-floating-bar')) {
         return;
@@ -1801,6 +1845,25 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
   };
 
   const handleContainerPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (sampleDragRef.current && targetImageLayer) {
+      const rect = containerRef.current?.getBoundingClientRect();
+      const pt = clientToLayerPixel(e.clientX, e.clientY, targetImageLayer);
+      if (rect && pt) {
+        const u1 = Math.max(0, Math.min(1, pt.x / Math.max(1, targetImageLayer.naturalWidth)));
+        const v1 = Math.max(0, Math.min(1, pt.y / Math.max(1, targetImageLayer.naturalHeight)));
+        const nextBox = {
+          ...sampleDragRef.current,
+          x1: e.clientX - rect.left,
+          y1: e.clientY - rect.top,
+          u1,
+          v1,
+        };
+        sampleDragRef.current = nextBox;
+        setSampleDragBox(nextBox);
+      }
+      return;
+    }
+
     if (mobileMode && activePointersRef.current.has(e.pointerId)) {
       activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
@@ -1858,6 +1921,14 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
   };
 
   const handleContainerPointerUp = (e?: React.PointerEvent<HTMLDivElement>) => {
+    if (sampleDragRef.current) {
+      const box = sampleDragRef.current;
+      sampleDragRef.current = null;
+      setSampleDragBox(null);
+      onSampleMaskRegion?.(box.u0, box.v0, box.u1, box.v1, box.altKey);
+      return;
+    }
+
     if (mobileMode && e) {
       const wasHoldBefore = isHoldBeforeRef.current;
       clearHoldBefore();
@@ -2508,10 +2579,32 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
           top={artboardY + targetImageLayer.y * zoom}
           width={targetImageLayer.width * zoom}
           height={targetImageLayer.height * zoom}
+          overlayStyle={maskOverlayStyle}
           onBeginEdit={onBeginInteraction}
           onUpdateMask={onUpdateLocalMask}
         />
       )}
+
+      {/* Interactive Drag-Box Color/Luminance Sampler Marquee */}
+      {sampleDragBox &&
+        (Math.abs(sampleDragBox.x1 - sampleDragBox.x0) > 4 ||
+          Math.abs(sampleDragBox.y1 - sampleDragBox.y0) > 4) && (
+          <div
+            data-testid="color-sample-drag-box"
+            style={{
+              position: 'absolute',
+              left: Math.min(sampleDragBox.x0, sampleDragBox.x1),
+              top: Math.min(sampleDragBox.y0, sampleDragBox.y1),
+              width: Math.abs(sampleDragBox.x1 - sampleDragBox.x0),
+              height: Math.abs(sampleDragBox.y1 - sampleDragBox.y0),
+              border: '1.5px dashed #38bdf8',
+              background: 'rgba(56, 189, 248, 0.14)',
+              boxShadow: '0 0 0 1px rgba(0, 0, 0, 0.5)',
+              pointerEvents: 'none',
+              zIndex: 42,
+            }}
+          />
+        )}
 
       {/* Interactive On-Canvas Crop Box Overlay */}
       {cropRect && (

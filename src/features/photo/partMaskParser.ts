@@ -13,6 +13,11 @@
  */
 
 import type { FaceLandmarker, ImageSegmenter, NormalizedLandmark } from '@mediapipe/tasks-vision';
+import {
+  extractGuideImageData,
+  floatMaskToAlphaGrid,
+  refineMaskWithGuidedFilter,
+} from './guidedFilter';
 
 export interface AlphaMaskGrid {
   w: number;
@@ -542,15 +547,26 @@ export async function detectPeoplePartMask(
     for (let i = 0; i < len; i++) combined[i] = clothes[i] ?? 0;
   }
 
-  const { alphaGrid, coverage } = resampleFloatMaskToGrid(
-    combined,
-    sw,
-    sh,
-    natW,
-    natH,
-    192,
-    2,
-  );
+  const guideImg = extractGuideImageData(source, 256);
+  let alphaGrid: AlphaMaskGrid;
+  let coverage: number;
+  if (guideImg) {
+    // Snap soft 256×256 neural confidence onto real RGB edges (hair strands, beard, clothing seams)
+    const crisp = new Float32Array(len);
+    for (let i = 0; i < len; i++) {
+      crisp[i] = clamp01((combined[i] - 0.22) / 0.52);
+    }
+    const radius = kind === 'hair' ? 7 : 5;
+    const eps = kind === 'hair' ? 8e-4 : 1.2e-3;
+    const refined = refineMaskWithGuidedFilter(crisp, sw, sh, guideImg, radius, eps);
+    const converted = floatMaskToAlphaGrid(refined, guideImg.width, guideImg.height);
+    alphaGrid = converted.alphaGrid;
+    coverage = converted.coverage;
+  } else {
+    const fallback = resampleFloatMaskToGrid(combined, sw, sh, natW, natH, 192, 2);
+    alphaGrid = fallback.alphaGrid;
+    coverage = fallback.coverage;
+  }
 
   // Refine Face with FaceLandmarker oval if selfie_multiclass missed a monochrome/B&W portrait
   if (kind === 'face' && coverage < 0.002) {
@@ -626,12 +642,14 @@ export function canvasMaskToAlphaGrid(
 
 /**
  * Convert a mask data URL (from MODNet/BiRefNet Subject or SegFormer-B0 Sky)
- * into a high-res AlphaMaskGrid, optionally inverted (for Background).
+ * into a high-res AlphaMaskGrid, optionally inverted (for Background) and
+ * edge-snapped via Fast Guided Filter when `guideSource` is provided.
  */
 export async function maskDataUrlToAlphaGrid(
   maskDataUrl: string,
-  maxDim = 192,
+  maxDim = 256,
   invert = false,
+  guideSource?: HTMLImageElement | HTMLCanvasElement,
 ): Promise<{ alphaGrid: AlphaMaskGrid; coverage: number }> {
   const img = await new Promise<HTMLImageElement>((resolve, reject) => {
     const el = new Image();
@@ -655,20 +673,24 @@ export async function maskDataUrlToAlphaGrid(
 
   ctx.drawImage(img, 0, 0, w, h);
   const rgba = ctx.getImageData(0, 0, w, h).data;
-  let activeCount = 0;
+  const rawFloat = new Float32Array(w * h);
   for (let i = 0; i < w * h; i++) {
     // alphaMatteToMaskDataUrl encodes matte in alpha channel with white RGB
-    const raw = rgba[i * 4 + 3];
-    const v = invert ? 255 - raw : raw;
-    data[i] = v;
-    if (v >= 24) activeCount++;
+    const raw = rgba[i * 4 + 3] / 255;
+    rawFloat[i] = invert ? 1 - raw : raw;
   }
   tmp.width = 0;
   tmp.height = 0;
-  return {
-    alphaGrid: { w, h, data },
-    coverage: activeCount / Math.max(1, w * h),
-  };
+
+  if (guideSource) {
+    const guideImg = extractGuideImageData(guideSource, maxDim);
+    if (guideImg) {
+      const refined = refineMaskWithGuidedFilter(rawFloat, w, h, guideImg, 6, 1.0e-3);
+      return floatMaskToAlphaGrid(refined, guideImg.width, guideImg.height);
+    }
+  }
+
+  return floatMaskToAlphaGrid(rawFloat, w, h);
 }
 
 /**

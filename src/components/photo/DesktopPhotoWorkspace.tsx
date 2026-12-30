@@ -354,6 +354,10 @@ export interface DesktopPhotoWorkspaceProps {
   // Masks & AI Segmentation
   selectedMaskId: string | null;
   showMaskOverlay: boolean;
+  maskOverlayStyle?: 'rubylith' | 'bw';
+  onChangeMaskOverlayStyle?: (style: 'rubylith' | 'bw') => void;
+  colorSampleMode?: 'add' | 'subtract';
+  onChangeColorSampleMode?: (mode: 'add' | 'subtract') => void;
   maskBrushRadius: number;
   bgRemovalStatus: string | null;
   skyReplaceStatus: string | null;
@@ -627,6 +631,10 @@ export function DesktopPhotoWorkspace({
   onUpdateSkinSmooth,
   selectedMaskId,
   showMaskOverlay,
+  maskOverlayStyle = 'rubylith',
+  onChangeMaskOverlayStyle,
+  colorSampleMode = 'add',
+  onChangeColorSampleMode,
   maskBrushRadius,
   bgRemovalStatus,
   skyReplaceStatus,
@@ -2475,6 +2483,325 @@ export function DesktopPhotoWorkspace({
                         </div>
                       </div>
                       <div className="dp-card-body">
+                        {/* Show Mask Overlay (O) + Red / B&W Style Toggle */}
+                        <div className="dp-row-between" style={{ marginBottom: 6 }}>
+                          <label
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 5,
+                              fontSize: 11,
+                              color: '#d4d4d8',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={showMaskOverlay}
+                              onChange={onToggleMaskOverlay}
+                              data-testid="mask-show-overlay-checkbox"
+                            />
+                            <span>Show Overlay (O)</span>
+                          </label>
+                          {onChangeMaskOverlayStyle && (
+                            <div className="dp-pill-group">
+                              <button
+                                type="button"
+                                className={`dp-pill-btn ${maskOverlayStyle === 'rubylith' ? 'active' : ''}`}
+                                onClick={() => onChangeMaskOverlayStyle('rubylith')}
+                                style={{ padding: '0 6px', height: 22, fontSize: 10 }}
+                              >
+                                Red
+                              </button>
+                              <button
+                                type="button"
+                                className={`dp-pill-btn ${maskOverlayStyle === 'bw' ? 'active' : ''}`}
+                                onClick={() => onChangeMaskOverlayStyle('bw')}
+                                style={{ padding: '0 6px', height: 22, fontSize: 10 }}
+                                data-testid="mask-overlay-bw-btn"
+                              >
+                                B&amp;W
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Lightroom Color Range Controls */}
+                        {activeLocalMask.kind === 'color' && (
+                          <div
+                            data-testid="color-range-controls"
+                            style={{
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: 8,
+                              paddingBottom: 8,
+                              marginBottom: 4,
+                              borderBottom: '1px solid rgba(255,255,255,0.08)',
+                            }}
+                          >
+                            <div className="dp-pill-group full">
+                              <button
+                                type="button"
+                                data-testid="color-range-add-picker"
+                                className={`dp-pill-btn ${
+                                  activeTool === 'mask-color-picker' && colorSampleMode === 'add'
+                                    ? 'active'
+                                    : ''
+                                }`}
+                                onClick={() => {
+                                  onChangeColorSampleMode?.('add');
+                                  onSelectTool('mask-color-picker');
+                                }}
+                                title="Click or drag box on photo to add target color (up to 5)"
+                              >
+                                <Pipette size={11} /> + Sample
+                              </button>
+                              <button
+                                type="button"
+                                data-testid="color-range-sub-picker"
+                                className={`dp-pill-btn ${
+                                  activeTool === 'mask-color-picker' && colorSampleMode === 'subtract'
+                                    ? 'active'
+                                    : ''
+                                }`}
+                                onClick={() => {
+                                  onChangeColorSampleMode?.('subtract');
+                                  onSelectTool('mask-color-picker');
+                                }}
+                                title="Click or drag box on photo to exclude spill color"
+                              >
+                                <Minus size={11} /> - Exclude
+                              </button>
+                            </div>
+
+                            {/* Sampled L*a*b* Swatches */}
+                            {(activeLocalMask.colorSamples?.length ?? 0) > 0 && (
+                              <div
+                                data-testid="color-range-swatches"
+                                style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}
+                              >
+                                {(activeLocalMask.colorSamples ?? []).map((sample) => (
+                                  <button
+                                    key={sample.id}
+                                    type="button"
+                                    title={`${sample.mode === 'add' ? '+' : '-'} L*=${Math.round(sample.lab[0])} a*=${Math.round(sample.lab[1])} b*=${Math.round(sample.lab[2])} (click to remove)`}
+                                    onClick={() => {
+                                      const remaining = (activeLocalMask.colorSamples ?? []).filter(
+                                        (s) => s.id !== sample.id,
+                                      );
+                                      onUpdateMask(
+                                        activeLocalMask.id,
+                                        { colorSamples: remaining },
+                                        true,
+                                      );
+                                    }}
+                                    style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: 3,
+                                      height: 20,
+                                      padding: '0 5px',
+                                      borderRadius: 4,
+                                      border:
+                                        sample.mode === 'subtract'
+                                          ? '1px solid #fb7185'
+                                          : '1px solid rgba(255,255,255,0.22)',
+                                      background: `rgb(${Math.round(sample.rgb[0] * 255)}, ${Math.round(sample.rgb[1] * 255)}, ${Math.round(sample.rgb[2] * 255)})`,
+                                      color: sample.lab[0] > 55 ? '#09090b' : '#ffffff',
+                                      fontSize: 10,
+                                      fontWeight: 700,
+                                      cursor: 'pointer',
+                                    }}
+                                  >
+                                    <span>{sample.mode === 'subtract' ? '−' : '+'}</span>
+                                    <X size={9} />
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+
+                            <div className="dp-slider-row">
+                              <div className="dp-slider-head">
+                                <span className="dp-slider-label">Refine</span>
+                                <span className="dp-slider-val mono">
+                                  {Math.round(activeLocalMask.colorRange)}
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                data-testid="color-range-refine-slider"
+                                min={1}
+                                max={100}
+                                value={activeLocalMask.colorRange}
+                                onPointerDown={onBeginEdit}
+                                onDoubleClick={() =>
+                                  onUpdateMask(activeLocalMask.id, { colorRange: 38 }, true)
+                                }
+                                onChange={(e) =>
+                                  onUpdateMask(
+                                    activeLocalMask.id,
+                                    { colorRange: Number(e.target.value) },
+                                    false,
+                                  )
+                                }
+                                className="dp-range"
+                                style={
+                                  {
+                                    '--dp-pct': `${((activeLocalMask.colorRange - 1) / 99) * 100}%`,
+                                  } as React.CSSProperties
+                                }
+                              />
+                            </div>
+
+                            <label
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 5,
+                                fontSize: 10.5,
+                                color: '#a1a1aa',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={activeLocalMask.shadowInvariant !== false}
+                                onChange={(e) =>
+                                  onUpdateMask(
+                                    activeLocalMask.id,
+                                    { shadowInvariant: e.target.checked },
+                                    true,
+                                  )
+                                }
+                              />
+                              <span>Shadow-Invariant Chroma (L*a*b*)</span>
+                            </label>
+                          </div>
+                        )}
+
+                        {/* Lightroom Luminance Range Controls */}
+                        {activeLocalMask.kind === 'luminance' && (
+                          <div
+                            data-testid="luma-range-controls"
+                            style={{
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: 8,
+                              paddingBottom: 8,
+                              marginBottom: 4,
+                              borderBottom: '1px solid rgba(255,255,255,0.08)',
+                            }}
+                          >
+                            <button
+                              type="button"
+                              data-testid="luma-range-picker-btn"
+                              className={`dp-pill-btn ${
+                                activeTool === 'mask-color-picker' ? 'active' : ''
+                              }`}
+                              onClick={() => onSelectTool('mask-color-picker')}
+                              title="Click on photo to pick target luminance range"
+                            >
+                              <Pipette size={11} /> Pick Luminance on Canvas
+                            </button>
+
+                            <div className="dp-slider-row">
+                              <div className="dp-slider-head">
+                                <span className="dp-slider-label">Range Min (Shadows)</span>
+                                <span className="dp-slider-val mono">
+                                  {Math.round(activeLocalMask.lumaMin)}
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                data-testid="luma-min-slider"
+                                min={0}
+                                max={100}
+                                value={activeLocalMask.lumaMin}
+                                onPointerDown={onBeginEdit}
+                                onDoubleClick={() =>
+                                  onUpdateMask(activeLocalMask.id, { lumaMin: 40 }, true)
+                                }
+                                onChange={(e) =>
+                                  onUpdateMask(
+                                    activeLocalMask.id,
+                                    { lumaMin: Number(e.target.value) },
+                                    false,
+                                  )
+                                }
+                                className="dp-range"
+                                style={{ '--dp-pct': `${activeLocalMask.lumaMin}%` } as React.CSSProperties}
+                              />
+                            </div>
+
+                            <div className="dp-slider-row">
+                              <div className="dp-slider-head">
+                                <span className="dp-slider-label">Range Max (Highlights)</span>
+                                <span className="dp-slider-val mono">
+                                  {Math.round(activeLocalMask.lumaMax)}
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                data-testid="luma-max-slider"
+                                min={0}
+                                max={100}
+                                value={activeLocalMask.lumaMax}
+                                onPointerDown={onBeginEdit}
+                                onDoubleClick={() =>
+                                  onUpdateMask(activeLocalMask.id, { lumaMax: 100 }, true)
+                                }
+                                onChange={(e) =>
+                                  onUpdateMask(
+                                    activeLocalMask.id,
+                                    { lumaMax: Number(e.target.value) },
+                                    false,
+                                  )
+                                }
+                                className="dp-range"
+                                style={{ '--dp-pct': `${activeLocalMask.lumaMax}%` } as React.CSSProperties}
+                              />
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Edge Refine / Feather Slider (0–100) */}
+                        <div className="dp-slider-row">
+                          <div className="dp-slider-head">
+                            <span className="dp-slider-label">
+                              {activeLocalMask.kind === 'luminance'
+                                ? 'Smoothness / Falloff'
+                                : 'Edge Refine / Feather'}
+                            </span>
+                            <span className="dp-slider-val mono">
+                              {Math.round(activeLocalMask.feather)}
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            data-testid="mask-edge-refine-slider"
+                            min={0}
+                            max={100}
+                            value={activeLocalMask.feather}
+                            onPointerDown={onBeginEdit}
+                            onDoubleClick={() =>
+                              onUpdateMask(activeLocalMask.id, { feather: 50 }, true)
+                            }
+                            onChange={(e) =>
+                              onUpdateMask(
+                                activeLocalMask.id,
+                                { feather: Number(e.target.value) },
+                                false,
+                              )
+                            }
+                            className="dp-range"
+                            style={
+                              {
+                                '--dp-pct': `${activeLocalMask.feather}%`,
+                              } as React.CSSProperties
+                            }
+                          />
+                        </div>
+
                         {activeLocalMask.kind === 'brush' && (
                           <div className="dp-slider-row">
                             <div className="dp-slider-head">

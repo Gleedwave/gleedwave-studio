@@ -3647,8 +3647,147 @@ export default function PhotoPage() {
   }, [targetImageLayer?.localMasks, selectedMaskId]);
 
   const [partMaskStatus, setPartMaskStatus] = useState<string | null>(null);
+  const [colorSampleMode, setColorSampleMode] = useState<'add' | 'subtract'>('add');
+  const [maskOverlayStyle, setMaskOverlayStyle] = useState<'rubylith' | 'bw'>('rubylith');
   const subjectMatteCacheRef = useRef<{ photoKey: string; maskDataUrl: string } | null>(null);
   const pendingObjectMaskLayerRef = useRef<string | null>(null);
+  const rangeRecomputeSeqRef = useRef(0);
+
+  const recomputeRangeMask = useCallback(
+    async (layerId: string, src: string, mask: PhotoLocalMask) => {
+      const seq = ++rangeRecomputeSeqRef.current;
+      try {
+        const [mod, img] = await Promise.all([
+          import('../features/photo/colorRangeMask'),
+          loadHtmlImage(src),
+        ]);
+        if (seq !== rangeRecomputeSeqRef.current) return;
+        const result =
+          mask.kind === 'color'
+            ? mod.computeColorRangeAlphaGrid(img, {
+                samples: mask.colorSamples ?? [],
+                fallbackRgb: mask.targetColor,
+                refine: mask.colorRange,
+                shadowInvariant: mask.shadowInvariant !== false,
+                edgeRefine: mask.feather,
+              })
+            : mod.computeLuminanceRangeAlphaGrid(img, {
+                lumaMin: mask.lumaMin,
+                lumaMax: mask.lumaMax,
+                smoothness: mask.feather,
+                edgeRefine: mask.feather,
+              });
+        setProjectState((prev) => ({
+          ...prev,
+          layers: prev.layers.map((l) =>
+            l.id === layerId && l.kind === 'image'
+              ? {
+                  ...l,
+                  localMasks: (l.localMasks ?? []).map((m) =>
+                    m.id === mask.id ? { ...m, alphaGrid: result.alphaGrid } : m,
+                  ),
+                }
+              : l,
+          ),
+        }));
+      } catch {
+        // Non-fatal fallback: existing colorEngine weight still applies
+      }
+    },
+    [setProjectState],
+  );
+
+  const handleSampleMaskRegion = useCallback(
+    (u0: number, v0: number, u1?: number, v1?: number, isSubtract = false) => {
+      if (!targetImageLayer || !explicitlySelectedMask) return;
+      const layerId = targetImageLayer.id;
+      const src = targetImageLayer.src;
+      const mask = explicitlySelectedMask;
+      if (mask.kind !== 'color' && mask.kind !== 'luminance') return;
+
+      void Promise.all([
+        import('../features/photo/colorRangeMask'),
+        loadHtmlImage(src),
+      ]).then(([mod, img]) => {
+        if (mask.kind === 'color') {
+          const sampled = mod.sampleLabRegionFromSource(img, u0, v0, u1, v1);
+          const mode: 'add' | 'subtract' =
+            isSubtract || colorSampleMode === 'subtract' ? 'subtract' : 'add';
+          const existing = mask.colorSamples ?? [];
+          const newSample = {
+            id: `cs-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            rgb: sampled.rgb,
+            lab: sampled.lab,
+            spread: sampled.spread,
+            mode,
+          };
+          const posCount = existing.filter((s) => s.mode === 'add').length;
+          let nextSamples = [...existing];
+          if (mode === 'add' && posCount >= 5) {
+            const firstPosIdx = nextSamples.findIndex((s) => s.mode === 'add');
+            if (firstPosIdx >= 0) nextSamples.splice(firstPosIdx, 1);
+          }
+          nextSamples = [...nextSamples, newSample];
+          const nextMask: PhotoLocalMask = {
+            ...mask,
+            targetColor: mode === 'add' ? sampled.rgb : mask.targetColor,
+            colorSamples: nextSamples,
+          };
+          commitDocChange((prev) => ({
+            ...prev,
+            layers: prev.layers.map((l) =>
+              l.id === layerId && l.kind === 'image'
+                ? {
+                    ...l,
+                    localMasks: (l.localMasks ?? []).map((m) =>
+                      m.id === mask.id ? nextMask : m,
+                    ),
+                  }
+                : l,
+            ),
+          }));
+          setShowMaskOverlay(true);
+          void recomputeRangeMask(layerId, src, nextMask);
+          showToast(
+            mode === 'subtract'
+              ? 'Excluded color sample from Color Range.'
+              : `Sampled L*a*b* color (${nextSamples.filter((s) => s.mode === 'add').length}/5).`,
+          );
+        } else if (mask.kind === 'luminance') {
+          const sampled = mod.sampleLuminanceFromSource(img, u0, v0);
+          const nextMask: PhotoLocalMask = {
+            ...mask,
+            lumaMin: sampled.lumaMin,
+            lumaMax: sampled.lumaMax,
+          };
+          commitDocChange((prev) => ({
+            ...prev,
+            layers: prev.layers.map((l) =>
+              l.id === layerId && l.kind === 'image'
+                ? {
+                    ...l,
+                    localMasks: (l.localMasks ?? []).map((m) =>
+                      m.id === mask.id ? nextMask : m,
+                    ),
+                  }
+                : l,
+            ),
+          }));
+          setShowMaskOverlay(true);
+          void recomputeRangeMask(layerId, src, nextMask);
+          showToast(`Sampled Luminance L*=${sampled.luma} (${sampled.lumaMin}–${sampled.lumaMax}).`);
+        }
+      });
+    },
+    [
+      targetImageLayer,
+      explicitlySelectedMask,
+      colorSampleMode,
+      commitDocChange,
+      recomputeRangeMask,
+      showToast,
+    ],
+  );
 
   // Clear per-photo AI part-mask cache when switching photos & dispose MediaPipe models on unmount
   useEffect(() => {
@@ -3779,11 +3918,15 @@ export default function PhotoPage() {
               maskDataUrl = segRes.maskDataUrl;
               subjectMatteCacheRef.current = { photoKey, maskDataUrl };
             }
-            const { maskDataUrlToAlphaGrid } = await import('../features/photo/partMaskParser');
+            const [{ maskDataUrlToAlphaGrid }, guideImg] = await Promise.all([
+              import('../features/photo/partMaskParser'),
+              loadHtmlImage(targetSrc),
+            ]);
             const { alphaGrid, coverage } = await maskDataUrlToAlphaGrid(
               maskDataUrl,
-              192,
+              256,
               kind === 'background',
+              guideImg,
             );
             if (coverage < 0.001) {
               const msg =
@@ -3820,17 +3963,21 @@ export default function PhotoPage() {
         return;
       }
 
-      // 3. Sky -> Real SegFormer-B0 sky segmentation worker
+      // 3. Sky -> Real SegFormer-B0 sky segmentation worker + Guided Filter
       if (kind === 'sky') {
         setPartMaskStatus('Detecting Sky (AI)...');
         void (async () => {
           try {
             const skyRes = await segmentSkyOnnx(targetSrc, (p) => setPartMaskStatus(p.message));
-            const { maskDataUrlToAlphaGrid } = await import('../features/photo/partMaskParser');
+            const [{ maskDataUrlToAlphaGrid }, guideImg] = await Promise.all([
+              import('../features/photo/partMaskParser'),
+              loadHtmlImage(targetSrc),
+            ]);
             const { alphaGrid, coverage } = await maskDataUrlToAlphaGrid(
               skyRes.maskDataUrl,
-              192,
+              256,
               false,
+              guideImg,
             );
             if (coverage < 0.002) {
               const msg = 'No sky detected in this photo';
@@ -3868,7 +4015,7 @@ export default function PhotoPage() {
       if (kind === 'object') {
         if (smartSelectMaskCanvas && smartSelectLayerId === targetId) {
           void import('../features/photo/partMaskParser').then(({ canvasMaskToAlphaGrid }) => {
-            const alphaGrid = canvasMaskToAlphaGrid(smartSelectMaskCanvas, 192);
+            const alphaGrid = canvasMaskToAlphaGrid(smartSelectMaskCanvas, 256);
             const mask = {
               ...createDefaultLocalMask('object', sameKindCount + 1),
               alphaGrid,
@@ -3899,8 +4046,11 @@ export default function PhotoPage() {
         return;
       }
 
-      // 5. Manual masks (Brush, Linear, Radial, Luminance, Color)
-      const mask = createDefaultLocalMask(kind, sameKindCount + 1);
+      // 5. Manual & Perceptual Range masks (Brush, Linear, Radial, Luminance, Color)
+      const mask = {
+        ...createDefaultLocalMask(kind, sameKindCount + 1),
+        ...(kind === 'color' ? { shadowInvariant: true, colorSamples: [] } : {}),
+      };
       commitDocChange((prev) => ({
         ...prev,
         layers: prev.layers.map((l) =>
@@ -3913,12 +4063,20 @@ export default function PhotoPage() {
       setShowMaskOverlay(true);
       if (kind === 'brush') {
         setActiveTool('mask-brush');
-      } else if (kind === 'color') {
+      } else if (kind === 'color' || kind === 'luminance') {
         setActiveTool('mask-color-picker');
+        setColorSampleMode('add');
+        void recomputeRangeMask(targetId, targetSrc, mask);
       } else if (activeTool === 'mask-brush' || activeTool === 'mask-color-picker') {
         setActiveTool('select');
       }
-      showToast(`Created ${mask.name} mask.`);
+      showToast(
+        kind === 'color'
+          ? 'Click or drag a box on the photo to sample Color Range.'
+          : kind === 'luminance'
+            ? 'Click on the photo or drag Min/Max sliders for Luminance Range.'
+            : `Created ${mask.name} mask.`,
+      );
     },
     [
       targetImageLayer,
@@ -3928,6 +4086,7 @@ export default function PhotoPage() {
       smartSelectMaskCanvas,
       smartSelectLayerId,
       handleClearSmartSelect,
+      recomputeRangeMask,
     ],
   );
 
@@ -3935,6 +4094,27 @@ export default function PhotoPage() {
     (maskId: string, patch: Partial<PhotoLocalMask>, recordHistory = false, layerId?: string) => {
       const targetId = layerId ?? targetImageLayer?.id;
       if (!targetId) return;
+      let updatedMaskForRange: PhotoLocalMask | null = null;
+      const targetLayer = stateRef.current.layers.find(
+        (l): l is ImageLayer => l.id === targetId && l.kind === 'image',
+      );
+      if (targetLayer) {
+        const existing = (targetLayer.localMasks ?? []).find((m) => m.id === maskId);
+        if (
+          existing &&
+          (existing.kind === 'color' || existing.kind === 'luminance') &&
+          (patch.colorRange !== undefined ||
+            patch.colorSamples !== undefined ||
+            patch.shadowInvariant !== undefined ||
+            patch.lumaMin !== undefined ||
+            patch.lumaMax !== undefined ||
+            patch.feather !== undefined ||
+            patch.targetColor !== undefined) &&
+          patch.alphaGrid === undefined
+        ) {
+          updatedMaskForRange = { ...existing, ...patch };
+        }
+      }
       commitDocChange(
         (prev) => ({
           ...prev,
@@ -3951,8 +4131,11 @@ export default function PhotoPage() {
         }),
         recordHistory,
       );
+      if (updatedMaskForRange && targetLayer) {
+        void recomputeRangeMask(targetId, targetLayer.src, updatedMaskForRange);
+      }
     },
-    [targetImageLayer, commitDocChange],
+    [targetImageLayer, commitDocChange, recomputeRangeMask],
   );
 
   const handleUpdateLocalMaskAdjustment = useCallback(
@@ -4489,6 +4672,11 @@ export default function PhotoPage() {
         }
         return;
       }
+      if (key === 'o' && explicitlySelectedMask) {
+        e.preventDefault();
+        setShowMaskOverlay((v) => !v);
+        return;
+      }
       if (key === 'f' && isDesktopProLayout) {
         e.preventDefault();
         handleToggleFullScreen();
@@ -4650,10 +4838,12 @@ export default function PhotoPage() {
           : null
       }
       showMaskOverlay={showMaskOverlay}
+      maskOverlayStyle={maskOverlayStyle}
       maskBrushRadius={maskBrushRadius}
       onUpdateLocalMask={handleUpdateLocalMask}
       onSampleWhiteBalance={handleSampleWhiteBalance}
       onSampleMaskColor={handleSampleMaskColor}
+      onSampleMaskRegion={handleSampleMaskRegion}
       onPaintMaskBrushDab={handlePaintMaskBrushDab}
       onPaintSkinSmoothDab={handlePaintSkinSmoothDab}
       onToggleSnap={() =>
@@ -4989,6 +5179,10 @@ export default function PhotoPage() {
           onUpdateSkinSmooth={handleUpdateSkinSmooth}
           selectedMaskId={explicitlySelectedMask?.id ?? null}
           showMaskOverlay={showMaskOverlay}
+          maskOverlayStyle={maskOverlayStyle}
+          onChangeMaskOverlayStyle={setMaskOverlayStyle}
+          colorSampleMode={colorSampleMode}
+          onChangeColorSampleMode={setColorSampleMode}
           maskBrushRadius={maskBrushRadius}
           bgRemovalStatus={bgRemovalStatus}
           skyReplaceStatus={skyReplaceStatus}
