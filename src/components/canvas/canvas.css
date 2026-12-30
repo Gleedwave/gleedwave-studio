@@ -3762,45 +3762,76 @@
 
 .cnv-qf-mark-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
 }
 
 .cnv-qf-mark-btn {
-  aspect-ratio: 1;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 8px;
+  gap: 4px;
+  padding: 8px 5px 6px;
+  min-height: 66px;
   border-radius: 8px;
-  border: 1px solid rgba(15, 23, 42, 0.12);
-  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(30, 41, 59, 0.85);
+  color: #f1f5f9;
   cursor: pointer;
   transition: border-color 0.14s ease, transform 0.12s ease, background 0.14s ease;
 }
 
 .cnv-qf-mark-btn:hover {
-  border-color: rgba(37, 99, 235, 0.55);
-  background: #ffffff;
+  border-color: rgba(96, 165, 250, 0.7);
+  background: rgba(51, 65, 85, 0.92);
   transform: translateY(-1px);
 }
 
 .cnv-qf-mark-btn.active {
-  border-color: #2563eb;
-  box-shadow: 0 0 0 1.5px rgba(37, 99, 235, 0.35);
-  background: #eff6ff;
+  border-color: #60a5fa;
+  box-shadow: 0 0 0 1.5px rgba(96, 165, 250, 0.4);
+  background: rgba(37, 99, 235, 0.28);
 }
 
-.cnv-qf-mark-img {
+.cnv-qf-mark-svg {
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #f1f5f9;
+  flex-shrink: 0;
+}
+
+.cnv-qf-mark-svg svg {
   width: 100%;
   height: 100%;
-  object-fit: contain;
   display: block;
+}
+
+.cnv-qf-mark-skeleton {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  background: rgba(148, 163, 184, 0.22);
+}
+
+.cnv-qf-mark-label {
+  font-size: 9.5px;
+  line-height: 1.15;
+  font-weight: 500;
+  color: #e2e8f0;
+  text-align: center;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .cnv-qf-mark-status {
   font-size: 11px;
-  color: #64748b;
+  color: #94a3b8;
   padding: 8px 4px;
 }
 
@@ -3817,17 +3848,14 @@
 }
 
 .cnv-root.dark-surround .cnv-qf-mark-btn {
-  background: rgba(30, 41, 59, 0.85);
-  border-color: rgba(148, 163, 184, 0.22);
+  background: rgba(30, 41, 59, 0.88);
+  border-color: rgba(148, 163, 184, 0.24);
+  color: #f1f5f9;
 }
 
 .cnv-root.dark-surround .cnv-qf-mark-btn.active {
-  background: rgba(37, 99, 235, 0.25);
+  background: rgba(37, 99, 235, 0.28);
   border-color: #60a5fa;
-}
-
-.cnv-root.dark-surround .cnv-qf-mark-img {
-  filter: invert(1);
 }
 
 .cnv-qf-monogram-pair {
@@ -3843,5 +3871,193 @@
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
+
+/* ==================== RIGHT CONTEXT INSPECTOR (TEXT & ICON) ==================== */
+.cnv-ctx-subtitle {
+  margin-top: 2px;
+  font-size: 11px;
+  color: #94a3b8;
+  font-weight: 500;
+}
+
+.cnv-ctx-mode-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 6px 12px 8px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.cnv-ctx-mode-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  background: rgba(30, 41, 59, 0.65);
+  color: #cbd5e1;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.cnv-ctx-mode-tab:hover {
+  background: rgba(51, 65, 85, 0.85);
+  color: #f8fafc;
+}
+
+.cnv-ctx-mode-tab.active {
+  background: #2563eb;
+  border-color: #3b82f6;
+  color: #ffffff;
+}
+
+.cnv-ctx-meta {
+  font-size: 10.5px;
+  color: #94a3b8;
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.cnv-ctx-font-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 224px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.cnv-ctx-font-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  background: rgba(30, 41, 59, 0.72);
+  color: #f1f5f9;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.cnv-ctx-font-row:hover {
+  background: rgba(51, 65, 85, 0.9);
+  border-color: rgba(96, 165, 250, 0.55);
+}
+
+.cnv-ctx-font-row.active {
+  background: rgba(37, 99, 235, 0.28);
+  border-color: #60a5fa;
+  color: #ffffff;
+}
+
+.cnv-ctx-font-sample {
+  font-size: 15px;
+  line-height: 1.2;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cnv-ctx-font-tag {
+  font-size: 9.5px;
+  color: #94a3b8;
+  flex-shrink: 0;
+}
+
+.cnv-ctx-pill-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.cnv-ctx-toolbar-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.cnv-ctx-tool-btn {
+  flex: 1;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(30, 41, 59, 0.78);
+  color: #e2e8f0;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.cnv-ctx-tool-btn:hover {
+  background: rgba(51, 65, 85, 0.95);
+  color: #ffffff;
+}
+
+.cnv-ctx-tool-btn.active {
+  background: #2563eb;
+  border-color: #3b82f6;
+  color: #ffffff;
+}
+
+.cnv-ctx-sep {
+  width: 1px;
+  height: 18px;
+  background: rgba(148, 163, 184, 0.24);
+  margin: 0 2px;
+}
+
+.cnv-ctx-slider-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.cnv-ctx-val {
+  font-size: 11px;
+  font-weight: 600;
+  color: #cbd5e1;
+  font-variant-numeric: tabular-nums;
+}
+
+.cnv-ctx-dim-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.cnv-ctx-color-picker {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1.5px dashed rgba(148, 163, 184, 0.55);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.cnv-ctx-color-picker input[type='color'] {
+  width: 32px;
+  height: 32px;
+  border: none;
+  padding: 0;
+  background: none;
+  cursor: pointer;
+}
+
 
 

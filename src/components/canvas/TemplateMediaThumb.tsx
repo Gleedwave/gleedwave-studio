@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Film } from 'lucide-react';
 import type { TemplateCatalogEntry } from './templateCatalog';
+import { getStarterLogoTemplateDocument } from './logoStarterTemplates';
+import { PageThumbnail } from './LayerContent';
 
 interface TemplateMediaThumbProps {
   entry: TemplateCatalogEntry;
@@ -9,6 +11,9 @@ interface TemplateMediaThumbProps {
 
 /**
  * Renders a template's static WebP cover (`thumbs/{id}.webp`) with native lazy loading.
+ * For starter logo templates (`source: "gleedwave-logo-starter"`), renders the actual
+ * composed logo document (matte background + colored R2 mark + display typography + tagline)
+ * via `PageThumbnail` so cards never show a giant zoomed-in black SVG icon.
  * For `type: "video"` templates, lazy-plays `<video loop muted playsInline>` only on
  * hover (desktop) or when intersecting viewport (touch/mobile), gracefully animating
  * the cover if the optional R2 background loop clip is not yet uploaded.
@@ -20,6 +25,12 @@ export function TemplateMediaThumb({ entry, compact = false }: TemplateMediaThum
   const [hovered, setHovered] = useState(false);
   const [inViewMobile, setInViewMobile] = useState(false);
   const [videoFailed, setVideoFailed] = useState(false);
+
+  const starterLogoPage = useMemo(() => {
+    if (entry.source !== 'gleedwave-logo-starter') return null;
+    const doc = getStarterLogoTemplateDocument(entry.id);
+    return doc?.pages[0] ?? null;
+  }, [entry.id, entry.source]);
 
   const isVideo = entry.type === 'video';
   const shouldPlay = isVideo && (hovered || inViewMobile);
@@ -68,7 +79,26 @@ export function TemplateMediaThumb({ entry, compact = false }: TemplateMediaThum
         if (isVideo) setHovered(false);
       }}
     >
-      {!imgFailed && entry.thumb_url ? (
+      {starterLogoPage ? (
+        <div
+          className="tpl-media-composed-logo"
+          style={{
+            width: '100%',
+            height: '100%',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            background: starterLogoPage.background.colorA,
+            overflow: 'hidden',
+          }}
+        >
+          <PageThumbnail
+            page={starterLogoPage}
+            maxWidth={compact ? 116 : 164}
+            maxHeight={compact ? 116 : 164}
+          />
+        </div>
+      ) : !imgFailed && entry.thumb_url ? (
         <img
           src={entry.thumb_url}
           alt={entry.title}

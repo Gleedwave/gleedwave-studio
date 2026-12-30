@@ -84,6 +84,7 @@ import { ArtboardStage } from '../components/canvas/ArtboardStage';
 import { ExportModal } from '../components/canvas/ExportModal';
 import { SmartTrendInspector } from '../components/canvas/SmartTrendInspector';
 import { QuickFillInspector } from '../components/canvas/QuickFillInspector';
+import { RightContextInspector } from '../components/canvas/RightContextInspector';
 import { fetchLogoMarkSvg, type LogoMarkItem } from '../utils/logoMarksLibrary';
 import type {
   CircularSealBadgeConfig,
@@ -220,6 +221,7 @@ export default function CanvasPage() {
   const [activeSmartTrendId, setActiveSmartTrendId] = useState<SmartTrendTemplateId | null>(null);
   const [smartTrendInspectorOpen, setSmartTrendInspectorOpen] = useState(false);
   const [quickFillOpen, setQuickFillOpen] = useState(false);
+  const [rightPanelOverride, setRightPanelOverride] = useState<'auto' | 'quickfill' | 'closed'>('auto');
   const collageBaseRectsRef = useRef<Map<string, { x: number; y: number; w: number; h: number }>>(new Map());
   const quickFillLastTemplateRef = useRef<string | undefined>(undefined);
   const [smartTrendAnalysis, setSmartTrendAnalysis] = useState<SmartPhotoAnalysis | null>(null);
@@ -2396,8 +2398,19 @@ export default function CanvasPage() {
             <button
               id="design-quick-fill-toggle-btn"
               type="button"
-              className={`cnv-top-btn ${quickFillOpen ? 'accent' : ''}`}
-              onClick={() => setQuickFillOpen((v) => !v)}
+              className={`cnv-top-btn ${quickFillOpen && rightPanelOverride !== 'closed' ? 'accent' : ''}`}
+              onClick={() => {
+                const singleCtx =
+                  selectedLayers.length === 1 &&
+                  (selectedLayers[0].kind === 'text' || selectedLayers[0].kind === 'shape');
+                if (singleCtx && rightPanelOverride === 'auto') {
+                  setRightPanelOverride('quickfill');
+                  setQuickFillOpen(true);
+                } else {
+                  setRightPanelOverride('auto');
+                  setQuickFillOpen((v) => !v);
+                }
+              }}
               title="Toggle Quick Fill Inspector"
             >
               <Sparkles size={13} />
@@ -2741,7 +2754,10 @@ export default function CanvasPage() {
             snapEnabled
             externalZoomCommand={externalZoomCommand}
             onToggleGuides={() => setShowGuides((v) => !v)}
-            onSelectIds={setSelectedIds}
+            onSelectIds={(ids) => {
+              setSelectedIds(ids);
+              setRightPanelOverride('auto');
+            }}
             onLiveUpdateLayers={updateActivePageLayersLive}
             onCommitLayersChange={finalizeLiveLayersChange}
             onUpdateLayer={handleUpdateLayer}
@@ -2782,6 +2798,45 @@ export default function CanvasPage() {
             }}
           />
         </div>
+
+        {/* Right Context Inspector (Text Style & Icon/Swap Mark — opposite of Canva, keeps left rail fixed) */}
+        {(() => {
+          const singleCtx =
+            selectedLayers.length === 1 &&
+            (selectedLayers[0].kind === 'text' || selectedLayers[0].kind === 'shape')
+              ? selectedLayers[0]
+              : null;
+          const showContext =
+            Boolean(singleCtx) &&
+            rightPanelOverride === 'auto' &&
+            !smartTrendInspectorOpen &&
+            !isFullScreen;
+          if (!showContext || !singleCtx) return null;
+          return (
+            <RightContextInspector
+              layer={singleCtx}
+              hasQuickFill={Boolean(doc.quickFill)}
+              onSwitchToQuickFill={() => {
+                setRightPanelOverride('quickfill');
+                setQuickFillOpen(true);
+              }}
+              onClose={() => {
+                if (doc.quickFill) {
+                  setRightPanelOverride('quickfill');
+                  setQuickFillOpen(true);
+                } else {
+                  setRightPanelOverride('closed');
+                }
+              }}
+              onUpdateLayer={handleUpdateLayer}
+              onSwapLogoMark={(mark) => {
+                void handleQuickFillSwapLogoMark(mark);
+              }}
+              onAlign={handleAlign}
+              onReorder={handleReorderSelected}
+            />
+          );
+        })()}
 
         {/* Right Image Inspector (when an image layer is selected & not in Smart Trend / Quick Fill Inspector) */}
         {selectedImageLayer && !smartTrendInspectorOpen && !(doc.quickFill && quickFillOpen) && !isFullScreen && (
@@ -2867,35 +2922,42 @@ export default function CanvasPage() {
         )}
 
         {/* Right Quick Fill Inspector (Starter-Pack Logos, Flyers & Signs, Collages) */}
-        {doc.quickFill && !smartTrendInspectorOpen && !isFullScreen && (
-          <QuickFillInspector
-            open={quickFillOpen}
-            onClose={() => setQuickFillOpen(false)}
-            quickFill={doc.quickFill}
-            page={activePage}
-            uploads={uploads}
-            onUpdateLayerText={(layerId, nextText) =>
-              handleUpdateLayer(layerId, { text: nextText })
-            }
-            onUpdateCircularBadge={handleQuickFillUpdateCircularBadge}
-            onUpdateInterlockingMonogram={handleQuickFillUpdateMonogram}
-            onSwapLogoMark={(mark) => {
-              void handleQuickFillSwapLogoMark(mark);
-            }}
-            onApplyPalette={handleQuickFillApplyPalette}
-            onToggleTransparentBg={handleQuickFillToggleTransparentBg}
-            onReplaceSlotPhotoFile={(layerId, file) => {
-              void handleQuickFillReplaceSlotFile(layerId, file);
-            }}
-            onReplaceSlotPhotoUrl={handleQuickFillReplaceSlotUrl}
-            onUpdateBackground={handleUpdateBackground}
-            onUpdateCollageGap={handleQuickFillCollageGap}
-            onExportTransparentPng={() => {
-              setExportModalFormat('png');
-              setExportModalOpen(true);
-            }}
-          />
-        )}
+        {doc.quickFill &&
+          !smartTrendInspectorOpen &&
+          !isFullScreen &&
+          !(
+            selectedLayers.length === 1 &&
+            (selectedLayers[0].kind === 'text' || selectedLayers[0].kind === 'shape') &&
+            rightPanelOverride === 'auto'
+          ) && (
+            <QuickFillInspector
+              open={quickFillOpen}
+              onClose={() => setQuickFillOpen(false)}
+              quickFill={doc.quickFill}
+              page={activePage}
+              uploads={uploads}
+              onUpdateLayerText={(layerId, nextText) =>
+                handleUpdateLayer(layerId, { text: nextText })
+              }
+              onUpdateCircularBadge={handleQuickFillUpdateCircularBadge}
+              onUpdateInterlockingMonogram={handleQuickFillUpdateMonogram}
+              onSwapLogoMark={(mark) => {
+                void handleQuickFillSwapLogoMark(mark);
+              }}
+              onApplyPalette={handleQuickFillApplyPalette}
+              onToggleTransparentBg={handleQuickFillToggleTransparentBg}
+              onReplaceSlotPhotoFile={(layerId, file) => {
+                void handleQuickFillReplaceSlotFile(layerId, file);
+              }}
+              onReplaceSlotPhotoUrl={handleQuickFillReplaceSlotUrl}
+              onUpdateBackground={handleUpdateBackground}
+              onUpdateCollageGap={handleQuickFillCollageGap}
+              onExportTransparentPng={() => {
+                setExportModalFormat('png');
+                setExportModalOpen(true);
+              }}
+            />
+          )}
       </div>
 
       {quickToast && (

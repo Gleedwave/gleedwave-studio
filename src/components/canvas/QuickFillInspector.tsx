@@ -30,6 +30,7 @@ import {
   type LogoMarkItem,
   type LogoMarksManifest,
 } from '../../utils/logoMarksLibrary';
+import { LogoMarkPreview } from './LogoMarkPreview';
 
 const MARK_CATEGORY_SHORT_LABELS: Record<LogoMarkCategory, string> = {
   'Botanical & Floral': 'Botanical',
@@ -457,12 +458,8 @@ export function QuickFillInspector({
                               });
                             }}
                           >
-                            <img
-                              src={mark.url}
-                              alt={mark.name}
-                              loading="lazy"
-                              className="cnv-qf-mark-img"
-                            />
+                            <LogoMarkPreview url={mark.url} name={mark.name} />
+                            <span className="cnv-qf-mark-label">{mark.name}</span>
                           </button>
                         );
                       })}
