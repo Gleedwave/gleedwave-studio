@@ -7,6 +7,9 @@ import {
   Download,
   Play,
   Pause,
+  SkipBack,
+  SkipForward,
+  Repeat,
   Upload,
   Sparkles,
   Sliders,
@@ -19,6 +22,9 @@ import {
   Redo2,
   Trash2,
   Scissors,
+  Magnet,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import type { Keyframe, TimelineState, TrackId, Transform } from '../cut-v2/core/schema.ts';
 import {
@@ -56,7 +62,6 @@ import { extractWaveformPeaks } from '../cut-v2/audio/waveforms.ts';
 import {
   formatSrt,
   formatVtt,
-  formatVttTimestamp,
   getActiveCue,
   parseCaptions,
 } from '../cut-v2/graphics/captions.ts';
@@ -238,6 +243,17 @@ function buildMaskShape(shapeType: MaskShapeType): MaskShape {
   }
 }
 
+function formatTimecode(ms: number, fps = 30): string {
+  const safeMs = Math.max(0, Math.floor(ms));
+  const totalSeconds = Math.floor(safeMs / 1000);
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const frames = Math.floor(((safeMs % 1000) / 1000) * fps);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}:${pad(frames)}`;
+}
+
 export function CutV2Page() {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -278,6 +294,10 @@ export function CutV2Page() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [inPointMs, setInPointMs] = useState(0);
   const [outPointMs, setOutPointMs] = useState(DEMO_DURATION_MS);
+  const [loopPlayback, setLoopPlayback] = useState(true);
+  const [previewFit, setPreviewFit] = useState<'fit' | 'fill'>('fit');
+  const [snapEnabled, setSnapEnabled] = useState(true);
+  const [timelineZoom, setTimelineZoom] = useState(1);
 
   // Transform keyframes wired to compositor/keyframes.ts
   const [scaleKeyframes, setScaleKeyframes] = useState<Keyframe<number>[]>([
@@ -555,7 +575,11 @@ export function CutV2Page() {
       setPlayheadMs((prev) => {
         const next = prev + dt;
         if (next >= durationMs) {
-          return 0;
+          if (loopPlayback) {
+            return 0;
+          }
+          setIsPlaying(false);
+          return durationMs;
         }
         return next;
       });
@@ -563,7 +587,7 @@ export function CutV2Page() {
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [isPlaying, durationMs, mediaKind]);
+  }, [isPlaying, durationMs, mediaKind, loopPlayback]);
 
   // Initialize WebGL2 renderer (with automatic Canvas2D fallback) and dispose cleanly on unmount
   useEffect(() => {
@@ -818,47 +842,127 @@ export function CutV2Page() {
       }}
     >
       <style>{`
-        .cutv2-main {
-          flex: 1;
-          display: grid;
-          grid-template-columns: minmax(0, 1fr) 340px;
-          gap: 12px;
-          padding: 12px;
-          min-height: 0;
-        }
-        .cutv2-left {
-          display: flex;
-          flex-direction: column;
-          gap: 12px;
-          min-width: 0;
-        }
-        .cutv2-inspector {
-          background: #111115;
-          border: 1px solid #1f2430;
-          border-radius: 12px;
-          display: flex;
-          flex-direction: column;
-          min-width: 0;
-          overflow: hidden;
+        .cutv2-root {
+          --nle-bg: #09090b;
+          --nle-panel: #111113;
+          --nle-control: #171717;
+          --nle-border: #27272a;
         }
         .cutv2-header {
-          height: 52px;
-          padding: 0 14px;
-          background: #111115;
-          border-bottom: 1px solid #1f2430;
+          height: 44px;
+          min-height: 44px;
+          padding: 0 12px;
+          background: #111113;
+          border-bottom: 1px solid #27272a;
           display: flex;
           align-items: center;
           justify-content: space-between;
           gap: 10px;
           flex-shrink: 0;
         }
-        @media (max-width: 960px) {
+        .cutv2-main {
+          flex: 1;
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) 336px;
+          min-height: 0;
+          background: #09090b;
+        }
+        .cutv2-left {
+          display: flex;
+          flex-direction: column;
+          min-width: 0;
+          min-height: 0;
+          background: #09090b;
+        }
+        .cutv2-preview-area {
+          flex: 1;
+          display: flex;
+          flex-direction: column;
+          min-height: 0;
+          background: #09090b;
+        }
+        .cutv2-stage-wrap {
+          flex: 1;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          padding: 14px 18px 10px;
+          min-height: 260px;
+          background: #09090b;
+        }
+        .cutv2-transport {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+          align-items: center;
+          gap: 10px;
+          padding: 6px 14px 8px;
+          background: #111113;
+          border-top: 1px solid #27272a;
+          border-bottom: 1px solid #27272a;
+          flex-shrink: 0;
+        }
+        .cutv2-timeline {
+          background: #111113;
+          display: flex;
+          flex-direction: column;
+          flex-shrink: 0;
+        }
+        .cutv2-inspector {
+          background: #111113;
+          border-left: 1px solid #27272a;
+          display: flex;
+          flex-direction: column;
+          min-width: 0;
+          min-height: 0;
+          overflow: hidden;
+        }
+        .cutv2-icon-btn {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          height: 28px;
+          min-width: 28px;
+          padding: 0 7px;
+          border-radius: 5px;
+          border: 1px solid #27272a;
+          background: #171717;
+          color: #d4d4d8;
+          font-size: 11.5px;
+          font-weight: 500;
+          cursor: pointer;
+          transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+        }
+        .cutv2-icon-btn:hover:not(:disabled) {
+          background: #222226;
+          border-color: #3f3f46;
+          color: #fafafa;
+        }
+        .cutv2-icon-btn:disabled {
+          opacity: 0.42;
+          cursor: not-allowed;
+        }
+        .cutv2-mono {
+          font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+          font-variant-numeric: tabular-nums;
+        }
+        @media (max-width: 1199px) {
           .cutv2-main {
             grid-template-columns: minmax(0, 1fr);
           }
+          .cutv2-inspector {
+            border-left: none;
+            border-top: 1px solid #27272a;
+          }
+          .cutv2-transport {
+            grid-template-columns: 1fr;
+            justify-items: center;
+            gap: 6px;
+          }
+        }
+        @media (max-width: 720px) {
           .cutv2-header {
             height: auto;
-            padding: 10px 12px;
+            padding: 8px 10px;
             flex-wrap: wrap;
           }
         }
@@ -906,61 +1010,130 @@ export function CutV2Page() {
         }}
       />
 
-      {/* Top Header */}
+      {/* Compact 44px Top Header Bar */}
       <header className="cutv2-header">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
           <Link
             to="/"
+            title="Studio Home"
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: 6,
-              padding: '6px 10px',
-              borderRadius: 8,
-              border: '1px solid #1f2430',
-              background: '#09090b',
-              color: '#e2e8f0',
+              gap: 5,
+              height: 28,
+              padding: '0 8px',
+              borderRadius: 5,
+              border: '1px solid #27272a',
+              background: '#171717',
+              color: '#e4e4e7',
               fontSize: 12,
-              fontWeight: 600,
+              fontWeight: 500,
               textDecoration: 'none',
+              flexShrink: 0,
             }}
           >
-            <Home size={14} /> Home
+            <Home size={13} /> Home
           </Link>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-            <span style={{ fontWeight: 700, fontSize: 14, letterSpacing: '-0.01em' }}>
-              Gleedwave Cut v2
-            </span>
+
+          <span style={{ width: 1, height: 16, background: '#27272a', flexShrink: 0 }} />
+
+          <span
+            style={{
+              fontWeight: 600,
+              fontSize: 13,
+              color: '#fafafa',
+              letterSpacing: '-0.01em',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            Gleedwave Cut
+          </span>
+
+          <span
+            style={{
+              fontSize: 12,
+              color: '#71717a',
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              maxWidth: 180,
+            }}
+            title={mediaName}
+          >
+            {mediaName}
+          </span>
+
+          <span
+            data-testid="renderer-backend-badge"
+            title={
+              rendererBackend === 'webgl2'
+                ? 'Single-pass WebGL2 GPU renderer active'
+                : 'Canvas2D CPU fallback renderer active'
+            }
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              fontSize: 10,
+              fontWeight: 600,
+              letterSpacing: '0.04em',
+              textTransform: 'uppercase',
+              padding: '2px 7px',
+              borderRadius: 4,
+              border: '1px solid #27272a',
+              background: '#171717',
+              color: rendererBackend === 'webgl2' ? '#6ee7b7' : '#fcd34d',
+              flexShrink: 0,
+            }}
+          >
             <span
               style={{
-                fontSize: 10,
-                fontWeight: 700,
-                textTransform: 'uppercase',
-                letterSpacing: '0.06em',
-                padding: '2px 7px',
-                borderRadius: 999,
-                background: 'rgba(37, 99, 235, 0.18)',
-                border: '1px solid rgba(37, 99, 235, 0.45)',
-                color: '#93c5fd',
+                width: 6,
+                height: 6,
+                borderRadius: '50%',
+                background: rendererBackend === 'webgl2' ? '#10b981' : '#f59e0b',
               }}
-            >
-              Preview
-            </span>
-          </div>
+            />
+            {rendererBackend === 'webgl2' ? 'WebGL2' : 'CPU'}
+          </span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+          <button
+            type="button"
+            className="cutv2-icon-btn"
+            onClick={handleUndo}
+            disabled={!commandStackRef.current.canUndo()}
+            title="Undo (Ctrl/Cmd+Z)"
+            aria-label="Undo"
+          >
+            <Undo2 size={13} />
+          </button>
+          <button
+            type="button"
+            className="cutv2-icon-btn"
+            onClick={handleRedo}
+            disabled={!commandStackRef.current.canRedo()}
+            title="Redo (Ctrl/Cmd+Shift+Z / Ctrl+Y)"
+            aria-label="Redo"
+          >
+            <Redo2 size={13} />
+          </button>
+
+          <span style={{ width: 1, height: 16, background: '#27272a', margin: '0 2px' }} />
+
           <Link
             to="/cut-legacy"
             title="Switch to the classic Cut editor"
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              padding: '5px 9px',
-              borderRadius: 7,
-              border: '1px solid #1f2430',
+              height: 28,
+              padding: '0 9px',
+              borderRadius: 5,
+              border: '1px solid #27272a',
               background: 'transparent',
-              color: '#94a3b8',
+              color: '#a1a1aa',
               fontSize: 11.5,
               fontWeight: 500,
               textDecoration: 'none',
@@ -970,40 +1143,14 @@ export function CutV2Page() {
             Classic editor
           </Link>
 
-          <span
-            style={{
-              fontFamily: '"JetBrains Mono", monospace',
-              fontSize: 12,
-              color: '#94a3b8',
-              padding: '4px 8px',
-              borderRadius: 6,
-              background: '#09090b',
-              border: '1px solid #1f2430',
-            }}
-          >
-            {formatVttTimestamp(playheadMs)} / {formatVttTimestamp(durationMs)}
-          </span>
-
           <button
             type="button"
+            className="cutv2-icon-btn"
             onClick={() => void toggleFullscreen()}
             title="Full Screen (F / Esc)"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 6,
-              padding: '6px 10px',
-              borderRadius: 8,
-              border: '1px solid #1f2430',
-              background: '#09090b',
-              color: '#cbd5e1',
-              fontSize: 12,
-              fontWeight: 600,
-              cursor: 'pointer',
-            }}
+            aria-label="Full Screen"
           >
-            {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
-            <span>Full Screen</span>
+            {isFullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
           </button>
 
           <button
@@ -1012,216 +1159,162 @@ export function CutV2Page() {
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: 6,
-              padding: '7px 14px',
-              borderRadius: 8,
+              gap: 5,
+              height: 28,
+              padding: '0 12px',
+              borderRadius: 5,
               border: '1px solid #2563eb',
               background: '#2563eb',
               color: '#ffffff',
               fontSize: 12,
-              fontWeight: 700,
+              fontWeight: 600,
               cursor: 'pointer',
+              whiteSpace: 'nowrap',
             }}
           >
-            <Download size={14} /> Export
+            <Download size={13} /> Export
           </button>
         </div>
       </header>
 
       {/* Main Workspace */}
       <main className="cutv2-main">
-        {/* Left: Preview Stage + Timeline Strip */}
+        {/* Left: Hero Preview Monitor + Centered Transport + 4-Track Timeline */}
         <div className="cutv2-left">
-          {/* Preview Stage */}
-          <section
-            style={{
-              background: '#111115',
-              border: '1px solid #1f2430',
-              borderRadius: 12,
-              padding: 12,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 10,
-            }}
-          >
+          {/* Preview Monitor Section */}
+          <section className="cutv2-preview-area">
+            {/* Subtle top monitor utility strip */}
             <div
               style={{
+                height: 32,
+                padding: '0 14px',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
                 gap: 8,
-                flexWrap: 'wrap',
+                borderBottom: '1px solid #27272a',
+                background: '#09090b',
+                flexShrink: 0,
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <span style={{ fontSize: 12, fontWeight: 600, color: '#e2e8f0' }}>{mediaName}</span>
-                <span
-                  data-testid="renderer-backend-badge"
-                  title={
-                    rendererBackend === 'webgl2'
-                      ? 'Single-pass WebGL2 GPU renderer active'
-                      : 'Canvas2D CPU fallback renderer active'
-                  }
-                  style={{
-                    fontSize: 10,
-                    fontWeight: 700,
-                    letterSpacing: '0.05em',
-                    textTransform: 'uppercase',
-                    padding: '2px 7px',
-                    borderRadius: 999,
-                    border: '1px solid',
-                    borderColor:
-                      rendererBackend === 'webgl2'
-                        ? 'rgba(52, 211, 153, 0.45)'
-                        : 'rgba(251, 191, 36, 0.45)',
-                    background:
-                      rendererBackend === 'webgl2'
-                        ? 'rgba(16, 185, 129, 0.14)'
-                        : 'rgba(245, 158, 11, 0.14)',
-                    color: rendererBackend === 'webgl2' ? '#6ee7b7' : '#fcd34d',
-                  }}
-                >
-                  {rendererBackend === 'webgl2' ? 'WebGL2' : 'CPU'}
-                </span>
-                <span style={{ fontSize: 11, color: '#64748b' }}>
-                  Scale {evaluatedTransform.scaleX.toFixed(2)}x · Rot {evaluatedTransform.rotation.toFixed(1)}°
-                </span>
-              </div>
+              <span className="cutv2-mono" style={{ fontSize: 11, color: '#71717a' }}>
+                {PREVIEW_W}×{PREVIEW_H} · Scale {evaluatedTransform.scaleX.toFixed(2)}x · Rot{' '}
+                {evaluatedTransform.rotation.toFixed(1)}°
+              </span>
               <button
                 type="button"
+                className="cutv2-icon-btn"
                 onClick={() => fileInputRef.current?.click()}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  padding: '5px 10px',
-                  borderRadius: 7,
-                  border: '1px solid #1f2430',
-                  background: '#09090b',
-                  color: '#cbd5e1',
-                  fontSize: 12,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
+                style={{ height: 22, padding: '0 8px', fontSize: 11, gap: 5 }}
               >
-                <Upload size={13} /> Load Video / Image
+                <Upload size={11} /> Load Media
               </button>
             </div>
 
-            {/* 16:9 Canvas Stage with Title & Caption Overlays */}
-            <div
-              style={{
-                position: 'relative',
-                width: '100%',
-                aspectRatio: '16 / 9',
-                background:
-                  chromaKey.enabled || maskEnabled
-                    ? 'repeating-conic-gradient(#18181f 0% 25%, #09090b 0% 50%) 50% / 20px 20px'
-                    : '#09090b',
-                borderRadius: 10,
-                border: '1px solid #1f2430',
-                overflow: 'hidden',
-              }}
-            >
-              <canvas
-                ref={canvasRef}
-                width={PREVIEW_W}
-                height={PREVIEW_H}
-                style={{ width: '100%', height: '100%', display: 'block', objectFit: 'contain' }}
-              />
-
-              {/* Title Overlay (titleTemplates.ts) */}
-              {titleAnim.visible && (
-                <div
+            {/* Hero 16:9 Canvas Stage */}
+            <div className="cutv2-stage-wrap">
+              <div
+                style={{
+                  position: 'relative',
+                  width: '100%',
+                  maxWidth: 920,
+                  aspectRatio: '16 / 9',
+                  background:
+                    chromaKey.enabled || maskEnabled
+                      ? 'repeating-conic-gradient(#18181b 0% 25%, #09090b 0% 50%) 50% / 18px 18px'
+                      : '#000000',
+                  borderRadius: 4,
+                  border: '1px solid #27272a',
+                  overflow: 'hidden',
+                }}
+              >
+                <canvas
+                  ref={canvasRef}
+                  width={PREVIEW_W}
+                  height={PREVIEW_H}
                   style={{
-                    position: 'absolute',
-                    left: `${titleOverlay.x * 100}%`,
-                    top: `${titleOverlay.y * 100}%`,
-                    transform: `translate(${titleOverlay.style.align === 'center' ? '-50%' : '0%'}, -50%) translate(${titleAnim.offsetX}px, ${titleAnim.offsetY}px) scale(${titleAnim.scale})`,
-                    opacity: titleAnim.opacity,
-                    background: titleOverlay.style.backgroundColor,
-                    color: titleOverlay.style.color,
-                    borderRadius: titleOverlay.style.borderRadiusPx,
-                    padding: `${Math.round(titleOverlay.style.paddingY * 0.65)}px ${Math.round(titleOverlay.style.paddingX * 0.75)}px`,
-                    borderLeft: titleOverlay.style.accentColor
-                      ? `3px solid ${titleOverlay.style.accentColor}`
-                      : undefined,
-                    boxShadow: titleOverlay.style.shadow,
-                    textAlign: titleOverlay.style.align,
-                    pointerEvents: 'none',
-                    maxWidth: '82%',
+                    width: '100%',
+                    height: '100%',
+                    display: 'block',
+                    objectFit: previewFit === 'fit' ? 'contain' : 'cover',
                   }}
-                >
+                />
+
+                {/* Title Overlay (titleTemplates.ts) */}
+                {titleAnim.visible && (
                   <div
                     style={{
-                      fontFamily: titleOverlay.style.fontFamily,
-                      fontWeight: titleOverlay.style.fontWeight,
-                      fontSize: Math.max(13, Math.round(titleOverlay.style.fontSizePx * 0.55)),
-                      lineHeight: 1.15,
+                      position: 'absolute',
+                      left: `${titleOverlay.x * 100}%`,
+                      top: `${titleOverlay.y * 100}%`,
+                      transform: `translate(${titleOverlay.style.align === 'center' ? '-50%' : '0%'}, -50%) translate(${titleAnim.offsetX}px, ${titleAnim.offsetY}px) scale(${titleAnim.scale})`,
+                      opacity: titleAnim.opacity,
+                      background: titleOverlay.style.backgroundColor,
+                      color: titleOverlay.style.color,
+                      borderRadius: titleOverlay.style.borderRadiusPx,
+                      padding: `${Math.round(titleOverlay.style.paddingY * 0.65)}px ${Math.round(titleOverlay.style.paddingX * 0.75)}px`,
+                      borderLeft: titleOverlay.style.accentColor
+                        ? `3px solid ${titleOverlay.style.accentColor}`
+                        : undefined,
+                      textAlign: titleOverlay.style.align,
+                      pointerEvents: 'none',
+                      maxWidth: '82%',
                     }}
                   >
-                    {titleOverlay.text}
-                  </div>
-                  {titleOverlay.subtitle && titlePreset === 'lowerThird' && (
-                    <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 2 }}>
-                      {titleOverlay.subtitle}
+                    <div
+                      style={{
+                        fontFamily: titleOverlay.style.fontFamily,
+                        fontWeight: titleOverlay.style.fontWeight,
+                        fontSize: Math.max(13, Math.round(titleOverlay.style.fontSizePx * 0.55)),
+                        lineHeight: 1.15,
+                      }}
+                    >
+                      {titleOverlay.text}
                     </div>
-                  )}
-                </div>
-              )}
+                    {titleOverlay.subtitle && titlePreset === 'lowerThird' && (
+                      <div style={{ fontSize: 11, color: '#d4d4d8', marginTop: 2 }}>
+                        {titleOverlay.subtitle}
+                      </div>
+                    )}
+                  </div>
+                )}
 
-              {/* Active Caption Overlay (captions.ts) */}
-              {activeCue && (
-                <div
-                  style={{
-                    position: 'absolute',
-                    left: '50%',
-                    bottom: 14,
-                    transform: 'translateX(-50%)',
-                    background: 'rgba(9, 9, 11, 0.82)',
-                    border: '1px solid rgba(255, 255, 255, 0.12)',
-                    borderRadius: 6,
-                    padding: '5px 12px',
-                    color: '#ffffff',
-                    fontSize: 13,
-                    fontWeight: 600,
-                    textAlign: 'center',
-                    whiteSpace: 'pre-line',
-                    maxWidth: '88%',
-                    pointerEvents: 'none',
-                  }}
-                >
-                  {activeCue.text}
-                </div>
-              )}
+                {/* Active Caption Overlay (captions.ts) */}
+                {activeCue && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      left: '50%',
+                      bottom: 14,
+                      transform: 'translateX(-50%)',
+                      background: 'rgba(9, 9, 11, 0.84)',
+                      border: '1px solid rgba(255, 255, 255, 0.14)',
+                      borderRadius: 4,
+                      padding: '4px 10px',
+                      color: '#ffffff',
+                      fontSize: 13,
+                      fontWeight: 600,
+                      textAlign: 'center',
+                      whiteSpace: 'pre-line',
+                      maxWidth: '88%',
+                      pointerEvents: 'none',
+                    }}
+                  >
+                    {activeCue.text}
+                  </div>
+                )}
+              </div>
             </div>
 
-            {/* Transport Controls */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <button
-                type="button"
-                aria-label={isPlaying ? 'Pause' : 'Play'}
-                onClick={() => {
-                  ensureAudioStripNodes();
-                  setIsPlaying((p) => !p);
-                }}
-                style={{
-                  width: 34,
-                  height: 34,
-                  borderRadius: 8,
-                  border: '1px solid #2563eb',
-                  background: '#2563eb',
-                  color: '#ffffff',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  cursor: 'pointer',
-                  flexShrink: 0,
-                }}
-              >
-                {isPlaying ? <Pause size={15} /> : <Play size={15} />}
-              </button>
-
+            {/* Slim Scrubber Bar */}
+            <div
+              style={{
+                padding: '0 14px 6px',
+                background: '#09090b',
+                display: 'flex',
+                alignItems: 'center',
+              }}
+            >
               <input
                 type="range"
                 aria-label="Playhead scrub"
@@ -1230,171 +1323,241 @@ export function CutV2Page() {
                 step={20}
                 value={Math.round(playheadMs)}
                 onChange={(e) => handleScrub(Number(e.target.value))}
-                style={{ flex: 1, accentColor: '#2563eb', cursor: 'pointer' }}
+                style={{ width: '100%', accentColor: '#2563eb', cursor: 'pointer', height: 4 }}
               />
+            </div>
 
-              <button
-                type="button"
-                onClick={() => setInPointMs(Math.round(playheadMs))}
-                title="Set In Point"
-                style={{
-                  padding: '5px 8px',
-                  borderRadius: 6,
-                  border: '1px solid #1f2430',
-                  background: '#09090b',
-                  color: '#94a3b8',
-                  fontSize: 11,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
-              >
-                In
-              </button>
-              <button
-                type="button"
-                onClick={() => setOutPointMs(Math.round(playheadMs))}
-                title="Set Out Point"
-                style={{
-                  padding: '5px 8px',
-                  borderRadius: 6,
-                  border: '1px solid #1f2430',
-                  background: '#09090b',
-                  color: '#94a3b8',
-                  fontSize: 11,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
-              >
-                Out
-              </button>
+            {/* Centered Transport Bar */}
+            <div className="cutv2-transport">
+              {/* Left: In / Out Markers */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                <button
+                  type="button"
+                  className="cutv2-icon-btn"
+                  onClick={() => setInPointMs(Math.round(playheadMs))}
+                  title="Set In Point"
+                  style={{ height: 24, padding: '0 7px', fontSize: 11 }}
+                >
+                  In
+                </button>
+                <button
+                  type="button"
+                  className="cutv2-icon-btn"
+                  onClick={() => setOutPointMs(Math.round(playheadMs))}
+                  title="Set Out Point"
+                  style={{ height: 24, padding: '0 7px', fontSize: 11 }}
+                >
+                  Out
+                </button>
+                <span className="cutv2-mono" style={{ fontSize: 10.5, color: '#71717a', marginLeft: 4 }}>
+                  {(inPointMs / 1000).toFixed(1)}s–{(outPointMs / 1000).toFixed(1)}s
+                </span>
+              </div>
+
+              {/* Center: Prev / Play-Pause / Next / Loop + Tabular Timecode */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <button
+                  type="button"
+                  className="cutv2-icon-btn"
+                  aria-label="Previous"
+                  title="Jump to start / step back"
+                  onClick={() => handleScrub(Math.max(0, playheadMs - 1000))}
+                >
+                  <SkipBack size={13} />
+                </button>
+                <button
+                  type="button"
+                  aria-label={isPlaying ? 'Pause' : 'Play'}
+                  title={isPlaying ? 'Pause' : 'Play'}
+                  onClick={() => {
+                    ensureAudioStripNodes();
+                    setIsPlaying((p) => !p);
+                  }}
+                  style={{
+                    width: 30,
+                    height: 28,
+                    borderRadius: 5,
+                    border: '1px solid #2563eb',
+                    background: '#2563eb',
+                    color: '#ffffff',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                    flexShrink: 0,
+                  }}
+                >
+                  {isPlaying ? <Pause size={13} /> : <Play size={13} />}
+                </button>
+                <button
+                  type="button"
+                  className="cutv2-icon-btn"
+                  aria-label="Next"
+                  title="Step forward"
+                  onClick={() => handleScrub(Math.min(durationMs, playheadMs + 1000))}
+                >
+                  <SkipForward size={13} />
+                </button>
+                <button
+                  type="button"
+                  className="cutv2-icon-btn"
+                  aria-label="Loop playback"
+                  aria-pressed={loopPlayback}
+                  title={loopPlayback ? 'Loop enabled' : 'Loop disabled'}
+                  onClick={() => setLoopPlayback((v) => !v)}
+                  style={{
+                    borderColor: loopPlayback ? '#2563eb' : '#27272a',
+                    color: loopPlayback ? '#93c5fd' : '#71717a',
+                  }}
+                >
+                  <Repeat size={13} />
+                </button>
+
+                <span
+                  className="cutv2-mono"
+                  style={{
+                    fontSize: 12,
+                    color: '#e4e4e7',
+                    padding: '3px 8px',
+                    borderRadius: 4,
+                    background: '#09090b',
+                    border: '1px solid #27272a',
+                    marginLeft: 4,
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {formatTimecode(playheadMs)}{' '}
+                  <span style={{ color: '#52525b' }}>/ {formatTimecode(durationMs)}</span>
+                </span>
+              </div>
+
+              {/* Right: Subtle Aspect / Fit Controls */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 4 }}>
+                <span style={{ fontSize: 10.5, color: '#71717a', marginRight: 2 }}>16:9</span>
+                <button
+                  type="button"
+                  className="cutv2-icon-btn"
+                  onClick={() => setPreviewFit((f) => (f === 'fit' ? 'fill' : 'fit'))}
+                  title="Toggle canvas Fit / Fill"
+                  style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                >
+                  {previewFit === 'fit' ? 'Fit' : 'Fill'}
+                </button>
+              </div>
             </div>
           </section>
 
-          {/* Bottom Multi-Track Timeline Strip (V2 / V1 / A1 / A2) */}
-          <section
-            style={{
-              background: '#111115',
-              border: '1px solid #1f2430',
-              borderRadius: 12,
-              padding: 12,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 8,
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                <span style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.05em', marginRight: 4 }}>
+          {/* Polished 4-Track Timeline (V2 / V1 / A1 / A2) */}
+          <section className="cutv2-timeline">
+            {/* Slim Timeline Toolbar */}
+            <div
+              style={{
+                height: 36,
+                padding: '0 12px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                borderBottom: '1px solid #27272a',
+                background: '#111113',
+                flexShrink: 0,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                <span
+                  style={{
+                    fontSize: 11,
+                    fontWeight: 600,
+                    color: '#a1a1aa',
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.05em',
+                    marginRight: 4,
+                  }}
+                >
                   Timeline{selectedClip ? ` · ${selectedClip.trackId}` : ''}
                 </span>
                 <button
                   type="button"
-                  onClick={handleUndo}
-                  disabled={!commandStackRef.current.canUndo()}
-                  title="Undo (Ctrl/Cmd+Z)"
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 4,
-                    padding: '4px 8px',
-                    borderRadius: 6,
-                    border: '1px solid #1f2430',
-                    background: '#09090b',
-                    color: commandStackRef.current.canUndo() ? '#e2e8f0' : '#475569',
-                    fontSize: 11,
-                    fontWeight: 600,
-                    cursor: commandStackRef.current.canUndo() ? 'pointer' : 'not-allowed',
-                  }}
-                >
-                  <Undo2 size={12} /> Undo
-                </button>
-                <button
-                  type="button"
-                  onClick={handleRedo}
-                  disabled={!commandStackRef.current.canRedo()}
-                  title="Redo (Ctrl/Cmd+Shift+Z / Ctrl+Y)"
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 4,
-                    padding: '4px 8px',
-                    borderRadius: 6,
-                    border: '1px solid #1f2430',
-                    background: '#09090b',
-                    color: commandStackRef.current.canRedo() ? '#e2e8f0' : '#475569',
-                    fontSize: 11,
-                    fontWeight: 600,
-                    cursor: commandStackRef.current.canRedo() ? 'pointer' : 'not-allowed',
-                  }}
-                >
-                  <Redo2 size={12} /> Redo
-                </button>
-                <button
-                  type="button"
+                  className="cutv2-icon-btn"
                   onClick={handleSplitSelectedClip}
                   disabled={!selectedClip}
                   title="Split selected clip at playhead"
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 4,
-                    padding: '4px 8px',
-                    borderRadius: 6,
-                    border: '1px solid #1f2430',
-                    background: '#09090b',
-                    color: selectedClip ? '#e2e8f0' : '#475569',
-                    fontSize: 11,
-                    fontWeight: 600,
-                    cursor: selectedClip ? 'pointer' : 'not-allowed',
-                  }}
+                  style={{ height: 24, gap: 4, fontSize: 11 }}
                 >
-                  <Scissors size={12} /> Split
+                  <Scissors size={11} /> Split
                 </button>
                 <button
                   type="button"
+                  className="cutv2-icon-btn"
                   onClick={handleDeleteSelectedClip}
                   disabled={!selectedClip}
                   title="Delete selected clip (Delete / Backspace)"
                   style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
+                    height: 24,
                     gap: 4,
-                    padding: '4px 8px',
-                    borderRadius: 6,
-                    border: '1px solid',
-                    borderColor: selectedClip ? 'rgba(239, 68, 68, 0.45)' : '#1f2430',
-                    background: selectedClip ? 'rgba(239, 68, 68, 0.14)' : '#09090b',
-                    color: selectedClip ? '#fca5a5' : '#475569',
                     fontSize: 11,
-                    fontWeight: 600,
-                    cursor: selectedClip ? 'pointer' : 'not-allowed',
+                    borderColor: selectedClip ? 'rgba(239, 68, 68, 0.45)' : '#27272a',
+                    color: selectedClip ? '#fca5a5' : '#71717a',
                   }}
                 >
-                  <Trash2 size={12} /> Delete
+                  <Trash2 size={11} /> Delete
+                </button>
+                <button
+                  type="button"
+                  className="cutv2-icon-btn"
+                  aria-pressed={snapEnabled}
+                  onClick={() => setSnapEnabled((s) => !s)}
+                  title={snapEnabled ? 'Snap enabled' : 'Snap disabled'}
+                  style={{
+                    height: 24,
+                    gap: 4,
+                    fontSize: 11,
+                    borderColor: snapEnabled ? '#2563eb' : '#27272a',
+                    color: snapEnabled ? '#93c5fd' : '#a1a1aa',
+                  }}
+                >
+                  <Magnet size={11} /> Snap
+                </button>
+                <button
+                  type="button"
+                  className="cutv2-icon-btn"
+                  onClick={handleAddScaleKeyframe}
+                  title="Add scale keyframe at playhead"
+                  style={{ height: 24, gap: 4, fontSize: 11 }}
+                >
+                  <Plus size={11} /> Keyframe
                 </button>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ fontSize: 11, color: '#64748b' }}>
-                  In {(inPointMs / 1000).toFixed(1)}s – Out {(outPointMs / 1000).toFixed(1)}s
+
+              {/* Timeline Zoom Controls */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                <button
+                  type="button"
+                  className="cutv2-icon-btn"
+                  aria-label="Zoom out timeline"
+                  title="Zoom out timeline"
+                  disabled={timelineZoom <= 1}
+                  onClick={() => setTimelineZoom((z) => Math.max(1, Number((z - 0.5).toFixed(1))))}
+                  style={{ height: 24, minWidth: 24, padding: 0 }}
+                >
+                  <ZoomOut size={12} />
+                </button>
+                <span
+                  className="cutv2-mono"
+                  style={{ fontSize: 10.5, color: '#a1a1aa', minWidth: 36, textAlign: 'center' }}
+                >
+                  {Math.round(timelineZoom * 100)}%
                 </span>
                 <button
                   type="button"
-                  onClick={handleAddScaleKeyframe}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 4,
-                    padding: '4px 9px',
-                    borderRadius: 6,
-                    border: '1px solid #1f2430',
-                    background: '#09090b',
-                    color: '#e2e8f0',
-                    fontSize: 11,
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                  }}
+                  className="cutv2-icon-btn"
+                  aria-label="Zoom in timeline"
+                  title="Zoom in timeline"
+                  disabled={timelineZoom >= 3}
+                  onClick={() => setTimelineZoom((z) => Math.min(3, Number((z + 0.5).toFixed(1))))}
+                  style={{ height: 24, minWidth: 24, padding: 0 }}
                 >
-                  <Plus size={12} /> Keyframe
+                  <ZoomIn size={12} />
                 </button>
               </div>
             </div>
@@ -1403,8 +1566,6 @@ export function CutV2Page() {
             <div
               style={{
                 display: 'flex',
-                borderRadius: 8,
-                border: '1px solid #1f2430',
                 background: '#09090b',
                 overflow: 'hidden',
               }}
@@ -1412,11 +1573,11 @@ export function CutV2Page() {
               {/* Track Headers Column */}
               <div
                 style={{
-                  width: 128,
-                  minWidth: 128,
+                  width: 132,
+                  minWidth: 132,
                   flexShrink: 0,
-                  borderRight: '1px solid #1f2430',
-                  background: '#111115',
+                  borderRight: '1px solid #27272a',
+                  background: '#111113',
                   display: 'flex',
                   flexDirection: 'column',
                 }}
@@ -1427,28 +1588,37 @@ export function CutV2Page() {
                     track.id === 'V2'
                       ? '#c4b5fd'
                       : track.id === 'V1'
-                        ? '#5eead4'
+                        ? '#93c5fd'
                         : track.id === 'A1'
-                          ? '#4ade80'
-                          : '#38bdf8';
+                          ? '#6ee7b7'
+                          : '#7dd3fc';
                   return (
                     <div
                       key={track.id}
                       style={{
                         height: rowHeight,
                         flexShrink: 0,
-                        padding: '0 8px',
-                        borderBottom: '1px solid #1f2430',
+                        padding: '0 10px',
+                        borderBottom: '1px solid #27272a',
                         display: 'flex',
                         flexDirection: 'column',
                         justifyContent: 'center',
                         boxSizing: 'border-box',
                       }}
                     >
-                      <span style={{ fontSize: 11, fontWeight: 700, color: badgeColor, lineHeight: 1.15 }}>
+                      <span style={{ fontSize: 11, fontWeight: 600, color: badgeColor, lineHeight: 1.2 }}>
                         {track.label}
                       </span>
-                      <span style={{ fontSize: 9.5, color: '#64748b', lineHeight: 1.15, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      <span
+                        style={{
+                          fontSize: 9.5,
+                          color: '#71717a',
+                          lineHeight: 1.2,
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        }}
+                      >
                         {track.subtitle}
                       </span>
                     </div>
@@ -1456,157 +1626,193 @@ export function CutV2Page() {
                 })}
               </div>
 
-              {/* Track Lanes Column */}
-              <div style={{ position: 'relative', flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-                {timelineState.tracks.map((track) => {
-                  const rowHeight = track.id === 'V1' ? 40 : track.id === 'A1' ? 38 : 34;
-                  const clipBg =
-                    track.id === 'V2'
-                      ? 'rgba(139, 92, 246, 0.24)'
-                      : track.id === 'V1'
-                        ? 'rgba(37, 99, 235, 0.22)'
-                        : track.id === 'A1'
-                          ? 'rgba(16, 185, 129, 0.16)'
-                          : 'rgba(14, 165, 233, 0.2)';
-                  const clipText =
-                    track.id === 'V2'
-                      ? '#ddd6fe'
-                      : track.id === 'V1'
-                        ? '#bfdbfe'
-                        : track.id === 'A1'
-                          ? '#a7f3d0'
-                          : '#bae6fd';
+              {/* Track Lanes Scrollable Viewport */}
+              <div style={{ flex: 1, minWidth: 0, overflowX: 'auto', overflowY: 'hidden' }}>
+                <div
+                  style={{
+                    position: 'relative',
+                    width: `${Math.round(timelineZoom * 100)}%`,
+                    minWidth: '100%',
+                    display: 'flex',
+                    flexDirection: 'column',
+                  }}
+                >
+                  {timelineState.tracks.map((track) => {
+                    const rowHeight = track.id === 'V1' ? 40 : track.id === 'A1' ? 38 : 34;
+                    const clipBg =
+                      track.id === 'V2'
+                        ? 'rgba(139, 92, 246, 0.16)'
+                        : track.id === 'V1'
+                          ? 'rgba(37, 99, 235, 0.18)'
+                          : track.id === 'A1'
+                            ? 'rgba(16, 185, 129, 0.14)'
+                            : 'rgba(14, 165, 233, 0.14)';
+                    const clipBorder =
+                      track.id === 'V2'
+                        ? 'rgba(167, 139, 250, 0.35)'
+                        : track.id === 'V1'
+                          ? 'rgba(96, 165, 250, 0.35)'
+                          : track.id === 'A1'
+                            ? 'rgba(52, 211, 153, 0.32)'
+                            : 'rgba(56, 189, 248, 0.32)';
+                    const clipText =
+                      track.id === 'V2'
+                        ? '#ddd6fe'
+                        : track.id === 'V1'
+                          ? '#dbeafe'
+                          : track.id === 'A1'
+                            ? '#d1fae5'
+                            : '#e0f2fe';
 
-                  return (
-                    <div
-                      key={track.id}
-                      data-track-id={track.id}
-                      style={{
-                        position: 'relative',
-                        height: rowHeight,
-                        flexShrink: 0,
-                        borderBottom: '1px solid #1f2430',
-                        boxSizing: 'border-box',
-                        overflow: 'hidden',
-                      }}
-                    >
-                      {/* Embedded A1 Waveform backdrop */}
-                      {track.id === 'A1' && track.clips.length > 0 && (
-                        <div style={{ position: 'absolute', inset: 0, opacity: 0.45, pointerEvents: 'none' }}>
-                          <WaveformCanvas
-                            waveform={waveform}
-                            playheadFraction={playheadFraction}
-                            height={rowHeight}
-                            color="#34d399"
-                          />
-                        </div>
-                      )}
-
-                      {track.clips.map((clip) => {
-                        const leftPct = durationMs > 0 ? Math.min(100, Math.max(0, (clip.startMs / durationMs) * 100)) : 0;
-                        const widthPct = durationMs > 0 ? Math.min(100 - leftPct, Math.max(4, (clip.durationMs / durationMs) * 100)) : 100;
-                        const isSelected =
-                          selectedClip?.trackId === track.id && selectedClip?.clipId === clip.id;
-
-                        return (
-                          <div
-                            key={clip.id}
-                            data-clip-id={clip.id}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedClip({ trackId: track.id, clipId: clip.id });
-                              if (track.id === 'V2') setInspectorTab('vfx');
-                              else if (track.id === 'A1' || track.id === 'A2') setInspectorTab('audio');
-                            }}
-                            style={{
-                              position: 'absolute',
-                              top: 3,
-                              bottom: 3,
-                              left: `${leftPct}%`,
-                              width: `${widthPct}%`,
-                              borderRadius: 6,
-                              border: '1px solid',
-                              borderColor: isSelected ? '#2563eb' : 'rgba(255, 255, 255, 0.14)',
-                              boxShadow: isSelected ? '0 0 0 1px #2563eb' : undefined,
-                              background: clipBg,
-                              padding: '0 8px',
-                              display: 'flex',
-                              alignItems: 'center',
-                              fontSize: 11,
-                              fontWeight: 600,
-                              color: clipText,
-                              whiteSpace: 'nowrap',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              cursor: 'pointer',
-                              boxSizing: 'border-box',
-                            }}
-                          >
-                            {track.id === 'V1' && clip.id === 'v1-main-1' ? mediaName : clip.name}
+                    return (
+                      <div
+                        key={track.id}
+                        data-track-id={track.id}
+                        style={{
+                          position: 'relative',
+                          height: rowHeight,
+                          flexShrink: 0,
+                          borderBottom: '1px solid #27272a',
+                          boxSizing: 'border-box',
+                          overflow: 'hidden',
+                        }}
+                      >
+                        {/* Embedded A1 Waveform backdrop */}
+                        {track.id === 'A1' && track.clips.length > 0 && (
+                          <div style={{ position: 'absolute', inset: 0, opacity: 0.4, pointerEvents: 'none' }}>
+                            <WaveformCanvas
+                              waveform={waveform}
+                              playheadFraction={playheadFraction}
+                              height={rowHeight}
+                              color="#34d399"
+                            />
                           </div>
-                        );
-                      })}
+                        )}
 
-                      {/* V1 Keyframe Diamonds */}
-                      {track.id === 'V1' &&
-                        scaleKeyframes.map((kf) => {
-                          const pct =
-                            durationMs > 0 ? Math.min(100, Math.max(0, (kf.timeMs / durationMs) * 100)) : 0;
+                        {track.clips.map((clip) => {
+                          const leftPct =
+                            durationMs > 0 ? Math.min(100, Math.max(0, (clip.startMs / durationMs) * 100)) : 0;
+                          const widthPct =
+                            durationMs > 0
+                              ? Math.min(100 - leftPct, Math.max(4, (clip.durationMs / durationMs) * 100))
+                              : 100;
+                          const isSelected =
+                            selectedClip?.trackId === track.id && selectedClip?.clipId === clip.id;
+
                           return (
-                            <button
-                              key={kf.timeMs}
-                              type="button"
-                              title={`Scale keyframe ${kf.value}x @ ${kf.timeMs}ms (${kf.easing ?? 'linear'})`}
+                            <div
+                              key={clip.id}
+                              data-clip-id={clip.id}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                handleScrub(kf.timeMs);
+                                setSelectedClip({ trackId: track.id, clipId: clip.id });
+                                if (track.id === 'V2') setInspectorTab('vfx');
+                                else if (track.id === 'A1' || track.id === 'A2') setInspectorTab('audio');
                               }}
                               style={{
                                 position: 'absolute',
-                                left: `calc(${pct}% - 5px)`,
-                                top: '50%',
-                                width: 10,
-                                height: 10,
-                                padding: 0,
-                                transform: 'translateY(-50%) rotate(45deg)',
-                                background: '#facc15',
-                                border: '1px solid #09090b',
+                                top: 3,
+                                bottom: 3,
+                                left: `${leftPct}%`,
+                                width: `${widthPct}%`,
+                                borderRadius: 5,
+                                border: '1px solid',
+                                borderColor: isSelected ? '#3b82f6' : clipBorder,
+                                boxShadow: isSelected ? 'inset 0 0 0 1px #3b82f6' : undefined,
+                                background: clipBg,
+                                padding: '0 8px',
+                                display: 'flex',
+                                alignItems: 'center',
+                                fontSize: 11,
+                                fontWeight: 500,
+                                color: clipText,
+                                whiteSpace: 'nowrap',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
                                 cursor: 'pointer',
-                                zIndex: 2,
+                                boxSizing: 'border-box',
                               }}
-                            />
+                            >
+                              {track.id === 'V1' && clip.id === 'v1-main-1' ? mediaName : clip.name}
+                            </div>
                           );
                         })}
-                    </div>
-                  );
-                })}
 
-                {/* Global Playhead Line */}
-                <div
-                  style={{
-                    position: 'absolute',
-                    top: 0,
-                    bottom: 0,
-                    left: `${playheadFraction * 100}%`,
-                    width: 1.5,
-                    background: '#2563eb',
-                    pointerEvents: 'none',
-                    zIndex: 3,
-                  }}
-                />
+                        {/* V1 Keyframe Diamonds */}
+                        {track.id === 'V1' &&
+                          scaleKeyframes.map((kf) => {
+                            const pct =
+                              durationMs > 0 ? Math.min(100, Math.max(0, (kf.timeMs / durationMs) * 100)) : 0;
+                            return (
+                              <button
+                                key={kf.timeMs}
+                                type="button"
+                                title={`Scale keyframe ${kf.value}x @ ${kf.timeMs}ms (${kf.easing ?? 'linear'})`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleScrub(kf.timeMs);
+                                }}
+                                style={{
+                                  position: 'absolute',
+                                  left: `calc(${pct}% - 4px)`,
+                                  top: '50%',
+                                  width: 8,
+                                  height: 8,
+                                  padding: 0,
+                                  transform: 'translateY(-50%) rotate(45deg)',
+                                  background: '#facc15',
+                                  border: '1px solid #09090b',
+                                  cursor: 'pointer',
+                                  zIndex: 2,
+                                }}
+                              />
+                            );
+                          })}
+                      </div>
+                    );
+                  })}
+
+                  {/* Crisp Vertical Playhead Line with Top Handle */}
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      bottom: 0,
+                      left: `${playheadFraction * 100}%`,
+                      width: 1.5,
+                      background: '#3b82f6',
+                      pointerEvents: 'none',
+                      zIndex: 3,
+                    }}
+                  >
+                    <div
+                      style={{
+                        position: 'absolute',
+                        top: 0,
+                        left: '50%',
+                        transform: 'translateX(-50%)',
+                        width: 9,
+                        height: 7,
+                        background: '#3b82f6',
+                        clipPath: 'polygon(0 0, 100% 0, 100% 55%, 50% 100%, 0 55%)',
+                      }}
+                    />
+                  </div>
+                </div>
               </div>
             </div>
           </section>
         </div>
 
-        {/* Right: Tabbed Inspector (Color | VFX | Audio | Graphics) */}
+        {/* Unified Right Inspector (Color | VFX | Audio | Graphics) */}
         <aside className="cutv2-inspector">
           <div
             style={{
               display: 'grid',
               gridTemplateColumns: 'repeat(4, 1fr)',
-              borderBottom: '1px solid #1f2430',
-              background: '#09090b',
+              borderBottom: '1px solid #27272a',
+              background: '#111113',
+              flexShrink: 0,
             }}
           >
             {(
@@ -1628,23 +1834,24 @@ export function CutV2Page() {
                     alignItems: 'center',
                     justifyContent: 'center',
                     gap: 5,
-                    padding: '10px 6px',
-                    background: active ? '#111115' : 'transparent',
+                    height: 36,
+                    padding: '0 6px',
+                    background: 'transparent',
                     border: 'none',
                     borderBottom: active ? '2px solid #2563eb' : '2px solid transparent',
-                    color: active ? '#f8fafc' : '#94a3b8',
-                    fontSize: 12,
+                    color: active ? '#fafafa' : '#71717a',
+                    fontSize: 11.5,
                     fontWeight: 600,
                     cursor: 'pointer',
                   }}
                 >
-                  <Icon size={13} /> {label}
+                  <Icon size={12} /> {label}
                 </button>
               );
             })}
           </div>
 
-          <div style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 14, overflowY: 'auto' }}>
+          <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 12, overflowY: 'auto' }}>
             {inspectorTab === 'vfx' && (
               <>
                 {/* Chroma Key Section */}
@@ -1671,7 +1878,7 @@ export function CutV2Page() {
                         gap: 4,
                         padding: '3px 7px',
                         borderRadius: 6,
-                        border: '1px solid #1f2430',
+                        border: '1px solid #27272a',
                         background: '#09090b',
                         color: '#94a3b8',
                         fontSize: 11,
@@ -1694,7 +1901,7 @@ export function CutV2Page() {
                         style={{
                           padding: '3px 7px',
                           borderRadius: 5,
-                          border: '1px solid #1f2430',
+                          border: '1px solid #27272a',
                           background: '#09090b',
                           color: '#4ade80',
                           fontSize: 11,
@@ -1710,7 +1917,7 @@ export function CutV2Page() {
                         style={{
                           padding: '3px 7px',
                           borderRadius: 5,
-                          border: '1px solid #1f2430',
+                          border: '1px solid #27272a',
                           background: '#09090b',
                           color: '#60a5fa',
                           fontSize: 11,
@@ -1735,7 +1942,7 @@ export function CutV2Page() {
                           width: 30,
                           height: 24,
                           padding: 0,
-                          border: '1px solid #1f2430',
+                          border: '1px solid #27272a',
                           borderRadius: 5,
                           background: '#09090b',
                           cursor: 'pointer',
@@ -1771,7 +1978,7 @@ export function CutV2Page() {
                 </div>
 
                 {/* Mask Section */}
-                <div style={{ borderTop: '1px solid #1f2430', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ borderTop: '1px solid #27272a', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                     <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12, fontWeight: 700, color: '#e2e8f0', cursor: 'pointer' }}>
                       <input
@@ -1808,7 +2015,7 @@ export function CutV2Page() {
                           padding: '6px 8px',
                           borderRadius: 7,
                           border: '1px solid',
-                          borderColor: maskShapeType === shapeId ? '#2563eb' : '#1f2430',
+                          borderColor: maskShapeType === shapeId ? '#2563eb' : '#27272a',
                           background: maskShapeType === shapeId ? 'rgba(37, 99, 235, 0.2)' : '#09090b',
                           color: maskShapeType === shapeId ? '#f8fafc' : '#94a3b8',
                           fontSize: 11,
@@ -1877,7 +2084,7 @@ export function CutV2Page() {
                       gap: 4,
                       padding: '3px 8px',
                       borderRadius: 6,
-                      border: '1px solid #1f2430',
+                      border: '1px solid #27272a',
                       background: '#09090b',
                       color: '#94a3b8',
                       fontSize: 11,
@@ -1900,7 +2107,7 @@ export function CutV2Page() {
                       style={{
                         padding: '3px 8px',
                         borderRadius: 5,
-                        border: '1px solid #1f2430',
+                        border: '1px solid #27272a',
                         background: '#09090b',
                         color: '#93c5fd',
                         fontSize: 11,
@@ -1918,7 +2125,7 @@ export function CutV2Page() {
                     style={{
                       padding: '7px 9px',
                       borderRadius: 8,
-                      border: '1px solid #1f2430',
+                      border: '1px solid #27272a',
                       background: '#09090b',
                       color: '#f8fafc',
                       fontSize: 12,
@@ -1963,7 +2170,7 @@ export function CutV2Page() {
                   </div>
                 ))}
 
-                <div style={{ borderTop: '1px solid #1f2430', paddingTop: 12 }}>
+                <div style={{ borderTop: '1px solid #27272a', paddingTop: 12 }}>
                   <ScopesCanvas scopes={scopes} />
                 </div>
               </>
@@ -2008,7 +2215,7 @@ export function CutV2Page() {
                       key={label}
                       style={{
                         background: '#09090b',
-                        border: '1px solid #1f2430',
+                        border: '1px solid #27272a',
                         borderRadius: 8,
                         padding: '8px 10px',
                       }}
@@ -2024,7 +2231,7 @@ export function CutV2Page() {
                 <WaveformCanvas waveform={waveform} playheadFraction={playheadFraction} height={54} />
 
                 {/* Channel Strip Controls */}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 10, borderTop: '1px solid #1f2430', paddingTop: 12 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10, borderTop: '1px solid #27272a', paddingTop: 12 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <span style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase' }}>
                       Channel Strip
@@ -2036,7 +2243,7 @@ export function CutV2Page() {
                         style={{
                           padding: '2px 7px',
                           borderRadius: 5,
-                          border: '1px solid #1f2430',
+                          border: '1px solid #27272a',
                           background: '#09090b',
                           color: '#94a3b8',
                           fontSize: 10,
@@ -2055,7 +2262,7 @@ export function CutV2Page() {
                           padding: '2px 8px',
                           borderRadius: 5,
                           border: '1px solid',
-                          borderColor: audioStrip.muted ? '#ef4444' : '#1f2430',
+                          borderColor: audioStrip.muted ? '#ef4444' : '#27272a',
                           background: audioStrip.muted ? 'rgba(239,68,68,0.18)' : '#09090b',
                           color: audioStrip.muted ? '#fca5a5' : '#cbd5e1',
                           fontSize: 11,
@@ -2141,7 +2348,7 @@ export function CutV2Page() {
                         padding: '7px 8px',
                         borderRadius: 7,
                         border: '1px solid',
-                        borderColor: titlePreset === id ? '#2563eb' : '#1f2430',
+                        borderColor: titlePreset === id ? '#2563eb' : '#27272a',
                         background: titlePreset === id ? 'rgba(37, 99, 235, 0.18)' : '#09090b',
                         color: titlePreset === id ? '#f8fafc' : '#94a3b8',
                         fontSize: 11,
@@ -2162,7 +2369,7 @@ export function CutV2Page() {
                   style={{
                     padding: '7px 10px',
                     borderRadius: 8,
-                    border: '1px solid #1f2430',
+                    border: '1px solid #27272a',
                     background: '#09090b',
                     color: '#f8fafc',
                     fontSize: 12,
@@ -2176,14 +2383,14 @@ export function CutV2Page() {
                   style={{
                     padding: '7px 10px',
                     borderRadius: 8,
-                    border: '1px solid #1f2430',
+                    border: '1px solid #27272a',
                     background: '#09090b',
                     color: '#cbd5e1',
                     fontSize: 12,
                   }}
                 />
 
-                <div style={{ borderTop: '1px solid #1f2430', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ borderTop: '1px solid #27272a', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                     <span style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase' }}>
                       Captions (SRT / VTT)
@@ -2215,7 +2422,7 @@ export function CutV2Page() {
                     <div
                       style={{
                         background: '#09090b',
-                        border: '1px solid #1f2430',
+                        border: '1px solid #27272a',
                         borderRadius: 7,
                         padding: '7px 9px',
                         display: 'flex',
@@ -2261,7 +2468,7 @@ export function CutV2Page() {
                         flex: 1,
                         padding: '4px 7px',
                         borderRadius: 5,
-                        border: '1px solid #1f2430',
+                        border: '1px solid #27272a',
                         background: '#09090b',
                         color: '#94a3b8',
                         fontSize: 10,
@@ -2278,7 +2485,7 @@ export function CutV2Page() {
                         flex: 1,
                         padding: '4px 7px',
                         borderRadius: 5,
-                        border: '1px solid #1f2430',
+                        border: '1px solid #27272a',
                         background: '#09090b',
                         color: '#cbd5e1',
                         fontSize: 10,
@@ -2295,7 +2502,7 @@ export function CutV2Page() {
                         flex: 1,
                         padding: '4px 7px',
                         borderRadius: 5,
-                        border: '1px solid #1f2430',
+                        border: '1px solid #27272a',
                         background: '#09090b',
                         color: '#cbd5e1',
                         fontSize: 10,
@@ -2317,7 +2524,7 @@ export function CutV2Page() {
                       boxSizing: 'border-box',
                       padding: 8,
                       borderRadius: 8,
-                      border: '1px solid #1f2430',
+                      border: '1px solid #27272a',
                       background: '#09090b',
                       color: '#cbd5e1',
                       fontFamily: '"JetBrains Mono", monospace',
