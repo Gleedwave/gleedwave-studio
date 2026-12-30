@@ -108,8 +108,9 @@ Rebuild / refresh with `npm run stage:r2 -- --dry-run`; see `scripts/upload-stag
 
 ## Design Logo Marks Library (CC0-1.0 / MIT, hosted on R2 — not bundled in `src/` or `dist/`)
 
-- **Gleedwave Studio Original Logo Marks** (13 bespoke emblems + 4 upgraded organic hand-illustrated v2 hero marks traced via `potrace` & `svgo`: `laurel-wreath-v2`, `minimal-rose-v2`, `croissant-v2`, `surfboard-v2`) — **CC0 1.0 Universal** (Public Domain).
+- **Gleedwave Studio Original Logo Marks** (13 bespoke emblems + 4 upgraded organic hand-illustrated v2 hero marks traced via `potrace` & `svgo`: `laurel-wreath-v2`, `minimal-rose-v2`, `croissant-v2`, `surfboard-v2` + 100 expansion marks in `scripts/logo-marks-expansion.mjs`: 25 Animals, 25 Birds, 25 Trees, and 25 editable Letter Styles monogram frames) — **CC0 1.0 Universal** (Public Domain).
 - **Phosphor Icons** (`@phosphor-icons/core`, 31 curated `fill` emblems) — **MIT License** (https://github.com/phosphor-icons/core).
-- **Builders:** `npm run logo-marks:r2 -- --dry-run` (`scripts/build-logo-marks.mjs`) and `npm run logo-marks:vectorize -- --input <file> --slug <slug> --category <category> [--upload]` (`scripts/vectorize-logo-mark.mjs`), hosted at `https://templates.gleedwave.ai/design-assets/logo-marks/`.
+- **Builders:** `npm run logo-marks:r2 -- --dry-run` (`scripts/build-logo-marks.mjs` + `scripts/logo-marks-expansion.mjs`) and `npm run logo-marks:vectorize -- --input <file> --slug <slug> --category <category> [--upload]` (`scripts/vectorize-logo-mark.mjs`), hosted at `https://templates.gleedwave.ai/design-assets/logo-marks/`.
+
 
 

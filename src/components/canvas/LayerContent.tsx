@@ -13,6 +13,7 @@ import {
   buildInterlockingMonogramSvg,
   fetchLogoMarkSvg,
   getCachedLogoMarkSvg,
+  renderEditableLetterMarkSvg,
 } from '../../utils/logoMarksLibrary';
 
 export interface VideoPlaybackHandle {
@@ -348,20 +349,22 @@ export function LayerVisual({
   if (layer.kind === 'shape') {
     const gradId = `shg-${uid}`;
     const { def, fillRef } = buildShapeFillDef(layer, gradId);
-    const resolvedCustomSvg = layer.interlockingMonogram
-      ? buildInterlockingMonogramSvg(
-          layer.interlockingMonogram,
-          uid,
-          layer.interlockingMonogram.cutoutColor === 'transparent',
-        )
-      : layer.circularBadge
-        ? buildCircularSealBadgeSvg(layer.circularBadge, uid)
-        : layer.customSvg ??
-          (layer.logoMarkUrl && loadedLogoSvg?.url === layer.logoMarkUrl
-            ? loadedLogoSvg.svg
-            : layer.logoMarkUrl
-              ? getCachedLogoMarkSvg(layer.logoMarkUrl) ?? undefined
-              : undefined);
+    const resolvedCustomSvg = layer.editableLetterMark
+      ? renderEditableLetterMarkSvg(layer.editableLetterMark, uid)
+      : layer.interlockingMonogram
+        ? buildInterlockingMonogramSvg(
+            layer.interlockingMonogram,
+            uid,
+            layer.interlockingMonogram.cutoutColor === 'transparent',
+          )
+        : layer.circularBadge
+          ? buildCircularSealBadgeSvg(layer.circularBadge, uid)
+          : layer.customSvg ??
+            (layer.logoMarkUrl && loadedLogoSvg?.url === layer.logoMarkUrl
+              ? loadedLogoSvg.svg
+              : layer.logoMarkUrl
+                ? getCachedLogoMarkSvg(layer.logoMarkUrl) ?? undefined
+                : undefined);
     const inner = buildShapeInnerSvg(
       layer.shapeType ?? 'rect',
       layer.w,

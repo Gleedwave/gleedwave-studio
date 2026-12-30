@@ -1,40 +1,21 @@
-import { useEffect, useMemo, useState } from 'react';
-import {
-  AlignCenter,
-  AlignLeft,
-  AlignRight,
-  AlignHorizontalJustifyCenter,
-  AlignHorizontalJustifyEnd,
-  AlignHorizontalJustifyStart,
-  AlignVerticalJustifyCenter,
-  AlignVerticalJustifyEnd,
-  AlignVerticalJustifyStart,
-  ArrowDown,
-  ArrowUp,
-  CaseUpper,
-  FlipHorizontal2,
-  FlipVertical2,
-  Italic,
-  Palette,
-  RotateCcw,
-  RotateCw,
-  Shapes,
-  Sparkles,
-  Type,
-  Underline,
-  X,
-} from 'lucide-react';
-import type { CanvasLayer } from './types';
-import type { AlignEdge } from './TopPropertyBar';
-import { GoogleFontPicker } from '../GoogleFontPicker';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Check, Search, Shapes, Sparkles, Type, X } from 'lucide-react';
+import type { CanvasLayer, InterlockingMonogramConfig } from './types';
 import {
   ensureFontLoaded,
   extractPrimaryFontFamily,
+  FALLBACK_CURATED_FONTS,
+  fetchFontsIndex,
+  getCachedFontsIndex,
+  type CuratedFontEntry,
+  type GoogleFontCategory,
 } from '../../utils/fontLibrary';
 import {
   fetchLogoMarksManifest,
+  fetchLogoMarkSvg,
   getCachedLogoMarksManifest,
   LOGO_MARK_CATEGORIES,
+  renderEditableLetterMarkSvg,
   type LogoMarkCategory,
   type LogoMarkItem,
   type LogoMarksManifest,
@@ -46,74 +27,154 @@ const MARK_CATEGORY_SHORT_LABELS: Record<LogoMarkCategory, string> = {
   'Café, Food & Bakery': 'Café & Food',
   'Craft, Salon & Local Business': 'Craft & Salon',
   'Outdoor, Coastal & Lifestyle': 'Outdoor',
+  Animals: 'Animals',
+  Birds: 'Birds',
+  Trees: 'Trees',
+  'Letter Styles': 'Letter Styles',
 };
 
-const CURATED_STUDIO_FONTS: Array<{ family: string; cssStack: string; tag: string }> = [
-  { family: 'Playfair Display', cssStack: '"Playfair Display", Georgia, serif', tag: 'Editorial Serif' },
-  { family: 'Cormorant Garamond', cssStack: '"Cormorant Garamond", Georgia, serif', tag: 'Luxury Serif' },
-  { family: 'Fraunces', cssStack: '"Fraunces", Georgia, serif', tag: 'Soft Serif' },
-  { family: 'Cinzel', cssStack: '"Cinzel", Georgia, serif', tag: 'Classic Caps' },
-  { family: 'Abril Fatface', cssStack: '"Abril Fatface", Georgia, serif', tag: 'Display Serif' },
-  { family: 'Bricolage Grotesque', cssStack: '"Bricolage Grotesque", sans-serif', tag: 'Modern Sans' },
-  { family: 'Inter', cssStack: '"Inter", system-ui, sans-serif', tag: 'Clean Sans' },
-  { family: 'Space Grotesk', cssStack: '"Space Grotesk", sans-serif', tag: 'Geometric' },
-  { family: 'Outfit', cssStack: '"Outfit", sans-serif', tag: 'Rounded Sans' },
-  { family: 'DM Sans', cssStack: '"DM Sans", sans-serif', tag: 'UI Sans' },
-  { family: 'Syne', cssStack: '"Syne", sans-serif', tag: 'Art Display' },
-  { family: 'Lora', cssStack: '"Lora", Georgia, serif', tag: 'Book Serif' },
-  { family: 'Bebas Neue', cssStack: '"Bebas Neue", Impact, sans-serif', tag: 'Condensed' },
-  { family: 'Oswald', cssStack: '"Oswald", sans-serif', tag: 'Tall Sans' },
-  { family: 'Pacifico', cssStack: '"Pacifico", cursive', tag: 'Script' },
-  { family: 'JetBrains Mono', cssStack: '"JetBrains Mono", monospace', tag: 'Monospace' },
+type FontBrowserCategory = 'all' | GoogleFontCategory | 'editorial';
+
+const FONT_BROWSER_CATEGORIES: Array<{ id: FontBrowserCategory; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'serif', label: 'Serif' },
+  { id: 'sans-serif', label: 'Sans' },
+  { id: 'display', label: 'Display' },
+  { id: 'handwriting', label: 'Script' },
+  { id: 'monospace', label: 'Mono' },
+  { id: 'editorial', label: 'Editorial' },
 ];
 
-const QUICK_COLOR_SWATCHES = [
-  '#1f3a2e',
-  '#342016',
-  '#142942',
-  '#4a192c',
-  '#8c3b2b',
-  '#0f172a',
-  '#475569',
-  '#f2ede4',
-  '#ffffff',
-  '#eab308',
-];
+const EDITORIAL_FONT_SET = new Set([
+  'playfair display',
+  'cormorant garamond',
+  'fraunces',
+  'cinzel',
+  'abril fatface',
+  'bodoni moda',
+  'dm serif display',
+  'libre baskerville',
+  'lora',
+  'eb garamond',
+  'spectral',
+  'newsreader',
+  'bricolage grotesque',
+  'syne',
+  'prata',
+  'italiana',
+  'yeseva one',
+  'marcellus',
+  'cormorant',
+  'crimson pro',
+  'instrument serif',
+  'unna',
+  'rozha one',
+  'young serif',
+]);
 
-const WEIGHT_OPTIONS: Array<{ value: number; label: string }> = [
-  { value: 400, label: 'Regular' },
-  { value: 500, label: 'Medium' },
-  { value: 600, label: 'SemiBold' },
-  { value: 700, label: 'Bold' },
-];
+const FONT_PAGE_CHUNK = 80;
 
-function formatWeightLabel(weight?: number, style?: 'normal' | 'italic'): string {
-  const w = weight ?? 400;
-  const base =
-    w >= 700 ? 'Bold' : w >= 600 ? 'SemiBold' : w >= 500 ? 'Medium' : 'Regular';
-  return `${base} ${w}${style === 'italic' ? ' · Italic' : ''}`;
+interface LazyFontRowProps {
+  entry: CuratedFontEntry;
+  isActive: boolean;
+  scrollRoot: HTMLElement | null;
+  onSelect: (entry: CuratedFontEntry) => void;
 }
+
+const LazyFontRow = memo(function LazyFontRow({
+  entry,
+  isActive,
+  scrollRoot,
+  onSelect,
+}: LazyFontRowProps) {
+  const btnRef = useRef<HTMLButtonElement | null>(null);
+  const [loaded, setLoaded] = useState(Boolean(entry.bundled));
+
+  useEffect(() => {
+    const el = btnRef.current;
+    if (!el || loaded) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      void ensureFontLoaded(entry.family, 400).then(() => setLoaded(true));
+      return;
+    }
+    let cancelled = false;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          observer.disconnect();
+          void ensureFontLoaded(entry.family, 400).then(() => {
+            if (!cancelled) setLoaded(true);
+          });
+        }
+      },
+      { root: scrollRoot, rootMargin: '180px 0px' },
+    );
+    observer.observe(el);
+    return () => {
+      cancelled = true;
+      observer.disconnect();
+    };
+  }, [entry.family, loaded, scrollRoot]);
+
+  const categoryLabel =
+    entry.category === 'sans-serif'
+      ? 'Sans'
+      : entry.category === 'handwriting'
+        ? 'Script'
+        : entry.category === 'monospace'
+          ? 'Mono'
+          : entry.category === 'serif'
+            ? 'Serif'
+            : 'Display';
+
+  return (
+    <button
+      ref={btnRef}
+      type="button"
+      role="option"
+      aria-selected={isActive}
+      className={`cnv-ctx-font-row${isActive ? ' active' : ''}`}
+      onMouseEnter={() => {
+        if (!loaded) {
+          void ensureFontLoaded(entry.family, 400).then(() => setLoaded(true));
+        }
+      }}
+      onClick={() => onSelect(entry)}
+    >
+      <span className="cnv-ctx-font-sample" style={{ fontFamily: entry.cssStack }}>
+        {entry.family}
+      </span>
+      <span className="cnv-ctx-font-right">
+        <span className="cnv-ctx-font-tag">{categoryLabel}</span>
+        {isActive && <Check size={12} className="cnv-ctx-font-check" />}
+      </span>
+    </button>
+  );
+});
 
 interface RightContextInspectorProps {
   layer: CanvasLayer;
   hasQuickFill: boolean;
+  focusSearchSeq?: number;
   onSwitchToQuickFill: () => void;
   onClose: () => void;
   onUpdateLayer: (layerId: string, patch: Partial<CanvasLayer>) => void;
+  onUpdateInterlockingMonogram?: (
+    layerId: string,
+    patch: Partial<InterlockingMonogramConfig>,
+  ) => void;
   onSwapLogoMark?: (mark: LogoMarkItem) => void;
-  onAlign: (edge: AlignEdge) => void;
-  onReorder: (dir: 'up' | 'down') => void;
 }
 
 export function RightContextInspector({
   layer,
   hasQuickFill,
+  focusSearchSeq = 0,
   onSwitchToQuickFill,
   onClose,
   onUpdateLayer,
+  onUpdateInterlockingMonogram,
   onSwapLogoMark,
-  onAlign,
-  onReorder,
 }: RightContextInspectorProps) {
   const isText = layer.kind === 'text';
   const isIconOrShape = layer.kind === 'shape';
@@ -122,7 +183,22 @@ export function RightContextInspector({
     (layer.smartRole === 'logo-icon' ||
       Boolean(layer.logoMarkId) ||
       Boolean(layer.logoMarkUrl));
+  const isMonogramLayer = Boolean(layer.interlockingMonogram);
 
+  // Fonts catalog state
+  const [fontCatalog, setFontCatalog] = useState<CuratedFontEntry[]>(
+    () => getCachedFontsIndex() ?? FALLBACK_CURATED_FONTS,
+  );
+  const [fontsLoading, setFontsLoading] = useState(false);
+  const [fontQuery, setFontQuery] = useState('');
+  const [fontCategory, setFontCategory] = useState<FontBrowserCategory>('all');
+  const [visibleFontCount, setVisibleFontCount] = useState(FONT_PAGE_CHUNK);
+  const [fontsLoadedTick, setFontsLoadedTick] = useState(0);
+  const [fontScrollEl, setFontScrollEl] = useState<HTMLDivElement | null>(null);
+  const fontSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const markSearchInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Marks catalog state
   const [marksManifest, setMarksManifest] = useState<LogoMarksManifest | null>(() =>
     getCachedLogoMarksManifest(),
   );
@@ -130,27 +206,53 @@ export function RightContextInspector({
   const [activeMarkCategory, setActiveMarkCategory] = useState<LogoMarkCategory>(
     LOGO_MARK_CATEGORIES[0],
   );
+  const [markQuery, setMarkQuery] = useState('');
   const [swappingMarkId, setSwappingMarkId] = useState<string | null>(null);
-  const [fontsLoadedTick, setFontsLoadedTick] = useState(0);
+  const [letterFontMode, setLetterFontMode] = useState(false);
 
-  // Preload curated studio fonts when the Text Context Inspector opens so every
-  // font option renders in its real typeface BEFORE the user clicks it.
+  // Reset letterFontMode if layer stops being an editableLetterMark
   useEffect(() => {
-    if (!isText) return;
+    if (!layer.editableLetterMark) setLetterFontMode(false);
+  }, [layer.id, layer.editableLetterMark]);
+
+  const showFontsBrowser = isText || (Boolean(layer.editableLetterMark) && letterFontMode);
+
+  // Focus search input when triggered from TopPropertyBar ("Font Name" pill or "Swap Mark" button)
+  useEffect(() => {
+    if (!focusSearchSeq) return;
+    if (showFontsBrowser) {
+      fontSearchInputRef.current?.focus();
+      fontSearchInputRef.current?.select();
+    } else if (isIconOrShape) {
+      markSearchInputRef.current?.focus();
+      markSearchInputRef.current?.select();
+    }
+  }, [focusSearchSeq, showFontsBrowser, isIconOrShape]);
+
+  // Lazy-load full Google Fonts catalog (1,961+ fonts) when Fonts Browser is shown
+  useEffect(() => {
+    if (!showFontsBrowser) return;
+    const cached = getCachedFontsIndex();
+    if (cached && cached.length > FALLBACK_CURATED_FONTS.length) {
+      setFontCatalog(cached);
+      return;
+    }
     let cancelled = false;
-    void Promise.all(
-      CURATED_STUDIO_FONTS.map((f) => ensureFontLoaded(f.family, 400)),
-    ).then(() => {
-      if (!cancelled) setFontsLoadedTick((t) => t + 1);
+    setFontsLoading(true);
+    void fetchFontsIndex().then((entries) => {
+      if (!cancelled) {
+        setFontCatalog(entries);
+        setFontsLoading(false);
+      }
     });
     return () => {
       cancelled = true;
     };
   }, [isText]);
 
-  // Lazy-load the R2 logo-marks manifest once when an icon/logo mark is selected
+  // Lazy-load R2 logo-marks manifest when an icon/shape is selected
   useEffect(() => {
-    if (!isLogoMark) return;
+    if (!isIconOrShape) return;
     const cached = getCachedLogoMarksManifest();
     if (cached) {
       setMarksManifest(cached);
@@ -167,9 +269,9 @@ export function RightContextInspector({
     return () => {
       cancelled = true;
     };
-  }, [isLogoMark]);
+  }, [isIconOrShape]);
 
-  // Auto-select the active mark's category
+  // Auto-select the active mark's category when opening
   useEffect(() => {
     if (!marksManifest || !layer.logoMarkId) return;
     const found = marksManifest.marks.find((m) => m.id === layer.logoMarkId);
@@ -178,63 +280,158 @@ export function RightContextInspector({
     }
   }, [marksManifest, layer.logoMarkId]);
 
+  // Reset pagination when filter/query changes
+  useEffect(() => {
+    setVisibleFontCount(FONT_PAGE_CHUNK);
+  }, [fontQuery, fontCategory]);
+
   const activeFontFamily = useMemo(
     () => extractPrimaryFontFamily(layer.fontFamily || 'Inter') || 'Inter',
     [layer.fontFamily],
   );
 
-  const applyFontChange = async (
-    cssStack: string,
-    familyName: string,
-    nextWeight?: number,
-    nextStyle?: 'normal' | 'italic',
-  ) => {
-    const w = nextWeight ?? layer.fontWeight ?? 400;
-    const st = nextStyle ?? layer.fontStyle ?? 'normal';
-    onUpdateLayer(layer.id, {
-      fontFamily: cssStack,
-      ...(nextWeight !== undefined ? { fontWeight: nextWeight } : {}),
-      ...(nextStyle !== undefined ? { fontStyle: nextStyle } : {}),
-    });
-    await ensureFontLoaded(familyName, w);
-    if (typeof document !== 'undefined' && 'fonts' in document) {
-      try {
-        await document.fonts.load(`${st === 'italic' ? 'italic ' : ''}${w} 32px "${familyName}"`);
-      } catch {
-        // non-blocking font face load
+  const filteredFonts = useMemo(() => {
+    const q = fontQuery.trim().toLowerCase();
+    return fontCatalog.filter((entry) => {
+      if (fontCategory === 'editorial') {
+        if (!EDITORIAL_FONT_SET.has(entry.family.toLowerCase())) return false;
+      } else if (fontCategory !== 'all' && entry.category !== fontCategory) {
+        return false;
       }
+      if (!q) return true;
+      return (
+        entry.family.toLowerCase().includes(q) ||
+        entry.category.toLowerCase().includes(q) ||
+        entry.styleGroup.toLowerCase().includes(q)
+      );
+    });
+  }, [fontCatalog, fontCategory, fontQuery]);
+
+  const visibleFonts = useMemo(
+    () => filteredFonts.slice(0, visibleFontCount),
+    [filteredFonts, visibleFontCount],
+  );
+
+  const handleFontListScroll = useCallback(() => {
+    if (!fontScrollEl) return;
+    const remaining =
+      fontScrollEl.scrollHeight - fontScrollEl.scrollTop - fontScrollEl.clientHeight;
+    if (remaining < 240 && visibleFontCount < filteredFonts.length) {
+      setVisibleFontCount((prev) => Math.min(filteredFonts.length, prev + FONT_PAGE_CHUNK));
     }
-    setFontsLoadedTick((t) => t + 1);
-  };
+  }, [fontScrollEl, visibleFontCount, filteredFonts.length]);
 
-  const isAllUpper =
-    Boolean(layer.text) &&
-    layer.text === layer.text!.toUpperCase() &&
-    layer.text !== layer.text!.toLowerCase();
+  const handleSelectFont = useCallback(
+    async (entry: CuratedFontEntry) => {
+      if (layer.editableLetterMark) {
+        const nextConfig = {
+          ...layer.editableLetterMark,
+          fontFamily: entry.cssStack,
+        };
+        onUpdateLayer(layer.id, {
+          editableLetterMark: nextConfig,
+          customSvg: renderEditableLetterMarkSvg(nextConfig, layer.id),
+        });
+        await ensureFontLoaded(entry.family, 600);
+        if (typeof document !== 'undefined' && 'fonts' in document) {
+          try {
+            await document.fonts.load(`600 48px "${entry.family}"`);
+          } catch {
+            // non-blocking
+          }
+        }
+        setFontsLoadedTick((t) => t + 1);
+        return;
+      }
+      const w = layer.fontWeight ?? 400;
+      const st = layer.fontStyle ?? 'normal';
+      onUpdateLayer(layer.id, { fontFamily: entry.cssStack });
+      await ensureFontLoaded(entry.family, w);
+      if (typeof document !== 'undefined' && 'fonts' in document) {
+        try {
+          await document.fonts.load(
+            `${st === 'italic' ? 'italic ' : ''}${w} 32px "${entry.family}"`,
+          );
+        } catch {
+          // non-blocking
+        }
+      }
+      setFontsLoadedTick((t) => t + 1);
+    },
+    [layer.id, layer.fontWeight, layer.fontStyle, layer.editableLetterMark, onUpdateLayer],
+  );
 
-  const toggleUppercase = () => {
-    const current = layer.text ?? '';
-    if (!current) return;
-    const nextText = isAllUpper
-      ? current
-          .toLowerCase()
-          .replace(/(^|[\s•·—-])([a-zÀ-öø-ÿ])/g, (_m, p1: string, p2: string) => `${p1}${p2.toUpperCase()}`)
-      : current.toUpperCase();
-    onUpdateLayer(layer.id, { text: nextText });
-  };
+  const filteredMarks = useMemo(() => {
+    if (!marksManifest) return [];
+    const q = markQuery.trim().toLowerCase();
+    if (q) {
+      return marksManifest.marks.filter(
+        (m) =>
+          m.name.toLowerCase().includes(q) ||
+          m.id.toLowerCase().includes(q) ||
+          m.category.toLowerCase().includes(q) ||
+          (m.tags ?? []).some((t) => t.toLowerCase().includes(q)),
+      );
+    }
+    return marksManifest.marks.filter((m) => m.category === activeMarkCategory);
+  }, [marksManifest, activeMarkCategory, markQuery]);
 
-  const activeFontSize = Math.max(8, Math.round(layer.fontSize ?? 48));
-  const activeLetterSpacing = Number((layer.letterSpacing ?? 0).toFixed(1));
-  const trackingEm = (activeLetterSpacing / activeFontSize).toFixed(2);
-  const activeLineHeight = Number((layer.lineHeight ?? 1.18).toFixed(2));
-  const activeOpacityPct = Math.round((layer.opacity ?? 1) * 100);
-  const activeFill = layer.fill && layer.fill !== 'transparent' ? layer.fill : '#1f3a2e';
+  const handlePickMark = useCallback(
+    async (mark: LogoMarkItem) => {
+      setSwappingMarkId(mark.id);
+      try {
+        if (isLogoMark && onSwapLogoMark) {
+          onSwapLogoMark(mark);
+        } else {
+          const svgMarkup = await fetchLogoMarkSvg(mark.url);
+          if (svgMarkup) {
+            const isEditableLetter =
+              mark.kind === 'editable-letter-mark' || svgMarkup.includes('{{LETTER}}');
+            if (isEditableLetter) {
+              const nextConfig = {
+                templateSvg: svgMarkup,
+                letter: layer.editableLetterMark?.letter || mark.defaultLetter || 'A',
+                fontFamily:
+                  layer.editableLetterMark?.fontFamily ||
+                  mark.defaultFontFamily ||
+                  '"Playfair Display", Georgia, serif',
+              };
+              const primaryFam = extractPrimaryFontFamily(nextConfig.fontFamily);
+              if (primaryFam) void ensureFontLoaded(primaryFam, 600);
+              onUpdateLayer(layer.id, {
+                shapeType: 'custom-svg',
+                editableLetterMark: nextConfig,
+                customSvg: renderEditableLetterMarkSvg(nextConfig, layer.id),
+                logoMarkId: mark.id,
+                logoMarkUrl: mark.url,
+                interlockingMonogram: undefined,
+                name: mark.name,
+              });
+            } else {
+              onUpdateLayer(layer.id, {
+                shapeType: 'custom-svg',
+                editableLetterMark: undefined,
+                customSvg: svgMarkup,
+                logoMarkId: mark.id,
+                logoMarkUrl: mark.url,
+                interlockingMonogram: undefined,
+                name: mark.name,
+              });
+            }
+          }
+        }
+      } finally {
+        setTimeout(() => setSwappingMarkId(null), 220);
+      }
+    },
+    [isLogoMark, onSwapLogoMark, layer.id, layer.editableLetterMark, onUpdateLayer],
+  );
 
   return (
     <aside
       id="design-right-context-inspector"
       className="cnv-smart-inspector cnv-ctx-inspector"
-      aria-label={isText ? 'Font and Text Style Inspector' : 'Icon and Mark Inspector'}
+      aria-label={isText ? 'Fonts Browser' : 'Swap Mark Browser'}
       data-context-mode={isText ? 'text' : 'icon'}
       data-fonts-tick={fontsLoadedTick}
     >
@@ -242,16 +439,11 @@ export function RightContextInspector({
         <div className="cnv-si-title-wrap">
           <span className="cnv-si-badge">
             {isText ? <Type size={11} /> : <Shapes size={11} />}
-            {isText ? 'Font & Text Style' : isLogoMark ? 'Icon & Logo Mark' : 'Shape Style'}
+            {isText ? 'Fonts' : isMonogramLayer ? 'Letter Mark' : 'Swap Mark'}
           </span>
-          <h3 className="cnv-si-title">
-            {isText ? activeFontFamily : layer.name || 'Element'}
+          <h3 className="cnv-si-title" data-testid="ctx-active-font-label">
+            {isText ? activeFontFamily : layer.name || 'Logo Mark'}
           </h3>
-          {isText && (
-            <div className="cnv-ctx-subtitle" data-testid="ctx-active-font-label">
-              {activeFontFamily} · {formatWeightLabel(layer.fontWeight, layer.fontStyle)}
-            </div>
-          )}
         </div>
         <button
           type="button"
@@ -273,7 +465,7 @@ export function RightContextInspector({
             className="cnv-ctx-mode-tab active"
           >
             {isText ? <Type size={12} /> : <Shapes size={12} />}
-            <span>{isText ? 'Text Style' : 'Icon Style'}</span>
+            <span>{isText ? 'Fonts' : 'Swap Mark'}</span>
           </button>
           <button
             type="button"
@@ -288,560 +480,284 @@ export function RightContextInspector({
         </div>
       )}
 
-      <div className="cnv-si-scroll">
-        {/* ==================== TEXT CONTEXT INSPECTOR ==================== */}
-        {isText && (
-          <>
-            <section className="cnv-si-section" data-testid="ctx-font-picker-section">
-              <div className="cnv-si-sec-head">
-                <span>Font Family</span>
-                <span className="cnv-ctx-meta">{activeFontFamily}</span>
-              </div>
-
-              <div style={{ marginBottom: 8 }}>
-                <GoogleFontPicker
-                  id="ctx-google-font-picker"
-                  value={layer.fontFamily ?? CURATED_STUDIO_FONTS[0].cssStack}
-                  weight={layer.fontWeight ?? 400}
-                  variant="field"
-                  ariaLabel="Search Google Fonts"
-                  onChange={(cssStack, entry) => {
-                    void applyFontChange(cssStack, entry.family);
-                  }}
-                />
-              </div>
-
-              <div
-                className="cnv-ctx-font-list"
-                role="listbox"
-                aria-label="Curated studio fonts"
+      {/* ==================== FULL CANVA-STYLE FONTS BROWSER ==================== */}
+      {showFontsBrowser && (
+        <div className="cnv-ctx-browser-body" data-testid="ctx-font-picker-section">
+          {layer.editableLetterMark && letterFontMode && (
+            <div style={{ padding: '8px 12px 0' }}>
+              <button
+                type="button"
+                className="cnv-qf-cat-pill"
+                onClick={() => setLetterFontMode(false)}
               >
-                {CURATED_STUDIO_FONTS.map((f) => {
-                  const isActive =
-                    activeFontFamily.toLowerCase() === f.family.toLowerCase();
-                  return (
-                    <button
-                      key={f.family}
-                      type="button"
-                      role="option"
-                      aria-selected={isActive}
-                      className={`cnv-ctx-font-row${isActive ? ' active' : ''}`}
-                      onMouseEnter={() => {
-                        void ensureFontLoaded(f.family, layer.fontWeight ?? 400);
-                      }}
-                      onClick={() => {
-                        void applyFontChange(f.cssStack, f.family);
-                      }}
-                    >
-                      <span
-                        className="cnv-ctx-font-sample"
-                        style={{ fontFamily: f.cssStack }}
-                      >
-                        {f.family}
-                      </span>
-                      <span className="cnv-ctx-font-tag">{f.tag}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-
-            <section className="cnv-si-section">
-              <div className="cnv-si-sec-head">
-                <span>Weight &amp; Style</span>
-              </div>
-              <div className="cnv-ctx-pill-grid">
-                {WEIGHT_OPTIONS.map((w) => {
-                  const active = (layer.fontWeight ?? 400) === w.value;
-                  return (
-                    <button
-                      key={w.value}
-                      type="button"
-                      className={`cnv-qf-cat-pill${active ? ' active' : ''}`}
-                      onClick={() => {
-                        void applyFontChange(
-                          layer.fontFamily ?? CURATED_STUDIO_FONTS[0].cssStack,
-                          activeFontFamily,
-                          w.value,
-                        );
-                      }}
-                    >
-                      {w.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="cnv-ctx-toolbar-row" style={{ marginTop: 8 }}>
-                <button
-                  type="button"
-                  className={`cnv-ctx-tool-btn${layer.fontStyle === 'italic' ? ' active' : ''}`}
-                  title="Italic"
-                  aria-label="Toggle italic"
-                  onClick={() => {
-                    const nextStyle = layer.fontStyle === 'italic' ? 'normal' : 'italic';
-                    void applyFontChange(
-                      layer.fontFamily ?? CURATED_STUDIO_FONTS[0].cssStack,
-                      activeFontFamily,
-                      layer.fontWeight ?? 400,
-                      nextStyle,
-                    );
-                  }}
-                >
-                  <Italic size={13} />
-                </button>
-                <button
-                  type="button"
-                  className={`cnv-ctx-tool-btn${layer.textDecoration === 'underline' ? ' active' : ''}`}
-                  title="Underline"
-                  aria-label="Toggle underline"
-                  onClick={() =>
-                    onUpdateLayer(layer.id, {
-                      textDecoration:
-                        layer.textDecoration === 'underline' ? 'none' : 'underline',
-                    })
-                  }
-                >
-                  <Underline size={13} />
-                </button>
-                <button
-                  type="button"
-                  className={`cnv-ctx-tool-btn${isAllUpper ? ' active' : ''}`}
-                  title="Toggle Uppercase"
-                  aria-label="Toggle uppercase"
-                  onClick={toggleUppercase}
-                >
-                  <CaseUpper size={14} />
-                </button>
-                <span className="cnv-ctx-sep" />
-                {(['left', 'center', 'right'] as const).map((align) => {
-                  const Icon =
-                    align === 'left'
-                      ? AlignLeft
-                      : align === 'center'
-                        ? AlignCenter
-                        : AlignRight;
-                  return (
-                    <button
-                      key={align}
-                      type="button"
-                      className={`cnv-ctx-tool-btn${(layer.textAlign ?? 'left') === align ? ' active' : ''}`}
-                      title={`Align ${align}`}
-                      aria-label={`Align ${align}`}
-                      onClick={() => onUpdateLayer(layer.id, { textAlign: align })}
-                    >
-                      <Icon size={13} />
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-
-            <section className="cnv-si-section">
-              <div className="cnv-si-sec-head">
-                <span>Size &amp; Spacing</span>
-              </div>
-
-              <div className="cnv-ctx-slider-row">
-                <label className="cnv-si-label" htmlFor="ctx-font-size">
-                  Font Size
-                </label>
-                <span className="cnv-ctx-val">{activeFontSize}px</span>
-              </div>
+                ← Back to Swap Mark
+              </button>
+            </div>
+          )}
+          <div className="cnv-ctx-browser-controls">
+            <div className="cnv-ctx-search-wrap">
+              <Search size={13} className="cnv-ctx-search-icon" />
               <input
-                id="ctx-font-size"
-                type="range"
-                min={10}
-                max={200}
-                value={activeFontSize}
-                onChange={(e) =>
-                  onUpdateLayer(layer.id, { fontSize: Number(e.target.value) })
-                }
+                ref={fontSearchInputRef}
+                id="ctx-font-search-input"
+                type="search"
+                className="cnv-ctx-search-input"
+                value={fontQuery}
+                onChange={(e) => setFontQuery(e.target.value)}
+                placeholder={`Search ${fontCatalog.length.toLocaleString()} Google Fonts…`}
+                aria-label="Search Google Fonts"
               />
+            </div>
 
-              <div className="cnv-ctx-slider-row" style={{ marginTop: 8 }}>
-                <label className="cnv-si-label" htmlFor="ctx-letter-spacing">
-                  Tracking
-                </label>
-                <span className="cnv-ctx-val">
-                  {activeLetterSpacing}px ({trackingEm}em)
-                </span>
-              </div>
-              <input
-                id="ctx-letter-spacing"
-                type="range"
-                min={-2}
-                max={24}
-                step={0.2}
-                value={activeLetterSpacing}
-                onChange={(e) =>
-                  onUpdateLayer(layer.id, { letterSpacing: Number(e.target.value) })
-                }
-              />
+            <div className="cnv-qf-cat-pills" role="tablist" aria-label="Font categories">
+              {FONT_BROWSER_CATEGORIES.map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={fontCategory === cat.id}
+                  className={`cnv-qf-cat-pill${fontCategory === cat.id ? ' active' : ''}`}
+                  onClick={() => setFontCategory(cat.id)}
+                >
+                  {cat.label}
+                </button>
+              ))}
+            </div>
 
-              <div className="cnv-ctx-slider-row" style={{ marginTop: 8 }}>
-                <label className="cnv-si-label" htmlFor="ctx-line-height">
-                  Line Height
-                </label>
-                <span className="cnv-ctx-val">{activeLineHeight}</span>
-              </div>
-              <input
-                id="ctx-line-height"
-                type="range"
-                min={0.85}
-                max={2.2}
-                step={0.02}
-                value={activeLineHeight}
-                onChange={(e) =>
-                  onUpdateLayer(layer.id, { lineHeight: Number(e.target.value) })
-                }
-              />
-            </section>
+            <div className="cnv-ctx-count-bar">
+              <span>
+                {fontsLoading
+                  ? 'Loading Google Fonts…'
+                  : `${filteredFonts.length.toLocaleString()} fonts`}
+              </span>
+              <span className="cnv-ctx-meta">
+                {layer.editableLetterMark
+                  ? extractPrimaryFontFamily(layer.editableLetterMark.fontFamily) || 'Playfair Display'
+                  : activeFontFamily}
+              </span>
+            </div>
+          </div>
 
-            <section className="cnv-si-section">
-              <div className="cnv-si-sec-head">
-                <span>Text Color</span>
-                <Palette size={12} />
+          <div
+            ref={setFontScrollEl}
+            className="cnv-ctx-font-catalog-scroll"
+            role="listbox"
+            aria-label="Google Fonts catalog"
+            onScroll={handleFontListScroll}
+          >
+            {visibleFonts.length === 0 ? (
+              <div className="cnv-qf-marks-loading">
+                No fonts match &ldquo;{fontQuery}&rdquo;
               </div>
-              <div className="cnv-qf-swatch-row">
-                {QUICK_COLOR_SWATCHES.map((hex) => (
-                  <button
-                    key={hex}
-                    type="button"
-                    className={`cnv-qf-swatch${(layer.color || '').toLowerCase() === hex ? ' active' : ''}`}
-                    style={{ background: hex }}
-                    title={hex}
-                    onClick={() => onUpdateLayer(layer.id, { color: hex })}
+            ) : (
+              visibleFonts.map((entry) => {
+                const currentFam = layer.editableLetterMark
+                  ? extractPrimaryFontFamily(layer.editableLetterMark.fontFamily) || 'Playfair Display'
+                  : activeFontFamily;
+                return (
+                  <LazyFontRow
+                    key={entry.id}
+                    entry={entry}
+                    isActive={currentFam.toLowerCase() === entry.family.toLowerCase()}
+                    scrollRoot={fontScrollEl}
+                    onSelect={(e) => void handleSelectFont(e)}
                   />
-                ))}
-                <label className="cnv-ctx-color-picker" title="Custom color">
-                  <input
-                    type="color"
-                    value={layer.color || '#0f172a'}
-                    onChange={(e) => onUpdateLayer(layer.id, { color: e.target.value })}
-                  />
-                </label>
-              </div>
-            </section>
-          </>
-        )}
-
-        {/* ==================== ICON / LOGO MARK CONTEXT INSPECTOR ==================== */}
-        {isIconOrShape && (
-          <>
-            {isLogoMark && onSwapLogoMark && (
-              <section className="cnv-si-section" data-testid="ctx-swap-mark-section">
-                <div className="cnv-si-sec-head">
-                  <span>Swap Mark</span>
-                  <Shapes size={12} />
-                </div>
-                <div className="cnv-qf-mark-cats" role="tablist" aria-label="Logo mark categories">
-                  {LOGO_MARK_CATEGORIES.map((cat) => (
-                    <button
-                      key={cat}
-                      type="button"
-                      role="tab"
-                      aria-selected={activeMarkCategory === cat}
-                      title={cat}
-                      className={`cnv-qf-cat-pill${activeMarkCategory === cat ? ' active' : ''}`}
-                      onClick={() => setActiveMarkCategory(cat)}
-                    >
-                      {MARK_CATEGORY_SHORT_LABELS[cat]}
-                    </button>
-                  ))}
-                </div>
-                {marksLoading && !marksManifest ? (
-                  <div className="cnv-qf-mark-status">Loading 44 vector marks…</div>
-                ) : !marksManifest ? (
-                  <div className="cnv-qf-mark-status">Unable to load R2 logo marks.</div>
-                ) : (
-                  <div className="cnv-qf-mark-grid">
-                    {marksManifest.marks
-                      .filter((m) => m.category === activeMarkCategory)
-                      .map((mark) => {
-                        const isActive = layer.logoMarkId === mark.id;
-                        const isBusy = swappingMarkId === mark.id;
-                        return (
-                          <button
-                            key={mark.id}
-                            type="button"
-                            className={`cnv-qf-mark-btn${isActive ? ' active' : ''}`}
-                            title={mark.name}
-                            aria-label={`Swap logo mark to ${mark.name}`}
-                            disabled={isBusy}
-                            onClick={() => {
-                              setSwappingMarkId(mark.id);
-                              Promise.resolve(onSwapLogoMark(mark)).finally(() => {
-                                setSwappingMarkId((cur) => (cur === mark.id ? null : cur));
-                              });
-                            }}
-                          >
-                            <LogoMarkPreview url={mark.url} name={mark.name} />
-                            <span className="cnv-qf-mark-label">{mark.name}</span>
-                          </button>
-                        );
-                      })}
-                  </div>
-                )}
-              </section>
+                );
+              })
             )}
 
-            <section className="cnv-si-section">
-              <div className="cnv-si-sec-head">
-                <span>Color Fill</span>
-                <Palette size={12} />
-              </div>
-              <div className="cnv-qf-swatch-row">
-                {QUICK_COLOR_SWATCHES.map((hex) => (
-                  <button
-                    key={hex}
-                    type="button"
-                    className={`cnv-qf-swatch${activeFill.toLowerCase() === hex ? ' active' : ''}`}
-                    style={{ background: hex }}
-                    title={hex}
-                    onClick={() => onUpdateLayer(layer.id, { fill: hex })}
-                  />
-                ))}
-                <label className="cnv-ctx-color-picker" title="Custom fill color">
-                  <input
-                    type="color"
-                    value={activeFill}
-                    onChange={(e) => onUpdateLayer(layer.id, { fill: e.target.value })}
-                  />
-                </label>
-              </div>
-            </section>
-
-            <section className="cnv-si-section">
-              <div className="cnv-si-sec-head">
-                <span>Appearance</span>
-              </div>
-
-              <div className="cnv-ctx-slider-row">
-                <label className="cnv-si-label" htmlFor="ctx-icon-opacity">
-                  Opacity
-                </label>
-                <span className="cnv-ctx-val">{activeOpacityPct}%</span>
-              </div>
-              <input
-                id="ctx-icon-opacity"
-                type="range"
-                min={5}
-                max={100}
-                value={activeOpacityPct}
-                onChange={(e) =>
-                  onUpdateLayer(layer.id, { opacity: Number(e.target.value) / 100 })
+            {visibleFontCount < filteredFonts.length && (
+              <button
+                type="button"
+                className="cnv-ctx-load-more"
+                onClick={() =>
+                  setVisibleFontCount((prev) =>
+                    Math.min(filteredFonts.length, prev + FONT_PAGE_CHUNK),
+                  )
                 }
-              />
+              >
+                Load more ({filteredFonts.length - visibleFontCount} remaining)
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
-              <label className="cnv-qf-toggle-row" style={{ marginTop: 10 }}>
-                <input
-                  type="checkbox"
-                  checked={Boolean(layer.shadow?.enabled)}
-                  onChange={(e) =>
-                    onUpdateLayer(layer.id, {
-                      shadow: {
-                        enabled: e.target.checked,
-                        color: layer.shadow?.color ?? 'rgba(15,23,42,0.28)',
-                        blur: layer.shadow?.blur ?? 14,
-                        offsetX: layer.shadow?.offsetX ?? 0,
-                        offsetY: layer.shadow?.offsetY ?? 6,
-                      },
-                    })
-                  }
-                />
-                <span>Drop Shadow</span>
-              </label>
-
-              {layer.shadow?.enabled && (
-                <>
-                  <div className="cnv-ctx-slider-row" style={{ marginTop: 6 }}>
-                    <span className="cnv-si-label" style={{ margin: 0 }}>
-                      Shadow Blur
-                    </span>
-                    <span className="cnv-ctx-val">{Math.round(layer.shadow.blur)}px</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={48}
-                    value={Math.round(layer.shadow.blur)}
-                    onChange={(e) =>
-                      onUpdateLayer(layer.id, {
-                        shadow: {
-                          ...layer.shadow!,
-                          blur: Number(e.target.value),
-                        },
-                      })
-                    }
-                  />
-                </>
-              )}
-            </section>
-
-            <section className="cnv-si-section">
+      {/* ==================== ICON / SWAP MARK BROWSER ==================== */}
+      {isIconOrShape && !showFontsBrowser && (
+        <div className="cnv-si-scroll">
+          {layer.editableLetterMark && (
+            <section className="cnv-si-section" data-testid="ctx-editable-letter-section">
               <div className="cnv-si-sec-head">
-                <span>Size &amp; Transform</span>
+                <span>Editable Letter Mark</span>
               </div>
               <div className="cnv-ctx-dim-grid">
                 <div>
-                  <label className="cnv-si-label" htmlFor="ctx-icon-w">
-                    Width
+                  <label className="cnv-si-label" htmlFor="ctx-letter-mark-input">
+                    Letter(s)
                   </label>
                   <input
-                    id="ctx-icon-w"
-                    type="number"
+                    id="ctx-letter-mark-input"
+                    type="text"
+                    maxLength={3}
                     className="cnv-si-input"
-                    min={8}
-                    max={2000}
-                    value={Math.round(layer.w)}
+                    value={layer.editableLetterMark.letter}
                     onChange={(e) => {
-                      const nextW = Math.max(8, Number(e.target.value) || 8);
-                      onUpdateLayer(layer.id, { w: nextW });
+                      const val = e.target.value.toUpperCase().slice(0, 3);
+                      const nextConfig = {
+                        ...layer.editableLetterMark!,
+                        letter: val,
+                      };
+                      onUpdateLayer(layer.id, {
+                        editableLetterMark: nextConfig,
+                        customSvg: renderEditableLetterMarkSvg(nextConfig, layer.id),
+                      });
                     }}
                   />
                 </div>
                 <div>
-                  <label className="cnv-si-label" htmlFor="ctx-icon-h">
-                    Height
+                  <span className="cnv-si-label">Letter Font</span>
+                  <button
+                    id="ctx-letter-mark-font-btn"
+                    type="button"
+                    className="cnv-qf-cat-pill"
+                    style={{ width: '100%', height: 32, textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                    onClick={() => setLetterFontMode(true)}
+                  >
+                    {extractPrimaryFontFamily(layer.editableLetterMark.fontFamily) || 'Playfair Display'}
+                  </button>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {isMonogramLayer && layer.interlockingMonogram && (
+            <section className="cnv-si-section" data-testid="ctx-monogram-letters-section">
+              <div className="cnv-si-sec-head">
+                <span>Letter Mark Initials</span>
+              </div>
+              <div className="cnv-ctx-dim-grid">
+                <div>
+                  <label className="cnv-si-label" htmlFor="ctx-monogram-first">
+                    First Letter
                   </label>
                   <input
-                    id="ctx-icon-h"
-                    type="number"
+                    id="ctx-monogram-first"
+                    type="text"
+                    maxLength={2}
                     className="cnv-si-input"
-                    min={1}
-                    max={2000}
-                    value={Math.round(layer.h)}
+                    value={layer.interlockingMonogram.firstLetter ?? ''}
                     onChange={(e) => {
-                      const nextH = Math.max(1, Number(e.target.value) || 1);
-                      onUpdateLayer(layer.id, { h: nextH });
+                      const val = e.target.value.toUpperCase().slice(0, 2);
+                      if (onUpdateInterlockingMonogram) {
+                        onUpdateInterlockingMonogram(layer.id, { firstLetter: val });
+                      } else {
+                        onUpdateLayer(layer.id, {
+                          interlockingMonogram: {
+                            ...layer.interlockingMonogram!,
+                            firstLetter: val,
+                          },
+                        });
+                      }
+                    }}
+                  />
+                </div>
+                <div>
+                  <label className="cnv-si-label" htmlFor="ctx-monogram-second">
+                    Second Letter
+                  </label>
+                  <input
+                    id="ctx-monogram-second"
+                    type="text"
+                    maxLength={2}
+                    className="cnv-si-input"
+                    value={layer.interlockingMonogram.secondLetter ?? ''}
+                    onChange={(e) => {
+                      const val = e.target.value.toUpperCase().slice(0, 2);
+                      if (onUpdateInterlockingMonogram) {
+                        onUpdateInterlockingMonogram(layer.id, { secondLetter: val });
+                      } else {
+                        onUpdateLayer(layer.id, {
+                          interlockingMonogram: {
+                            ...layer.interlockingMonogram!,
+                            secondLetter: val,
+                          },
+                        });
+                      }
                     }}
                   />
                 </div>
               </div>
-
-              <div className="cnv-ctx-toolbar-row" style={{ marginTop: 8 }}>
-                <button
-                  type="button"
-                  className={`cnv-ctx-tool-btn${layer.flipH ? ' active' : ''}`}
-                  title="Flip horizontal"
-                  aria-label="Flip horizontal"
-                  onClick={() => onUpdateLayer(layer.id, { flipH: !layer.flipH })}
-                >
-                  <FlipHorizontal2 size={13} />
-                </button>
-                <button
-                  type="button"
-                  className={`cnv-ctx-tool-btn${layer.flipV ? ' active' : ''}`}
-                  title="Flip vertical"
-                  aria-label="Flip vertical"
-                  onClick={() => onUpdateLayer(layer.id, { flipV: !layer.flipV })}
-                >
-                  <FlipVertical2 size={13} />
-                </button>
-                <button
-                  type="button"
-                  className="cnv-ctx-tool-btn"
-                  title="Rotate -90°"
-                  aria-label="Rotate counter-clockwise 90 degrees"
-                  onClick={() =>
-                    onUpdateLayer(layer.id, { rotation: ((layer.rotation ?? 0) - 90 + 360) % 360 })
-                  }
-                >
-                  <RotateCcw size={13} />
-                </button>
-                <button
-                  type="button"
-                  className="cnv-ctx-tool-btn"
-                  title="Rotate +90°"
-                  aria-label="Rotate clockwise 90 degrees"
-                  onClick={() =>
-                    onUpdateLayer(layer.id, { rotation: ((layer.rotation ?? 0) + 90) % 360 })
-                  }
-                >
-                  <RotateCw size={13} />
-                </button>
-              </div>
             </section>
+          )}
 
-            <section className="cnv-si-section">
-              <div className="cnv-si-sec-head">
-                <span>Position &amp; Order</span>
+          <section className="cnv-si-section" data-testid="ctx-swap-mark-section">
+            <div className="cnv-si-sec-head">
+              <span>Swap Mark</span>
+              <span className="cnv-ctx-meta">
+                {marksManifest ? `${marksManifest.marks.length} marks` : 'R2 Library'}
+              </span>
+            </div>
+
+            <div className="cnv-ctx-search-wrap" style={{ marginBottom: 8 }}>
+              <Search size={13} className="cnv-ctx-search-icon" />
+              <input
+                ref={markSearchInputRef}
+                id="ctx-mark-search-input"
+                type="search"
+                className="cnv-ctx-search-input"
+                value={markQuery}
+                onChange={(e) => setMarkQuery(e.target.value)}
+                placeholder="Search marks (leaf, coffee, rose…)"
+                aria-label="Search logo marks"
+              />
+            </div>
+
+            {!markQuery.trim() && (
+              <div className="cnv-qf-cat-pills" role="tablist" aria-label="Logo mark categories">
+                {LOGO_MARK_CATEGORIES.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeMarkCategory === cat}
+                    className={`cnv-qf-cat-pill${activeMarkCategory === cat ? ' active' : ''}`}
+                    onClick={() => setActiveMarkCategory(cat)}
+                  >
+                    {MARK_CATEGORY_SHORT_LABELS[cat]}
+                  </button>
+                ))}
               </div>
-              <div className="cnv-ctx-toolbar-row">
-                <button
-                  type="button"
-                  className="cnv-ctx-tool-btn"
-                  title="Align Left"
-                  onClick={() => onAlign('left')}
-                >
-                  <AlignHorizontalJustifyStart size={13} />
-                </button>
-                <button
-                  type="button"
-                  className="cnv-ctx-tool-btn"
-                  title="Align Center Horizontally"
-                  onClick={() => onAlign('centerX')}
-                >
-                  <AlignHorizontalJustifyCenter size={13} />
-                </button>
-                <button
-                  type="button"
-                  className="cnv-ctx-tool-btn"
-                  title="Align Right"
-                  onClick={() => onAlign('right')}
-                >
-                  <AlignHorizontalJustifyEnd size={13} />
-                </button>
-                <button
-                  type="button"
-                  className="cnv-ctx-tool-btn"
-                  title="Align Top"
-                  onClick={() => onAlign('top')}
-                >
-                  <AlignVerticalJustifyStart size={13} />
-                </button>
-                <button
-                  type="button"
-                  className="cnv-ctx-tool-btn"
-                  title="Align Center Vertically"
-                  onClick={() => onAlign('centerY')}
-                >
-                  <AlignVerticalJustifyCenter size={13} />
-                </button>
-                <button
-                  type="button"
-                  className="cnv-ctx-tool-btn"
-                  title="Align Bottom"
-                  onClick={() => onAlign('bottom')}
-                >
-                  <AlignVerticalJustifyEnd size={13} />
-                </button>
+            )}
+
+            {marksLoading && !marksManifest ? (
+              <div className="cnv-qf-marks-loading">Loading vector marks…</div>
+            ) : (
+              <div className="cnv-qf-marks-grid" role="list" aria-label="Vector logo marks">
+                {filteredMarks.map((mark) => {
+                  const isActive = layer.logoMarkId === mark.id;
+                  const isBusy = swappingMarkId === mark.id;
+                  return (
+                    <button
+                      key={mark.id}
+                      type="button"
+                      role="listitem"
+                      className={`cnv-qf-mark-tile${isActive ? ' active' : ''}${isBusy ? ' busy' : ''}`}
+                      title={`Use ${mark.name}`}
+                      onClick={() => void handlePickMark(mark)}
+                    >
+                      <span className="cnv-qf-mark-svg-box">
+                        <LogoMarkPreview url={mark.url} name={mark.name} />
+                      </span>
+                      <span className="cnv-qf-mark-name">{mark.name}</span>
+                    </button>
+                  );
+                })}
               </div>
-              <div className="cnv-ctx-toolbar-row" style={{ marginTop: 6 }}>
-                <button
-                  type="button"
-                  className="cnv-qf-cat-pill"
-                  style={{ flex: 1, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}
-                  onClick={() => onReorder('up')}
-                >
-                  <ArrowUp size={11} />
-                  <span>Forward</span>
-                </button>
-                <button
-                  type="button"
-                  className="cnv-qf-cat-pill"
-                  style={{ flex: 1, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}
-                  onClick={() => onReorder('down')}
-                >
-                  <ArrowDown size={11} />
-                  <span>Backward</span>
-                </button>
-              </div>
-            </section>
-          </>
-        )}
-      </div>
+            )}
+          </section>
+        </div>
+      )}
     </aside>
   );
 }

@@ -85,7 +85,19 @@ import { ExportModal } from '../components/canvas/ExportModal';
 import { SmartTrendInspector } from '../components/canvas/SmartTrendInspector';
 import { QuickFillInspector } from '../components/canvas/QuickFillInspector';
 import { RightContextInspector } from '../components/canvas/RightContextInspector';
-import { fetchLogoMarkSvg, type LogoMarkItem } from '../utils/logoMarksLibrary';
+import {
+  DEFAULT_DRAW_TOOL_STATE,
+  type DrawToolState,
+} from '../components/canvas/drawBrushEngine';
+import {
+  fetchLogoMarkSvg,
+  renderEditableLetterMarkSvg,
+  type LogoMarkItem,
+} from '../utils/logoMarksLibrary';
+import {
+  ensureFontLoaded,
+  extractPrimaryFontFamily,
+} from '../utils/fontLibrary';
 import type {
   CircularSealBadgeConfig,
   InterlockingMonogramConfig,
@@ -222,6 +234,8 @@ export default function CanvasPage() {
   const [smartTrendInspectorOpen, setSmartTrendInspectorOpen] = useState(false);
   const [quickFillOpen, setQuickFillOpen] = useState(false);
   const [rightPanelOverride, setRightPanelOverride] = useState<'auto' | 'quickfill' | 'closed'>('auto');
+  const [ctxSearchFocusSeq, setCtxSearchFocusSeq] = useState(0);
+  const [drawState, setDrawState] = useState<DrawToolState>(DEFAULT_DRAW_TOOL_STATE);
   const collageBaseRectsRef = useRef<Map<string, { x: number; y: number; w: number; h: number }>>(new Map());
   const quickFillLastTemplateRef = useRef<string | undefined>(undefined);
   const [smartTrendAnalysis, setSmartTrendAnalysis] = useState<SmartPhotoAnalysis | null>(null);
@@ -717,27 +731,70 @@ export default function CanvasPage() {
       showToast(`Could not load "${mark.name}" mark.`);
       return;
     }
+    const isEditableLetter =
+      mark.kind === 'editable-letter-mark' || svg.includes('{{LETTER}}');
+
+    // Derive initial letter from the page's brand text if available
+    const brandLayer = activePage.layers.find((l) => l.smartRole === 'logo-brand');
+    const brandInitial =
+      brandLayer?.text
+        ?.trim()
+        .replace(/[^A-Za-z0-9]/g, '')
+        .slice(0, 1)
+        .toUpperCase() ||
+      mark.defaultLetter ||
+      'A';
+    const letterFontFamily =
+      mark.defaultFontFamily || '"Playfair Display", Georgia, serif';
+
+    if (isEditableLetter) {
+      const primaryFam = extractPrimaryFontFamily(letterFontFamily);
+      if (primaryFam) void ensureFontLoaded(primaryFam, 600);
+    }
+
     commitDocChange((prev) => ({
       ...prev,
       pages: prev.pages.map((p) => {
         if (p.id !== activePage.id) return p;
         return {
           ...p,
-          layers: p.layers.map((l) =>
-            l.smartRole === 'logo-icon'
-              ? {
-                  ...l,
-                  kind: 'shape' as const,
-                  shapeType: 'custom-svg' as const,
-                  name: mark.name,
-                  logoMarkId: mark.id,
-                  logoMarkUrl: mark.url,
-                  customSvg: svg,
-                  // Preserve active palette color (fill) so currentColor recolors immediately
-                  fill: l.fill || '#0f172a',
-                }
-              : l,
-          ),
+          layers: p.layers.map((l) => {
+            if (l.smartRole !== 'logo-icon') return l;
+            if (isEditableLetter) {
+              const nextLetter = l.editableLetterMark?.letter || brandInitial;
+              const nextFont = l.editableLetterMark?.fontFamily || letterFontFamily;
+              const editableLetterMark = {
+                templateSvg: svg,
+                letter: nextLetter,
+                fontFamily: nextFont,
+              };
+              return {
+                ...l,
+                kind: 'shape' as const,
+                shapeType: 'custom-svg' as const,
+                name: mark.name,
+                logoMarkId: mark.id,
+                logoMarkUrl: mark.url,
+                editableLetterMark,
+                interlockingMonogram: undefined,
+                customSvg: renderEditableLetterMarkSvg(editableLetterMark, l.id),
+                fill: l.fill || '#0f172a',
+              };
+            }
+            return {
+              ...l,
+              kind: 'shape' as const,
+              shapeType: 'custom-svg' as const,
+              name: mark.name,
+              logoMarkId: mark.id,
+              logoMarkUrl: mark.url,
+              editableLetterMark: undefined,
+              interlockingMonogram: undefined,
+              customSvg: svg,
+              // Preserve active palette color (fill) so currentColor recolors immediately
+              fill: l.fill || '#0f172a',
+            };
+          }),
         };
       }),
     }));
@@ -2717,6 +2774,9 @@ export default function CanvasPage() {
           }}
           onOpenSmartTrendInspector={() => setSmartTrendInspectorOpen(true)}
           onExportSmartTrendR2Json={handleExportSmartTrendR2Json}
+          drawState={drawState}
+          onChangeDrawState={(patch) => setDrawState((prev) => ({ ...prev, ...patch }))}
+          onDoneDrawing={() => setLeftTab('design')}
         />
 
         {/* Right Canvas Column: Contextual Property Bar directly above Artboard Stage & Bottom Bar */}
@@ -2729,7 +2789,16 @@ export default function CanvasPage() {
             onToggleCheckerboard={() => setShowCheckerboard((v) => !v)}
             onUpdateBackground={handleUpdateBackground}
             onOpenBackgroundTab={() => setLeftTab('background')}
+            onOpenFontsBrowser={() => {
+              setRightPanelOverride('auto');
+              setCtxSearchFocusSeq((s) => s + 1);
+            }}
+            onOpenSwapMarkBrowser={() => {
+              setRightPanelOverride('auto');
+              setCtxSearchFocusSeq((s) => s + 1);
+            }}
             onUpdateSelected={handleUpdateSelected}
+            onUpdateInterlockingMonogram={handleQuickFillUpdateMonogram}
             onReplaceSelectedImage={(file) => {
               void handleReplaceSelectedImage(file);
             }}
@@ -2770,6 +2839,20 @@ export default function CanvasPage() {
             onRestoreOriginalImage={handleRestoreOriginalImage}
             bgRemovalBusyLayerId={bgRemovalBusyLayerId}
             bgRemovalStatus={bgRemovalStatus}
+            drawModeActive={leftTab === 'draw'}
+            drawState={drawState}
+            onCommitDrawnLayer={(newLayer) => {
+              updateActivePage((p) => ({
+                ...p,
+                layers: [...p.layers, newLayer],
+              }));
+            }}
+            onEraseDrawnLayer={(layerId) => {
+              updateActivePage((p) => ({
+                ...p,
+                layers: p.layers.filter((l) => l.id !== layerId),
+              }));
+            }}
             onDropStockPhoto={(photo, pt) => {
               void handleInsertStockPhoto(photo, pt, true);
             }}
@@ -2799,7 +2882,7 @@ export default function CanvasPage() {
           />
         </div>
 
-        {/* Right Context Inspector (Text Style & Icon/Swap Mark — opposite of Canva, keeps left rail fixed) */}
+        {/* Right Context Inspector (Fonts Browser & Swap Mark Browser — keeps left rail fixed) */}
         {(() => {
           const singleCtx =
             selectedLayers.length === 1 &&
@@ -2816,6 +2899,7 @@ export default function CanvasPage() {
             <RightContextInspector
               layer={singleCtx}
               hasQuickFill={Boolean(doc.quickFill)}
+              focusSearchSeq={ctxSearchFocusSeq}
               onSwitchToQuickFill={() => {
                 setRightPanelOverride('quickfill');
                 setQuickFillOpen(true);
@@ -2829,11 +2913,10 @@ export default function CanvasPage() {
                 }
               }}
               onUpdateLayer={handleUpdateLayer}
+              onUpdateInterlockingMonogram={handleQuickFillUpdateMonogram}
               onSwapLogoMark={(mark) => {
                 void handleQuickFillSwapLogoMark(mark);
               }}
-              onAlign={handleAlign}
-              onReorder={handleReorderSelected}
             />
           );
         })()}

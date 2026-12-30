@@ -121,6 +121,12 @@ export interface InterlockingMonogramConfig {
   brandName?: string;
 }
 
+export interface EditableLetterMarkConfig {
+  templateSvg: string;
+  letter: string;
+  fontFamily: string;
+}
+
 export interface CanvasLayer {
   id: string;
   kind: LayerKind;
@@ -169,6 +175,7 @@ export interface CanvasLayer {
   logoMarkUrl?: string; // Lazy-loaded R2 logo-mark SVG URL
   circularBadge?: CircularSealBadgeConfig; // Editable circular <textPath> seal badge config
   interlockingMonogram?: InterlockingMonogramConfig; // Editable interlocking 2-letter serif monogram
+  editableLetterMark?: EditableLetterMarkConfig; // Editable R2 Letter Style text-icon mark
   layerBlur?: number; // Soft shape blur in px (e.g. gradient aura orbs)
 
   // Image & Video shared properties
@@ -809,6 +816,19 @@ function normalizeLayer(l: Record<string, unknown>): CanvasLayer {
         frame,
         brandName: typeof im.brandName === 'string' ? im.brandName : undefined,
       };
+    }
+    if (l.editableLetterMark && typeof l.editableLetterMark === 'object') {
+      const elm = l.editableLetterMark as Record<string, unknown>;
+      if (typeof elm.templateSvg === 'string' && elm.templateSvg.includes('<svg')) {
+        base.editableLetterMark = {
+          templateSvg: elm.templateSvg,
+          letter: typeof elm.letter === 'string' ? elm.letter.slice(0, 3) : 'A',
+          fontFamily:
+            typeof elm.fontFamily === 'string'
+              ? elm.fontFamily
+              : '"Playfair Display", Georgia, serif',
+        };
+      }
     }
     base.layerBlur = typeof l.layerBlur === 'number' ? l.layerBlur : undefined;
     base.flipH = Boolean(l.flipH);

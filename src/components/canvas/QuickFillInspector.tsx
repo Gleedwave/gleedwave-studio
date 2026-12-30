@@ -37,6 +37,10 @@ const MARK_CATEGORY_SHORT_LABELS: Record<LogoMarkCategory, string> = {
   'Café, Food & Bakery': 'Café & Food',
   'Craft, Salon & Local Business': 'Craft & Salon',
   'Outdoor, Coastal & Lifestyle': 'Outdoor',
+  Animals: 'Animals',
+  Birds: 'Birds',
+  Trees: 'Trees',
+  'Letter Styles': 'Letter Styles',
 };
 
 interface QuickFillInspectorProps {

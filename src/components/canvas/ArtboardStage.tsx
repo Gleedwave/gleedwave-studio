@@ -30,6 +30,15 @@ import { buildBackgroundCss, buildTextureOverlayCss } from './shapeSvg';
 import { resolveTemplateAssetUrl } from './templateCatalog';
 import type { CanvasLayer, CanvasPageData, SnapGuide } from './types';
 import { STOCK_PHOTO_DRAG_MIME, type StockPhoto } from '../../lib/stockPhotos';
+import {
+  buildVectorStrokeLayer,
+  getDrawPreset,
+  pointsToCalligraphyRibbonPath,
+  pointsToSmoothSvgPath,
+  smoothDrawPoints,
+  type DrawPoint,
+  type DrawToolState,
+} from './drawBrushEngine';
 
 export const UPLOAD_ASSET_DRAG_MIME = 'application/x-gleedwave-upload-asset';
 
@@ -60,6 +69,10 @@ interface ArtboardStageProps {
   onRestoreOriginalImage?: (layerId: string) => void;
   bgRemovalBusyLayerId?: string | null;
   bgRemovalStatus?: string | null;
+  drawModeActive?: boolean;
+  drawState?: DrawToolState;
+  onCommitDrawnLayer?: (layer: CanvasLayer) => void;
+  onEraseDrawnLayer?: (layerId: string) => void;
 }
 
 interface InteractionState {
@@ -106,6 +119,10 @@ export function ArtboardStage({
   onRestoreOriginalImage,
   bgRemovalBusyLayerId,
   bgRemovalStatus,
+  drawModeActive = false,
+  drawState,
+  onCommitDrawnLayer,
+  onEraseDrawnLayer,
 }: ArtboardStageProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const artboardRef = useRef<HTMLDivElement>(null);
@@ -125,6 +142,9 @@ export function ArtboardStage({
     w: number;
     h: number;
   } | null>(null);
+  const [activeStrokePoints, setActiveStrokePoints] = useState<DrawPoint[]>([]);
+  const drawingActiveRef = useRef(false);
+  const activeStrokeRef = useRef<DrawPoint[]>([]);
 
   const interactionRef = useRef<InteractionState | null>(null);
 
@@ -1014,6 +1034,126 @@ export function ArtboardStage({
                     </button>
                   )}
                 </div>
+              );
+            })()}
+
+            {/* Live Vector Drawing Overlay (when Left Rail Draw tab is active) */}
+            {drawModeActive && drawState && (() => {
+              const preset = getDrawPreset(drawState.toolId);
+              const isEraser = drawState.toolId === 'eraser';
+              const toArtboardPt = (e: ReactPointerEvent<SVGSVGElement>): DrawPoint | null => {
+                const rect = artboardRef.current?.getBoundingClientRect();
+                if (!rect) return null;
+                return {
+                  x: (e.clientX - rect.left) / effectiveScale,
+                  y: (e.clientY - rect.top) / effectiveScale,
+                  pressure: e.pressure || 0.5,
+                };
+              };
+              const eraseAt = (pt: DrawPoint) => {
+                const r = Math.max(12, drawState.size);
+                for (let i = activePage.layers.length - 1; i >= 0; i--) {
+                  const l = activePage.layers[i];
+                  if (!l.id.startsWith('draw-') || l.locked) continue;
+                  if (
+                    pt.x >= l.x - r &&
+                    pt.x <= l.x + l.w + r &&
+                    pt.y >= l.y - r &&
+                    pt.y <= l.y + l.h + r
+                  ) {
+                    onEraseDrawnLayer?.(l.id);
+                    break;
+                  }
+                }
+              };
+              const smoothedPreview =
+                activeStrokePoints.length > 0
+                  ? smoothDrawPoints(activeStrokePoints, drawState.smoothing)
+                  : [];
+
+              return (
+                <svg
+                  id="canvas-draw-overlay"
+                  data-testid="canvas-draw-overlay"
+                  className={`cnv-draw-overlay${isEraser ? ' eraser' : ''}`}
+                  viewBox={`0 0 ${activePage.width} ${activePage.height}`}
+                  preserveAspectRatio="none"
+                  onPointerDown={(e) => {
+                    if (e.button !== 0 || panTool || spacePressed) return;
+                    e.stopPropagation();
+                    e.preventDefault();
+                    const pt = toArtboardPt(e);
+                    if (!pt) return;
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    drawingActiveRef.current = true;
+                    if (isEraser) {
+                      eraseAt(pt);
+                      return;
+                    }
+                    activeStrokeRef.current = [pt];
+                    setActiveStrokePoints([pt]);
+                  }}
+                  onPointerMove={(e) => {
+                    if (!drawingActiveRef.current) return;
+                    e.stopPropagation();
+                    const pt = toArtboardPt(e);
+                    if (!pt) return;
+                    if (isEraser) {
+                      eraseAt(pt);
+                      return;
+                    }
+                    const prev = activeStrokeRef.current[activeStrokeRef.current.length - 1];
+                    if (prev && Math.hypot(pt.x - prev.x, pt.y - prev.y) < 1.5) return;
+                    activeStrokeRef.current = [...activeStrokeRef.current, pt];
+                    setActiveStrokePoints(activeStrokeRef.current);
+                  }}
+                  onPointerUp={(e) => {
+                    if (!drawingActiveRef.current) return;
+                    e.stopPropagation();
+                    drawingActiveRef.current = false;
+                    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                      e.currentTarget.releasePointerCapture(e.pointerId);
+                    }
+                    if (!isEraser && activeStrokeRef.current.length > 0) {
+                      const newLayer = buildVectorStrokeLayer(activeStrokeRef.current, drawState);
+                      if (newLayer) {
+                        onCommitDrawnLayer?.(newLayer);
+                      }
+                    }
+                    activeStrokeRef.current = [];
+                    setActiveStrokePoints([]);
+                  }}
+                  onPointerCancel={() => {
+                    drawingActiveRef.current = false;
+                    activeStrokeRef.current = [];
+                    setActiveStrokePoints([]);
+                  }}
+                >
+                  {!isEraser && smoothedPreview.length > 0 && (
+                    preset.ribbon ? (
+                      <path
+                        d={pointsToCalligraphyRibbonPath(smoothedPreview, drawState.size)}
+                        fill={drawState.color}
+                        opacity={drawState.opacity}
+                      />
+                    ) : (
+                      <path
+                        d={pointsToSmoothSvgPath(smoothedPreview)}
+                        fill="none"
+                        stroke={drawState.color}
+                        strokeWidth={drawState.size}
+                        strokeLinecap={preset.lineCap}
+                        strokeLinejoin="round"
+                        strokeDasharray={
+                          preset.dashedGrain
+                            ? `${Math.max(1.5, drawState.size * 0.45).toFixed(1)} ${(drawState.size * 0.14).toFixed(1)}`
+                            : undefined
+                        }
+                        opacity={drawState.opacity}
+                      />
+                    )
+                  )}
+                </svg>
               );
             })()}
           </div>

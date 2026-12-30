@@ -2,6 +2,7 @@ import type {
   CanvasLayer,
   CanvasPageData,
   CircularSealBadgeConfig,
+  EditableLetterMarkConfig,
   InterlockingMonogramConfig,
 } from '../components/canvas/types';
 
@@ -13,6 +14,10 @@ export const LOGO_MARK_CATEGORIES = [
   'Café, Food & Bakery',
   'Craft, Salon & Local Business',
   'Outdoor, Coastal & Lifestyle',
+  'Animals',
+  'Birds',
+  'Trees',
+  'Letter Styles',
 ] as const;
 
 export type LogoMarkCategory = (typeof LOGO_MARK_CATEGORIES)[number];
@@ -23,6 +28,10 @@ export interface LogoMarkItem {
   category: string;
   tags: string[];
   url: string;
+  license?: string;
+  kind?: 'vector' | 'editable-letter-mark';
+  defaultLetter?: string;
+  defaultFontFamily?: string;
 }
 
 export interface LogoMarksManifest {
@@ -315,4 +324,40 @@ export function buildInterlockingMonogramSvg(
     `stroke-linejoin="round" paint-order="stroke" ${sharedAttrs}>${escapeXmlText(second)}</text>`;
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" fill="currentColor">${frameMarkup}${bottomLetter}${topLetter}</svg>`;
+}
+
+/**
+ * Renders an editable R2 `letter-styles` template SVG by substituting `{{LETTER}}`
+ * and `{{FONT_FAMILY}}`, auto-scaling font-size slightly for 2–3 character monograms,
+ * and scoping any `<mask id="...">` IDs with `uid` so multiple marks never collide.
+ */
+export function renderEditableLetterMarkSvg(
+  config: EditableLetterMarkConfig,
+  uid = 'lm',
+): string {
+  const safeUid = uid.replace(/[^a-zA-Z0-9_-]/g, '') || 'lm';
+  const rawLetter = (config.letter || 'A').trim().slice(0, 3) || 'A';
+  const escapedLetter = escapeXmlText(rawLetter);
+  const rawFont = (config.fontFamily || '"Playfair Display", Georgia, serif').trim();
+  const escapedFont = escapeXmlText(rawFont);
+
+  let svg = config.templateSvg
+    .replaceAll('{{LETTER}}', escapedLetter)
+    .replaceAll('{{FONT_FAMILY}}', escapedFont);
+
+  // Auto-scale font-size slightly when user enters 2 or 3 letters (e.g. "AB", "A&B")
+  if (rawLetter.length >= 2) {
+    const scaleFactor = rawLetter.length === 2 ? 0.72 : 0.56;
+    svg = svg.replace(/font-size="(\d+(?:\.\d+)?)"/g, (_m, sizeStr: string) => {
+      const nextSize = Math.max(36, Math.round(Number(sizeStr) * scaleFactor));
+      return `font-size="${nextSize}"`;
+    });
+  }
+
+  // Scope mask IDs uniquely per instance
+  svg = svg
+    .replace(/id="(lm-[a-z0-9-]+)"/gi, `id="$1-${safeUid}"`)
+    .replace(/url\(#(lm-[a-z0-9-]+)\)/gi, `url(#$1-${safeUid})`);
+
+  return svg;
 }

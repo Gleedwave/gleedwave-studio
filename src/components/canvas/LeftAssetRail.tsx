@@ -29,6 +29,11 @@ import {
   Crown,
   FileText,
   LayoutGrid,
+  Pencil,
+  PenTool,
+  Highlighter,
+  Brush,
+  Eraser,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import {
@@ -71,6 +76,12 @@ import { LazyStockPhotoPicker } from '../LazyStockPhotoPicker';
 import type { StockPhoto } from '../../lib/stockPhotos';
 import { TextPresetsPanel } from '../TextPresetsPanel';
 import type { TextPreset } from '../../lib/textPresets';
+import {
+  DEFAULT_DRAW_TOOL_STATE,
+  DESIGN_DRAW_PRESETS,
+  DRAW_COLOR_SWATCHES,
+  type DrawToolState,
+} from './drawBrushEngine';
 
 export type LeftRailTab =
   | 'design'
@@ -80,6 +91,7 @@ export type LeftRailTab =
   | 'photos'
   | 'mockups'
   | 'text'
+  | 'draw'
   | 'uploads'
   | 'background'
   | 'layers';
@@ -147,6 +159,10 @@ interface LeftAssetRailProps {
   onSelectSmartTrendUpload?: (asset: UploadedAsset) => void;
   onOpenSmartTrendInspector?: () => void;
   onExportSmartTrendR2Json?: () => void;
+  // Vector Draw / Brush tools (ported from /board)
+  drawState?: DrawToolState;
+  onChangeDrawState?: (patch: Partial<DrawToolState>) => void;
+  onDoneDrawing?: () => void;
 }
 
 const RAIL_TABS: { id: LeftRailTab; label: string; icon: typeof LayoutTemplate }[] = [
@@ -157,6 +173,7 @@ const RAIL_TABS: { id: LeftRailTab; label: string; icon: typeof LayoutTemplate }
   { id: 'photos', label: 'Photos', icon: ImageIcon },
   { id: 'mockups', label: 'Mockups', icon: MonitorSmartphone },
   { id: 'text', label: 'Text', icon: Type },
+  { id: 'draw', label: 'Draw', icon: Pencil },
   { id: 'uploads', label: 'Uploads', icon: Upload },
   { id: 'background', label: 'Background', icon: Palette },
   { id: 'layers', label: 'Layers', icon: Layers },
@@ -290,6 +307,9 @@ export function LeftAssetRail({
   onSelectSmartTrendUpload,
   onOpenSmartTrendInspector,
   onExportSmartTrendR2Json,
+  drawState = DEFAULT_DRAW_TOOL_STATE,
+  onChangeDrawState,
+  onDoneDrawing,
 }: LeftAssetRailProps) {
   const { collection, activeKit, selectKit } = useSharedBrandKit();
   const [tplSearch, setTplSearch] = useState('');
@@ -1312,6 +1332,170 @@ export function LeftAssetRail({
                       </button>
                     ))}
                   </div>
+                </div>
+              </div>
+            )}
+
+            {/* DRAW TAB (Vector Brushes ported from /board) */}
+            {activeTab === 'draw' && (
+              <div className="cnv-draw-panel" data-testid="left-draw-panel">
+                <div className="cnv-drawer-section">
+                  <div className="cnv-section-cap">Brush &amp; Pen Tools</div>
+                  <div className="cnv-draw-tool-grid" role="radiogroup" aria-label="Drawing brushes">
+                    {DESIGN_DRAW_PRESETS.map((preset) => {
+                      const active = drawState.toolId === preset.id;
+                      const Icon =
+                        preset.id === 'pen'
+                          ? PenTool
+                          : preset.id === 'fineliner'
+                            ? Pencil
+                            : preset.id === 'highlighter'
+                              ? Highlighter
+                              : preset.id === 'eraser'
+                                ? Eraser
+                                : Brush;
+                      return (
+                        <button
+                          key={preset.id}
+                          id={`canvas-draw-tool-${preset.id}`}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          className={`cnv-draw-tool-card${active ? ' active' : ''}`}
+                          title={preset.description}
+                          onClick={() =>
+                            onChangeDrawState?.({
+                              toolId: preset.id,
+                              size: preset.defaultSize,
+                              opacity: preset.defaultOpacity,
+                              smoothing: preset.defaultSmoothing,
+                            })
+                          }
+                        >
+                          <Icon size={15} />
+                          <span className="cnv-draw-tool-label">{preset.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {drawState.toolId !== 'eraser' && (
+                  <div className="cnv-drawer-section">
+                    <div className="cnv-section-cap">Stroke Color</div>
+                    <div className="cnv-draw-color-row">
+                      <label className="cnv-draw-color-picker" title="Custom stroke color">
+                        <span
+                          className="cnv-color-dot"
+                          style={{ background: drawState.color }}
+                        />
+                        <input
+                          id="canvas-draw-color-input"
+                          type="color"
+                          value={drawState.color}
+                          onChange={(e) => onChangeDrawState?.({ color: e.target.value })}
+                          aria-label="Brush color"
+                        />
+                      </label>
+                      <div className="cnv-draw-swatches">
+                        {DRAW_COLOR_SWATCHES.map((hex) => (
+                          <button
+                            key={hex}
+                            type="button"
+                            className={`cnv-draw-swatch${drawState.color.toLowerCase() === hex ? ' active' : ''}`}
+                            style={{ background: hex }}
+                            title={hex}
+                            aria-label={`Color ${hex}`}
+                            onClick={() => onChangeDrawState?.({ color: hex })}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="cnv-drawer-section">
+                  <div className="cnv-section-cap">Stroke Settings</div>
+                  <label className="cnv-slider-row">
+                    <div className="cnv-slider-head">
+                      <span>{drawState.toolId === 'eraser' ? 'Eraser Radius' : 'Stroke Size'}</span>
+                      <span className="mono">{Math.round(drawState.size)}px</span>
+                    </div>
+                    <input
+                      id="canvas-draw-size-slider"
+                      type="range"
+                      min={1}
+                      max={80}
+                      step={1}
+                      value={Math.round(drawState.size)}
+                      onChange={(e) => onChangeDrawState?.({ size: Number(e.target.value) })}
+                    />
+                  </label>
+
+                  {drawState.toolId !== 'eraser' && (
+                    <>
+                      <label className="cnv-slider-row" style={{ marginTop: 10 }}>
+                        <div className="cnv-slider-head">
+                          <span>Opacity</span>
+                          <span className="mono">{Math.round(drawState.opacity * 100)}%</span>
+                        </div>
+                        <input
+                          id="canvas-draw-opacity-slider"
+                          type="range"
+                          min={0.1}
+                          max={1}
+                          step={0.05}
+                          value={drawState.opacity}
+                          onChange={(e) => onChangeDrawState?.({ opacity: Number(e.target.value) })}
+                        />
+                      </label>
+
+                      <label className="cnv-slider-row" style={{ marginTop: 10 }}>
+                        <div className="cnv-slider-head">
+                          <span>Smoothing</span>
+                          <span className="mono">{Math.round(drawState.smoothing * 100)}%</span>
+                        </div>
+                        <input
+                          id="canvas-draw-smoothing-slider"
+                          type="range"
+                          min={0}
+                          max={1}
+                          step={0.05}
+                          value={drawState.smoothing}
+                          onChange={(e) =>
+                            onChangeDrawState?.({ smoothing: Number(e.target.value) })
+                          }
+                        />
+                      </label>
+
+                      <label className="cnv-draw-snap-toggle" style={{ marginTop: 12 }}>
+                        <input
+                          id="canvas-draw-shape-snap"
+                          type="checkbox"
+                          checked={drawState.shapeSnap}
+                          onChange={(e) => onChangeDrawState?.({ shapeSnap: e.target.checked })}
+                        />
+                        <span>Shape-Snap (lines, circles, rectangles)</span>
+                      </label>
+                    </>
+                  )}
+                </div>
+
+                <div className="cnv-drawer-section">
+                  <p className="cnv-draw-hint">
+                    Draw directly on the canvas. Each stroke saves as a crisp, recolorable vector
+                    layer that exports at 2160×2160 PNG or SVG.
+                  </p>
+                  {onDoneDrawing && (
+                    <button
+                      id="canvas-draw-done-btn"
+                      type="button"
+                      className="cnv-draw-done-btn"
+                      onClick={onDoneDrawing}
+                    >
+                      Done Drawing (Select Mode)
+                    </button>
+                  )}
                 </div>
               </div>
             )}

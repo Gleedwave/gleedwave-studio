@@ -24,6 +24,11 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
+import {
+  EXPANSION_CATEGORIES,
+  EXPANSION_LOGO_MARKS,
+  EXPANSION_SVGS,
+} from './logo-marks-expansion.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const args = process.argv.slice(2);
@@ -52,7 +57,16 @@ const CATEGORIES = [
   { id: 'cafe-food', label: 'Café, Food & Bakery' },
   { id: 'craft-salon', label: 'Craft, Salon & Local Business' },
   { id: 'outdoor-coastal', label: 'Outdoor, Coastal & Lifestyle' },
+  ...EXPANSION_CATEGORIES,
 ];
+
+// Preserve already-uploaded organic v2 hero marks in manifest.json
+const V2_HERO_OVERRIDES = {
+  'laurel-wreath': `${CDN_BASE}/laurel-wreath-v2.svg`,
+  'minimal-rose': `${CDN_BASE}/minimal-rose-v2.svg`,
+  croissant: `${CDN_BASE}/croissant-v2.svg`,
+  surfboard: `${CDN_BASE}/surfboard-v2.svg`,
+};
 
 const CATEGORY_LABEL_BY_ID = Object.fromEntries(CATEGORIES.map((c) => [c.id, c.label]));
 
@@ -527,7 +541,7 @@ function normalizeLogoSvg(svgoOptimize, rawSvg) {
     name: 'normalizeLogoMark',
     fn: () => ({
       element: {
-        enter: (node) => {
+        enter: (node, parentNode) => {
           // Drop embedded bitmaps and empty full-canvas helper paths
           if (node.name === 'image') {
             node.attributes['data-drop'] = '1';
@@ -541,6 +555,18 @@ function normalizeLogoSvg(svgoOptimize, rawSvg) {
           ) {
             node.attributes['data-drop'] = '1';
             return;
+          }
+
+          if (node.name === 'mask') {
+            node.attributes['data-in-mask'] = '1';
+            return;
+          }
+          const insideMask = Boolean(
+            parentNode &&
+              (parentNode.name === 'mask' || parentNode.attributes?.['data-in-mask'] === '1'),
+          );
+          if (insideMask) {
+            node.attributes['data-in-mask'] = '1';
           }
 
           delete node.attributes.class;
@@ -561,6 +587,10 @@ function normalizeLogoSvg(svgoOptimize, rawSvg) {
             return;
           }
 
+          if (insideMask) {
+            return;
+          }
+
           if (
             node.attributes.fill &&
             node.attributes.fill !== 'none' &&
@@ -577,6 +607,9 @@ function normalizeLogoSvg(svgoOptimize, rawSvg) {
           }
         },
         exit: (node, parentNode) => {
+          if (node.attributes?.['data-in-mask']) {
+            delete node.attributes['data-in-mask'];
+          }
           if (
             node.attributes['data-drop'] === '1' &&
             parentNode &&
@@ -589,6 +622,7 @@ function normalizeLogoSvg(svgoOptimize, rawSvg) {
     }),
   };
 
+  const hasMask = rawSvg.includes('<mask');
   const result = svgoOptimize(rawSvg, {
     multipass: true,
     plugins: [
@@ -597,6 +631,7 @@ function normalizeLogoSvg(svgoOptimize, rawSvg) {
         params: {
           overrides: {
             convertPathData: { floatPrecision: 2 },
+            ...(hasMask ? { cleanupIds: false, convertColors: false } : {}),
           },
         },
       },
@@ -753,11 +788,17 @@ async function main() {
   let totalRawBytes = 0;
   let totalMinBytes = 0;
 
-  for (const mark of LOGO_MARKS) {
+  const allMarks = [...LOGO_MARKS, ...EXPANSION_LOGO_MARKS];
+
+  for (const mark of allMarks) {
     let rawSvg = '';
     if (mark.source === 'cc0') {
       rawSvg = CC0_ORIGINAL_SVGS[mark.id];
       if (!rawSvg) throw new Error(`Missing CC0 SVG definition for ${mark.id}`);
+      byLicense['CC0-1.0'] += 1;
+    } else if (mark.source === 'cc0-exp') {
+      rawSvg = EXPANSION_SVGS[mark.id];
+      if (!rawSvg) throw new Error(`Missing expansion SVG definition for ${mark.id}`);
       byLicense['CC0-1.0'] += 1;
     } else if (mark.source === 'phosphor') {
       const svgPath = path.join(phosphorFillDir, `${mark.phosphorName}-fill.svg`);
@@ -783,21 +824,29 @@ async function main() {
     const categoryLabel = CATEGORY_LABEL_BY_ID[mark.categoryId];
     byCategory[categoryLabel] = (byCategory[categoryLabel] || 0) + 1;
 
-    manifestMarks.push({
+    const v2Url = V2_HERO_OVERRIDES[mark.id];
+    const manifestEntry = {
       id: mark.id,
       name: mark.name,
       category: categoryLabel,
       tags: mark.tags,
-      url: `${CDN_BASE}/${relPath}`,
-    });
+      url: v2Url || `${CDN_BASE}/${relPath}`,
+      license: mark.source === 'phosphor' ? 'MIT' : 'CC0-1.0',
+      ...(mark.kind ? { kind: mark.kind } : {}),
+      ...(mark.defaultLetter ? { defaultLetter: mark.defaultLetter } : {}),
+      ...(mark.defaultFontFamily ? { defaultFontFamily: mark.defaultFontFamily } : {}),
+    };
+    manifestMarks.push(manifestEntry);
 
-    uploadQueue.push({
-      objectKey: `${PREFIX}/${relPath}`,
-      contentType: 'image/svg+xml; charset=utf-8',
-      cacheControl: 'public, max-age=31536000, immutable',
-      body: buf,
-      md5: md5Buffer(buf),
-    });
+    if (!v2Url) {
+      uploadQueue.push({
+        objectKey: `${PREFIX}/${relPath}`,
+        contentType: 'image/svg+xml; charset=utf-8',
+        cacheControl: 'public, max-age=31536000, immutable',
+        body: buf,
+        md5: md5Buffer(buf),
+      });
+    }
   }
 
   const manifestPayload = {

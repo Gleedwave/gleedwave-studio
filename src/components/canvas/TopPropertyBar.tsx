@@ -10,18 +10,25 @@ import {
   AlignVerticalJustifyCenter,
   AlignVerticalJustifyEnd,
   Bold,
+  CaseUpper,
+  ChevronDown,
   Italic,
   Underline,
   ArrowUp,
   ArrowDown,
   Lock,
   Unlock,
+  Link2,
+  Unlink2,
   Copy,
   Trash2,
   Group,
   Ungroup,
   FlipHorizontal2,
   FlipVertical2,
+  RotateCcw,
+  RotateCw,
+  Shapes,
   SlidersHorizontal,
   Sparkles,
   Grid,
@@ -37,13 +44,14 @@ import {
 import {
   DEFAULT_FILTERS,
   DEFAULT_SHADOW,
-  FONT_OPTIONS,
   type CanvasLayer,
   type ImageFit,
+  type InterlockingMonogramConfig,
   type LayerAnimationType,
   type PageBackground,
 } from './types';
-import { FontPicker } from '../FontPicker';
+import { extractPrimaryFontFamily } from '../../utils/fontLibrary';
+import { renderEditableLetterMarkSvg } from '../../utils/logoMarksLibrary';
 
 export type AlignEdge = 'left' | 'centerX' | 'right' | 'top' | 'centerY' | 'bottom';
 
@@ -55,7 +63,13 @@ interface TopPropertyBarProps {
   onToggleCheckerboard: () => void;
   onUpdateBackground: (patch: Partial<PageBackground>) => void;
   onOpenBackgroundTab: () => void;
+  onOpenFontsBrowser?: () => void;
+  onOpenSwapMarkBrowser?: () => void;
   onUpdateSelected: (patch: Partial<CanvasLayer>) => void;
+  onUpdateInterlockingMonogram?: (
+    layerId: string,
+    patch: Partial<InterlockingMonogramConfig>,
+  ) => void;
   onReplaceSelectedImage: (file: File) => void;
   onReplaceSelectedVideo?: (file: File) => void;
   onAlign: (edge: AlignEdge) => void;
@@ -72,12 +86,14 @@ type OpenPopover = null | 'text-fx' | 'spacing' | 'shape-fx' | 'img-filters' | '
 export function TopPropertyBar({
   selectedLayers,
   background,
-  brandFonts,
   showCheckerboard,
   onToggleCheckerboard,
   onUpdateBackground,
   onOpenBackgroundTab,
+  onOpenFontsBrowser,
+  onOpenSwapMarkBrowser,
   onUpdateSelected,
+  onUpdateInterlockingMonogram,
   onReplaceSelectedImage,
   onReplaceSelectedVideo,
   onAlign,
@@ -89,6 +105,7 @@ export function TopPropertyBar({
   onUngroup,
 }: TopPropertyBarProps) {
   const [popover, setPopover] = useState<OpenPopover>(null);
+  const [aspectLocked, setAspectLocked] = useState(true);
   const replaceImgRef = useRef<HTMLInputElement>(null);
   const replaceVideoRef = useRef<HTMLInputElement>(null);
 
@@ -196,262 +213,323 @@ export function TopPropertyBar({
         )}
 
         {/* TEXT SELECTED */}
-        {single && single.kind === 'text' && (
-          <>
-            <FontPicker
-              id="canvas-font-family-select"
-              value={single.fontFamily ?? FONT_OPTIONS[0].family}
-              brandFonts={brandFonts}
-              ariaLabel="Design font family"
-              onChange={(cssFamily, _name, meta) => {
-                if (meta?.rtl) {
-                  onUpdateSelected({
-                    fontFamily: cssFamily,
-                    textDirection: 'rtl',
-                    ...(single.textAlign === 'left' || !single.textAlign
-                      ? { textAlign: 'right' }
-                      : {}),
-                  });
-                } else {
-                  onUpdateSelected({ fontFamily: cssFamily });
-                }
-              }}
-            />
+        {single && single.kind === 'text' && (() => {
+          const activeFontName =
+            extractPrimaryFontFamily(single.fontFamily || 'Inter') || 'Inter';
+          const activeFontSize = Math.max(8, Math.round(single.fontSize ?? 48));
+          const activeLetterSpacing = Number((single.letterSpacing ?? 0).toFixed(1));
+          const trackingEm = (activeLetterSpacing / activeFontSize).toFixed(2);
+          const isAllUpper =
+            Boolean(single.text) &&
+            single.text === single.text!.toUpperCase() &&
+            single.text !== single.text!.toLowerCase();
 
-            <select
-              id="canvas-layer-animation-select"
-              className="cnv-prop-select"
-              style={{ maxWidth: 118 }}
-              aria-label="Layer motion animation"
-              title="Motion preset for MP4 export"
-              value={single.animation?.type ?? 'none'}
-              onChange={(e) => {
-                const type = e.target.value as LayerAnimationType;
-                onUpdateSelected({
-                  animation:
-                    type === 'none'
-                      ? undefined
-                      : {
-                          type,
-                          durationSec: single.animation?.durationSec ?? 1.0,
-                          delaySec: single.animation?.delaySec ?? 0.2,
-                          direction: type === 'slide' ? 'up' : undefined,
-                        },
-                });
-              }}
-            >
-              <option value="none">Motion: None</option>
-              <option value="fade">Fade In</option>
-              <option value="slide">Slide Up</option>
-              <option value="zoom">Zoom Pop</option>
-              <option value="typewriter">Typewriter</option>
-              <option value="ken-burns">Ken Burns</option>
-            </select>
-
-            <div className="cnv-stepper">
+          return (
+            <>
+              {/* Font Name Pill — displays active font in its own typeface, opens Right Fonts Browser */}
               <button
+                id="canvas-font-family-select"
                 type="button"
-                className="cnv-stepper-btn"
-                onClick={() =>
-                  onUpdateSelected({ fontSize: Math.max(8, (single.fontSize ?? 48) - 2) })
-                }
-                aria-label="Decrease font size"
+                className="cnv-font-pill-btn"
+                title="Browse all Google Fonts"
+                aria-label={`Font family: ${activeFontName}. Click to browse fonts`}
+                onClick={() => onOpenFontsBrowser?.()}
               >
-                <Minus size={11} />
+                <span
+                  className="cnv-font-pill-label"
+                  style={{ fontFamily: single.fontFamily || '"Inter", sans-serif' }}
+                >
+                  {activeFontName}
+                </span>
+                <ChevronDown size={12} className="cnv-font-pill-caret" />
               </button>
-              <input
-                id="canvas-font-size-input"
-                type="number"
-                min={8}
-                max={600}
-                className="cnv-stepper-input mono"
-                value={Math.round(single.fontSize ?? 48)}
+
+              <select
+                id="canvas-layer-animation-select"
+                className="cnv-prop-select"
+                style={{ maxWidth: 112 }}
+                aria-label="Layer motion animation"
+                title="Motion preset for MP4 export"
+                value={single.animation?.type ?? 'none'}
                 onChange={(e) => {
-                  const v = Number(e.target.value);
-                  if (Number.isFinite(v) && v >= 8 && v <= 600) {
-                    onUpdateSelected({ fontSize: v });
-                  }
+                  const type = e.target.value as LayerAnimationType;
+                  onUpdateSelected({
+                    animation:
+                      type === 'none'
+                        ? undefined
+                        : {
+                            type,
+                            durationSec: single.animation?.durationSec ?? 1.0,
+                            delaySec: single.animation?.delaySec ?? 0.2,
+                            direction: type === 'slide' ? 'up' : undefined,
+                          },
+                  });
                 }}
-                aria-label="Font size"
-              />
+              >
+                <option value="none">Motion: None</option>
+                <option value="fade">Fade In</option>
+                <option value="slide">Slide Up</option>
+                <option value="zoom">Zoom Pop</option>
+                <option value="typewriter">Typewriter</option>
+                <option value="ken-burns">Ken Burns</option>
+              </select>
+
+              {/* Font Size stepper + Combined Font Size & Spacing Popover */}
+              <div className="cnv-popover-anchor">
+                <div className="cnv-stepper">
+                  <button
+                    type="button"
+                    className="cnv-stepper-btn"
+                    onClick={() =>
+                      onUpdateSelected({ fontSize: Math.max(8, activeFontSize - 2) })
+                    }
+                    aria-label="Decrease font size"
+                  >
+                    <Minus size={11} />
+                  </button>
+                  <input
+                    id="canvas-font-size-input"
+                    type="number"
+                    min={8}
+                    max={600}
+                    className="cnv-stepper-input mono"
+                    value={activeFontSize}
+                    onClick={() => setPopover('spacing')}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      if (Number.isFinite(v) && v >= 8 && v <= 600) {
+                        onUpdateSelected({ fontSize: v });
+                      }
+                    }}
+                    title="Click to adjust Font Size, Letter Spacing & Line Height"
+                    aria-label="Font size"
+                  />
+                  <button
+                    type="button"
+                    className="cnv-stepper-btn"
+                    onClick={() =>
+                      onUpdateSelected({ fontSize: Math.min(600, activeFontSize + 2) })
+                    }
+                    aria-label="Increase font size"
+                  >
+                    <Plus size={11} />
+                  </button>
+                </div>
+
+                {popover === 'spacing' && (
+                  <div
+                    id="canvas-size-spacing-popover"
+                    data-testid="size-spacing-popover"
+                    className="cnv-popover-card wide"
+                    onPointerDown={(e) => e.stopPropagation()}
+                  >
+                    <label className="cnv-slider-row">
+                      <div className="cnv-slider-head">
+                        <span>Font Size</span>
+                        <span className="mono">{activeFontSize}px</span>
+                      </div>
+                      <input
+                        id="canvas-popover-font-size"
+                        type="range"
+                        min={8}
+                        max={320}
+                        step={1}
+                        value={Math.min(320, activeFontSize)}
+                        onChange={(e) =>
+                          onUpdateSelected({ fontSize: Number(e.target.value) })
+                        }
+                      />
+                    </label>
+                    <label className="cnv-slider-row">
+                      <div className="cnv-slider-head">
+                        <span>Letter Spacing (Tracking)</span>
+                        <span className="mono">
+                          {activeLetterSpacing}px · {trackingEm}em
+                        </span>
+                      </div>
+                      <input
+                        id="canvas-popover-letter-spacing"
+                        type="range"
+                        min={-12}
+                        max={40}
+                        step={0.5}
+                        value={activeLetterSpacing}
+                        onChange={(e) =>
+                          onUpdateSelected({ letterSpacing: Number(e.target.value) })
+                        }
+                      />
+                    </label>
+                    <label className="cnv-slider-row">
+                      <div className="cnv-slider-head">
+                        <span>Line Height</span>
+                        <span className="mono">{(single.lineHeight ?? 1.18).toFixed(2)}</span>
+                      </div>
+                      <input
+                        id="canvas-popover-line-height"
+                        type="range"
+                        min={0.85}
+                        max={2.4}
+                        step={0.05}
+                        value={single.lineHeight ?? 1.18}
+                        onChange={(e) =>
+                          onUpdateSelected({ lineHeight: Number(e.target.value) })
+                        }
+                      />
+                    </label>
+                    <label className="cnv-slider-row">
+                      <div className="cnv-slider-head">
+                        <span>Opacity</span>
+                        <span className="mono">{Math.round(single.opacity * 100)}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.05}
+                        max={1}
+                        step={0.05}
+                        value={single.opacity}
+                        onChange={(e) =>
+                          onUpdateSelected({ opacity: Number(e.target.value) })
+                        }
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+
+              <label className="cnv-prop-color" title="Text color">
+                <span
+                  className="cnv-color-dot"
+                  style={{ background: single.color ?? '#0f172a' }}
+                />
+                <input
+                  id="canvas-text-color-input"
+                  type="color"
+                  value={single.color ?? '#0f172a'}
+                  onChange={(e) => onUpdateSelected({ color: e.target.value })}
+                  aria-label="Text color"
+                />
+              </label>
+
+              <span className="cnv-prop-sep" />
+
               <button
+                id="canvas-text-bold-btn"
                 type="button"
-                className="cnv-stepper-btn"
+                className={`cnv-prop-icon ${(single.fontWeight ?? 700) >= 700 ? 'active' : ''}`}
+                title="Bold"
                 onClick={() =>
-                  onUpdateSelected({ fontSize: Math.min(600, (single.fontSize ?? 48) + 2) })
+                  onUpdateSelected({
+                    fontWeight: (single.fontWeight ?? 700) >= 700 ? 400 : 700,
+                  })
                 }
-                aria-label="Increase font size"
               >
-                <Plus size={11} />
+                <Bold size={14} />
               </button>
-            </div>
-
-            <label className="cnv-prop-color" title="Text color">
-              <span
-                className="cnv-color-dot"
-                style={{ background: single.color ?? '#0f172a' }}
-              />
-              <input
-                id="canvas-text-color-input"
-                type="color"
-                value={single.color ?? '#0f172a'}
-                onChange={(e) => onUpdateSelected({ color: e.target.value })}
-                aria-label="Text color"
-              />
-            </label>
-
-            <span className="cnv-prop-sep" />
-
-            <button
-              id="canvas-text-bold-btn"
-              type="button"
-              className={`cnv-prop-icon ${(single.fontWeight ?? 700) >= 700 ? 'active' : ''}`}
-              title="Bold"
-              onClick={() =>
-                onUpdateSelected({
-                  fontWeight: (single.fontWeight ?? 700) >= 700 ? 400 : 800,
-                })
-              }
-            >
-              <Bold size={14} />
-            </button>
-            <button
-              id="canvas-text-italic-btn"
-              type="button"
-              className={`cnv-prop-icon ${single.fontStyle === 'italic' ? 'active' : ''}`}
-              title="Italic"
-              onClick={() =>
-                onUpdateSelected({
-                  fontStyle: single.fontStyle === 'italic' ? 'normal' : 'italic',
-                })
-              }
-            >
-              <Italic size={14} />
-            </button>
-            <button
-              id="canvas-text-underline-btn"
-              type="button"
-              className={`cnv-prop-icon ${single.textDecoration === 'underline' ? 'active' : ''}`}
-              title="Underline"
-              onClick={() =>
-                onUpdateSelected({
-                  textDecoration:
-                    single.textDecoration === 'underline' ? 'none' : 'underline',
-                })
-              }
-            >
-              <Underline size={14} />
-            </button>
-
-            <span className="cnv-prop-sep" />
-
-            {(
-              [
-                ['left', AlignLeft, 'Align left'],
-                ['center', AlignCenter, 'Align center'],
-                ['right', AlignRight, 'Align right'],
-              ] as const
-            ).map(([align, Icon, title]) => (
               <button
-                key={align}
+                id="canvas-text-italic-btn"
                 type="button"
-                className={`cnv-prop-icon ${(single.textAlign ?? 'left') === align ? 'active' : ''}`}
-                title={title}
-                onClick={() => onUpdateSelected({ textAlign: align })}
+                className={`cnv-prop-icon ${single.fontStyle === 'italic' ? 'active' : ''}`}
+                title="Italic"
+                onClick={() =>
+                  onUpdateSelected({
+                    fontStyle: single.fontStyle === 'italic' ? 'normal' : 'italic',
+                  })
+                }
               >
-                <Icon size={14} />
+                <Italic size={14} />
               </button>
-            ))}
+              <button
+                id="canvas-text-underline-btn"
+                type="button"
+                className={`cnv-prop-icon ${single.textDecoration === 'underline' ? 'active' : ''}`}
+                title="Underline"
+                onClick={() =>
+                  onUpdateSelected({
+                    textDecoration:
+                      single.textDecoration === 'underline' ? 'none' : 'underline',
+                  })
+                }
+              >
+                <Underline size={14} />
+              </button>
+              <button
+                id="canvas-text-uppercase-btn"
+                type="button"
+                className={`cnv-prop-icon ${isAllUpper ? 'active' : ''}`}
+                title="Toggle Uppercase"
+                onClick={() => {
+                  const current = single.text ?? '';
+                  if (!current) return;
+                  const nextText = isAllUpper
+                    ? current
+                        .toLowerCase()
+                        .replace(
+                          /(^|[\s•·—-])([a-zÀ-öø-ÿ])/g,
+                          (_m, p1: string, p2: string) => `${p1}${p2.toUpperCase()}`,
+                        )
+                    : current.toUpperCase();
+                  onUpdateSelected({ text: nextText });
+                }}
+              >
+                <CaseUpper size={14} />
+              </button>
 
-            <button
-              id="canvas-text-rtl-btn"
-              type="button"
-              className={`rtl-dir-toggle-btn ${single.textDirection === 'rtl' ? 'active' : ''}`}
-              title={
-                single.textDirection === 'rtl'
-                  ? 'Right-to-Left active (click for Auto)'
-                  : 'Text direction: Auto (click for RTL / Arabic)'
-              }
-              aria-pressed={single.textDirection === 'rtl'}
-              onClick={() => {
-                const nextRtl = single.textDirection !== 'rtl';
-                onUpdateSelected({
-                  textDirection: nextRtl ? 'rtl' : 'auto',
-                  ...(nextRtl && (!single.textAlign || single.textAlign === 'left')
-                    ? { textAlign: 'right' }
-                    : !nextRtl && single.textAlign === 'right'
-                      ? { textAlign: 'left' }
-                      : {}),
-                });
-              }}
-            >
-              RTL
-            </button>
+              <span className="cnv-prop-sep" />
 
-            <span className="cnv-prop-sep" />
+              {(
+                [
+                  ['left', AlignLeft, 'Align left'],
+                  ['center', AlignCenter, 'Align center'],
+                  ['right', AlignRight, 'Align right'],
+                ] as const
+              ).map(([align, Icon, title]) => (
+                <button
+                  key={align}
+                  type="button"
+                  className={`cnv-prop-icon ${(single.textAlign ?? 'left') === align ? 'active' : ''}`}
+                  title={title}
+                  onClick={() => onUpdateSelected({ textAlign: align })}
+                >
+                  <Icon size={14} />
+                </button>
+              ))}
 
-            <div className="cnv-popover-anchor">
+              <button
+                id="canvas-text-rtl-btn"
+                type="button"
+                className={`rtl-dir-toggle-btn ${single.textDirection === 'rtl' ? 'active' : ''}`}
+                title={
+                  single.textDirection === 'rtl'
+                    ? 'Right-to-Left active (click for Auto)'
+                    : 'Text direction: Auto (click for RTL / Arabic)'
+                }
+                aria-pressed={single.textDirection === 'rtl'}
+                onClick={() => {
+                  const nextRtl = single.textDirection !== 'rtl';
+                  onUpdateSelected({
+                    textDirection: nextRtl ? 'rtl' : 'auto',
+                    ...(nextRtl && (!single.textAlign || single.textAlign === 'left')
+                      ? { textAlign: 'right' }
+                      : !nextRtl && single.textAlign === 'right'
+                        ? { textAlign: 'left' }
+                        : {}),
+                  });
+                }}
+              >
+                RTL
+              </button>
+
+              <span className="cnv-prop-sep" />
+
               <button
                 id="canvas-text-spacing-btn"
                 type="button"
                 className={`cnv-prop-btn ${popover === 'spacing' ? 'active' : ''}`}
                 onClick={() => togglePopover('spacing')}
+                title="Font Size, Letter Spacing & Line Height"
               >
                 Spacing
               </button>
-              {popover === 'spacing' && (
-                <div className="cnv-popover-card" onPointerDown={(e) => e.stopPropagation()}>
-                  <label className="cnv-slider-row">
-                    <div className="cnv-slider-head">
-                      <span>Line Spacing</span>
-                      <span className="mono">{(single.lineHeight ?? 1.18).toFixed(2)}</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.85}
-                      max={2.4}
-                      step={0.05}
-                      value={single.lineHeight ?? 1.18}
-                      onChange={(e) =>
-                        onUpdateSelected({ lineHeight: Number(e.target.value) })
-                      }
-                    />
-                  </label>
-                  <label className="cnv-slider-row">
-                    <div className="cnv-slider-head">
-                      <span>Letter Spacing</span>
-                      <span className="mono">{(single.letterSpacing ?? 0).toFixed(1)}px</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={-12}
-                      max={24}
-                      step={0.5}
-                      value={single.letterSpacing ?? 0}
-                      onChange={(e) =>
-                        onUpdateSelected({ letterSpacing: Number(e.target.value) })
-                      }
-                    />
-                  </label>
-                  <label className="cnv-slider-row">
-                    <div className="cnv-slider-head">
-                      <span>Opacity</span>
-                      <span className="mono">{Math.round(single.opacity * 100)}%</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.05}
-                      max={1}
-                      step={0.05}
-                      value={single.opacity}
-                      onChange={(e) =>
-                        onUpdateSelected({ opacity: Number(e.target.value) })
-                      }
-                    />
-                  </label>
-                </div>
-              )}
-            </div>
 
             <div className="cnv-popover-anchor">
               <button
@@ -573,190 +651,405 @@ export function TopPropertyBar({
               )}
             </div>
           </>
-        )}
+          );
+        })()}
 
-        {/* SHAPE SELECTED */}
-        {single && single.kind === 'shape' && (
-          <>
-            {single.shapeType !== 'custom-svg' && (
-              <>
-                <label className="cnv-prop-color" title="Fill color">
-                  <span
-                    className="cnv-color-dot"
-                    style={{
-                      background:
-                        single.fill === 'transparent'
-                          ? 'repeating-conic-gradient(#cbd5e1 0% 25%, #fff 0% 50%) 50% / 6px 6px'
-                          : (single.fill ?? '#2563eb'),
+        {/* SHAPE / ICON / LOGO MARK SELECTED */}
+        {single && single.kind === 'shape' && (() => {
+          const activeFillColor =
+            single.fill && single.fill !== 'transparent' ? single.fill : '#1f3a2e';
+          const ratio = single.w > 0 && single.h > 0 ? single.w / single.h : 1;
+
+          return (
+            <>
+              {/* Fill Color (works for R2 SVG marks, monograms, drawn strokes & shapes) */}
+              <label className="cnv-prop-color" title="Fill color">
+                <span
+                  className="cnv-color-dot"
+                  style={{
+                    background:
+                      single.fill === 'transparent' && !single.interlockingMonogram
+                        ? 'repeating-conic-gradient(#cbd5e1 0% 25%, #fff 0% 50%) 50% / 6px 6px'
+                        : activeFillColor,
+                  }}
+                />
+                <span className="cnv-prop-mini-lbl">Color</span>
+                <input
+                  id="canvas-shape-fill-input"
+                  type="color"
+                  value={activeFillColor}
+                  onChange={(e) => {
+                    onUpdateSelected({ fill: e.target.value, fillEnd: undefined });
+                  }}
+                  aria-label="Icon or shape fill color"
+                />
+              </label>
+
+              {/* Inline editable Letter input when an R2 Letter Style text-icon is selected */}
+              {single.editableLetterMark && (
+                <div className="cnv-prop-monogram-inputs" title="Edit letter mark text">
+                  <span className="cnv-prop-mini-lbl">Letter</span>
+                  <input
+                    id="canvas-top-letter-mark-input"
+                    type="text"
+                    maxLength={3}
+                    className="cnv-prop-letter-input mono"
+                    style={{ width: 34 }}
+                    value={single.editableLetterMark.letter}
+                    aria-label="Letter mark text"
+                    onChange={(e) => {
+                      const val = e.target.value.toUpperCase().slice(0, 3);
+                      const nextConfig = {
+                        ...single.editableLetterMark!,
+                        letter: val,
+                      };
+                      onUpdateSelected({
+                        editableLetterMark: nextConfig,
+                        customSvg: renderEditableLetterMarkSvg(nextConfig, single.id),
+                      });
                     }}
                   />
-                  <span className="cnv-prop-mini-lbl">Fill</span>
-                  <input
-                    type="color"
-                    value={single.fill && single.fill !== 'transparent' ? single.fill : '#2563eb'}
-                    onChange={(e) => onUpdateSelected({ fill: e.target.value, fillEnd: undefined })}
-                    aria-label="Shape fill color"
-                  />
-                </label>
+                </div>
+              )}
 
-                <label className="cnv-prop-color" title="Border color">
-                  <span
-                    className="cnv-color-dot"
-                    style={{
-                      background:
+              {/* Inline editable Monogram Letters when an interlocking monogram is selected */}
+              {single.interlockingMonogram && (
+                <div className="cnv-prop-monogram-inputs" title="Edit monogram letters">
+                  <span className="cnv-prop-mini-lbl">Letters</span>
+                  <input
+                    id="canvas-top-monogram-first"
+                    type="text"
+                    maxLength={2}
+                    className="cnv-prop-letter-input mono"
+                    value={single.interlockingMonogram.firstLetter ?? ''}
+                    aria-label="First monogram letter"
+                    onChange={(e) => {
+                      const val = e.target.value.toUpperCase().slice(0, 2);
+                      if (onUpdateInterlockingMonogram) {
+                        onUpdateInterlockingMonogram(single.id, { firstLetter: val });
+                      } else {
+                        onUpdateSelected({
+                          interlockingMonogram: {
+                            ...single.interlockingMonogram!,
+                            firstLetter: val,
+                          },
+                        });
+                      }
+                    }}
+                  />
+                  <input
+                    id="canvas-top-monogram-second"
+                    type="text"
+                    maxLength={2}
+                    className="cnv-prop-letter-input mono"
+                    value={single.interlockingMonogram.secondLetter ?? ''}
+                    aria-label="Second monogram letter"
+                    onChange={(e) => {
+                      const val = e.target.value.toUpperCase().slice(0, 2);
+                      if (onUpdateInterlockingMonogram) {
+                        onUpdateInterlockingMonogram(single.id, { secondLetter: val });
+                      } else {
+                        onUpdateSelected({
+                          interlockingMonogram: {
+                            ...single.interlockingMonogram!,
+                            secondLetter: val,
+                          },
+                        });
+                      }
+                    }}
+                  />
+                </div>
+              )}
+
+              {/* Swap Mark button — focuses right-side Swap Mark browser */}
+              <button
+                id="canvas-swap-mark-btn"
+                type="button"
+                className="cnv-prop-btn"
+                onClick={() => onOpenSwapMarkBrowser?.()}
+                title="Swap logo mark from R2 library"
+              >
+                <Shapes size={13} />
+                <span>Swap Mark</span>
+              </button>
+
+              {single.shapeType !== 'custom-svg' && (
+                <>
+                  <label className="cnv-prop-color" title="Border color">
+                    <span
+                      className="cnv-color-dot"
+                      style={{
+                        background:
+                          single.stroke && single.stroke !== 'transparent'
+                            ? single.stroke
+                            : '#0f172a',
+                      }}
+                    />
+                    <span className="cnv-prop-mini-lbl">Border</span>
+                    <input
+                      type="color"
+                      value={
                         single.stroke && single.stroke !== 'transparent'
                           ? single.stroke
-                          : '#0f172a',
-                    }}
-                  />
-                  <span className="cnv-prop-mini-lbl">Border</span>
-                  <input
-                    type="color"
-                    value={
-                      single.stroke && single.stroke !== 'transparent'
-                        ? single.stroke
-                        : '#0f172a'
-                    }
-                    onChange={(e) =>
-                      onUpdateSelected({
-                        stroke: e.target.value,
-                        strokeWidth: Math.max(2, single.strokeWidth ?? 2),
-                      })
-                    }
-                    aria-label="Shape border color"
-                  />
-                </label>
+                          : '#0f172a'
+                      }
+                      onChange={(e) =>
+                        onUpdateSelected({
+                          stroke: e.target.value,
+                          strokeWidth: Math.max(2, single.strokeWidth ?? 2),
+                        })
+                      }
+                      aria-label="Shape border color"
+                    />
+                  </label>
 
-                <label className="cnv-prop-inline-slider" title="Border weight">
-                  <span>Weight</span>
+                  <label className="cnv-prop-inline-slider" title="Border weight">
+                    <span>Weight</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={24}
+                      value={single.strokeWidth ?? 0}
+                      onChange={(e) => onUpdateSelected({ strokeWidth: Number(e.target.value) })}
+                    />
+                    <span className="mono">{single.strokeWidth ?? 0}</span>
+                  </label>
+                </>
+              )}
+
+              {(single.shapeType === 'rect' ||
+                single.shapeType === 'frame-browser' ||
+                single.shapeType === 'frame-phone' ||
+                single.shapeType === 'frame-polaroid') && (
+                <label className="cnv-prop-inline-slider" title="Corner radius">
+                  <span>Radius</span>
                   <input
                     type="range"
                     min={0}
-                    max={24}
-                    value={single.strokeWidth ?? 0}
-                    onChange={(e) => onUpdateSelected({ strokeWidth: Number(e.target.value) })}
+                    max={200}
+                    value={single.radius ?? 0}
+                    onChange={(e) => onUpdateSelected({ radius: Number(e.target.value) })}
                   />
-                  <span className="mono">{single.strokeWidth ?? 0}</span>
+                  <span className="mono">{single.radius ?? 0}</span>
                 </label>
-              </>
-            )}
-
-            {(single.shapeType === 'rect' ||
-              single.shapeType === 'frame-browser' ||
-              single.shapeType === 'frame-phone' ||
-              single.shapeType === 'frame-polaroid') && (
-              <label className="cnv-prop-inline-slider" title="Corner radius">
-                <span>Radius</span>
-                <input
-                  type="range"
-                  min={0}
-                  max={200}
-                  value={single.radius ?? 0}
-                  onChange={(e) => onUpdateSelected({ radius: Number(e.target.value) })}
-                />
-                <span className="mono">{single.radius ?? 0}</span>
-              </label>
-            )}
-
-            <button
-              type="button"
-              className={`cnv-prop-icon ${single.flipH ? 'active' : ''}`}
-              title="Flip horizontal"
-              onClick={() => onUpdateSelected({ flipH: !single.flipH })}
-            >
-              <FlipHorizontal2 size={14} />
-            </button>
-            <button
-              type="button"
-              className={`cnv-prop-icon ${single.flipV ? 'active' : ''}`}
-              title="Flip vertical"
-              onClick={() => onUpdateSelected({ flipV: !single.flipV })}
-            >
-              <FlipVertical2 size={14} />
-            </button>
-
-            <label className="cnv-prop-inline-slider" title="Opacity">
-              <span>Opacity</span>
-              <input
-                type="range"
-                min={0.05}
-                max={1}
-                step={0.05}
-                value={single.opacity}
-                onChange={(e) => onUpdateSelected({ opacity: Number(e.target.value) })}
-              />
-              <span className="mono">{Math.round(single.opacity * 100)}%</span>
-            </label>
-
-            <div className="cnv-popover-anchor">
-              <button
-                type="button"
-                className={`cnv-prop-btn ${single.shadow?.enabled || popover === 'shape-fx' ? 'active' : ''}`}
-                onClick={() => togglePopover('shape-fx')}
-              >
-                <Sparkles size={13} />
-                <span>Shadow</span>
-              </button>
-              {popover === 'shape-fx' && (
-                <div className="cnv-popover-card" onPointerDown={(e) => e.stopPropagation()}>
-                  <label className="cnv-pop-check">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(single.shadow?.enabled)}
-                      onChange={(e) =>
-                        onUpdateSelected({
-                          shadow: {
-                            ...(single.shadow ?? DEFAULT_SHADOW),
-                            enabled: e.target.checked,
-                          },
-                        })
-                      }
-                    />
-                    <span>Enable Drop Shadow</span>
-                  </label>
-                  {single.shadow?.enabled && (
-                    <>
-                      <label className="cnv-slider-row">
-                        <div className="cnv-slider-head">
-                          <span>Blur</span>
-                          <span className="mono">{single.shadow.blur}px</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0}
-                          max={72}
-                          value={single.shadow.blur}
-                          onChange={(e) =>
-                            onUpdateSelected({
-                              shadow: { ...single.shadow!, blur: Number(e.target.value) },
-                            })
-                          }
-                        />
-                      </label>
-                      <label className="cnv-slider-row">
-                        <div className="cnv-slider-head">
-                          <span>Offset Y</span>
-                          <span className="mono">{single.shadow.offsetY}px</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={-40}
-                          max={60}
-                          value={single.shadow.offsetY}
-                          onChange={(e) =>
-                            onUpdateSelected({
-                              shadow: { ...single.shadow!, offsetY: Number(e.target.value) },
-                            })
-                          }
-                        />
-                      </label>
-                    </>
-                  )}
-                </div>
               )}
-            </div>
-          </>
-        )}
+
+              <span className="cnv-prop-sep" />
+
+              <label className="cnv-prop-inline-slider" title="Opacity">
+                <span>Opacity</span>
+                <input
+                  id="canvas-shape-opacity-slider"
+                  type="range"
+                  min={0.05}
+                  max={1}
+                  step={0.05}
+                  value={single.opacity}
+                  onChange={(e) => onUpdateSelected({ opacity: Number(e.target.value) })}
+                />
+                <span className="mono">{Math.round(single.opacity * 100)}%</span>
+              </label>
+
+              <div className="cnv-popover-anchor">
+                <button
+                  id="canvas-shape-shadow-btn"
+                  type="button"
+                  className={`cnv-prop-btn ${single.shadow?.enabled || popover === 'shape-fx' ? 'active' : ''}`}
+                  onClick={() => togglePopover('shape-fx')}
+                >
+                  <Sparkles size={13} />
+                  <span>Shadow</span>
+                </button>
+                {popover === 'shape-fx' && (
+                  <div className="cnv-popover-card wide" onPointerDown={(e) => e.stopPropagation()}>
+                    <div className="cnv-shadow-presets">
+                      {(
+                        [
+                          ['Off', { enabled: false, blur: 0, offsetX: 0, offsetY: 0, color: 'rgba(15,23,42,0.22)' }],
+                          ['Soft', { enabled: true, blur: 18, offsetX: 0, offsetY: 6, color: 'rgba(15,23,42,0.20)' }],
+                          ['Crisp', { enabled: true, blur: 6, offsetX: 2, offsetY: 4, color: 'rgba(15,23,42,0.32)' }],
+                          ['Lifted', { enabled: true, blur: 32, offsetX: 0, offsetY: 14, color: 'rgba(15,23,42,0.28)' }],
+                        ] as const
+                      ).map(([label, preset]) => (
+                        <button
+                          key={label}
+                          type="button"
+                          className="cnv-seg-btn"
+                          onClick={() => onUpdateSelected({ shadow: { ...preset } })}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    <label className="cnv-pop-check" style={{ marginTop: 6 }}>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(single.shadow?.enabled)}
+                        onChange={(e) =>
+                          onUpdateSelected({
+                            shadow: {
+                              ...(single.shadow ?? DEFAULT_SHADOW),
+                              enabled: e.target.checked,
+                            },
+                          })
+                        }
+                      />
+                      <span>Enable Drop Shadow</span>
+                    </label>
+                    {single.shadow?.enabled && (
+                      <>
+                        <label className="cnv-slider-row">
+                          <div className="cnv-slider-head">
+                            <span>Blur</span>
+                            <span className="mono">{single.shadow.blur}px</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={72}
+                            value={single.shadow.blur}
+                            onChange={(e) =>
+                              onUpdateSelected({
+                                shadow: { ...single.shadow!, blur: Number(e.target.value) },
+                              })
+                            }
+                          />
+                        </label>
+                        <label className="cnv-slider-row">
+                          <div className="cnv-slider-head">
+                            <span>Offset Y</span>
+                            <span className="mono">{single.shadow.offsetY}px</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={-40}
+                            max={60}
+                            value={single.shadow.offsetY}
+                            onChange={(e) =>
+                              onUpdateSelected({
+                                shadow: { ...single.shadow!, offsetY: Number(e.target.value) },
+                              })
+                            }
+                          />
+                        </label>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <span className="cnv-prop-sep" />
+
+              <button
+                id="canvas-shape-flip-h-btn"
+                type="button"
+                className={`cnv-prop-icon ${single.flipH ? 'active' : ''}`}
+                title="Flip horizontal"
+                aria-label="Flip horizontal"
+                onClick={() => onUpdateSelected({ flipH: !single.flipH })}
+              >
+                <FlipHorizontal2 size={14} />
+              </button>
+              <button
+                id="canvas-shape-flip-v-btn"
+                type="button"
+                className={`cnv-prop-icon ${single.flipV ? 'active' : ''}`}
+                title="Flip vertical"
+                aria-label="Flip vertical"
+                onClick={() => onUpdateSelected({ flipV: !single.flipV })}
+              >
+                <FlipVertical2 size={14} />
+              </button>
+              <button
+                id="canvas-shape-rot-ccw-btn"
+                type="button"
+                className="cnv-prop-icon"
+                title="Rotate -90°"
+                aria-label="Rotate counter-clockwise 90 degrees"
+                onClick={() =>
+                  onUpdateSelected({ rotation: ((single.rotation ?? 0) - 90 + 360) % 360 })
+                }
+              >
+                <RotateCcw size={13} />
+              </button>
+              <button
+                id="canvas-shape-rot-cw-btn"
+                type="button"
+                className="cnv-prop-icon"
+                title="Rotate +90°"
+                aria-label="Rotate clockwise 90 degrees"
+                onClick={() =>
+                  onUpdateSelected({ rotation: ((single.rotation ?? 0) + 90) % 360 })
+                }
+              >
+                <RotateCw size={13} />
+              </button>
+
+              <span className="cnv-prop-sep" />
+
+              {/* Width & Height with Aspect Ratio Lock */}
+              <div className="cnv-prop-dim-cluster" title="Width & Height">
+                <label className="cnv-prop-dim-field">
+                  <span>W</span>
+                  <input
+                    id="canvas-shape-w-input"
+                    type="number"
+                    min={1}
+                    max={4000}
+                    className="cnv-prop-dim-input mono"
+                    value={Math.round(single.w)}
+                    aria-label="Width"
+                    onChange={(e) => {
+                      const nextW = Math.max(1, Number(e.target.value) || 1);
+                      if (aspectLocked && ratio > 0) {
+                        onUpdateSelected({
+                          w: nextW,
+                          h: Math.max(1, Math.round(nextW / ratio)),
+                        });
+                      } else {
+                        onUpdateSelected({ w: nextW });
+                      }
+                    }}
+                  />
+                </label>
+                <button
+                  id="canvas-shape-aspect-lock-btn"
+                  type="button"
+                  className={`cnv-prop-icon compact ${aspectLocked ? 'active' : ''}`}
+                  title={aspectLocked ? 'Aspect ratio locked' : 'Aspect ratio unlocked'}
+                  aria-label="Toggle aspect ratio lock"
+                  aria-pressed={aspectLocked}
+                  onClick={() => setAspectLocked((v) => !v)}
+                >
+                  {aspectLocked ? <Link2 size={12} /> : <Unlink2 size={12} />}
+                </button>
+                <label className="cnv-prop-dim-field">
+                  <span>H</span>
+                  <input
+                    id="canvas-shape-h-input"
+                    type="number"
+                    min={1}
+                    max={4000}
+                    className="cnv-prop-dim-input mono"
+                    value={Math.round(single.h)}
+                    aria-label="Height"
+                    onChange={(e) => {
+                      const nextH = Math.max(1, Number(e.target.value) || 1);
+                      if (aspectLocked && ratio > 0) {
+                        onUpdateSelected({
+                          h: nextH,
+                          w: Math.max(1, Math.round(nextH * ratio)),
+                        });
+                      } else {
+                        onUpdateSelected({ h: nextH });
+                      }
+                    }}
+                  />
+                </label>
+              </div>
+            </>
+          );
+        })()}
 
         {/* IMAGE SELECTED */}
         {single && single.kind === 'image' && (

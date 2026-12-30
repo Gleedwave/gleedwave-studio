@@ -12,6 +12,7 @@ import {
   buildInterlockingMonogramSvg,
   getCachedLogoMarkSvg,
   hydratePageLogoMarks,
+  renderEditableLetterMarkSvg,
 } from '../../utils/logoMarksLibrary';
 
 function escapeXml(str: string): string {
@@ -181,12 +182,14 @@ async function renderShapeToCanvas(
 ) {
   const gradId = `exp-shg-${layer.id.replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const { def, fillRef } = buildShapeFillDef(layer, gradId);
-  const resolvedCustomSvg = layer.interlockingMonogram
-    ? buildInterlockingMonogramSvg(layer.interlockingMonogram, layer.id, transparentCutout)
-    : layer.circularBadge
-      ? buildCircularSealBadgeSvg(layer.circularBadge, layer.id)
-      : layer.customSvg ??
-        (layer.logoMarkUrl ? getCachedLogoMarkSvg(layer.logoMarkUrl) ?? undefined : undefined);
+  const resolvedCustomSvg = layer.editableLetterMark
+    ? renderEditableLetterMarkSvg(layer.editableLetterMark, layer.id)
+    : layer.interlockingMonogram
+      ? buildInterlockingMonogramSvg(layer.interlockingMonogram, layer.id, transparentCutout)
+      : layer.circularBadge
+        ? buildCircularSealBadgeSvg(layer.circularBadge, layer.id)
+        : layer.customSvg ??
+          (layer.logoMarkUrl ? getCachedLogoMarkSvg(layer.logoMarkUrl) ?? undefined : undefined);
   const inner = buildShapeInnerSvg(
     layer.shapeType ?? 'rect',
     layer.w,
@@ -531,6 +534,13 @@ export async function renderPageToCanvas(
         kind: 'text' as const,
         fontFamily: l.interlockingMonogram!.fontFamily,
       })),
+    ...hydratedPage.layers
+      .filter((l) => Boolean(l.editableLetterMark?.fontFamily))
+      .map((l) => ({
+        ...l,
+        kind: 'text' as const,
+        fontFamily: l.editableLetterMark!.fontFamily,
+      })),
   ];
   await preloadFontsForCanvasLayers(fontLayers);
 
@@ -683,16 +693,18 @@ export function buildPageSvg(page: CanvasPageData, transparentBg: boolean): stri
       const gradId = `shg-${idx}`;
       const { def, fillRef } = buildShapeFillDef(layer, gradId);
       if (def) defs.push(def);
-      const resolvedCustomSvg = layer.interlockingMonogram
-        ? buildInterlockingMonogramSvg(
-            layer.interlockingMonogram,
-            `exp-${idx}`,
-            transparentBg || page.background.mode === 'transparent',
-          )
-        : layer.circularBadge
-          ? buildCircularSealBadgeSvg(layer.circularBadge, `exp-${idx}`)
-          : layer.customSvg ??
-            (layer.logoMarkUrl ? getCachedLogoMarkSvg(layer.logoMarkUrl) ?? undefined : undefined);
+      const resolvedCustomSvg = layer.editableLetterMark
+        ? renderEditableLetterMarkSvg(layer.editableLetterMark, `exp-${idx}`)
+        : layer.interlockingMonogram
+          ? buildInterlockingMonogramSvg(
+              layer.interlockingMonogram,
+              `exp-${idx}`,
+              transparentBg || page.background.mode === 'transparent',
+            )
+          : layer.circularBadge
+            ? buildCircularSealBadgeSvg(layer.circularBadge, `exp-${idx}`)
+            : layer.customSvg ??
+              (layer.logoMarkUrl ? getCachedLogoMarkSvg(layer.logoMarkUrl) ?? undefined : undefined);
       const inner = buildShapeInnerSvg(
         layer.shapeType ?? 'rect',
         layer.w,
