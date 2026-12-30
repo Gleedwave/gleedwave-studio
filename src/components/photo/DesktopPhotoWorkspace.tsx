@@ -416,6 +416,7 @@ export interface DesktopPhotoWorkspaceProps {
   onSetPhotoRating: (id: string, rating: number) => void;
   onImportImageClick: () => void;
   onImportFilmstripClick: () => void;
+  filmstripOpenSignal?: number;
   onOpenNewModal: () => void;
 
   // Export & Project JSON
@@ -665,6 +666,7 @@ export function DesktopPhotoWorkspace({
   onSelectStockPhoto,
   onImportImageClick,
   onImportFilmstripClick,
+  filmstripOpenSignal = 0,
   onOpenNewModal,
   exportQuality,
   onChangeExportQuality,
@@ -678,6 +680,12 @@ export function DesktopPhotoWorkspace({
   const [leftFlyout, setLeftFlyout] = useState<DesktopLeftFlyout>(null);
   const [rightCollapsed, setRightCollapsed] = useState(false);
   const [filmstripOpen, setFilmstripOpen] = useState(false);
+
+  useEffect(() => {
+    if (filmstripOpenSignal > 0) {
+      setFilmstripOpen(true);
+    }
+  }, [filmstripOpenSignal]);
   const [compareMode, setCompareMode] = useState<DesktopCompareMode>('single');
   const [splitPercent, setSplitPercent] = useState<number>(50);
   const [settingsOpen, setSettingsOpen] = useState(false);

@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type DragEvent,
 } from 'react';
 import {
   ArrowLeft,
@@ -50,6 +51,18 @@ import {
   revokeManagedBlobUrl,
   titleFromFilename,
 } from '../features/photo/batchPhotoMemory';
+import {
+  extractImageFilesFromDataTransfer,
+  getFileDuplicateKey,
+  hasFileDragPayload,
+  isSupportedImportImageFile,
+  runBatchedThumbnailQueue,
+  type GeneratedThumbInfo,
+} from '../features/photo/photoImportDrop';
+import {
+  PhotoImportModal,
+  type PhotoImportBatchMode,
+} from '../components/photo/PhotoImportModal';
 import {
   DEFAULT_ADJUSTMENTS,
   DEFAULT_BACKGROUND_GRADIENT,
@@ -3261,69 +3274,262 @@ export default function PhotoPage() {
     [addRemoteOrLocalAsLayer],
   );
 
-  const handleImportFilmstripFiles = useCallback(
-    async (files: FileList | File[]) => {
-      const list = Array.from(files).filter(
-        (f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp|avif|svg)$/i.test(f.name),
-      );
+  const dragDepthRef = useRef(0);
+  const [isDragOverlayVisible, setIsDragOverlayVisible] = useState(false);
+  const [pendingImportFiles, setPendingImportFiles] = useState<File[] | null>(null);
+  const [skipImportReview, setSkipImportReview] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('gleedwave_photo_skip_import_review') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [filmstripImportProgress, setFilmstripImportProgress] = useState<{
+    done: number;
+    total: number;
+  } | null>(null);
+  const [filmstripOpenSignal, setFilmstripOpenSignal] = useState(0);
+  const postImportThumbAbortRef = useRef<AbortController | null>(null);
+  const ownedFilmstripThumbUrlsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    const ownedThumbs = ownedFilmstripThumbUrlsRef.current;
+    return () => {
+      postImportThumbAbortRef.current?.abort();
+      postImportThumbAbortRef.current = null;
+      ownedThumbs.forEach((url) => revokeManagedBlobUrl(url));
+      ownedThumbs.clear();
+    };
+  }, []);
+
+  const handleChangeSkipImportReview = useCallback((next: boolean) => {
+    setSkipImportReview(next);
+    try {
+      window.localStorage.setItem('gleedwave_photo_skip_import_review', next ? '1' : '0');
+    } catch {
+      // ignore storage quota / private mode
+    }
+  }, []);
+
+  const existingDuplicateKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const item of projectPhotos) {
+      if (item.sourceFile) {
+        keys.add(getFileDuplicateKey(item.sourceFile));
+      }
+    }
+    return keys;
+  }, [projectPhotos]);
+
+  const commitBatchImport = useCallback(
+    async (
+      selectedFiles: File[],
+      mode: PhotoImportBatchMode,
+      pregeneratedThumbs?: Map<File, GeneratedThumbInfo>,
+    ) => {
+      const list = selectedFiles.filter(isSupportedImportImageFile);
       if (list.length === 0) return;
 
       const currentSnap = extractSnapshot(stateRef.current);
       const currentEdited = isSnapshotEdited(currentSnap);
+      const workspaceWasEmpty = stateRef.current.layers.length === 0;
+      const shouldAutoOpenFirst = workspaceWasEmpty || mode === 'replace';
 
       // Store lightweight File handles immediately so 100–1,000+ photo imports never spike RAM.
-      const created: FilmstripPhotoItem[] = list.map((file) => ({
-        id: createLayerId('photo'),
-        title: titleFromFilename(file.name, 'Imported Photo'),
-        source: 'imported',
-        thumbUrl: '',
-        fullUrl: '',
-        width: 0,
-        height: 0,
-        sourceFile: file,
-        edited: false,
-      }));
-
-      // Decode ONLY the first photo at editing resolution + a <=240px thumbnail for it.
-      const first = created[0];
-      try {
-        const [{ snap, objectUrl, width, height }, thumb] = await Promise.all([
-          buildSnapshotFromFile(list[0], first.title),
-          createSmallThumbnailUrl(list[0], 240).catch(() => null),
-        ]);
-        if (activeFullBlobUrlRef.current) {
-          revokeManagedBlobUrl(activeFullBlobUrlRef.current);
+      const created: FilmstripPhotoItem[] = list.map((file) => {
+        const pre = pregeneratedThumbs?.get(file);
+        if (pre?.thumbUrl) {
+          ownedFilmstripThumbUrlsRef.current.add(pre.thumbUrl);
         }
-        activeFullBlobUrlRef.current = objectUrl;
-        first.width = width;
-        first.height = height;
-        first.fullUrl = objectUrl;
-        first.thumbUrl = thumb?.thumbUrl ?? objectUrl;
-        first.snapshot = snap;
+        return {
+          id: createLayerId('photo'),
+          title: titleFromFilename(file.name, 'Imported Photo'),
+          source: 'imported',
+          thumbUrl: pre?.thumbUrl ?? '',
+          fullUrl: '',
+          width: pre?.width ?? 0,
+          height: pre?.height ?? 0,
+          sourceFile: file,
+          edited: false,
+        };
+      });
 
-        setProjectPhotos((prev) => [
-          ...prev.map((p) =>
-            p.id === activePhotoId
-              ? { ...p, snapshot: currentSnap, edited: currentEdited }
-              : p,
-          ),
-          ...created,
-        ]);
+      const first = created[0];
+      if (shouldAutoOpenFirst && first) {
+        try {
+          const [{ snap, objectUrl, width, height }, thumb] = await Promise.all([
+            buildSnapshotFromFile(list[0], first.title),
+            first.thumbUrl
+              ? Promise.resolve(null)
+              : createSmallThumbnailUrl(list[0], 240).catch(() => null),
+          ]);
+          if (activeFullBlobUrlRef.current) {
+            revokeManagedBlobUrl(activeFullBlobUrlRef.current);
+          }
+          activeFullBlobUrlRef.current = objectUrl;
+          first.width = width;
+          first.height = height;
+          first.fullUrl = objectUrl;
+          if (!first.thumbUrl && thumb?.thumbUrl) {
+            ownedFilmstripThumbUrlsRef.current.add(thumb.thumbUrl);
+            first.thumbUrl = thumb.thumbUrl;
+          }
+          first.snapshot = snap;
 
-        activateSnapshot(snap, first.id, first.title);
-        showToast(
-          `Imported ${created.length} photo${created.length === 1 ? '' : 's'} to filmstrip.`,
-        );
-      } catch {
-        showToast('Could not import selected image.');
+          if (mode === 'replace') {
+            // Revoke stale filmstrip thumbnail blob URLs from previous batch
+            const keepUrls = new Set(created.map((c) => c.thumbUrl).filter(Boolean));
+            ownedFilmstripThumbUrlsRef.current.forEach((url) => {
+              if (!keepUrls.has(url)) {
+                revokeManagedBlobUrl(url);
+                ownedFilmstripThumbUrlsRef.current.delete(url);
+              }
+            });
+            setProjectPhotos(created);
+          } else {
+            setProjectPhotos((prev) => [
+              ...prev.map((p) =>
+                p.id === activePhotoId
+                  ? { ...p, snapshot: currentSnap, edited: currentEdited }
+                  : p,
+              ),
+              ...created,
+            ]);
+          }
+          activateSnapshot(snap, first.id, first.title);
+        } catch {
+          showToast('Could not import selected image.');
+          return;
+        }
+      } else {
+        // Keep current photo & Before/After state intact; append lazy entries to filmstrip.
+        setProjectPhotos((prev) => [...prev, ...created]);
+      }
+
+      setFilmstripOpenSignal((n) => n + 1);
+      showToast(
+        `Imported ${created.length} photo${created.length === 1 ? '' : 's'} to filmstrip.`,
+      );
+
+      // Populate any remaining missing thumbnails asynchronously in small concurrent batches
+      const missingItems = created.filter((item) => !item.thumbUrl && item.sourceFile);
+      if (missingItems.length > 0) {
+        postImportThumbAbortRef.current?.abort();
+        const controller = new AbortController();
+        postImportThumbAbortRef.current = controller;
+
+        const idByFile = new Map<File, string[]>();
+        const filesToThumb: File[] = [];
+        for (const item of missingItems) {
+          if (!item.sourceFile) continue;
+          const existingIds = idByFile.get(item.sourceFile);
+          if (existingIds) {
+            existingIds.push(item.id);
+          } else {
+            idByFile.set(item.sourceFile, [item.id]);
+            filesToThumb.push(item.sourceFile);
+          }
+        }
+
+        let completed = 0;
+        const total = filesToThumb.length;
+        setFilmstripImportProgress({ done: 0, total });
+
+        void runBatchedThumbnailQueue(
+          filesToThumb,
+          (file, result) => {
+            if (controller.signal.aborted) {
+              if (result?.thumbUrl) revokeManagedBlobUrl(result.thumbUrl);
+              return;
+            }
+            completed += 1;
+            if (result?.thumbUrl) {
+              ownedFilmstripThumbUrlsRef.current.add(result.thumbUrl);
+              const ids = new Set(idByFile.get(file) ?? []);
+              setProjectPhotos((prev) =>
+                prev.map((p) =>
+                  ids.has(p.id)
+                    ? {
+                        ...p,
+                        thumbUrl: result.thumbUrl,
+                        width: p.width || result.width,
+                        height: p.height || result.height,
+                      }
+                    : p,
+                ),
+              );
+            }
+            setFilmstripImportProgress(
+              completed >= total ? null : { done: completed, total },
+            );
+          },
+          { concurrency: 5, maxEdge: 240, signal: controller.signal },
+        ).finally(() => {
+          if (!controller.signal.aborted) {
+            setFilmstripImportProgress(null);
+          }
+        });
       }
     },
     [activePhotoId, activateSnapshot, buildSnapshotFromFile, showToast],
   );
 
+  const handleIncomingImportFiles = useCallback(
+    (incoming: File[]) => {
+      const valid = incoming.filter(isSupportedImportImageFile);
+      if (valid.length === 0) {
+        showToast('No supported image files found (JPG, PNG, WebP, HEIC/AVIF).');
+        return;
+      }
+      if (skipImportReview) {
+        void commitBatchImport(valid, 'append');
+        return;
+      }
+      setPendingImportFiles(valid);
+    },
+    [commitBatchImport, showToast, skipImportReview],
+  );
+
+  const handleWorkspaceDragEnter = useCallback((e: DragEvent<HTMLDivElement>) => {
+    if (!hasFileDragPayload(e.dataTransfer)) return;
+    e.preventDefault();
+    dragDepthRef.current += 1;
+    setIsDragOverlayVisible(true);
+  }, []);
+
+  const handleWorkspaceDragOver = useCallback((e: DragEvent<HTMLDivElement>) => {
+    if (!hasFileDragPayload(e.dataTransfer)) return;
+    e.preventDefault();
+    if (e.dataTransfer) {
+      e.dataTransfer.dropEffect = 'copy';
+    }
+  }, []);
+
+  const handleWorkspaceDragLeave = useCallback((e: DragEvent<HTMLDivElement>) => {
+    if (!hasFileDragPayload(e.dataTransfer)) return;
+    e.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setIsDragOverlayVisible(false);
+    }
+  }, []);
+
+  const handleWorkspaceDrop = useCallback(
+    (e: DragEvent<HTMLDivElement>) => {
+      if (!hasFileDragPayload(e.dataTransfer)) return;
+      e.preventDefault();
+      dragDepthRef.current = 0;
+      setIsDragOverlayVisible(false);
+      void extractImageFilesFromDataTransfer(e.dataTransfer).then((files) => {
+        handleIncomingImportFiles(files);
+      });
+    },
+    [handleIncomingImportFiles],
+  );
+
   const handleFilmstripFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
-      void handleImportFilmstripFiles(e.target.files);
+      handleIncomingImportFiles(Array.from(e.target.files));
       e.target.value = '';
     }
   };
@@ -4869,7 +5075,8 @@ export default function PhotoPage() {
       onCommitLayerPatch={(id, patch) => handleUpdateLayer(id, patch, true)}
       onCommitRetouchImage={handleCommitRetouchImage}
       onCommitLayerMask={handleCommitLayerMask}
-      onDropFiles={(files) => void importImageFiles(files, false)}
+      onDropFiles={(files) => handleIncomingImportFiles(Array.from(files))}
+      disableLocalDropOverlay
       onUploadImageClick={() => imageInputRef.current?.click()}
       onOpenStockPhotos={() => {
         setLeftTab('images');
@@ -4883,13 +5090,19 @@ export default function PhotoPage() {
   );
 
   return (
-    <div className={`photo-pro-shell photo-ws photo-v2-slate ${state.theme}`}>
+    <div
+      className={`photo-pro-shell photo-ws photo-v2-slate ${state.theme}`}
+      onDragEnter={handleWorkspaceDragEnter}
+      onDragOver={handleWorkspaceDragOver}
+      onDragLeave={handleWorkspaceDragLeave}
+      onDrop={handleWorkspaceDrop}
+    >
       {/* Hidden File Inputs */}
       <input
         ref={imageInputRef}
         id="photo-upload-image-input"
         type="file"
-        accept="image/png,image/jpeg,image/webp,image/avif,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg"
+        accept="image/png,image/jpeg,image/webp,image/avif,image/heic,image/heif,image/svg+xml,.png,.jpg,.jpeg,.webp,.avif,.heic,.heif,.svg"
         multiple
         onChange={handleImageFileChange}
         style={{ display: 'none' }}
@@ -4898,7 +5111,7 @@ export default function PhotoPage() {
         ref={filmstripInputRef}
         id="photo-filmstrip-upload-input"
         type="file"
-        accept="image/png,image/jpeg,image/webp,image/avif,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg"
+        accept="image/png,image/jpeg,image/webp,image/avif,image/heic,image/heif,image/svg+xml,.png,.jpg,.jpeg,.webp,.avif,.heic,.heif,.svg"
         multiple
         onChange={handleFilmstripFileChange}
         style={{ display: 'none' }}
@@ -5230,6 +5443,7 @@ export default function PhotoPage() {
           onSetPhotoRating={handleSetPhotoRating}
           onImportImageClick={() => imageInputRef.current?.click()}
           onImportFilmstripClick={() => filmstripInputRef.current?.click()}
+          filmstripOpenSignal={filmstripOpenSignal}
           onOpenNewModal={() => setNewProjectModalOpen(true)}
           exportQuality={state.exportQuality}
           onChangeExportQuality={(q) =>
@@ -5755,6 +5969,65 @@ export default function PhotoPage() {
         title="Stock Photo Library"
         subtitle="Open on Photo stage for WebGL2 LUTs, adjustments & Remove BG"
       />
+
+      {isDragOverlayVisible && (
+        <div
+          className="dp-fullwindow-drop-overlay"
+          data-testid="photo-drop-overlay"
+          role="region"
+          aria-label="Drop photos or folders to import"
+        >
+          <div className="dp-fullwindow-drop-frame">
+            <div className="dp-fullwindow-drop-icon">
+              <Upload size={26} />
+            </div>
+            <strong>Drop photos or folders to import</strong>
+            <span>JPG · PNG · WebP · HEIC / AVIF</span>
+          </div>
+        </div>
+      )}
+
+      {pendingImportFiles && pendingImportFiles.length > 0 && (
+        <PhotoImportModal
+          files={pendingImportFiles}
+          existingDuplicateKeys={existingDuplicateKeys}
+          skipReviewNextTime={skipImportReview}
+          onChangeSkipReviewNextTime={handleChangeSkipImportReview}
+          onCancel={() => setPendingImportFiles(null)}
+          onConfirm={(selectedFiles, mode, pregeneratedThumbs) => {
+            setPendingImportFiles(null);
+            void commitBatchImport(selectedFiles, mode, pregeneratedThumbs);
+          }}
+        />
+      )}
+
+      {filmstripImportProgress && (
+        <div
+          className="dp-import-progress-toast"
+          data-testid="photo-import-progress"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="dp-import-progress-head">
+            <span>Loading thumbnails...</span>
+            <span className="mono">
+              {filmstripImportProgress.done} / {filmstripImportProgress.total}
+            </span>
+          </div>
+          <div className="dp-import-progress-track">
+            <div
+              className="dp-import-progress-fill"
+              style={{
+                width: `${Math.round(
+                  (filmstripImportProgress.done /
+                    Math.max(1, filmstripImportProgress.total)) *
+                    100,
+                )}%`,
+              }}
+            />
+          </div>
+        </div>
+      )}
 
       {toast && (
         <div className="photo-toast" role="status" aria-live="polite">

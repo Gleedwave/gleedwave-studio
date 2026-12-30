@@ -173,6 +173,7 @@ interface KonvaStageProps {
   onCommitRetouchImage: (layerId: string, dataUrl: string, w: number, h: number) => void;
   onCommitLayerMask?: (layerId: string, maskDataUrl: string, w: number, h: number) => void;
   onDropFiles: (files: FileList) => void;
+  disableLocalDropOverlay?: boolean;
   onUploadImageClick?: () => void;
   onOpenStockPhotos?: () => void;
   mobileMode?: boolean;
@@ -721,6 +722,7 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
     onCommitRetouchImage,
     onCommitLayerMask,
     onDropFiles,
+    disableLocalDropOverlay = false,
     onUploadImageClick,
     onOpenStockPhotos,
     mobileMode = false,
@@ -1990,15 +1992,18 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
   };
 
   const handleDragOver = (e: ReactDragEvent<HTMLDivElement>) => {
+    if (disableLocalDropOverlay) return;
     e.preventDefault();
     if (!isDraggingFile) setIsDraggingFile(true);
   };
 
   const handleDragLeave = (e: ReactDragEvent<HTMLDivElement>) => {
+    if (disableLocalDropOverlay) return;
     if (e.currentTarget === e.target) setIsDraggingFile(false);
   };
 
   const handleDrop = (e: ReactDragEvent<HTMLDivElement>) => {
+    if (disableLocalDropOverlay) return;
     e.preventDefault();
     setIsDraggingFile(false);
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
@@ -2800,7 +2805,7 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
       )}
 
       {/* Drag-and-Drop Photo Overlay */}
-      {isDraggingFile && (
+      {!disableLocalDropOverlay && isDraggingFile && (
         <div className="photo-drop-overlay">
           <Upload size={28} />
           <strong>Drop image onto canvas</strong>
