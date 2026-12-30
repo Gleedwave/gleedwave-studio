@@ -8,6 +8,7 @@ import type { TemplateCatalogEntry } from './templateCatalog';
 import {
   buildInterlockingMonogramSvg,
   deriveMonogramInitials,
+  renderEditableLetterMarkSvg,
 } from '../../utils/logoMarksLibrary';
 
 const LOGO_MARKS_CDN = 'https://templates.gleedwave.ai/design-assets/logo-marks';
@@ -382,6 +383,51 @@ const WORDMARK_SPECS: WordmarkLogoSpec[] = [
     tags: ['logo', 'coastal', 'surf', 'outdoor', 'bricolage', 'modern'],
     taglineTrackingPx: 5.2,
   },
+  // Animals (Wordmark)
+  {
+    id: 'starter-logo-fox-pine',
+    title: 'Fox & Pine — Animal Wordmark',
+    brand: 'Fox & Pine',
+    tagline: 'CRAFTED GOODS • EST. 2026',
+    fontFamily: '"Fraunces", Georgia, serif',
+    fontSize: 84,
+    fontWeight: 600,
+    markId: 'fox',
+    markPath: 'animals/fox.svg',
+    palette: MATTE_LOGO_PALETTES[3],
+    tags: ['logo', 'animals', 'fox', 'wordmark', 'craft', 'fraunces'],
+    taglineTrackingPx: 5.6,
+  },
+  // Birds (Wordmark)
+  {
+    id: 'starter-logo-kingfisher-studio',
+    title: 'Kingfisher Studio — Bird Wordmark',
+    brand: 'Kingfisher',
+    tagline: 'CREATIVE DESIGN HOUSE • LONDON',
+    fontFamily: '"Playfair Display", Georgia, serif',
+    fontSize: 82,
+    fontWeight: 600,
+    markId: 'kingfisher',
+    markPath: 'birds/kingfisher.svg',
+    palette: MATTE_LOGO_PALETTES[4],
+    tags: ['logo', 'birds', 'kingfisher', 'wordmark', 'studio', 'playfair'],
+    taglineTrackingPx: 5.8,
+  },
+  // Trees (Wordmark)
+  {
+    id: 'starter-logo-cedar-stone',
+    title: 'Cedar & Stone — Tree Wordmark',
+    brand: 'CEDAR & STONE',
+    tagline: 'TIMBER & ARCHITECTURE • OREGON',
+    fontFamily: '"Bricolage Grotesque", "Inter", sans-serif',
+    fontSize: 74,
+    fontWeight: 700,
+    markId: 'cedar',
+    markPath: 'trees/cedar.svg',
+    palette: MATTE_LOGO_PALETTES[2],
+    tags: ['logo', 'trees', 'cedar', 'wordmark', 'architecture', 'bricolage'],
+    taglineTrackingPx: 5.4,
+  },
 ];
 
 const CIRCULAR_SEAL_SPECS: CircularSealLogoSpec[] = [
@@ -420,6 +466,45 @@ const CIRCULAR_SEAL_SPECS: CircularSealLogoSpec[] = [
     markPath: 'outdoor-coastal/mountain-peaks.svg',
     palette: MATTE_LOGO_PALETTES[4],
     tags: ['logo', 'seal', 'badge', 'circular', 'mountain', 'outdoor', 'bricolage'],
+  },
+  // Animals (Circular Seal)
+  {
+    id: 'starter-logo-red-stag-seal',
+    title: 'Red Stag Goods — Animal Seal',
+    topText: 'RED STAG PROVISION CO',
+    bottomText: 'HERITAGE LEATHER • EST 2026',
+    divider: '★',
+    fontFamily: '"Cinzel", "Playfair Display", Georgia, serif',
+    markId: 'stag',
+    markPath: 'animals/stag.svg',
+    palette: MATTE_LOGO_PALETTES[1],
+    tags: ['logo', 'animals', 'stag', 'seal', 'circular', 'heritage', 'cinzel'],
+  },
+  // Birds (Circular Seal)
+  {
+    id: 'starter-logo-silver-heron-seal',
+    title: 'Silver Heron Tea — Bird Seal',
+    topText: 'SILVER HERON TEA HOUSE',
+    bottomText: 'SINGLE ESTATE • KYOTO',
+    divider: '•',
+    fontFamily: '"Cormorant Garamond", Georgia, serif',
+    markId: 'heron',
+    markPath: 'birds/heron.svg',
+    palette: MATTE_LOGO_PALETTES[0],
+    tags: ['logo', 'birds', 'heron', 'seal', 'circular', 'tea', 'cormorant'],
+  },
+  // Trees (Circular Seal)
+  {
+    id: 'starter-logo-ginkgo-seal',
+    title: 'Ginkgo Botanicals — Tree Seal',
+    topText: 'GINKGO BOTANICALS',
+    bottomText: 'ORGANIC APOTHECARY • EST 2026',
+    divider: '•',
+    fontFamily: '"Fraunces", Georgia, serif',
+    markId: 'ginkgo',
+    markPath: 'trees/ginkgo.svg',
+    palette: MATTE_LOGO_PALETTES[5],
+    tags: ['logo', 'trees', 'ginkgo', 'seal', 'circular', 'botanical', 'fraunces'],
   },
 ];
 
@@ -694,6 +779,219 @@ for (const spec of MONOGRAM_SPECS) {
     bg: spec.palette.bg,
     ink: spec.palette.ink,
     headline: spec.brandName,
+    swatches: [spec.palette.bg, spec.palette.primary],
+    pageCount: 1,
+    quickFillFamily: 'logo',
+  });
+}
+
+interface EditableLetterBadgeSpec {
+  id: string;
+  title: string;
+  brand: string;
+  tagline: string;
+  letter: string;
+  fontFamily: string;
+  brandFontSize: number;
+  brandFontWeight: number;
+  markId: string;
+  markPath: string;
+  templateSvg: string;
+  palette: QuickFillPalettePreset;
+  taglineTrackingPx: number;
+  tags: string[];
+}
+
+function makeEditableLetterBadgeDocument(spec: EditableLetterBadgeSpec): CanvasDocument {
+  const { palette } = spec;
+  const markLayerId = `${spec.id}-letter-mark`;
+  const editableLetterMark = {
+    templateSvg: spec.templateSvg,
+    letter: spec.letter,
+    fontFamily: spec.fontFamily,
+  };
+  const layers: CanvasLayer[] = [
+    {
+      id: markLayerId,
+      kind: 'shape',
+      shapeType: 'custom-svg',
+      name: 'Editable Letter Mark',
+      smartRole: 'logo-icon',
+      logoMarkId: spec.markId,
+      logoMarkUrl: `${LOGO_MARKS_CDN}/${spec.markPath}`,
+      editableLetterMark,
+      customSvg: renderEditableLetterMarkSvg(editableLetterMark, markLayerId),
+      x: 422,
+      y: 224,
+      w: 236,
+      h: 236,
+      rotation: 0,
+      opacity: 1,
+      visible: true,
+      locked: false,
+      fill: palette.primary,
+      stroke: 'transparent',
+      strokeWidth: 0,
+    },
+    {
+      id: `${spec.id}-brand`,
+      kind: 'text',
+      name: 'Brand Name',
+      smartRole: 'logo-brand',
+      x: 190,
+      y: 504,
+      w: 700,
+      h: 118,
+      rotation: 0,
+      opacity: 1,
+      visible: true,
+      locked: false,
+      text: spec.brand,
+      fontFamily: spec.fontFamily,
+      fontSize: spec.brandFontSize,
+      fontWeight: spec.brandFontWeight,
+      fontStyle: 'normal',
+      textDecoration: 'none',
+      textAlign: 'center',
+      lineHeight: 1.08,
+      letterSpacing: 1.8,
+      color: palette.ink,
+    },
+    {
+      id: `${spec.id}-rule`,
+      kind: 'shape',
+      shapeType: 'rect',
+      name: 'Hairline Divider',
+      smartRole: 'logo-accent',
+      x: 468,
+      y: 650,
+      w: 144,
+      h: 2,
+      rotation: 0,
+      opacity: 0.38,
+      visible: true,
+      locked: false,
+      fill: palette.primary,
+      stroke: 'transparent',
+      strokeWidth: 0,
+      radius: 1,
+    },
+    {
+      id: `${spec.id}-tagline`,
+      kind: 'text',
+      name: 'Tagline',
+      smartRole: 'logo-tagline',
+      x: 190,
+      y: 684,
+      w: 700,
+      h: 48,
+      rotation: 0,
+      opacity: 1,
+      visible: true,
+      locked: false,
+      text: spec.tagline.toUpperCase(),
+      fontFamily: '"Inter", system-ui, sans-serif',
+      fontSize: 19,
+      fontWeight: 600,
+      fontStyle: 'normal',
+      textDecoration: 'none',
+      textAlign: 'center',
+      lineHeight: 1.3,
+      letterSpacing: spec.taglineTrackingPx,
+      color: palette.muted ?? palette.primary,
+    },
+  ];
+
+  return {
+    schemaVersion: 2,
+    templateId: spec.id,
+    templateCategory: 'Logos',
+    templateMediaType: 'static',
+    quickFill: {
+      family: 'logo',
+      supportsTransparentBg: true,
+      palettes: MATTE_LOGO_PALETTES,
+    },
+    activePageId: `${spec.id}-page`,
+    pages: [
+      {
+        id: `${spec.id}-page`,
+        name: spec.title,
+        width: 1080,
+        height: 1080,
+        background: {
+          mode: 'solid',
+          colorA: palette.bg,
+          colorB: palette.bg,
+          angle: 135,
+          texture: 'none',
+          textureOpacity: 0,
+        },
+        layers,
+      },
+    ],
+  };
+}
+
+const LETTER_BADGE_SPECS: EditableLetterBadgeSpec[] = [
+  {
+    id: 'starter-logo-letter-double-ring',
+    title: 'Aurelia Atelier — Letter Ring',
+    brand: 'Aurelia Atelier',
+    tagline: 'FINE JEWELRY • GENEVA',
+    letter: 'A',
+    fontFamily: '"Playfair Display", Georgia, serif',
+    brandFontSize: 74,
+    brandFontWeight: 600,
+    markId: 'letter-double-ring',
+    markPath: 'letter-styles/letter-double-ring.svg',
+    templateSvg:
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none"><circle cx="128" cy="128" r="108" stroke="currentColor" stroke-width="6"/><circle cx="128" cy="128" r="94" stroke="currentColor" stroke-width="2.5"/><text x="128" y="136" text-anchor="middle" dominant-baseline="central" fill="currentColor" font-family="{{FONT_FAMILY}}" font-size="112" font-weight="600">{{LETTER}}</text></svg>',
+    palette: MATTE_LOGO_PALETTES[2],
+    taglineTrackingPx: 6.0,
+    tags: ['logo', 'letter-styles', 'monogram', 'ring', 'editable', 'playfair'],
+  },
+  {
+    id: 'starter-logo-letter-crest-shield',
+    title: 'Vanguard Heritage — Letter Crest',
+    brand: 'VANGUARD',
+    tagline: 'BESPOKE TAILORING • EST. 1998',
+    letter: 'V',
+    fontFamily: '"Cinzel", "Playfair Display", Georgia, serif',
+    brandFontSize: 72,
+    brandFontWeight: 600,
+    markId: 'letter-crest-shield',
+    markPath: 'letter-styles/letter-crest-shield.svg',
+    templateSvg:
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none"><path d="M128 22 214 54v66c0 54-36 94-86 114-50-20-86-60-86-114V54l86-32Z" stroke="currentColor" stroke-width="7" stroke-linejoin="round"/><path d="M128 38 198 64v56c0 44-28 76-70 94-42-18-70-50-70-94V64l70-26Z" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/><text x="128" y="128" text-anchor="middle" dominant-baseline="central" fill="currentColor" font-family="{{FONT_FAMILY}}" font-size="98" font-weight="600">{{LETTER}}</text></svg>',
+    palette: MATTE_LOGO_PALETTES[4],
+    taglineTrackingPx: 5.8,
+    tags: ['logo', 'letter-styles', 'crest', 'shield', 'editable', 'cinzel'],
+  },
+];
+
+for (const spec of LETTER_BADGE_SPECS) {
+  STARTER_DOC_MAP.set(spec.id, makeEditableLetterBadgeDocument(spec));
+  STARTER_LOGO_CATALOG_ENTRIES.push({
+    id: spec.id,
+    title: spec.title,
+    category: 'Logos',
+    tags: spec.tags,
+    tier: 'free',
+    aspectRatio: '1:1',
+    aspect_ratio: '1:1',
+    jsonUrl: '',
+    thumbUrl: `${LOGO_MARKS_CDN}/${spec.markPath}`,
+    thumb_url: `${LOGO_MARKS_CDN}/${spec.markPath}`,
+    license: 'CC0-1.0',
+    type: 'static',
+    width: 1080,
+    height: 1080,
+    source: 'gleedwave-logo-starter',
+    accent: spec.palette.primary,
+    bg: spec.palette.bg,
+    ink: spec.palette.ink,
+    headline: spec.brand,
     swatches: [spec.palette.bg, spec.palette.primary],
     pageCount: 1,
     quickFillFamily: 'logo',

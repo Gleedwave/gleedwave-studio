@@ -409,6 +409,13 @@ export async function fetchTemplateDocument(
             kind: 'text' as const,
             fontFamily: l.interlockingMonogram!.fontFamily,
           })),
+        ...p.layers
+          .filter((l) => Boolean(l.editableLetterMark?.fontFamily))
+          .map((l) => ({
+            ...l,
+            kind: 'text' as const,
+            fontFamily: l.editableLetterMark!.fontFamily,
+          })),
       ]);
       void preloadFontsForCanvasLayers(allLayers);
       return hydrated;
