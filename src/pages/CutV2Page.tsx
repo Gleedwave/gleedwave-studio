@@ -45,10 +45,20 @@ import {
 import { extractWaveformPeaks } from '../cut-v2/audio/waveforms.ts';
 import {
   formatSrt,
+  formatVtt,
   formatVttTimestamp,
   getActiveCue,
   parseCaptions,
 } from '../cut-v2/graphics/captions.ts';
+import {
+  createWhisperWorkerAdapter,
+  extractMono16kPcmFromUrl,
+  resampleMonoPcm,
+} from '../cut-v2/graphics/whisperAdapter.ts';
+import type {
+  WhisperProgressEvent,
+  WhisperWorkerAdapter,
+} from '../cut-v2/graphics/whisperAdapter.ts';
 import {
   TITLE_PRESETS,
   createTitleFromPreset,
@@ -231,8 +241,13 @@ export function CutV2Page() {
   const lutInputRef = useRef<HTMLInputElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const stripNodesRef = useRef<ChannelStripNodes | null>(null);
+  const whisperAdapterRef = useRef<WhisperWorkerAdapter | null>(null);
 
   const [rendererBackend, setRendererBackend] = useState<'webgl2' | 'canvas2d'>('canvas2d');
+  const [autoCaptionRunning, setAutoCaptionRunning] = useState(false);
+  const [autoCaptionProgress, setAutoCaptionProgress] = useState<WhisperProgressEvent | null>(null);
+  const [autoCaptionNotice, setAutoCaptionNotice] = useState<string | null>(null);
+  const [autoCaptionError, setAutoCaptionError] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('color');
@@ -386,6 +401,10 @@ export function CutV2Page() {
       if (audioCtxRef.current) {
         void audioCtxRef.current.close();
         audioCtxRef.current = null;
+      }
+      if (whisperAdapterRef.current) {
+        whisperAdapterRef.current.terminate();
+        whisperAdapterRef.current = null;
       }
       if (mediaUrl) {
         URL.revokeObjectURL(mediaUrl);
@@ -639,6 +658,65 @@ export function CutV2Page() {
 
   const handleReSynthesizePcm = (gainScale: number) => {
     setAudioPcm(createDemoAudioPcm(durationMs / 1000, 48_000).map((v) => v * gainScale));
+  };
+
+  const handleAutoCaptions = async () => {
+    if (autoCaptionRunning) return;
+    setAutoCaptionRunning(true);
+    setAutoCaptionError(null);
+    setAutoCaptionNotice(null);
+    setAutoCaptionProgress({
+      phase: 'downloading',
+      percent: 5,
+      message: 'Extracting 16 kHz mono audio…',
+    });
+
+    try {
+      let pcm16k: Float32Array;
+      if (mediaKind === 'video' && mediaUrl) {
+        try {
+          pcm16k = await extractMono16kPcmFromUrl(mediaUrl);
+        } catch {
+          // Fallback to demo PCM if uploaded video has no audio track
+          pcm16k = resampleMonoPcm(audioPcm, 48_000);
+        }
+      } else {
+        pcm16k = resampleMonoPcm(audioPcm, 48_000);
+      }
+
+      if (!whisperAdapterRef.current) {
+        whisperAdapterRef.current = createWhisperWorkerAdapter();
+      }
+
+      const res = await whisperAdapterRef.current.transcribe(pcm16k, {
+        language: 'en',
+        onProgress: (ev) => setAutoCaptionProgress(ev),
+      });
+
+      if (res.cues.length > 0) {
+        setCaptionsText(formatSrt(res.cues));
+      }
+      if (res.notice) {
+        setAutoCaptionNotice(res.notice);
+      }
+    } catch (err: unknown) {
+      setAutoCaptionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAutoCaptionRunning(false);
+    }
+  };
+
+  const handleDownloadCaptions = (format: 'srt' | 'vtt') => {
+    const content = format === 'srt' ? formatSrt(captionCues) : formatVtt(captionCues);
+    const mime =
+      format === 'srt' ? 'application/x-subrip;charset=utf-8' : 'text/vtt;charset=utf-8';
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${mediaName.replace(/\.[^.]+$/, '') || 'captions'}.${format}`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const playheadFraction = durationMs > 0 ? playheadMs / durationMs : 0;
@@ -1849,27 +1927,130 @@ export function CutV2Page() {
                   }}
                 />
 
-                <div style={{ borderTop: '1px solid #1f2430', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div style={{ borderTop: '1px solid #1f2430', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                     <span style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase' }}>
                       Captions (SRT / VTT)
                     </span>
                     <button
                       type="button"
+                      disabled={autoCaptionRunning}
+                      onClick={() => void handleAutoCaptions()}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 5,
+                        padding: '4px 9px',
+                        borderRadius: 6,
+                        border: '1px solid #2563eb',
+                        background: autoCaptionRunning ? 'rgba(37, 99, 235, 0.28)' : '#2563eb',
+                        color: '#ffffff',
+                        fontSize: 11,
+                        fontWeight: 600,
+                        cursor: autoCaptionRunning ? 'wait' : 'pointer',
+                      }}
+                    >
+                      <Sparkles size={12} />
+                      {autoCaptionRunning ? 'Working…' : 'Auto-Captions'}
+                    </button>
+                  </div>
+
+                  {autoCaptionProgress && (
+                    <div
+                      style={{
+                        background: '#09090b',
+                        border: '1px solid #1f2430',
+                        borderRadius: 7,
+                        padding: '7px 9px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 5,
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: '#cbd5e1' }}>
+                        <span>{autoCaptionProgress.message}</span>
+                        <span style={{ fontFamily: 'monospace', color: '#93c5fd' }}>
+                          {autoCaptionProgress.percent}%
+                        </span>
+                      </div>
+                      <div style={{ height: 5, borderRadius: 999, background: '#18181f', overflow: 'hidden' }}>
+                        <div
+                          style={{
+                            width: `${autoCaptionProgress.percent}%`,
+                            height: '100%',
+                            background: '#2563eb',
+                            transition: 'width 120ms linear',
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {autoCaptionNotice && (
+                    <div style={{ fontSize: 11, color: '#fcd34d', lineHeight: 1.4 }}>
+                      {autoCaptionNotice}
+                    </div>
+                  )}
+                  {autoCaptionError && (
+                    <div style={{ fontSize: 11, color: '#fca5a5', lineHeight: 1.4 }}>
+                      {autoCaptionError}
+                    </div>
+                  )}
+
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button
+                      type="button"
                       onClick={() => setCaptionsText(formatSrt(captionCues))}
                       style={{
-                        padding: '2px 7px',
+                        flex: 1,
+                        padding: '4px 7px',
                         borderRadius: 5,
                         border: '1px solid #1f2430',
                         background: '#09090b',
                         color: '#94a3b8',
                         fontSize: 10,
+                        fontWeight: 600,
                         cursor: 'pointer',
                       }}
                     >
                       Format SRT
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadCaptions('srt')}
+                      style={{
+                        flex: 1,
+                        padding: '4px 7px',
+                        borderRadius: 5,
+                        border: '1px solid #1f2430',
+                        background: '#09090b',
+                        color: '#cbd5e1',
+                        fontSize: 10,
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Export .srt
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadCaptions('vtt')}
+                      style={{
+                        flex: 1,
+                        padding: '4px 7px',
+                        borderRadius: 5,
+                        border: '1px solid #1f2430',
+                        background: '#09090b',
+                        color: '#cbd5e1',
+                        fontSize: 10,
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Export .vtt
+                    </button>
                   </div>
+
                   <textarea
                     aria-label="Captions SRT or VTT"
                     value={captionsText}

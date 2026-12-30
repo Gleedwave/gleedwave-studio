@@ -1,5 +1,10 @@
 import type { TimeMs } from '../core/schema.ts';
 import type { CaptionCue } from './captions.ts';
+import type {
+  WhisperWorkerPhase,
+  WhisperWorkerResponse,
+  WhisperWorkerTranscribeMessage,
+} from './whisperWorker.ts';
 
 export interface TranscriptWord {
   text: string;
@@ -304,3 +309,229 @@ export function createLazyWhisperAdapter(
     },
   };
 }
+
+export const WHISPER_TARGET_SAMPLE_RATE = 16_000;
+export const DEFAULT_WHISPER_MODEL_ID = 'Xenova/whisper-tiny.en';
+
+/**
+ * Resamples a mono PCM buffer to `targetSampleRate` (default 16 kHz for Whisper)
+ * using box-averaged downsampling or linear interpolation when upsampling.
+ */
+export function resampleMonoPcm(
+  samples: Float32Array,
+  sourceSampleRate: number,
+  targetSampleRate = WHISPER_TARGET_SAMPLE_RATE
+): Float32Array {
+  if (samples.length === 0 || sourceSampleRate <= 0 || targetSampleRate <= 0) {
+    return new Float32Array(0);
+  }
+  if (sourceSampleRate === targetSampleRate) {
+    return new Float32Array(samples);
+  }
+
+  const ratio = sourceSampleRate / targetSampleRate;
+  const targetLen = Math.max(1, Math.round(samples.length / ratio));
+  const out = new Float32Array(targetLen);
+
+  if (ratio > 1) {
+    // Downsample with box averaging to reduce aliasing
+    for (let i = 0; i < targetLen; i++) {
+      const start = Math.floor(i * ratio);
+      const end = Math.min(samples.length, Math.max(start + 1, Math.floor((i + 1) * ratio)));
+      let sum = 0;
+      for (let j = start; j < end; j++) {
+        sum += samples[j];
+      }
+      out[i] = sum / (end - start);
+    }
+  } else {
+    // Upsample with linear interpolation
+    for (let i = 0; i < targetLen; i++) {
+      const srcIdx = i * ratio;
+      const i0 = Math.min(samples.length - 1, Math.floor(srcIdx));
+      const i1 = Math.min(samples.length - 1, i0 + 1);
+      const frac = srcIdx - i0;
+      out[i] = samples[i0] + (samples[i1] - samples[i0]) * frac;
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Decodes an encoded audio/video `ArrayBuffer` and downmixes/resamples it to
+ * a 16 kHz mono `Float32Array` via `AudioContext.decodeAudioData` + `OfflineAudioContext`.
+ */
+export async function extractMono16kPcmFromArrayBuffer(
+  encodedBuffer: ArrayBuffer
+): Promise<Float32Array> {
+  if (typeof AudioContext !== 'function' || typeof OfflineAudioContext !== 'function') {
+    throw new Error('Web Audio API (AudioContext / OfflineAudioContext) is unavailable in this environment.');
+  }
+
+  const decodeCtx = new AudioContext();
+  let decoded: AudioBuffer;
+  try {
+    decoded = await decodeCtx.decodeAudioData(encodedBuffer.slice(0));
+  } finally {
+    await decodeCtx.close();
+  }
+
+  const targetLength = Math.max(1, Math.ceil(decoded.duration * WHISPER_TARGET_SAMPLE_RATE));
+  const offline = new OfflineAudioContext(1, targetLength, WHISPER_TARGET_SAMPLE_RATE);
+  const src = offline.createBufferSource();
+  src.buffer = decoded;
+  src.connect(offline.destination);
+  src.start(0);
+
+  const rendered = await offline.startRendering();
+  return new Float32Array(rendered.getChannelData(0));
+}
+
+/**
+ * Fetches a local object URL or media URL and extracts a 16 kHz mono `Float32Array`.
+ */
+export async function extractMono16kPcmFromUrl(mediaUrl: string): Promise<Float32Array> {
+  const response = await fetch(mediaUrl);
+  if (!response.ok) {
+    throw new Error(`Failed to read media for transcription (HTTP ${response.status})`);
+  }
+  const arrayBuffer = await response.arrayBuffer();
+  return extractMono16kPcmFromArrayBuffer(arrayBuffer);
+}
+
+export interface WhisperProgressEvent {
+  phase: WhisperWorkerPhase;
+  percent: number;
+  message: string;
+}
+
+export interface WorkerLike {
+  onmessage: ((event: MessageEvent<WhisperWorkerResponse>) => void) | null;
+  onerror: ((event: ErrorEvent) => void) | null;
+  postMessage(message: WhisperWorkerTranscribeMessage, transfer?: Transferable[]): void;
+  terminate(): void;
+}
+
+export interface WhisperWorkerAdapterOptions {
+  modelId?: string;
+  /** Optional factory override for unit testing without a browser Worker runtime. */
+  createWorker?: () => WorkerLike;
+}
+
+export interface WhisperWorkerTranscribeOptions {
+  language?: string;
+  wrapOptions?: CaptionWrapOptions;
+  onProgress?: (event: WhisperProgressEvent) => void;
+}
+
+export interface WhisperWorkerTranscribeResult {
+  segments: TranscriptSegment[];
+  cues: CaptionCue[];
+  engine: 'whisper-transformers' | 'vad-stub';
+  notice?: string;
+}
+
+export interface WhisperWorkerAdapter {
+  isWorkerActive(): boolean;
+  transcribe(
+    audio16k: Float32Array,
+    options?: WhisperWorkerTranscribeOptions
+  ): Promise<WhisperWorkerTranscribeResult>;
+  terminate(): void;
+}
+
+/**
+ * Creates a lazy Web Worker adapter for Whisper auto-captions.
+ * The worker is never spawned until `transcribe()` is called, keeping startup cost at zero.
+ */
+export function createWhisperWorkerAdapter(
+  options: WhisperWorkerAdapterOptions = {}
+): WhisperWorkerAdapter {
+  const modelId = options.modelId ?? DEFAULT_WHISPER_MODEL_ID;
+  const workerFactory =
+    options.createWorker ??
+    (() => new Worker(new URL('./whisperWorker.ts', import.meta.url), { type: 'module' }));
+
+  let worker: WorkerLike | null = null;
+  let nextJobId = 1;
+
+  const ensureWorker = (): WorkerLike => {
+    if (!worker) {
+      worker = workerFactory();
+    }
+    return worker;
+  };
+
+  return {
+    isWorkerActive(): boolean {
+      return worker !== null;
+    },
+
+    transcribe(
+      audio16k: Float32Array,
+      transcribeOptions: WhisperWorkerTranscribeOptions = {}
+    ): Promise<WhisperWorkerTranscribeResult> {
+      const activeWorker = ensureWorker();
+      const jobId = nextJobId++;
+      // Copy buffer so transferring ownership to the worker never neuters caller memory
+      const transferableAudio = new Float32Array(audio16k);
+
+      return new Promise<WhisperWorkerTranscribeResult>((resolve, reject) => {
+        const cleanup = () => {
+          activeWorker.onmessage = null;
+          activeWorker.onerror = null;
+        };
+
+        activeWorker.onmessage = (event: MessageEvent<WhisperWorkerResponse>) => {
+          const msg = event.data;
+          if (!msg || msg.id !== jobId) return;
+
+          if (msg.type === 'progress') {
+            transcribeOptions.onProgress?.({
+              phase: msg.phase,
+              percent: msg.percent,
+              message: msg.message,
+            });
+          } else if (msg.type === 'result') {
+            cleanup();
+            const cues = segmentsToCaptionCues(msg.segments, transcribeOptions.wrapOptions);
+            resolve({
+              segments: msg.segments,
+              cues,
+              engine: msg.engine,
+              ...(msg.notice !== undefined ? { notice: msg.notice } : {}),
+            });
+          } else if (msg.type === 'error') {
+            cleanup();
+            reject(new Error(msg.error));
+          }
+        };
+
+        activeWorker.onerror = (event: ErrorEvent) => {
+          cleanup();
+          reject(new Error(event.message || 'Whisper Web Worker error'));
+        };
+
+        const payload: WhisperWorkerTranscribeMessage = {
+          type: 'transcribe',
+          id: jobId,
+          audio: transferableAudio,
+          sampleRate: WHISPER_TARGET_SAMPLE_RATE,
+          modelId,
+          ...(transcribeOptions.language ? { language: transcribeOptions.language } : {}),
+        };
+
+        activeWorker.postMessage(payload, [transferableAudio.buffer]);
+      });
+    },
+
+    terminate(): void {
+      if (worker) {
+        worker.terminate();
+        worker = null;
+      }
+    },
+  };
+}
+

@@ -22,11 +22,15 @@ import {
 } from '../../src/cut-v2/graphics/titleTemplates.ts';
 import {
   createLazyWhisperAdapter,
+  createWhisperWorkerAdapter,
+  resampleMonoPcm,
   segmentsToCaptionCues,
 } from '../../src/cut-v2/graphics/whisperAdapter.ts';
 import type {
   TranscriberFn,
   TranscriptSegment,
+  WhisperProgressEvent,
+  WorkerLike,
 } from '../../src/cut-v2/graphics/whisperAdapter.ts';
 
 function assertClose(actual: number, expected: number, eps = 1e-4, msg?: string) {
@@ -353,5 +357,98 @@ describe('whisperAdapter', () => {
     assert.equal(first.cues.length, 1);
     assert.equal(first.cues[0].text, 'Lazy loaded captions work');
     assert.equal(second.cues.length, 1);
+  });
+
+  it('resamples mono PCM to 16 kHz cleanly for Whisper input', () => {
+    // 48 kHz -> 16 kHz (3:1 downsample) preserves constant DC level and exact 1/3 sample count
+    const pcm48k = new Float32Array(4800).fill(0.5);
+    const pcm16k = resampleMonoPcm(pcm48k, 48_000, 16_000);
+    assert.equal(pcm16k.length, 1600);
+    assertClose(pcm16k[0], 0.5);
+    assertClose(pcm16k[1599], 0.5);
+
+    // Same sample rate returns a cloned copy
+    const same = resampleMonoPcm(pcm16k, 16_000, 16_000);
+    assert.notEqual(same, pcm16k);
+    assert.equal(same.length, 1600);
+
+    // Empty input returns empty buffer
+    assert.equal(resampleMonoPcm(new Float32Array(0), 48_000).length, 0);
+  });
+
+  it('lazily spawns Whisper Web Worker on transcribe(), streams progress, wraps cues, and terminates cleanly', async () => {
+    let workerCreations = 0;
+    let terminated = false;
+
+    const createMockWorker = (): WorkerLike => {
+      workerCreations++;
+      const worker: WorkerLike = {
+        onmessage: null,
+        onerror: null,
+        postMessage(msg) {
+          queueMicrotask(() => {
+            worker.onmessage?.({
+              data: {
+                type: 'progress',
+                id: msg.id,
+                phase: 'downloading',
+                percent: 30,
+                message: 'Downloading model…',
+              },
+            } as MessageEvent);
+            worker.onmessage?.({
+              data: {
+                type: 'progress',
+                id: msg.id,
+                phase: 'transcribing',
+                percent: 85,
+                message: 'Transcribing…',
+              },
+            } as MessageEvent);
+            worker.onmessage?.({
+              data: {
+                type: 'result',
+                id: msg.id,
+                engine: 'vad-stub',
+                notice: 'Install @huggingface/transformers',
+                segments: [
+                  { text: 'Worker caption one', startSec: 0, endSec: 1.5 },
+                  { text: 'Worker caption two', startSec: 2.0, endSec: 3.5 },
+                ],
+              },
+            } as MessageEvent);
+          });
+        },
+        terminate() {
+          terminated = true;
+        },
+      };
+      return worker;
+    };
+
+    const adapter = createWhisperWorkerAdapter({ createWorker: createMockWorker });
+    assert.equal(workerCreations, 0);
+    assert.equal(adapter.isWorkerActive(), false);
+
+    const progressEvents: WhisperProgressEvent[] = [];
+    const res = await adapter.transcribe(new Float32Array(1600), {
+      language: 'en',
+      onProgress: (ev) => progressEvents.push(ev),
+    });
+
+    assert.equal(workerCreations, 1);
+    assert.equal(adapter.isWorkerActive(), true);
+    assert.deepEqual(
+      progressEvents.map((e) => e.phase),
+      ['downloading', 'transcribing']
+    );
+    assert.equal(res.cues.length, 2);
+    assert.equal(res.cues[0].text, 'Worker caption one');
+    assert.equal(res.engine, 'vad-stub');
+    assert.ok(res.notice?.includes('@huggingface/transformers'));
+
+    adapter.terminate();
+    assert.equal(terminated, true);
+    assert.equal(adapter.isWorkerActive(), false);
   });
 });
