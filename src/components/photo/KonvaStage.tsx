@@ -10,6 +10,7 @@ import {
 } from 'react';
 import Konva from 'konva';
 import { resolveEffectiveTextDirection } from '../../lib/multilingualFonts';
+import type { CanvasExpandPadding } from '../../features/photo/canvasExpand';
 import {
   Arrow,
   Circle as KonvaCircle,
@@ -140,6 +141,7 @@ interface KonvaStageProps {
   onCropRectChange: (rect: CropRect) => void;
   onApplyCrop: () => void;
   onCancelCrop: () => void;
+  expandPreview?: { layerId: string; padding: CanvasExpandPadding } | null;
   straightenPreviewDeg?: number;
   activeLocalMask?: PhotoLocalMask | null;
   showMaskOverlay?: boolean;
@@ -681,6 +683,7 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
     onCropRectChange,
     onApplyCrop,
     onCancelCrop,
+    expandPreview = null,
     straightenPreviewDeg = 0,
     activeLocalMask = null,
     showMaskOverlay = true,
@@ -2213,6 +2216,67 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
                 })}
               </>
             )}
+
+          {/* Canvas Expand Outpainting Frame Preview */}
+          {expandPreview &&
+            targetImageLayer &&
+            expandPreview.layerId === targetImageLayer.id &&
+            !cropRect && (() => {
+              const sx = targetImageLayer.width / Math.max(1, targetImageLayer.naturalWidth);
+              const sy = targetImageLayer.height / Math.max(1, targetImageLayer.naturalHeight);
+              const padL = expandPreview.padding.left * sx;
+              const padR = expandPreview.padding.right * sx;
+              const padT = expandPreview.padding.top * sy;
+              const padB = expandPreview.padding.bottom * sy;
+              const outerX = targetImageLayer.x - padL;
+              const outerY = targetImageLayer.y - padT;
+              const outerW = targetImageLayer.width + padL + padR;
+              const outerH = targetImageLayer.height + padT + padB;
+              const bandFill = 'rgba(59, 130, 246, 0.16)';
+              return (
+                <Group listening={false} name="canvas-expand-preview">
+                  {padT > 0 && (
+                    <Rect x={outerX} y={outerY} width={outerW} height={padT} fill={bandFill} />
+                  )}
+                  {padB > 0 && (
+                    <Rect
+                      x={outerX}
+                      y={targetImageLayer.y + targetImageLayer.height}
+                      width={outerW}
+                      height={padB}
+                      fill={bandFill}
+                    />
+                  )}
+                  {padL > 0 && (
+                    <Rect
+                      x={outerX}
+                      y={targetImageLayer.y}
+                      width={padL}
+                      height={targetImageLayer.height}
+                      fill={bandFill}
+                    />
+                  )}
+                  {padR > 0 && (
+                    <Rect
+                      x={targetImageLayer.x + targetImageLayer.width}
+                      y={targetImageLayer.y}
+                      width={padR}
+                      height={targetImageLayer.height}
+                      fill={bandFill}
+                    />
+                  )}
+                  <Rect
+                    x={outerX}
+                    y={outerY}
+                    width={outerW}
+                    height={outerH}
+                    stroke="#60a5fa"
+                    strokeWidth={1.75 / zoom}
+                    dash={[8 / zoom, 5 / zoom]}
+                  />
+                </Group>
+              );
+            })()}
 
           {/* Clone Stamp Source Crosshair */}
           {activeTool === 'clone-stamp' && cloneSource && targetImageLayer && (() => {

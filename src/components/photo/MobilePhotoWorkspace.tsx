@@ -52,6 +52,10 @@ import {
 import { scalePhotoAdjustments, type SharedColorPreset } from '../../lib/colorPresets';
 import { SKY_PRESETS, type SkyPreset } from '../../utils/photoAiSegmentation';
 import { PHOTO_STARTER_LIBRARY, type PhotoLibraryItem } from '../../photo/photoLibrary';
+import type {
+  CanvasExpandPadding,
+  CanvasExpandPreset,
+} from '../../features/photo/canvasExpand';
 import {
   DEFAULT_ADJUSTMENTS,
   DEFAULT_SKIN_SMOOTH,
@@ -245,6 +249,15 @@ export interface MobilePhotoWorkspaceProps {
   onChangeCropAspect: (aspect: CropAspectPreset) => void;
   onApplyCrop: () => void;
   onCancelCrop: () => void;
+  expandActive?: boolean;
+  expandPreset?: CanvasExpandPreset;
+  expandPadding?: CanvasExpandPadding | null;
+  expandStatus?: string | null;
+  expandBusy?: boolean;
+  onToggleExpand?: (active?: boolean) => void;
+  onSelectExpandPreset?: (preset: CanvasExpandPreset) => void;
+  onApplyExpand?: () => void;
+  onCancelExpand?: () => void;
   onRotate90: (dir: -1 | 1) => void;
   onFlip: (axis: 'x' | 'y') => void;
   onChangeStraighten: (deg: number) => void;
@@ -354,6 +367,15 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
     onChangeCropAspect,
     onApplyCrop,
     onCancelCrop,
+    expandActive = false,
+    expandPreset = '16:9',
+    expandPadding = null,
+    expandStatus = null,
+    expandBusy = false,
+    onToggleExpand,
+    onSelectExpandPreset,
+    onApplyExpand,
+    onCancelExpand,
     onRotate90,
     onFlip,
     onChangeStraighten,
@@ -784,101 +806,156 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
     }
 
     if (activeCategory === 'crop') {
+      const expandTargetText =
+        expandActive && expandPadding && targetImageLayer
+          ? `${targetImageLayer.naturalWidth + expandPadding.left + expandPadding.right} × ${targetImageLayer.naturalHeight + expandPadding.top + expandPadding.bottom}px`
+          : '';
       return (
         <section
           className="lr-m-context-strip"
           data-testid="mobile-context-strip"
           data-category="crop"
-          aria-label="Crop and Straighten"
+          aria-label={expandActive ? 'Canvas Expand' : 'Crop and Straighten'}
         >
-          <MobilePhotoSlider
-            id="photo-mobile-slider-straighten"
-            label="Straighten"
-            value={straightenDeg}
-            min={-45}
-            max={45}
-            step={0.5}
-            defaultValue={0}
-            formatValue={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}°`}
-            onChange={onChangeStraighten}
-          />
+          {expandActive ? (
+            <div
+              className="lr-m-status-row"
+              role="status"
+              aria-live="polite"
+              data-testid="mobile-expand-status"
+            >
+              {expandStatus ?? expandTargetText}
+            </div>
+          ) : (
+            <MobilePhotoSlider
+              id="photo-mobile-slider-straighten"
+              label="Straighten"
+              value={straightenDeg}
+              min={-45}
+              max={45}
+              step={0.5}
+              defaultValue={0}
+              formatValue={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}°`}
+              onChange={onChangeStraighten}
+            />
+          )}
           <div className="lr-m-sub-row">
             <div className="lr-m-chip-scroll">
-              {CROP_ASPECTS.map((a) => (
+              {onToggleExpand && (
                 <button
-                  key={a.id}
-                  id={`photo-mobile-aspect-${a.id.replace(':', '-')}`}
+                  id="photo-mobile-expand-toggle"
                   type="button"
-                  className={`lr-m-sub-chip ${cropAspect === a.id ? 'active' : ''}`}
-                  onClick={() => {
-                    if (!cropRect) onStartCrop();
-                    onChangeCropAspect(a.id);
-                  }}
+                  className={`lr-m-sub-chip ${expandActive ? 'active' : ''}`}
+                  disabled={expandBusy || !targetImageLayer}
+                  onClick={() => onToggleExpand(!expandActive)}
                 >
-                  {a.label}
+                  Expand
                 </button>
-              ))}
-              <span className="lr-m-sub-sep" aria-hidden="true" />
-              <button
-                type="button"
-                className="lr-m-sub-icon-chip"
-                onClick={() => onRotate90(-1)}
-                aria-label="Rotate 90 degrees counter-clockwise"
-                title="Rotate 90° CCW"
-              >
-                <RotateCcw size={14} />
-              </button>
-              <button
-                type="button"
-                className="lr-m-sub-icon-chip"
-                onClick={() => onRotate90(1)}
-                aria-label="Rotate 90 degrees clockwise"
-                title="Rotate 90° CW"
-              >
-                <RotateCw size={14} />
-              </button>
-              <button
-                type="button"
-                className="lr-m-sub-icon-chip"
-                onClick={() => onFlip('x')}
-                aria-label="Flip horizontally"
-                title="Flip H"
-              >
-                <FlipHorizontal2 size={14} />
-              </button>
-              <button
-                type="button"
-                className="lr-m-sub-icon-chip"
-                onClick={() => onFlip('y')}
-                aria-label="Flip vertically"
-                title="Flip V"
-              >
-                <FlipVertical2 size={14} />
-              </button>
+              )}
+              {expandActive && onSelectExpandPreset ? (
+                <>
+                  <span className="lr-m-sub-sep" aria-hidden="true" />
+                  {(['16:9', '9:16', '1:1', '4:5', '+20%'] as CanvasExpandPreset[]).map((preset) => (
+                    <button
+                      key={preset}
+                      id={`photo-mobile-expand-${preset.replace(/[^a-z0-9]/gi, '')}`}
+                      type="button"
+                      className={`lr-m-sub-chip ${expandPreset === preset ? 'active' : ''}`}
+                      disabled={expandBusy}
+                      onClick={() => onSelectExpandPreset(preset)}
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </>
+              ) : (
+                <>
+                  {CROP_ASPECTS.map((a) => (
+                    <button
+                      key={a.id}
+                      id={`photo-mobile-aspect-${a.id.replace(':', '-')}`}
+                      type="button"
+                      className={`lr-m-sub-chip ${cropAspect === a.id ? 'active' : ''}`}
+                      onClick={() => {
+                        if (!cropRect) onStartCrop();
+                        onChangeCropAspect(a.id);
+                      }}
+                    >
+                      {a.label}
+                    </button>
+                  ))}
+                  <span className="lr-m-sub-sep" aria-hidden="true" />
+                  <button
+                    type="button"
+                    className="lr-m-sub-icon-chip"
+                    onClick={() => onRotate90(-1)}
+                    aria-label="Rotate 90 degrees counter-clockwise"
+                    title="Rotate 90° CCW"
+                  >
+                    <RotateCcw size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="lr-m-sub-icon-chip"
+                    onClick={() => onRotate90(1)}
+                    aria-label="Rotate 90 degrees clockwise"
+                    title="Rotate 90° CW"
+                  >
+                    <RotateCw size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="lr-m-sub-icon-chip"
+                    onClick={() => onFlip('x')}
+                    aria-label="Flip horizontally"
+                    title="Flip H"
+                  >
+                    <FlipHorizontal2 size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="lr-m-sub-icon-chip"
+                    onClick={() => onFlip('y')}
+                    aria-label="Flip vertically"
+                    title="Flip V"
+                  >
+                    <FlipVertical2 size={14} />
+                  </button>
+                </>
+              )}
             </div>
             <div className="lr-m-crop-confirm">
               <button
                 type="button"
                 className="lr-m-mini-action"
                 onClick={() => {
+                  if (expandActive) {
+                    onCancelExpand?.();
+                    return;
+                  }
                   if (cropRect) onCancelCrop();
                   if (Math.abs(straightenDeg) > 0.05) onChangeStraighten(0);
                   onChangeActiveCategory(null);
                 }}
-                aria-label="Cancel crop"
+                aria-label={expandActive ? 'Cancel expand' : 'Cancel crop'}
               >
                 <X size={15} />
               </button>
               <button
-                id="photo-mobile-crop-apply"
+                id={expandActive ? 'photo-mobile-expand-apply' : 'photo-mobile-crop-apply'}
                 type="button"
                 className="lr-m-mini-action primary"
+                disabled={expandActive && (expandBusy || !targetImageLayer)}
                 onClick={() => {
+                  if (expandActive) {
+                    onApplyExpand?.();
+                    return;
+                  }
                   if (Math.abs(straightenDeg) > 0.05) onApplyStraighten();
                   if (cropRect) onApplyCrop();
                   onChangeActiveCategory(null);
                 }}
-                aria-label="Apply crop"
+                aria-label={expandActive ? 'Expand canvas' : 'Apply crop'}
               >
                 <Check size={15} />
               </button>

@@ -62,6 +62,10 @@ import {
   X,
 } from 'lucide-react';
 import { GleedwaveEmblem } from '../GleedwaveBrand';
+import type {
+  CanvasExpandPadding,
+  CanvasExpandPreset,
+} from '../../features/photo/canvasExpand';
 import {
   scalePhotoAdjustments,
   type SharedColorPreset,
@@ -206,6 +210,15 @@ export interface DesktopPhotoWorkspaceProps {
   onChangeCropAspect: (aspect: CropAspectPreset) => void;
   onApplyCrop: () => void;
   onCancelCrop: () => void;
+  expandActive?: boolean;
+  expandPreset?: CanvasExpandPreset;
+  expandPadding?: CanvasExpandPadding | null;
+  expandStatus?: string | null;
+  expandBusy?: boolean;
+  onToggleExpand?: (active?: boolean) => void;
+  onSelectExpandPreset?: (preset: CanvasExpandPreset) => void;
+  onApplyExpand?: () => void;
+  onCancelExpand?: () => void;
   onUpdateSkinSmooth: (patch: Partial<SkinSmoothConfig>, recordHistory?: boolean) => void;
 
   // Masks & AI Segmentation
@@ -455,6 +468,15 @@ export function DesktopPhotoWorkspace({
   onChangeCropAspect,
   onApplyCrop,
   onCancelCrop,
+  expandActive = false,
+  expandPreset = '16:9',
+  expandPadding = null,
+  expandStatus = null,
+  expandBusy = false,
+  onToggleExpand,
+  onSelectExpandPreset,
+  onApplyExpand,
+  onCancelExpand,
   onUpdateSkinSmooth,
   selectedMaskId,
   showMaskOverlay,
@@ -1774,6 +1796,15 @@ export function DesktopPhotoWorkspace({
                         </button>
                       ),
                     )}
+                    {onToggleExpand && (
+                      <button
+                        type="button"
+                        className="dp-crop-aspect-btn"
+                        onClick={() => onToggleExpand(true)}
+                      >
+                        Expand
+                      </button>
+                    )}
                     <button type="button" className="dp-crop-apply-btn" onClick={onApplyCrop}>
                       Apply
                     </button>
@@ -1783,8 +1814,42 @@ export function DesktopPhotoWorkspace({
                   </div>
                 )}
 
+                {/* Canvas Expand Bar when expanding */}
+                {expandActive && !cropRect && onSelectExpandPreset && onApplyExpand && onCancelExpand && (
+                  <div className="dp-crop-toolbar" data-testid="desktop-expand-toolbar">
+                    {(['16:9', '9:16', '1:1', '4:5', '+20%'] as CanvasExpandPreset[]).map(
+                      (preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          className={`dp-crop-aspect-btn ${expandPreset === preset ? 'active' : ''}`}
+                          disabled={expandBusy}
+                          onClick={() => onSelectExpandPreset(preset)}
+                        >
+                          {preset}
+                        </button>
+                      ),
+                    )}
+                    <button
+                      type="button"
+                      className="dp-crop-apply-btn"
+                      disabled={expandBusy || !targetImageLayer}
+                      onClick={onApplyExpand}
+                    >
+                      {expandBusy ? 'Expanding…' : 'Expand'}
+                    </button>
+                    <button
+                      type="button"
+                      className="dp-crop-cancel-btn"
+                      onClick={onCancelExpand}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
+
                 {/* Subtle Bottom Metadata Pill */}
-                {!cropRect && (
+                {!cropRect && !expandActive && (
                   <div className="dp-canvas-meta-pill" data-testid="photo-canvas-meta-pill">
                     <span>{projectName || 'Studio Photo'}</span>
                     <span className="dp-meta-dot">·</span>
@@ -2506,6 +2571,76 @@ export function DesktopPhotoWorkspace({
                         >
                           {upscaleStatus ?? ''}
                         </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 8. Canvas Expand (AI Outpaint via LaMa) Card */}
+                  {onToggleExpand && onSelectExpandPreset && onApplyExpand && onCancelExpand && (
+                    <div className="dp-card" data-testid="desktop-expand-card">
+                      <div className="dp-card-head">
+                        <span className="dp-card-title">Canvas Expand</span>
+                        <label className="dp-switch">
+                          <input
+                            type="checkbox"
+                            checked={expandActive}
+                            disabled={expandBusy || !targetImageLayer}
+                            onChange={(e) => onToggleExpand(e.target.checked)}
+                            aria-label="Toggle Canvas Expand"
+                            data-testid="desktop-expand-toggle"
+                          />
+                          <span className="dp-switch-track" />
+                        </label>
+                      </div>
+                      <div className="dp-card-body">
+                        <div className="dp-pill-group full">
+                          {(['16:9', '9:16', '1:1', '4:5', '+20%'] as CanvasExpandPreset[]).map(
+                            (preset) => (
+                              <button
+                                key={preset}
+                                type="button"
+                                className={`dp-pill-btn ${expandActive && expandPreset === preset ? 'active' : ''}`}
+                                disabled={expandBusy || !targetImageLayer}
+                                onClick={() => onSelectExpandPreset(preset)}
+                                data-testid={`desktop-expand-preset-${preset.replace(/[^a-z0-9]/gi, '')}`}
+                              >
+                                {preset}
+                              </button>
+                            ),
+                          )}
+                        </div>
+                        <div
+                          className="dp-ai-status-slot"
+                          role="status"
+                          aria-live="polite"
+                          data-testid="expand-status"
+                        >
+                          {expandStatus ??
+                            (expandActive && expandPadding && targetImageLayer
+                              ? `${targetImageLayer.naturalWidth + expandPadding.left + expandPadding.right} × ${targetImageLayer.naturalHeight + expandPadding.top + expandPadding.bottom}px`
+                              : '')}
+                        </div>
+                        {expandActive && (
+                          <div className="dp-pill-group full">
+                            <button
+                              type="button"
+                              className="dp-pill-btn"
+                              onClick={onCancelExpand}
+                              data-testid="desktop-expand-cancel"
+                            >
+                              <X size={12} /> Cancel
+                            </button>
+                            <button
+                              type="button"
+                              className="dp-pill-btn active"
+                              disabled={expandBusy || !targetImageLayer}
+                              onClick={onApplyExpand}
+                              data-testid="desktop-expand-apply"
+                            >
+                              <Maximize2 size={12} /> {expandBusy ? 'Expanding…' : 'Expand'}
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}

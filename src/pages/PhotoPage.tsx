@@ -39,6 +39,10 @@ import {
   segmentSkyOnnx,
   type SkyPreset,
 } from '../utils/photoAiSegmentation';
+import type {
+  CanvasExpandPadding,
+  CanvasExpandPreset,
+} from '../features/photo/canvasExpand';
 import {
   DEFAULT_ADJUSTMENTS,
   DEFAULT_BACKGROUND_GRADIENT,
@@ -509,6 +513,29 @@ export default function PhotoPage() {
   const [cropRect, setCropRect] = useState<CropRect | null>(null);
   const [cropAspect, setCropAspect] = useState<CropAspectPreset>('free');
   const [straightenDeg, setStraightenDeg] = useState(0);
+
+  // Client-side AI Canvas Expand (outpainting via lazy LaMa ONNX)
+  const [expandActive, setExpandActive] = useState(false);
+  const [expandPreset, setExpandPreset] = useState<CanvasExpandPreset>('16:9');
+  const [expandPadding, setExpandPadding] = useState<CanvasExpandPadding | null>(null);
+  const [expandStatus, setExpandStatus] = useState<string | null>(null);
+  const [expandBusy, setExpandBusy] = useState(false);
+  const expandAbortRef = useRef<AbortController | null>(null);
+  const [canvasExpandSession] = useState(() => ({
+    mod: null as typeof import('../features/photo/canvasExpand') | null,
+    loadPromise: null as Promise<typeof import('../features/photo/canvasExpand')> | null,
+  }));
+
+  const loadCanvasExpand = useCallback(async () => {
+    if (canvasExpandSession.mod) return canvasExpandSession.mod;
+    if (!canvasExpandSession.loadPromise) {
+      canvasExpandSession.loadPromise = import('../features/photo/canvasExpand').then((mod) => {
+        canvasExpandSession.mod = mod;
+        return mod;
+      });
+    }
+    return canvasExpandSession.loadPromise;
+  }, [canvasExpandSession]);
 
   // Interactive Retouch state
   const [activeTool, setActiveTool] = useState<RetouchTool>('select');
@@ -1004,6 +1031,10 @@ export default function PhotoPage() {
   }, [targetImageLayer, commitDocChange, showToast]);
 
   const handleStartCrop = useCallback(() => {
+    expandAbortRef.current?.abort();
+    setExpandActive(false);
+    setExpandPadding(null);
+    setExpandStatus(null);
     setActiveTool('select');
     setLeftTab('transform');
     setLeftCollapsed(false);
@@ -1060,6 +1091,216 @@ export default function PhotoPage() {
     window.requestAnimationFrame(() => stageRef.current?.fitToScreen(width, height));
     showToast(`Cropped canvas to ${width} × ${height}px.`);
   }, [cropRect, commitDocChange, showToast]);
+
+  const handleCancelExpand = useCallback(() => {
+    expandAbortRef.current?.abort();
+    expandAbortRef.current = null;
+    setExpandBusy(false);
+    setExpandActive(false);
+    setExpandPadding(null);
+    setExpandStatus(null);
+  }, []);
+
+  const handleSelectExpandPreset = useCallback(
+    (preset: CanvasExpandPreset) => {
+      setExpandPreset(preset);
+      setCropRect(null);
+      setExpandActive(true);
+      setExpandStatus(null);
+      const baseW = targetImageLayer?.naturalWidth || state.docWidth;
+      const baseH = targetImageLayer?.naturalHeight || state.docHeight;
+      void loadCanvasExpand().then((mod) => {
+        setExpandPadding(mod.computeCanvasExpandPadding(baseW, baseH, preset));
+      });
+    },
+    [loadCanvasExpand, state.docHeight, state.docWidth, targetImageLayer],
+  );
+
+  const handleToggleExpand = useCallback(
+    (nextActive?: boolean) => {
+      const active = typeof nextActive === 'boolean' ? nextActive : !expandActive;
+      if (!active) {
+        handleCancelExpand();
+        return;
+      }
+      setCropRect(null);
+      setExpandActive(true);
+      setExpandStatus(null);
+      const baseW = targetImageLayer?.naturalWidth || state.docWidth;
+      const baseH = targetImageLayer?.naturalHeight || state.docHeight;
+      void loadCanvasExpand().then((mod) => {
+        setExpandPadding(mod.computeCanvasExpandPadding(baseW, baseH, expandPreset));
+      });
+    },
+    [
+      expandActive,
+      expandPreset,
+      handleCancelExpand,
+      loadCanvasExpand,
+      state.docHeight,
+      state.docWidth,
+      targetImageLayer,
+    ],
+  );
+
+  const handleRunCanvasExpand = useCallback(
+    async (layerId?: string, expansionOverride?: CanvasExpandPadding) => {
+      const target =
+        (layerId
+          ? state.layers.find((l): l is ImageLayer => l.id === layerId && l.kind === 'image')
+          : null) ?? targetImageLayer;
+      if (!target || expandBusy) return;
+
+      expandAbortRef.current?.abort();
+      const controller = new AbortController();
+      expandAbortRef.current = controller;
+
+      setExpandBusy(true);
+      setExpandStatus(
+        lamaSessionState.loaded
+          ? 'Expanding canvas...'
+          : 'Preparing AI Expand (one-time)...',
+      );
+
+      try {
+        const [expandMod, img] = await Promise.all([
+          loadCanvasExpand(),
+          loadHtmlImage(target.src),
+        ]);
+        if (controller.signal.aborted) return;
+
+        const srcW = Math.max(1, img.naturalWidth || img.width || target.naturalWidth || 1);
+        const srcH = Math.max(1, img.naturalHeight || img.height || target.naturalHeight || 1);
+
+        const expansion =
+          expansionOverride ??
+          expandPadding ??
+          expandMod.computeCanvasExpandPadding(srcW, srcH, expandPreset);
+
+        if (!expandMod.hasNonZeroExpansion(expansion)) {
+          setExpandBusy(false);
+          setExpandStatus(null);
+          showToast('Canvas is already at max size for this preset.');
+          return;
+        }
+
+        const srcCanvas = document.createElement('canvas');
+        srcCanvas.width = srcW;
+        srcCanvas.height = srcH;
+        const sctx = srcCanvas.getContext('2d');
+        if (!sctx) throw new Error('Canvas 2D context unavailable for Canvas Expand.');
+        sctx.drawImage(img, 0, 0, srcW, srcH);
+
+        let outCanvas: HTMLCanvasElement;
+        let usedFallback = false;
+
+        try {
+          const lama = await loadLamaClient();
+          if (controller.signal.aborted) return;
+
+          const res = await expandMod.runCanvasExpandWithLama(srcCanvas, expansion, {
+            inpaint: lama.inpaintWithLama,
+            onProgress: (msg, backend) => {
+              if (controller.signal.aborted) return;
+              setExpandStatus(msg);
+              if (backend) {
+                setActiveAiBackend(`LaMa · ${backend.toUpperCase()}`);
+              }
+            },
+            signal: controller.signal,
+            featherPx: 4,
+          });
+          if (controller.signal.aborted) return;
+          outCanvas = res.canvas;
+          setActiveAiBackend(`LaMa · ${res.backend.toUpperCase()}`);
+        } catch (lamaErr) {
+          if (lamaErr instanceof Error && lamaErr.name === 'AbortError') return;
+          console.warn('LaMa Canvas Expand failed, using edge-mirrored blend fallback:', lamaErr);
+          usedFallback = true;
+          setExpandStatus('AI Expand offline — used edge blend');
+          outCanvas = expandMod.applyExpandedFallbackBlend(srcCanvas, expansion);
+        }
+
+        const newNatW = outCanvas.width;
+        const newNatH = outCanvas.height;
+        const dataUrl = outCanvas.toDataURL('image/png');
+
+        const scaleX = target.width / Math.max(1, srcW);
+        const scaleY = target.height / Math.max(1, srcH);
+        const padLeftDoc = Math.round(expansion.left * scaleX);
+        const padRightDoc = Math.round(expansion.right * scaleX);
+        const padTopDoc = Math.round(expansion.top * scaleY);
+        const padBottomDoc = Math.round(expansion.bottom * scaleY);
+
+        let finalDocW = state.docWidth + padLeftDoc + padRightDoc;
+        let finalDocH = state.docHeight + padTopDoc + padBottomDoc;
+
+        commitDocChange((prev) => {
+          finalDocW = Math.max(1, prev.docWidth + padLeftDoc + padRightDoc);
+          finalDocH = Math.max(1, prev.docHeight + padTopDoc + padBottomDoc);
+          return {
+            ...prev,
+            docWidth: finalDocW,
+            docHeight: finalDocH,
+            layers: prev.layers.map((l) => {
+              if (l.id === target.id && l.kind === 'image') {
+                return {
+                  ...l,
+                  src: dataUrl,
+                  naturalWidth: newNatW,
+                  naturalHeight: newNatH,
+                  width: Math.max(1, l.width + padLeftDoc + padRightDoc),
+                  height: Math.max(1, l.height + padTopDoc + padBottomDoc),
+                };
+              }
+              return {
+                ...l,
+                x: Math.round(l.x + padLeftDoc),
+                y: Math.round(l.y + padTopDoc),
+              };
+            }),
+          };
+        });
+
+        setExpandActive(false);
+        setExpandPadding(null);
+        void samSessionState.mod?.clearSamImageCache();
+        window.requestAnimationFrame(() =>
+          stageRef.current?.fitToScreen(finalDocW, finalDocH),
+        );
+        if (usedFallback) {
+          showToast(`Expanded canvas to ${newNatW} × ${newNatH}px (offline edge blend).`);
+        } else {
+          setExpandStatus(null);
+          showToast(`Expanded canvas to ${newNatW} × ${newNatH}px.`);
+        }
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+        console.error('Canvas Expand failed:', err);
+        setExpandStatus(null);
+        showToast(err instanceof Error ? err.message : 'Canvas Expand failed.');
+      } finally {
+        if (!controller.signal.aborted) {
+          setExpandBusy(false);
+        }
+      }
+    },
+    [
+      commitDocChange,
+      expandBusy,
+      expandPadding,
+      expandPreset,
+      lamaSessionState.loaded,
+      loadCanvasExpand,
+      loadLamaClient,
+      samSessionState,
+      showToast,
+      state.docHeight,
+      state.docWidth,
+      state.layers,
+      targetImageLayer,
+    ],
+  );
 
   const handleRotate90 = useCallback(
     (dir: -1 | 1) => {
@@ -3923,6 +4164,11 @@ export default function PhotoPage() {
       onCropRectChange={setCropRect}
       onApplyCrop={handleApplyCrop}
       onCancelCrop={() => setCropRect(null)}
+      expandPreview={
+        expandActive && expandPadding && targetImageLayer
+          ? { layerId: targetImageLayer.id, padding: expandPadding }
+          : null
+      }
       straightenPreviewDeg={straightenDeg}
       activeLocalMask={
         (
@@ -4094,6 +4340,15 @@ export default function PhotoPage() {
           onChangeCropAspect={handleChangeCropAspect}
           onApplyCrop={handleApplyCrop}
           onCancelCrop={() => setCropRect(null)}
+          expandActive={expandActive}
+          expandPreset={expandPreset}
+          expandPadding={expandPadding}
+          expandStatus={expandStatus}
+          expandBusy={expandBusy}
+          onToggleExpand={handleToggleExpand}
+          onSelectExpandPreset={handleSelectExpandPreset}
+          onApplyExpand={() => void handleRunCanvasExpand(targetImageLayer?.id)}
+          onCancelExpand={handleCancelExpand}
           onRotate90={handleRotate90}
           onFlip={handleFlip}
           onChangeStraighten={setStraightenDeg}
@@ -4234,6 +4489,15 @@ export default function PhotoPage() {
           onChangeCropAspect={handleChangeCropAspect}
           onApplyCrop={handleApplyCrop}
           onCancelCrop={() => setCropRect(null)}
+          expandActive={expandActive}
+          expandPreset={expandPreset}
+          expandPadding={expandPadding}
+          expandStatus={expandStatus}
+          expandBusy={expandBusy}
+          onToggleExpand={handleToggleExpand}
+          onSelectExpandPreset={handleSelectExpandPreset}
+          onApplyExpand={() => void handleRunCanvasExpand(targetImageLayer?.id)}
+          onCancelExpand={handleCancelExpand}
           onUpdateSkinSmooth={handleUpdateSkinSmooth}
           selectedMaskId={activeLocalMask?.id ?? null}
           showMaskOverlay={showMaskOverlay}
