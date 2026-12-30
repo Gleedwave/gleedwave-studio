@@ -118,6 +118,7 @@ import { loadHtmlImage } from '../components/photo/renderPipeline';
 import {
   applyMaskObjectRemoval,
   buildSmartSelectOverlayCanvas,
+  computeMagicWandSelection,
   deleteMagicWandSelection,
   ensureDocumentFontsLoaded,
   selectionToMaskDataUrl,
@@ -1291,7 +1292,41 @@ export default function PhotoPage() {
         setObjectRemovalStatus(null);
       } catch (err) {
         if (err instanceof Error && err.name === 'AbortError') return;
-        console.error('Smart select failed:', err);
+        console.warn('SlimSAM unavailable, falling back to local region select:', err);
+        const startX = Math.max(
+          0,
+          Math.min(sourceCanvas.width - 1, Math.round(normalizedX * sourceCanvas.width)),
+        );
+        const startY = Math.max(
+          0,
+          Math.min(sourceCanvas.height - 1, Math.round(normalizedY * sourceCanvas.height)),
+        );
+        const wand = computeMagicWandSelection(sourceCanvas, layerId, startX, startY, 36);
+        if (wand && wand.pixelCount > 0) {
+          const fallbackMask = document.createElement('canvas');
+          fallbackMask.width = wand.width;
+          fallbackMask.height = wand.height;
+          const mctx = fallbackMask.getContext('2d');
+          if (mctx) {
+            const imgData = mctx.createImageData(wand.width, wand.height);
+            const d = imgData.data;
+            for (let p = 0; p < wand.mask.length; p += 1) {
+              if (wand.mask[p]) {
+                const i = p * 4;
+                d[i] = 255;
+                d[i + 1] = 255;
+                d[i + 2] = 255;
+                d[i + 3] = 255;
+              }
+            }
+            mctx.putImageData(imgData, 0, 0);
+            const overlayCanvas = buildSmartSelectOverlayCanvas(fallbackMask);
+            setSmartSelectMaskCanvas(fallbackMask);
+            setSmartSelectOverlayCanvas(overlayCanvas);
+            setObjectRemovalStatus(null);
+            return;
+          }
+        }
         setObjectRemovalStatus(null);
         showToast(err instanceof Error ? err.message : 'Smart select failed.');
       } finally {
