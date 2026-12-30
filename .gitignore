@@ -10,6 +10,7 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
+dist-board-libraries
 _tmp_sources
 r2-staging
 wasm-engines/*/target

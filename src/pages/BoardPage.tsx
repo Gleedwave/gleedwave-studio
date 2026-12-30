@@ -92,6 +92,12 @@ import {
   loadCustomLibraryBlocks,
   saveCustomLibraryBlocks,
 } from '../board/boardLibrary';
+import {
+  fetchExcalidrawLibraryPack,
+  loadAddedPackIds,
+  saveAddedPackIds,
+  type ExcalidrawLibraryPackMeta,
+} from '../board/excalidrawLibraryClient';
 import { BoardPropertiesPanel } from '../board/BoardPropertiesPanel';
 import { BoardLibraryDrawer } from '../board/BoardLibraryDrawer';
 import { BoardShortcutsModal } from '../board/BoardShortcutsModal';
@@ -199,10 +205,12 @@ export default function BoardPage() {
   const [handoffBusy, setHandoffBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
-  // Custom Library Blocks
+  // Custom Library Blocks & Lazy-Loaded R2 Excalidraw Library Packs
   const [customBlocks, setCustomBlocks] = useState<BoardLibraryBlock[]>(() =>
     loadCustomLibraryBlocks(),
   );
+  const [addedPackIds, setAddedPackIds] = useState<Set<string>>(() => loadAddedPackIds());
+  const [addingPackId, setAddingPackId] = useState<string | null>(null);
   const builtinBlocks = useMemo(
     () =>
       buildBuiltinLibraryBlocks(
@@ -939,6 +947,33 @@ export default function BoardPage() {
       return next;
     });
   }, []);
+
+  const handleAddExcalidrawPack = useCallback(
+    async (pack: ExcalidrawLibraryPackMeta) => {
+      if (!excalidrawAPI) return;
+      if (addedPackIds.has(pack.id)) return;
+      setAddingPackId(pack.id);
+      try {
+        const libraryItems = await fetchExcalidrawLibraryPack(pack);
+        await excalidrawAPI.updateLibrary({
+          libraryItems: libraryItems as never,
+          merge: true,
+          openLibraryMenu: false,
+          prompt: false,
+        });
+        setAddedPackIds((prev) => {
+          const next = new Set(prev);
+          next.add(pack.id);
+          saveAddedPackIds(next);
+          return next;
+        });
+        showToast(`Added "${pack.name}" (${libraryItems.length} items) to Board.`);
+      } finally {
+        setAddingPackId(null);
+      }
+    },
+    [addedPackIds, excalidrawAPI, showToast],
+  );
 
   // Image Insertion (Local upload + Stock photos)
   const insertImageDataUrlToBoard = useCallback(
@@ -2313,6 +2348,9 @@ export default function BoardPage() {
         builtinBlocks={builtinBlocks}
         customBlocks={customBlocks}
         selectedCount={selectedIds.length}
+        addedPackIds={addedPackIds}
+        addingPackId={addingPackId}
+        onAddExcalidrawPack={handleAddExcalidrawPack}
         onInsertBlock={handleInsertLibraryBlock}
         onSaveSelectionToLibrary={handleSaveSelectionToLibrary}
         onDeleteCustomBlock={handleDeleteCustomBlock}
