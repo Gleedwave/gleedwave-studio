@@ -1570,7 +1570,8 @@
 .ex-board-shell.ex-fullscreen .ex-corner-bottom-right,
 .ex-board-shell.ex-fullscreen .ex-mermaid-panel,
 .ex-board-shell.ex-fullscreen .ex-library-drawer,
-.ex-board-shell.ex-fullscreen .ex-readonly-pill {
+.ex-board-shell.ex-fullscreen .ex-readonly-pill,
+.ex-board-shell.ex-fullscreen .ex-practice-pill {
   display: none !important;
 }
 
@@ -2111,5 +2112,282 @@
 
   .ex-library-pills::-webkit-scrollbar {
     display: none;
+  }
+}
+
+/* ============================================================================
+   Library Mode Switch Bar (Libraries | Practice | Quick Blocks)
+   ============================================================================ */
+.ex-library-mode-bar {
+  padding: 8px 12px 6px;
+  border-bottom: 1px solid var(--ex-border);
+  flex-shrink: 0;
+}
+
+.ex-library-mode-switch.full {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.ex-library-mode-switch.full .ex-library-mode-btn {
+  height: 28px;
+  font-size: 0.72rem;
+  text-align: center;
+}
+
+/* ============================================================================
+   Practice / Trace Gallery Grid & Cards
+   ============================================================================ */
+.ex-practice-list {
+  padding: 10px 12px 14px;
+}
+
+.ex-practice-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+
+.ex-practice-card {
+  border-radius: 10px;
+  border: 1px solid var(--ex-border);
+  background: var(--ex-surface-subtle);
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  cursor: pointer;
+  color: var(--ex-ink);
+  transition: border-color 120ms ease, transform 120ms ease, box-shadow 120ms ease;
+}
+
+.ex-practice-card:hover:not(:disabled) {
+  border-color: #2563eb;
+  box-shadow: 0 3px 10px rgba(37, 99, 235, 0.14);
+}
+
+.ex-practice-card.is-active {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.35);
+}
+
+.ex-practice-card:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.ex-practice-thumb-wrap {
+  position: relative;
+  height: 98px;
+  width: 100%;
+  background: #ffffff;
+  border-bottom: 1px solid var(--ex-border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.ex-practice-thumb-img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.ex-practice-thumb-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(255, 255, 255, 0.72);
+  color: #2563eb;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ex-practice-active-chip {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  height: 19px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 0.6rem;
+  font-weight: 650;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.3);
+}
+
+.ex-practice-card-body {
+  padding: 7px 8px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.ex-practice-card-title {
+  font-size: 0.72rem;
+  font-weight: 650;
+  line-height: 1.25;
+  color: var(--ex-ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.ex-practice-card-cat {
+  font-size: 0.62rem;
+  font-weight: 600;
+  color: var(--ex-muted);
+}
+
+/* ============================================================================
+   Floating Practice / Trace Reference Controls Pill
+   ============================================================================ */
+.ex-practice-pill {
+  position: fixed;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 35;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px 5px 12px;
+  border-radius: 999px;
+  background: var(--ex-surface);
+  color: var(--ex-ink);
+  border: 1px solid var(--ex-border-strong);
+  box-shadow: var(--ex-shadow-md);
+  max-width: calc(100vw - 24px);
+  box-sizing: border-box;
+  white-space: nowrap;
+}
+
+.ex-practice-pill-title {
+  font-size: 0.72rem;
+  font-weight: 650;
+  color: var(--ex-ink);
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ex-practice-opacity-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.7rem;
+  color: var(--ex-muted);
+  cursor: pointer;
+}
+
+.ex-practice-opacity-label {
+  font-weight: 600;
+}
+
+.ex-practice-opacity-slider {
+  width: 84px;
+  accent-color: #2563eb;
+  cursor: pointer;
+  margin: 0;
+}
+
+.ex-practice-opacity-val {
+  min-width: 30px;
+  font-size: 0.69rem;
+  font-weight: 650;
+  color: var(--ex-ink);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.ex-practice-pill-btn {
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--ex-border);
+  background: var(--ex-surface-subtle);
+  color: var(--ex-ink);
+  font-size: 0.71rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 110ms ease, color 110ms ease, border-color 110ms ease;
+}
+
+.ex-practice-pill-btn:hover {
+  background: var(--ex-surface-hover);
+  border-color: var(--ex-border-strong);
+}
+
+.ex-practice-pill-btn.active {
+  background: rgba(37, 99, 235, 0.14);
+  border-color: rgba(37, 99, 235, 0.4);
+  color: #2563eb;
+}
+
+.ex-board-shell.ex-dark .ex-practice-pill-btn.active {
+  background: rgba(59, 130, 246, 0.22);
+  border-color: rgba(96, 165, 250, 0.45);
+  color: #93c5fd;
+}
+
+.ex-practice-pill-btn.danger {
+  color: var(--ex-danger);
+}
+
+.ex-practice-pill-btn.danger:hover {
+  background: var(--ex-danger-soft);
+  border-color: rgba(224, 49, 49, 0.35);
+}
+
+@media (max-width: 1024px) {
+  .ex-practice-pill-title {
+    display: none;
+  }
+}
+
+@media (max-width: 767px) {
+  .ex-practice-pill {
+    top: 62px;
+    bottom: auto;
+    padding: 4px 6px 4px 8px;
+    gap: 5px;
+    max-width: calc(100vw - 16px);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .ex-practice-pill::-webkit-scrollbar {
+    display: none;
+  }
+
+  .ex-practice-opacity-label,
+  .ex-practice-btn-text {
+    display: none;
+  }
+
+  .ex-practice-opacity-slider {
+    width: 74px;
+  }
+
+  .ex-practice-pill-btn {
+    padding: 0 8px;
+    height: 30px;
   }
 }

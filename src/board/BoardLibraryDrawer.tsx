@@ -19,6 +19,10 @@ import {
   TextCursorInput,
   BarChart3,
   Cloud,
+  User,
+  Coffee,
+  Smartphone,
+  PenTool,
 } from 'lucide-react';
 import type { BoardLibraryBlock } from './boardTypes';
 import {
@@ -27,6 +31,11 @@ import {
   formatPackSize,
   type ExcalidrawLibraryPackMeta,
 } from './excalidrawLibraryClient';
+import {
+  PRACTICE_CATEGORIES,
+  fetchPracticeCatalog,
+  type PracticeSheetMeta,
+} from './boardPracticeClient';
 
 interface BoardLibraryDrawerProps {
   open: boolean;
@@ -35,7 +44,10 @@ interface BoardLibraryDrawerProps {
   selectedCount: number;
   addedPackIds: Set<string>;
   addingPackId: string | null;
+  activePracticeId: string | null;
+  insertingPracticeId: string | null;
   onAddExcalidrawPack: (pack: ExcalidrawLibraryPackMeta) => Promise<void>;
+  onInsertPracticeSheet: (sheet: PracticeSheetMeta) => Promise<void>;
   onInsertBlock: (block: BoardLibraryBlock) => void;
   onSaveSelectionToLibrary: (name: string) => void;
   onDeleteCustomBlock: (id: string) => void;
@@ -49,13 +61,16 @@ export function BoardLibraryDrawer({
   selectedCount,
   addedPackIds,
   addingPackId,
+  activePracticeId,
+  insertingPracticeId,
   onAddExcalidrawPack,
+  onInsertPracticeSheet,
   onInsertBlock,
   onSaveSelectionToLibrary,
   onDeleteCustomBlock,
   onClose,
 }: BoardLibraryDrawerProps) {
-  const [drawerMode, setDrawerMode] = useState<'catalog' | 'blocks'>('catalog');
+  const [drawerMode, setDrawerMode] = useState<'catalog' | 'practice' | 'blocks'>('catalog');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [catalogPacks, setCatalogPacks] = useState<ExcalidrawLibraryPackMeta[]>([]);
@@ -63,12 +78,20 @@ export function BoardLibraryDrawer({
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [packErrors, setPackErrors] = useState<Record<string, string>>({});
 
+  // Practice / Trace tab state
+  const [practiceSheets, setPracticeSheets] = useState<PracticeSheetMeta[]>([]);
+  const [practiceLoading, setPracticeLoading] = useState(false);
+  const [practiceError, setPracticeError] = useState<string | null>(null);
+  const [practiceCategory, setPracticeCategory] = useState<string>('All');
+  const [practiceQuery, setPracticeQuery] = useState('');
+  const [sheetErrors, setSheetErrors] = useState<Record<string, string>>({});
+
   // Built-in / Saved blocks tab state
   const [blockTab, setBlockTab] = useState<'all' | 'blocks' | 'diagrams' | 'custom'>('all');
   const [savingName, setSavingName] = useState('');
   const [saveFormOpen, setSaveFormOpen] = useState(false);
 
-  // Lazy-load catalog metadata only when the drawer opens
+  // Lazy-load Excalidraw libraries catalog metadata when the drawer opens
   useEffect(() => {
     if (!open || catalogPacks.length > 0) return;
     let cancelled = false;
@@ -92,6 +115,31 @@ export function BoardLibraryDrawer({
       cancelled = true;
     };
   }, [open, catalogPacks.length]);
+
+  // Lazy-load Practice sheets catalog when the Practice tab is opened
+  useEffect(() => {
+    if (!open || drawerMode !== 'practice' || practiceSheets.length > 0) return;
+    let cancelled = false;
+    setPracticeLoading(true);
+    setPracticeError(null);
+    fetchPracticeCatalog()
+      .then((catalog) => {
+        if (cancelled) return;
+        setPracticeSheets(catalog.sheets);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setPracticeError(
+          err instanceof Error ? err.message : 'Unable to load practice sheets catalog.',
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setPracticeLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, drawerMode, practiceSheets.length]);
 
   // Build ordered category list: All + 6 target categories + any existing extra categories (e.g. Misc)
   const categoryPills = useMemo(() => {
@@ -125,6 +173,25 @@ export function BoardLibraryDrawer({
     return pills;
   }, [catalogPacks]);
 
+  // Practice category pills: All (20), Basics (5), Faces & Poses (5), Objects (5), UI Frames (5)
+  const practiceCategoryPills = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const cat of PRACTICE_CATEGORIES) {
+      counts.set(cat, 0);
+    }
+    for (const sheet of practiceSheets) {
+      counts.set(sheet.category, (counts.get(sheet.category) ?? 0) + 1);
+    }
+    return [
+      { id: 'All', label: 'All', count: practiceSheets.length },
+      ...PRACTICE_CATEGORIES.map((cat) => ({
+        id: cat,
+        label: cat,
+        count: counts.get(cat) ?? 0,
+      })),
+    ];
+  }, [practiceSheets]);
+
   // Instant search across name, author, category, description, and tags
   const filteredPacks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -145,6 +212,18 @@ export function BoardLibraryDrawer({
       return hay.includes(q);
     });
   }, [catalogPacks, selectedCategory, searchQuery]);
+
+  // Instant search across practice sheet title and category
+  const filteredPracticeSheets = useMemo(() => {
+    const q = practiceQuery.trim().toLowerCase();
+    return practiceSheets.filter((sheet) => {
+      if (practiceCategory !== 'All' && sheet.category !== practiceCategory) {
+        return false;
+      }
+      if (!q) return true;
+      return `${sheet.title} ${sheet.category}`.toLowerCase().includes(q);
+    });
+  }, [practiceSheets, practiceCategory, practiceQuery]);
 
   if (!open) return null;
 
@@ -170,11 +249,42 @@ export function BoardLibraryDrawer({
     }
   };
 
+  const handleInsertPracticeClick = async (sheet: PracticeSheetMeta) => {
+    if (insertingPracticeId) return;
+    setSheetErrors((prev) => {
+      if (!prev[sheet.id]) return prev;
+      const next = { ...prev };
+      delete next[sheet.id];
+      return next;
+    });
+    try {
+      await onInsertPracticeSheet(sheet);
+    } catch (err: unknown) {
+      setSheetErrors((prev) => ({
+        ...prev,
+        [sheet.id]: err instanceof Error ? err.message : 'Failed to insert practice sheet.',
+      }));
+    }
+  };
+
+  const headerTitle =
+    drawerMode === 'practice'
+      ? 'Practice & Trace'
+      : drawerMode === 'blocks'
+        ? 'Quick Blocks'
+        : 'Libraries';
+  const headerCount =
+    drawerMode === 'practice'
+      ? practiceSheets.length
+      : drawerMode === 'blocks'
+        ? allBlocks.length
+        : catalogPacks.length;
+
   return (
     <aside
       id="board-library-drawer"
       className="ex-library-drawer"
-      aria-label="Excalidraw Libraries Browser"
+      aria-label="Board Libraries and Practice Browser"
       onPointerDown={(e) => e.stopPropagation()}
     >
       {/* Mobile bottom-sheet handle */}
@@ -185,35 +295,13 @@ export function BoardLibraryDrawer({
       {/* Header */}
       <div className="ex-library-head">
         <div className="ex-library-title">
-          <BookOpen size={15} />
-          <span>Libraries</span>
-          {catalogPacks.length > 0 && (
-            <span className="ex-library-count-chip">{catalogPacks.length}</span>
+          {drawerMode === 'practice' ? <PenTool size={15} /> : <BookOpen size={15} />}
+          <span>{headerTitle}</span>
+          {headerCount > 0 && (
+            <span className="ex-library-count-chip">{headerCount}</span>
           )}
         </div>
         <div className="ex-library-head-actions">
-          <div className="ex-library-mode-switch" role="tablist" aria-label="Library view">
-            <button
-              id="board-lib-mode-catalog"
-              type="button"
-              role="tab"
-              aria-selected={drawerMode === 'catalog'}
-              className={`ex-library-mode-btn ${drawerMode === 'catalog' ? 'active' : ''}`}
-              onClick={() => setDrawerMode('catalog')}
-            >
-              Packs
-            </button>
-            <button
-              id="board-lib-mode-blocks"
-              type="button"
-              role="tab"
-              aria-selected={drawerMode === 'blocks'}
-              className={`ex-library-mode-btn ${drawerMode === 'blocks' ? 'active' : ''}`}
-              onClick={() => setDrawerMode('blocks')}
-            >
-              Quick Blocks
-            </button>
-          </div>
           <button
             type="button"
             className="ex-icon-sm"
@@ -222,6 +310,42 @@ export function BoardLibraryDrawer({
             title="Close Library"
           >
             <X size={15} />
+          </button>
+        </div>
+      </div>
+
+      {/* Primary Mode Tabs: Libraries | Practice | Quick Blocks */}
+      <div className="ex-library-mode-bar">
+        <div className="ex-library-mode-switch full" role="tablist" aria-label="Library view">
+          <button
+            id="board-lib-mode-catalog"
+            type="button"
+            role="tab"
+            aria-selected={drawerMode === 'catalog'}
+            className={`ex-library-mode-btn ${drawerMode === 'catalog' ? 'active' : ''}`}
+            onClick={() => setDrawerMode('catalog')}
+          >
+            Libraries
+          </button>
+          <button
+            id="board-lib-mode-practice"
+            type="button"
+            role="tab"
+            aria-selected={drawerMode === 'practice'}
+            className={`ex-library-mode-btn ${drawerMode === 'practice' ? 'active' : ''}`}
+            onClick={() => setDrawerMode('practice')}
+          >
+            Practice
+          </button>
+          <button
+            id="board-lib-mode-blocks"
+            type="button"
+            role="tab"
+            aria-selected={drawerMode === 'blocks'}
+            className={`ex-library-mode-btn ${drawerMode === 'blocks' ? 'active' : ''}`}
+            onClick={() => setDrawerMode('blocks')}
+          >
+            Quick Blocks
           </button>
         </div>
       </div>
@@ -392,6 +516,143 @@ export function BoardLibraryDrawer({
                   </article>
                 );
               })
+            )}
+          </div>
+        </>
+      ) : drawerMode === 'practice' ? (
+        <>
+          {/* Practice Search Bar */}
+          <div className="ex-library-search-wrap">
+            <Search size={14} className="ex-library-search-icon" aria-hidden="true" />
+            <input
+              id="board-practice-search"
+              type="search"
+              className="ex-library-search-input"
+              value={practiceQuery}
+              onChange={(e) => setPracticeQuery(e.target.value)}
+              placeholder="Search practice sheets (perspective, head, mug…)"
+              aria-label="Search practice sheets"
+            />
+            {practiceQuery && (
+              <button
+                type="button"
+                className="ex-library-search-clear"
+                onClick={() => setPracticeQuery('')}
+                aria-label="Clear search"
+              >
+                <X size={13} />
+              </button>
+            )}
+          </div>
+
+          {/* Practice Category Filter Pills */}
+          <div
+            id="board-practice-category-pills"
+            className="ex-library-pills"
+            role="tablist"
+            aria-label="Practice categories"
+          >
+            {practiceCategoryPills.map((pill) => {
+              const active = practiceCategory === pill.id;
+              const Icon =
+                pill.id === 'All'
+                  ? LayoutGrid
+                  : pill.id === 'Basics'
+                    ? Shapes
+                    : pill.id === 'Faces & Poses'
+                      ? User
+                      : pill.id === 'Objects'
+                        ? Coffee
+                        : pill.id === 'UI Frames'
+                          ? Smartphone
+                          : Layers;
+              return (
+                <button
+                  key={pill.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  data-practice-category={pill.id}
+                  className={`ex-library-pill ${active ? 'active' : ''}`}
+                  onClick={() => setPracticeCategory(pill.id)}
+                >
+                  <Icon size={13} className="ex-library-pill-icon" aria-hidden="true" />
+                  <span className="ex-library-pill-label">{pill.label}</span>
+                  <span className="ex-library-pill-count">({pill.count})</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Practice Sheets Grid */}
+          <div className="ex-library-list ex-practice-list">
+            {practiceLoading ? (
+              <div className="ex-library-empty">
+                <Loader2 size={18} className="ex-spin" />
+                <p>Loading practice sheets…</p>
+              </div>
+            ) : practiceError ? (
+              <div className="ex-library-empty">
+                <AlertCircle size={18} />
+                <p>{practiceError}</p>
+              </div>
+            ) : filteredPracticeSheets.length === 0 ? (
+              <div className="ex-library-empty">
+                <PenTool size={18} />
+                <p>No practice sheets match your filter.</p>
+              </div>
+            ) : (
+              <div className="ex-practice-grid">
+                {filteredPracticeSheets.map((sheet) => {
+                  const isActive = activePracticeId === sheet.id;
+                  const isInserting = insertingPracticeId === sheet.id;
+                  const errText = sheetErrors[sheet.id];
+
+                  return (
+                    <button
+                      key={sheet.id}
+                      id={`board-practice-sheet-${sheet.id}`}
+                      type="button"
+                      className={`ex-practice-card ${isActive ? 'is-active' : ''}`}
+                      data-practice-id={sheet.id}
+                      data-practice-category={sheet.category}
+                      disabled={Boolean(insertingPracticeId)}
+                      onClick={() => void handleInsertPracticeClick(sheet)}
+                      title={`Insert "${sheet.title}" locked at 35% opacity for tracing`}
+                    >
+                      <div className="ex-practice-thumb-wrap">
+                        <img
+                          src={sheet.preview}
+                          alt={sheet.title}
+                          className="ex-practice-thumb-img"
+                          loading="lazy"
+                          crossOrigin="anonymous"
+                        />
+                        {isInserting && (
+                          <span className="ex-practice-thumb-overlay">
+                            <Loader2 size={16} className="ex-spin" />
+                          </span>
+                        )}
+                        {isActive && !isInserting && (
+                          <span className="ex-practice-active-chip">
+                            <Check size={11} />
+                            <span>On Board</span>
+                          </span>
+                        )}
+                      </div>
+                      <div className="ex-practice-card-body">
+                        <strong className="ex-practice-card-title">{sheet.title}</strong>
+                        <span className="ex-practice-card-cat">{sheet.category}</span>
+                        {errText && (
+                          <span className="ex-pack-error" role="alert">
+                            {errText}
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             )}
           </div>
         </>

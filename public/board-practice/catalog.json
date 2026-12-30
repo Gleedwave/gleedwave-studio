@@ -1,0 +1,220 @@
+{
+  "version": 1,
+  "baseUrl": "https://templates.gleedwave.ai/board-practice",
+  "updatedAt": "2026-12-30T04:46:25.757Z",
+  "totalSheets": 20,
+  "categories": [
+    "Basics",
+    "Faces & Poses",
+    "Objects",
+    "UI Frames"
+  ],
+  "categoryCounts": {
+    "Basics": 5,
+    "Faces & Poses": 5,
+    "Objects": 5,
+    "UI Frames": 5
+  },
+  "sheets": [
+    {
+      "id": "basics-geometric-shapes",
+      "title": "Geometric Shapes",
+      "category": "Basics",
+      "file": "sheets/basics-geometric-shapes.svg",
+      "url": "https://templates.gleedwave.ai/board-practice/sheets/basics-geometric-shapes.svg",
+      "preview": "https://templates.gleedwave.ai/board-practice/sheets/basics-geometric-shapes.svg",
+      "width": 1200,
+      "height": 900
+    },
+    {
+      "id": "basics-shading-sphere-cube",
+      "title": "Shading Sphere & Cube",
+      "category": "Basics",
+      "file": "sheets/basics-shading-sphere-cube.svg",
+      "url": "https://templates.gleedwave.ai/board-practice/sheets/basics-shading-sphere-cube.svg",
+      "preview": "https://templates.gleedwave.ai/board-practice/sheets/basics-shading-sphere-cube.svg",
+      "width": 1200,
+      "height": 900
+    },
+    {
+      "id": "basics-1pt-perspective",
+      "title": "1-Point Perspective Grid",
+      "category": "Basics",
+      "file": "sheets/basics-1pt-perspective.svg",
+      "url": "https://templates.gleedwave.ai/board-practice/sheets/basics-1pt-perspective.svg",
+      "preview": "https://templates.gleedwave.ai/board-practice/sheets/basics-1pt-perspective.svg",
+      "width": 1200,
+      "height": 900
+    },
+    {
+      "id": "basics-2pt-perspective",
+      "title": "2-Point Perspective Grid",
+      "category": "Basics",
+      "file": "sheets/basics-2pt-perspective.svg",
+      "url": "https://templates.gleedwave.ai/board-practice/sheets/basics-2pt-perspective.svg",
+      "preview": "https://templates.gleedwave.ai/board-practice/sheets/basics-2pt-perspective.svg",
+      "width": 1200,
+      "height": 900
+    },
+    {
+      "id": "basics-line-weight-hatching",
+      "title": "Line-Weight & Hatching Drills",
+      "category": "Basics",
+      "file": "sheets/basics-line-weight-hatching.svg",
+      "url": "https://templates.gleedwave.ai/board-practice/sheets/basics-line-weight-hatching.svg",
+      "preview": "https://templates.gleedwave.ai/board-practice/sheets/basics-line-weight-hatching.svg",
+      "width": 1200,
+      "height": 900
+    },
+    {
+      "id": "faces-head-front",
+      "title": "Head Proportions — Front View",
+      "category": "Faces & Poses",
+      "file": "sheets/faces-head-front.svg",
+      "url": "https://templates.gleedwave.ai/board-practice/sheets/faces-head-front.svg",
+      "preview": "https://templates.gleedwave.ai/board-practice/sheets/faces-head-front.svg",
+      "width": 800,
+      "height": 1000
+    },
+    {
+      "id": "faces-head-three-quarter",
+      "title": "Head Proportions — 3/4 View",
+      "category": "Faces & Poses",
+      "file": "sheets/faces-head-three-quarter.svg",
+      "url": "https://templates.gleedwave.ai/board-practice/sheets/faces-head-three-quarter.svg",
+      "preview": "https://templates.gleedwave.ai/board-practice/sheets/faces-head-three-quarter.svg",
+      "width": 800,
+      "height": 1000
+    },
+    {
+      "id": "faces-eyes-nose-mouth",
+      "title": "Eyes, Nose & Mouth Studies",
+      "category": "Faces & Poses",
+      "file": "sheets/faces-eyes-nose-mouth.svg",
+      "url": "https://templates.gleedwave.ai/board-practice/sheets/faces-eyes-nose-mouth.svg",
+      "preview": "https://templates.gleedwave.ai/board-practice/sheets/faces-eyes-nose-mouth.svg",
+      "width": 1200,
+      "height": 900
+    },
+    {
+      "id": "faces-basic-hand-poses",
+      "title": "Basic Hand Poses",
+      "category": "Faces & Poses",
+      "file": "sheets/faces-basic-hand-poses.svg",
+      "url": "https://templates.gleedwave.ai/board-practice/sheets/faces-basic-hand-poses.svg",
+      "preview": "https://templates.gleedwave.ai/board-practice/sheets/faces-basic-hand-poses.svg",
+      "width": 1200,
+      "height": 900
+    },
+    {
+      "id": "faces-standing-mannequin",
+      "title": "Standing Figure Mannequin",
+      "category": "Faces & Poses",
+      "file": "sheets/faces-standing-mannequin.svg",
+      "url": "https://templates.gleedwave.ai/board-practice/sheets/faces-standing-mannequin.svg",
+      "preview": "https://templates.gleedwave.ai/board-practice/sheets/faces-standing-mannequin.svg",
+      "width": 800,
+      "height": 1000
+    },
+    {
+      "id": "objects-coffee-mug",
+      "title": "Coffee Mug",
+      "category": "Objects",
+      "file": "sheets/objects-coffee-mug.svg",
+      "url": "https://templates.gleedwave.ai/board-practice/sheets/objects-coffee-mug.svg",
+      "preview": "https://templates.gleedwave.ai/board-practice/sheets/objects-coffee-mug.svg",
+      "width": 1200,
+      "height": 900
+    },
+    {
+      "id": "objects-sneaker",
+      "title": "Sneaker",
+      "category": "Objects",
+      "file": "sheets/objects-sneaker.svg",
+      "url": "https://templates.gleedwave.ai/board-practice/sheets/objects-sneaker.svg",
+      "preview": "https://templates.gleedwave.ai/board-practice/sheets/objects-sneaker.svg",
+      "width": 1200,
+      "height": 900
+    },
+    {
+      "id": "objects-houseplant-leaves",
+      "title": "Houseplant & Leaves",
+      "category": "Objects",
+      "file": "sheets/objects-houseplant-leaves.svg",
+      "url": "https://templates.gleedwave.ai/board-practice/sheets/objects-houseplant-leaves.svg",
+      "preview": "https://templates.gleedwave.ai/board-practice/sheets/objects-houseplant-leaves.svg",
+      "width": 1200,
+      "height": 900
+    },
+    {
+      "id": "objects-simple-cabin",
+      "title": "Simple Cabin / House",
+      "category": "Objects",
+      "file": "sheets/objects-simple-cabin.svg",
+      "url": "https://templates.gleedwave.ai/board-practice/sheets/objects-simple-cabin.svg",
+      "preview": "https://templates.gleedwave.ai/board-practice/sheets/objects-simple-cabin.svg",
+      "width": 1200,
+      "height": 900
+    },
+    {
+      "id": "objects-camera-headphones",
+      "title": "Classic Camera / Headphones",
+      "category": "Objects",
+      "file": "sheets/objects-camera-headphones.svg",
+      "url": "https://templates.gleedwave.ai/board-practice/sheets/objects-camera-headphones.svg",
+      "preview": "https://templates.gleedwave.ai/board-practice/sheets/objects-camera-headphones.svg",
+      "width": 1200,
+      "height": 900
+    },
+    {
+      "id": "ui-mobile-phone-frame",
+      "title": "Blank Mobile Phone Frame",
+      "category": "UI Frames",
+      "file": "sheets/ui-mobile-phone-frame.svg",
+      "url": "https://templates.gleedwave.ai/board-practice/sheets/ui-mobile-phone-frame.svg",
+      "preview": "https://templates.gleedwave.ai/board-practice/sheets/ui-mobile-phone-frame.svg",
+      "width": 800,
+      "height": 1000
+    },
+    {
+      "id": "ui-tablet-frame",
+      "title": "Blank Tablet Frame",
+      "category": "UI Frames",
+      "file": "sheets/ui-tablet-frame.svg",
+      "url": "https://templates.gleedwave.ai/board-practice/sheets/ui-tablet-frame.svg",
+      "preview": "https://templates.gleedwave.ai/board-practice/sheets/ui-tablet-frame.svg",
+      "width": 1200,
+      "height": 900
+    },
+    {
+      "id": "ui-desktop-browser-frame",
+      "title": "Desktop Browser Frame",
+      "category": "UI Frames",
+      "file": "sheets/ui-desktop-browser-frame.svg",
+      "url": "https://templates.gleedwave.ai/board-practice/sheets/ui-desktop-browser-frame.svg",
+      "preview": "https://templates.gleedwave.ai/board-practice/sheets/ui-desktop-browser-frame.svg",
+      "width": 1200,
+      "height": 900
+    },
+    {
+      "id": "ui-mobile-wireframe-starter",
+      "title": "Mobile App Wireframe Starter",
+      "category": "UI Frames",
+      "file": "sheets/ui-mobile-wireframe-starter.svg",
+      "url": "https://templates.gleedwave.ai/board-practice/sheets/ui-mobile-wireframe-starter.svg",
+      "preview": "https://templates.gleedwave.ai/board-practice/sheets/ui-mobile-wireframe-starter.svg",
+      "width": 800,
+      "height": 1000
+    },
+    {
+      "id": "ui-dashboard-grid-starter",
+      "title": "Dashboard Grid Starter",
+      "category": "UI Frames",
+      "file": "sheets/ui-dashboard-grid-starter.svg",
+      "url": "https://templates.gleedwave.ai/board-practice/sheets/ui-dashboard-grid-starter.svg",
+      "preview": "https://templates.gleedwave.ai/board-practice/sheets/ui-dashboard-grid-starter.svg",
+      "width": 1200,
+      "height": 900
+    }
+  ]
+}

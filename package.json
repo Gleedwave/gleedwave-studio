@@ -13,7 +13,8 @@
     "templates:scale": "node scripts/generate-template-variants.mjs",
     "templates:smart-trends": "node scripts/export-smart-trends-r2.mjs",
     "stage:r2": "node scripts/upload-stage-models-r2.mjs",
-    "board:libraries": "node scripts/sync-excalidraw-libraries.mjs"
+    "board:libraries": "node scripts/sync-excalidraw-libraries.mjs",
+    "board:practice": "node scripts/generate-board-practice.mjs"
   },
   "dependencies": {
     "@excalidraw/excalidraw": "^0.18.1",

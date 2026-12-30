@@ -55,6 +55,7 @@ import {
   Minimize2,
   Wand2,
   Eye,
+  EyeOff,
   Copy,
   Users,
 } from 'lucide-react';
@@ -105,6 +106,10 @@ import {
   saveAddedPackIds,
   type ExcalidrawLibraryPackMeta,
 } from '../board/excalidrawLibraryClient';
+import {
+  fetchPracticeSheetDataUrl,
+  type PracticeSheetMeta,
+} from '../board/boardPracticeClient';
 import { BoardPropertiesPanel } from '../board/BoardPropertiesPanel';
 import { BoardLibraryDrawer } from '../board/BoardLibraryDrawer';
 import { BoardShortcutsModal } from '../board/BoardShortcutsModal';
@@ -174,6 +179,53 @@ function isEditableTarget(target: EventTarget | null): boolean {
   );
 }
 
+interface PracticeReferenceState {
+  elementId: string;
+  practiceId: string;
+  title: string;
+  opacity: number;
+  hidden: boolean;
+  locked: boolean;
+}
+
+function extractPracticeRefState(
+  elements: readonly Record<string, unknown>[],
+): PracticeReferenceState | null {
+  for (let i = elements.length - 1; i >= 0; i -= 1) {
+    const el = elements[i];
+    if (el.isDeleted) continue;
+    const cd = el.customData as Record<string, unknown> | undefined;
+    if (cd?.isPracticeReference === true) {
+      const hidden = Boolean(cd.isPracticeHidden) || Number(el.opacity ?? 35) <= 0;
+      const savedOpacity =
+        typeof cd.savedOpacity === 'number' && cd.savedOpacity >= 10 && cd.savedOpacity <= 100
+          ? Math.round(cd.savedOpacity)
+          : 35;
+      const rawOpacity = Number(el.opacity ?? 35);
+      const opacity = hidden
+        ? savedOpacity
+        : Math.max(10, Math.min(100, Math.round(rawOpacity)));
+      return {
+        elementId: String(el.id ?? ''),
+        practiceId: String(cd.practiceId ?? ''),
+        title: typeof cd.practiceTitle === 'string' ? cd.practiceTitle : 'Practice Sheet',
+        opacity,
+        hidden,
+        locked: Boolean(el.locked),
+      };
+    }
+  }
+  return null;
+}
+
+function isHiddenPracticeReference(el: Record<string, unknown>): boolean {
+  const cd = el.customData as Record<string, unknown> | undefined;
+  return Boolean(
+    cd?.isPracticeReference === true &&
+      (cd.isPracticeHidden === true || Number(el.opacity ?? 100) <= 0),
+  );
+}
+
 export default function BoardPage() {
   const navigate = useNavigate();
   const { prefs } = useStudioPrefs();
@@ -238,6 +290,8 @@ export default function BoardPage() {
   );
   const [addedPackIds, setAddedPackIds] = useState<Set<string>>(() => loadAddedPackIds());
   const [addingPackId, setAddingPackId] = useState<string | null>(null);
+  const [practiceRef, setPracticeRef] = useState<PracticeReferenceState | null>(null);
+  const [insertingPracticeId, setInsertingPracticeId] = useState<string | null>(null);
   const builtinBlocks = useMemo(
     () =>
       buildBuiltinLibraryBlocks(
@@ -1086,6 +1140,260 @@ export default function BoardPage() {
     [addedPackIds, excalidrawAPI, showToast],
   );
 
+  // Practice / Trace Reference Sheet Insertion & Floating Controls
+  const handleInsertPracticeSheet = useCallback(
+    async (sheet: PracticeSheetMeta) => {
+      if (!excalidrawAPI) return;
+      setInsertingPracticeId(sheet.id);
+      try {
+        const { dataUrl, mimeType, width, height } = await fetchPracticeSheetDataUrl(sheet);
+        const now = Date.now();
+        const fileId = `practice-file-${now}-${Math.random().toString(36).slice(2, 8)}`;
+        const elementId = `practice-el-${now}-${Math.random().toString(36).slice(2, 8)}`;
+
+        excalidrawAPI.addFiles([
+          {
+            id: fileId as Parameters<ExcalidrawImperativeAPI['addFiles']>[0][number]['id'],
+            dataURL: dataUrl as Parameters<
+              ExcalidrawImperativeAPI['addFiles']
+            >[0][number]['dataURL'],
+            mimeType,
+            created: now,
+            lastRetrieved: now,
+          },
+        ]);
+
+        const appState = excalidrawAPI.getAppState();
+        const zoom = appState.zoom?.value || 1;
+        const vpW = appState.width || window.innerWidth;
+        const vpH = appState.height || window.innerHeight;
+        const centerX = -(appState.scrollX ?? 0) + vpW / (2 * zoom);
+        const centerY = -(appState.scrollY ?? 0) + vpH / (2 * zoom);
+
+        const maxW = Math.min(720, (vpW / zoom) * 0.72);
+        const maxH = Math.min(620, (vpH / zoom) * 0.72);
+        const ratio = Math.max(1, width) / Math.max(1, height);
+        let drawW = maxW;
+        let drawH = drawW / ratio;
+        if (drawH > maxH) {
+          drawH = maxH;
+          drawW = drawH * ratio;
+        }
+
+        const newPracticeElement = {
+          id: elementId,
+          type: 'image',
+          x: Math.round(centerX - drawW / 2),
+          y: Math.round(centerY - drawH / 2),
+          width: Math.round(Math.max(120, drawW)),
+          height: Math.round(Math.max(120, drawH)),
+          angle: 0,
+          strokeColor: 'transparent',
+          backgroundColor: 'transparent',
+          fillStyle: 'solid',
+          strokeWidth: 2,
+          strokeStyle: 'solid',
+          roughness: 0,
+          opacity: 35,
+          groupIds: [],
+          frameId: null,
+          index: null,
+          roundness: null,
+          seed: Math.floor(Math.random() * 2147483647),
+          version: 1,
+          versionNonce: Math.floor(Math.random() * 2147483647),
+          isDeleted: false,
+          boundElements: null,
+          updated: now,
+          link: null,
+          locked: true,
+          status: 'saved',
+          fileId,
+          scale: [1, 1],
+          crop: null,
+          customData: {
+            isPracticeReference: true,
+            practiceId: sheet.id,
+            practiceTitle: sheet.title,
+            isPracticeHidden: false,
+            savedOpacity: 35,
+          },
+        };
+
+        const existing = excalidrawAPI.getSceneElements();
+        const remaining = existing.filter((el) => {
+          const cd = (el as unknown as Record<string, unknown>).customData as
+            | Record<string, unknown>
+            | undefined;
+          return cd?.isPracticeReference !== true;
+        });
+
+        excalidrawAPI.updateScene({
+          elements: [newPracticeElement, ...remaining] as never,
+          appState: { selectedElementIds: {} },
+          captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+        });
+
+        setPracticeRef({
+          elementId,
+          practiceId: sheet.id,
+          title: sheet.title,
+          opacity: 35,
+          hidden: false,
+          locked: true,
+        });
+
+        if (typeof window !== 'undefined' && window.innerWidth < 768) {
+          setLibraryOpen(false);
+        }
+        showToast(`Inserted "${sheet.title}" (locked at 35% opacity).`);
+      } finally {
+        setInsertingPracticeId(null);
+      }
+    },
+    [excalidrawAPI, showToast],
+  );
+
+  const handlePracticeOpacityChange = useCallback(
+    (nextOpacityRaw: number) => {
+      if (!excalidrawAPI) return;
+      const nextOpacity = Math.max(10, Math.min(100, Math.round(nextOpacityRaw)));
+      const now = Date.now();
+      const elements = excalidrawAPI.getSceneElements();
+      let updated = false;
+      const nextElements = elements.map((el) => {
+        const rec = el as unknown as Record<string, unknown>;
+        const cd = rec.customData as Record<string, unknown> | undefined;
+        if (el.isDeleted || cd?.isPracticeReference !== true) return el;
+        updated = true;
+        return {
+          ...el,
+          opacity: nextOpacity,
+          version: (el.version ?? 1) + 1,
+          versionNonce: Math.floor(Math.random() * 2147483647),
+          updated: now,
+          customData: {
+            ...cd,
+            isPracticeHidden: false,
+            savedOpacity: nextOpacity,
+          },
+        };
+      });
+      if (!updated) return;
+      excalidrawAPI.updateScene({ elements: nextElements as never });
+      setPracticeRef((prev) =>
+        prev ? { ...prev, opacity: nextOpacity, hidden: false } : prev,
+      );
+    },
+    [excalidrawAPI],
+  );
+
+  const handleTogglePracticeVisibility = useCallback(() => {
+    if (!excalidrawAPI) return;
+    const now = Date.now();
+    const elements = excalidrawAPI.getSceneElements();
+    let nextHidden = false;
+    let restoredOpacity = 35;
+    let updated = false;
+
+    const nextElements = elements.map((el) => {
+      const rec = el as unknown as Record<string, unknown>;
+      const cd = rec.customData as Record<string, unknown> | undefined;
+      if (el.isDeleted || cd?.isPracticeReference !== true) return el;
+      updated = true;
+      const currentlyHidden = Boolean(cd.isPracticeHidden) || Number(el.opacity ?? 35) <= 0;
+      const savedOpacity =
+        typeof cd.savedOpacity === 'number' && cd.savedOpacity >= 10 && cd.savedOpacity <= 100
+          ? Math.round(cd.savedOpacity)
+          : Math.max(10, Math.min(100, Math.round(Number(el.opacity ?? 35) || 35)));
+
+      if (currentlyHidden) {
+        nextHidden = false;
+        restoredOpacity = savedOpacity;
+        return {
+          ...el,
+          opacity: savedOpacity,
+          version: (el.version ?? 1) + 1,
+          versionNonce: Math.floor(Math.random() * 2147483647),
+          updated: now,
+          customData: {
+            ...cd,
+            isPracticeHidden: false,
+            savedOpacity,
+          },
+        };
+      }
+      const curOp = Math.max(10, Math.min(100, Math.round(Number(el.opacity ?? 35) || 35)));
+      nextHidden = true;
+      restoredOpacity = curOp;
+      return {
+        ...el,
+        opacity: 0,
+        version: (el.version ?? 1) + 1,
+        versionNonce: Math.floor(Math.random() * 2147483647),
+        updated: now,
+        customData: {
+          ...cd,
+          isPracticeHidden: true,
+          savedOpacity: curOp,
+        },
+      };
+    });
+
+    if (!updated) return;
+    excalidrawAPI.updateScene({ elements: nextElements as never });
+    setPracticeRef((prev) =>
+      prev ? { ...prev, hidden: nextHidden, opacity: restoredOpacity } : prev,
+    );
+  }, [excalidrawAPI]);
+
+  const handleTogglePracticeLock = useCallback(() => {
+    if (!excalidrawAPI) return;
+    const now = Date.now();
+    const elements = excalidrawAPI.getSceneElements();
+    let nextLocked = true;
+    let updated = false;
+
+    const nextElements = elements.map((el) => {
+      const rec = el as unknown as Record<string, unknown>;
+      const cd = rec.customData as Record<string, unknown> | undefined;
+      if (el.isDeleted || cd?.isPracticeReference !== true) return el;
+      updated = true;
+      nextLocked = !el.locked;
+      return {
+        ...el,
+        locked: nextLocked,
+        version: (el.version ?? 1) + 1,
+        versionNonce: Math.floor(Math.random() * 2147483647),
+        updated: now,
+      };
+    });
+
+    if (!updated) return;
+    excalidrawAPI.updateScene({
+      elements: nextElements as never,
+      ...(nextLocked ? { appState: { selectedElementIds: {} } } : {}),
+    });
+    setPracticeRef((prev) => (prev ? { ...prev, locked: nextLocked } : prev));
+  }, [excalidrawAPI]);
+
+  const handleRemovePracticeReference = useCallback(() => {
+    if (!excalidrawAPI) return;
+    const elements = excalidrawAPI.getSceneElements();
+    const remaining = elements.filter((el) => {
+      const rec = el as unknown as Record<string, unknown>;
+      const cd = rec.customData as Record<string, unknown> | undefined;
+      return cd?.isPracticeReference !== true;
+    });
+    excalidrawAPI.updateScene({
+      elements: remaining as never,
+      appState: { selectedElementIds: {} },
+      captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+    });
+    setPracticeRef(null);
+    showToast('Removed practice reference. Your strokes remain intact.');
+  }, [excalidrawAPI, showToast]);
+
   // Image Insertion (Local upload + Stock photos)
   const insertImageDataUrlToBoard = useCallback(
     (
@@ -1313,12 +1621,16 @@ export default function BoardPage() {
     [excalidrawAPI, setProjectName, showToast],
   );
 
-  // Export PNG (with optional Procreate brush compositing)
+  // Export PNG (with optional Procreate brush compositing; omits hidden practice references)
   const buildPngBlob = useCallback(async (): Promise<Blob | null> => {
     if (!excalidrawAPI) return null;
     const elements = excalidrawAPI
       .getSceneElements()
-      .filter((el) => !el.isDeleted);
+      .filter(
+        (el) =>
+          !el.isDeleted &&
+          !isHiddenPracticeReference(el as unknown as Record<string, unknown>),
+      );
     const brushSnap = brushCanvasRef.current?.getWorldCanvas() ?? null;
 
     if (elements.length === 0 && !brushSnap) {
@@ -1377,7 +1689,11 @@ export default function BoardPage() {
     if (!excalidrawAPI) return;
     const elements = excalidrawAPI
       .getSceneElements()
-      .filter((el) => !el.isDeleted);
+      .filter(
+        (el) =>
+          !el.isDeleted &&
+          !isHiddenPracticeReference(el as unknown as Record<string, unknown>),
+      );
     if (elements.length === 0) {
       showToast('Add shapes or text to the board before exporting SVG.');
       return;
@@ -1669,6 +1985,7 @@ export default function BoardPage() {
     brushCanvasRef.current?.clear();
     setElementCount(0);
     setSelectedIds([]);
+    setPracticeRef(null);
     setData({ ...DEFAULT_BOARD_STATE, backgroundMode });
     showToast('Cleared canvas.');
   }, [backgroundMode, closeAllMenus, excalidrawAPI, setData, showToast, smartGuides]);
@@ -1686,6 +2003,7 @@ export default function BoardPage() {
     brushCanvasRef.current?.clear();
     setElementCount(0);
     setSelectedIds([]);
+    setPracticeRef(null);
     showToast('Created new board.');
   }, [closeAllMenus, createNewProject, excalidrawAPI, showToast, smartGuides]);
 
@@ -1764,6 +2082,23 @@ export default function BoardPage() {
         setCanGroup(false);
         setCanUngroup(false);
       }
+
+      const nextPractice = extractPracticeRefState(visible);
+      setPracticeRef((prev) => {
+        if (!prev && !nextPractice) return prev;
+        if (
+          prev &&
+          nextPractice &&
+          prev.elementId === nextPractice.elementId &&
+          prev.practiceId === nextPractice.practiceId &&
+          prev.opacity === nextPractice.opacity &&
+          prev.hidden === nextPractice.hidden &&
+          prev.locked === nextPractice.locked
+        ) {
+          return prev;
+        }
+        return nextPractice;
+      });
 
       if (visible.length !== lastCountRef.current) {
         lastCountRef.current = visible.length;
@@ -2811,12 +3146,108 @@ export default function BoardPage() {
         selectedCount={selectedIds.length}
         addedPackIds={addedPackIds}
         addingPackId={addingPackId}
+        activePracticeId={practiceRef?.practiceId ?? null}
+        insertingPracticeId={insertingPracticeId}
         onAddExcalidrawPack={handleAddExcalidrawPack}
+        onInsertPracticeSheet={handleInsertPracticeSheet}
         onInsertBlock={handleInsertLibraryBlock}
         onSaveSelectionToLibrary={handleSaveSelectionToLibrary}
         onDeleteCustomBlock={handleDeleteCustomBlock}
         onClose={() => setLibraryOpen(false)}
       />
+
+      {/* ====================================================================
+          FLOATING PRACTICE / TRACE REFERENCE CONTROLS PILL
+          ==================================================================== */}
+      {practiceRef && !isReadOnlyView && (
+        <div
+          id="board-practice-controls-pill"
+          className="ex-practice-pill"
+          role="toolbar"
+          aria-label="Practice reference tracing controls"
+          data-practice-id={practiceRef.practiceId}
+          data-practice-opacity={practiceRef.hidden ? 0 : practiceRef.opacity}
+          data-practice-hidden={practiceRef.hidden ? 'true' : 'false'}
+          data-practice-locked={practiceRef.locked ? 'true' : 'false'}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <span className="ex-practice-pill-title" title={practiceRef.title}>
+            {practiceRef.title}
+          </span>
+
+          <div className="ex-tool-sep" />
+
+          <label className="ex-practice-opacity-wrap" htmlFor="board-practice-opacity-slider">
+            <span className="ex-practice-opacity-label">Opacity</span>
+            <input
+              id="board-practice-opacity-slider"
+              type="range"
+              min={10}
+              max={100}
+              step={1}
+              value={practiceRef.opacity}
+              onChange={(e) => handlePracticeOpacityChange(Number(e.target.value))}
+              aria-label="Practice reference opacity"
+              className="ex-practice-opacity-slider"
+            />
+            <span className="ex-practice-opacity-val">
+              {practiceRef.hidden ? '0%' : `${practiceRef.opacity}%`}
+            </span>
+          </label>
+
+          <div className="ex-tool-sep" />
+
+          <button
+            id="board-practice-visibility-btn"
+            type="button"
+            className={`ex-practice-pill-btn ${practiceRef.hidden ? 'active' : ''}`}
+            onClick={handleTogglePracticeVisibility}
+            aria-pressed={practiceRef.hidden}
+            aria-label={practiceRef.hidden ? 'Show reference' : 'Hide reference'}
+            title={
+              practiceRef.hidden
+                ? 'Show practice reference'
+                : 'Hide practice reference (inspect your sketch)'
+            }
+          >
+            {practiceRef.hidden ? <EyeOff size={14} /> : <Eye size={14} />}
+            <span className="ex-practice-btn-text">
+              {practiceRef.hidden ? 'Show' : 'Hide'}
+            </span>
+          </button>
+
+          <button
+            id="board-practice-lock-btn"
+            type="button"
+            className={`ex-practice-pill-btn ${practiceRef.locked ? 'active' : ''}`}
+            onClick={handleTogglePracticeLock}
+            aria-pressed={practiceRef.locked}
+            aria-label={practiceRef.locked ? 'Unlock reference' : 'Lock reference'}
+            title={
+              practiceRef.locked
+                ? 'Unlock reference to move or resize'
+                : 'Lock reference so strokes never drag it'
+            }
+          >
+            {practiceRef.locked ? <Lock size={14} /> : <Unlock size={14} />}
+            <span className="ex-practice-btn-text">
+              {practiceRef.locked ? 'Locked' : 'Unlocked'}
+            </span>
+          </button>
+
+          <button
+            id="board-practice-remove-btn"
+            type="button"
+            className="ex-practice-pill-btn danger"
+            onClick={handleRemovePracticeReference}
+            aria-label="Remove practice reference"
+            title="Remove practice reference (keeps all your strokes)"
+          >
+            <Trash2 size={14} />
+            <span className="ex-practice-btn-text">Remove</span>
+          </button>
+        </div>
+      )}
 
       {/* ====================================================================
           BOTTOM-LEFT: Zoom Pill + Undo / Redo Pill
