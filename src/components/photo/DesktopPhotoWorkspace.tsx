@@ -66,6 +66,7 @@ import type {
   CanvasExpandPadding,
   CanvasExpandPreset,
 } from '../../features/photo/canvasExpand';
+import type { AutopilotReport } from '../../features/photo/photoAutopilot';
 import {
   scalePhotoAdjustments,
   type SharedColorPreset,
@@ -219,6 +220,12 @@ export interface DesktopPhotoWorkspaceProps {
   onSelectExpandPreset?: (preset: CanvasExpandPreset) => void;
   onApplyExpand?: () => void;
   onCancelExpand?: () => void;
+  autopilotReport?: AutopilotReport | null;
+  autopilotBusy?: boolean;
+  autopilotLightApplied?: boolean;
+  onRunAutopilot?: () => void;
+  onApplyAutopilotLight?: () => void;
+  onDismissAutopilot?: () => void;
   onUpdateSkinSmooth: (patch: Partial<SkinSmoothConfig>, recordHistory?: boolean) => void;
 
   // Masks & AI Segmentation
@@ -477,6 +484,12 @@ export function DesktopPhotoWorkspace({
   onSelectExpandPreset,
   onApplyExpand,
   onCancelExpand,
+  autopilotReport = null,
+  autopilotBusy = false,
+  autopilotLightApplied = false,
+  onRunAutopilot,
+  onApplyAutopilotLight,
+  onDismissAutopilot,
   onUpdateSkinSmooth,
   selectedMaskId,
   showMaskOverlay,
@@ -2031,6 +2044,103 @@ export function DesktopPhotoWorkspace({
               {/* ---------- ENHANCE TAB ---------- */}
               {inspectorTab === 'enhance' && (
                 <div className="dp-cards-stack">
+                  {/* 0. Autopilot (100% Client-Side Instant Analysis) */}
+                  {onRunAutopilot && (
+                    <div className="dp-autopilot-card" data-testid="desktop-autopilot-card">
+                      <div className="dp-autopilot-head">
+                        <button
+                          type="button"
+                          className={`dp-autopilot-pill ${autopilotReport ? 'active' : ''}`}
+                          disabled={autopilotBusy || !targetImageLayer}
+                          onClick={onRunAutopilot}
+                          data-testid="desktop-autopilot-btn"
+                        >
+                          <Sparkles size={12} />
+                          <span>{autopilotBusy ? 'Scanning…' : 'Autopilot'}</span>
+                        </button>
+                        <span
+                          className="dp-autopilot-summary"
+                          role="status"
+                          aria-live="polite"
+                          data-testid="desktop-autopilot-summary"
+                        >
+                          {autopilotReport ? autopilotReport.summary : 'Instant photo check'}
+                        </span>
+                        {autopilotReport && onDismissAutopilot && (
+                          <button
+                            type="button"
+                            className="dp-icon-xs"
+                            onClick={onDismissAutopilot}
+                            aria-label="Dismiss Autopilot suggestions"
+                            title="Dismiss"
+                          >
+                            <X size={12} />
+                          </button>
+                        )}
+                      </div>
+                      {autopilotReport && (
+                        <div
+                          className="dp-autopilot-list"
+                          data-testid="desktop-autopilot-suggestions"
+                        >
+                          {autopilotReport.recommendations.length === 0 ? (
+                            <div className="dp-autopilot-reason">
+                              Photo looks well-balanced — no auto fixes needed.
+                            </div>
+                          ) : (
+                            <>
+                              {autopilotReport.recommendations.map((rec) => (
+                                <div key={rec.id} className="dp-autopilot-reason">
+                                  • {rec.reason}
+                                </div>
+                              ))}
+                              <div className="dp-autopilot-chips">
+                                {autopilotReport.hasLightSuggestions && onApplyAutopilotLight && (
+                                  <button
+                                    type="button"
+                                    className={`dp-pill-btn ${autopilotLightApplied ? '' : 'active'}`}
+                                    onClick={onApplyAutopilotLight}
+                                    data-testid="desktop-autopilot-apply-light"
+                                  >
+                                    {autopilotLightApplied ? (
+                                      <>
+                                        <Check size={12} /> Light Applied
+                                      </>
+                                    ) : (
+                                      'Apply Light Balance'
+                                    )}
+                                  </button>
+                                )}
+                                {autopilotReport.suggestUpscale2x && onRunUpscale && (
+                                  <button
+                                    type="button"
+                                    className="dp-pill-btn"
+                                    disabled={upscaleBusy}
+                                    onClick={() => onRunUpscale(2)}
+                                    data-testid="desktop-autopilot-upscale"
+                                  >
+                                    Run 2× Upscale
+                                  </button>
+                                )}
+                                {autopilotReport.suggestLensBlur && onToggleLensBlur && (
+                                  <button
+                                    type="button"
+                                    className="dp-pill-btn"
+                                    disabled={lensBlurBusy}
+                                    onClick={() => onToggleLensBlur(true)}
+                                    data-testid="desktop-autopilot-lens-blur"
+                                  >
+                                    Open Lens Blur
+                                  </button>
+                                )}
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   {/* 1. AI Upscale Card */}
                   <div className="dp-card">
                     <div className="dp-card-head">

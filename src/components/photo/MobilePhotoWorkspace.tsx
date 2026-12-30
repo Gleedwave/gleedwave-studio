@@ -56,6 +56,7 @@ import type {
   CanvasExpandPadding,
   CanvasExpandPreset,
 } from '../../features/photo/canvasExpand';
+import type { AutopilotReport } from '../../features/photo/photoAutopilot';
 import {
   DEFAULT_ADJUSTMENTS,
   DEFAULT_SKIN_SMOOTH,
@@ -258,6 +259,12 @@ export interface MobilePhotoWorkspaceProps {
   onSelectExpandPreset?: (preset: CanvasExpandPreset) => void;
   onApplyExpand?: () => void;
   onCancelExpand?: () => void;
+  autopilotReport?: AutopilotReport | null;
+  autopilotBusy?: boolean;
+  autopilotLightApplied?: boolean;
+  onRunAutopilot?: () => void;
+  onApplyAutopilotLight?: () => void;
+  onDismissAutopilot?: () => void;
   onRotate90: (dir: -1 | 1) => void;
   onFlip: (axis: 'x' | 'y') => void;
   onChangeStraighten: (deg: number) => void;
@@ -376,6 +383,12 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
     onSelectExpandPreset,
     onApplyExpand,
     onCancelExpand,
+    autopilotReport = null,
+    autopilotBusy = false,
+    autopilotLightApplied = false,
+    onRunAutopilot,
+    onApplyAutopilotLight,
+    onDismissAutopilot,
     onRotate90,
     onFlip,
     onChangeStraighten,
@@ -2199,6 +2212,21 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
           >
             <SplitSquareHorizontal size={18} strokeWidth={1.8} />
           </button>
+          {onRunAutopilot && (
+            <button
+              id="photo-mobile-autopilot-btn"
+              type="button"
+              className={`lr-m-sub-chip ${autopilotReport ? 'active' : ''}`}
+              disabled={autopilotBusy || !targetImageLayer}
+              onClick={onRunAutopilot}
+              data-testid="mobile-autopilot-btn"
+              aria-label="Run Autopilot"
+              style={{ height: 26, padding: '0 9px', gap: 4, fontSize: 11 }}
+            >
+              <Sparkles size={12} />
+              <span>Auto</span>
+            </button>
+          )}
         </div>
 
         <div className="lr-m-top-group">
@@ -2226,6 +2254,80 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
           </button>
         </div>
       </header>
+
+      {/* Compact Autopilot Suggestion Bar (Mobile) */}
+      {autopilotReport && (
+        <div
+          data-testid="mobile-autopilot-strip"
+          role="status"
+          aria-live="polite"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+            padding: '5px 10px',
+            minHeight: 36,
+            background: '#111114',
+            borderBottom: '1px solid rgba(255,255,255,0.08)',
+            overflowX: 'auto',
+            flexShrink: 0,
+          }}
+        >
+          <div className="lr-m-chip-scroll" style={{ flex: 1, minWidth: 0 }}>
+            {autopilotReport.hasLightSuggestions && onApplyAutopilotLight && (
+              <button
+                type="button"
+                className={`lr-m-sub-chip ${autopilotLightApplied ? '' : 'active'}`}
+                onClick={onApplyAutopilotLight}
+                data-testid="mobile-autopilot-apply-light"
+              >
+                {autopilotLightApplied ? '✓ Light' : 'Apply Light'}
+              </button>
+            )}
+            {autopilotReport.suggestUpscale2x && onRunUpscale && (
+              <button
+                type="button"
+                className="lr-m-sub-chip"
+                disabled={upscaleBusy}
+                onClick={() => onRunUpscale(2)}
+                data-testid="mobile-autopilot-upscale"
+              >
+                2× Upscale
+              </button>
+            )}
+            {autopilotReport.suggestLensBlur && onToggleLensBlur && (
+              <button
+                type="button"
+                className="lr-m-sub-chip"
+                disabled={lensBlurBusy}
+                onClick={() => {
+                  onToggleLensBlur(true);
+                  onChangeActiveCategory('effects');
+                }}
+                data-testid="mobile-autopilot-lens-blur"
+              >
+                Lens Blur
+              </button>
+            )}
+            {autopilotReport.recommendations.length === 0 && (
+              <span style={{ fontSize: 11, color: '#a1a1aa', whiteSpace: 'nowrap' }}>
+                {autopilotReport.summary}
+              </span>
+            )}
+          </div>
+          {onDismissAutopilot && (
+            <button
+              type="button"
+              className="lr-m-mini-action"
+              onClick={onDismissAutopilot}
+              aria-label="Dismiss Autopilot"
+              style={{ width: 24, height: 24, flexShrink: 0 }}
+            >
+              <X size={13} />
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Secondary Actions Popover Menu (•••) */}
       {moreMenuOpen && (

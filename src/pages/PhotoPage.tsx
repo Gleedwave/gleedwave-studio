@@ -43,6 +43,7 @@ import type {
   CanvasExpandPadding,
   CanvasExpandPreset,
 } from '../features/photo/canvasExpand';
+import type { AutopilotReport } from '../features/photo/photoAutopilot';
 import {
   DEFAULT_ADJUSTMENTS,
   DEFAULT_BACKGROUND_GRADIENT,
@@ -536,6 +537,26 @@ export default function PhotoPage() {
     }
     return canvasExpandSession.loadPromise;
   }, [canvasExpandSession]);
+
+  // Client-side Photo Autopilot (plain Canvas2D, zero AI models)
+  const [autopilotReport, setAutopilotReport] = useState<AutopilotReport | null>(null);
+  const [autopilotBusy, setAutopilotBusy] = useState(false);
+  const [autopilotLightApplied, setAutopilotLightApplied] = useState(false);
+  const [autopilotSession] = useState(() => ({
+    mod: null as typeof import('../features/photo/photoAutopilot') | null,
+    loadPromise: null as Promise<typeof import('../features/photo/photoAutopilot')> | null,
+  }));
+
+  const loadPhotoAutopilot = useCallback(async () => {
+    if (autopilotSession.mod) return autopilotSession.mod;
+    if (!autopilotSession.loadPromise) {
+      autopilotSession.loadPromise = import('../features/photo/photoAutopilot').then((mod) => {
+        autopilotSession.mod = mod;
+        return mod;
+      });
+    }
+    return autopilotSession.loadPromise;
+  }, [autopilotSession]);
 
   // Interactive Retouch state
   const [activeTool, setActiveTool] = useState<RetouchTool>('select');
@@ -1301,6 +1322,62 @@ export default function PhotoPage() {
       targetImageLayer,
     ],
   );
+
+  const handleDismissAutopilot = useCallback(() => {
+    setAutopilotReport(null);
+    setAutopilotLightApplied(false);
+  }, []);
+
+  const handleRunAutopilot = useCallback(async () => {
+    if (!targetImageLayer || autopilotBusy) return;
+    setAutopilotBusy(true);
+    try {
+      const [mod, img] = await Promise.all([
+        loadPhotoAutopilot(),
+        loadHtmlImage(targetImageLayer.src),
+      ]);
+      const naturalW = Math.max(1, img.naturalWidth || img.width || targetImageLayer.naturalWidth || 1);
+      const naturalH = Math.max(1, img.naturalHeight || img.height || targetImageLayer.naturalHeight || 1);
+
+      const maxSample = 256;
+      const scale = Math.max(naturalW, naturalH) > maxSample
+        ? maxSample / Math.max(naturalW, naturalH)
+        : 1;
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(8, Math.round(naturalW * scale));
+      canvas.height = Math.max(8, Math.round(naturalH * scale));
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) throw new Error('Canvas 2D context unavailable for Autopilot.');
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+      const report = mod.analyzePhotoForAutopilot(canvas, naturalW, naturalH);
+      setAutopilotReport(report);
+      setAutopilotLightApplied(false);
+    } catch (err) {
+      console.error('Autopilot analysis failed:', err);
+      showToast(err instanceof Error ? err.message : 'Autopilot analysis failed.');
+    } finally {
+      setAutopilotBusy(false);
+    }
+  }, [autopilotBusy, loadPhotoAutopilot, showToast, targetImageLayer]);
+
+  const handleApplyAutopilotLight = useCallback(() => {
+    if (!targetImageLayer || !autopilotReport || !autopilotReport.hasLightSuggestions) return;
+    const targetId = targetImageLayer.id;
+    const patch = autopilotReport.lightAdjustments;
+    commitDocChange((prev) => ({
+      ...prev,
+      layers: prev.layers.map((l) => {
+        if (l.id !== targetId || l.kind !== 'image') return l;
+        return {
+          ...l,
+          adjustments: { ...(l.adjustments ?? {}), ...patch },
+        };
+      }),
+    }));
+    setAutopilotLightApplied(true);
+    showToast('Autopilot Light Balance applied.');
+  }, [autopilotReport, commitDocChange, showToast, targetImageLayer]);
 
   const handleRotate90 = useCallback(
     (dir: -1 | 1) => {
@@ -4349,6 +4426,12 @@ export default function PhotoPage() {
           onSelectExpandPreset={handleSelectExpandPreset}
           onApplyExpand={() => void handleRunCanvasExpand(targetImageLayer?.id)}
           onCancelExpand={handleCancelExpand}
+          autopilotReport={autopilotReport}
+          autopilotBusy={autopilotBusy}
+          autopilotLightApplied={autopilotLightApplied}
+          onRunAutopilot={() => void handleRunAutopilot()}
+          onApplyAutopilotLight={handleApplyAutopilotLight}
+          onDismissAutopilot={handleDismissAutopilot}
           onRotate90={handleRotate90}
           onFlip={handleFlip}
           onChangeStraighten={setStraightenDeg}
@@ -4498,6 +4581,12 @@ export default function PhotoPage() {
           onSelectExpandPreset={handleSelectExpandPreset}
           onApplyExpand={() => void handleRunCanvasExpand(targetImageLayer?.id)}
           onCancelExpand={handleCancelExpand}
+          autopilotReport={autopilotReport}
+          autopilotBusy={autopilotBusy}
+          autopilotLightApplied={autopilotLightApplied}
+          onRunAutopilot={() => void handleRunAutopilot()}
+          onApplyAutopilotLight={handleApplyAutopilotLight}
+          onDismissAutopilot={handleDismissAutopilot}
           onUpdateSkinSmooth={handleUpdateSkinSmooth}
           selectedMaskId={activeLocalMask?.id ?? null}
           showMaskOverlay={showMaskOverlay}
