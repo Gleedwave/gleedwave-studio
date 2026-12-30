@@ -97,15 +97,19 @@ export interface PageBackgroundVideo {
   playbackRate?: number;
 }
 
+export type CircularSealRingStyle = 'double' | 'single' | 'dashed' | 'none';
+
 export interface CircularSealBadgeConfig {
   topText: string;
   bottomText: string;
-  divider: '•' | '★';
+  divider: '•' | '★' | 'none';
   fontFamily: string;
   radius?: number;
   outerRingRadius?: number;
   innerRingRadius?: number;
   showRings?: boolean;
+  ringStyle?: CircularSealRingStyle;
+  spread?: number; // letter-spacing in em (0.06..0.42)
 }
 
 export type InterlockingMonogramFrame = 'circle' | 'diamond' | 'rule' | 'none';
@@ -788,15 +792,24 @@ function normalizeLayer(l: Record<string, unknown>): CanvasLayer {
     base.logoMarkUrl = typeof l.logoMarkUrl === 'string' ? l.logoMarkUrl : undefined;
     if (l.circularBadge && typeof l.circularBadge === 'object') {
       const cb = l.circularBadge as Record<string, unknown>;
+      const ringStyle =
+        cb.ringStyle === 'double' ||
+        cb.ringStyle === 'single' ||
+        cb.ringStyle === 'dashed' ||
+        cb.ringStyle === 'none'
+          ? cb.ringStyle
+          : undefined;
       base.circularBadge = {
         topText: typeof cb.topText === 'string' ? cb.topText : '',
         bottomText: typeof cb.bottomText === 'string' ? cb.bottomText : '',
-        divider: cb.divider === '★' ? '★' : '•',
+        divider: cb.divider === '★' ? '★' : cb.divider === 'none' ? 'none' : '•',
         fontFamily: typeof cb.fontFamily === 'string' ? cb.fontFamily : '"Cinzel", Georgia, serif',
         radius: typeof cb.radius === 'number' ? cb.radius : undefined,
         outerRingRadius: typeof cb.outerRingRadius === 'number' ? cb.outerRingRadius : undefined,
         innerRingRadius: typeof cb.innerRingRadius === 'number' ? cb.innerRingRadius : undefined,
         showRings: typeof cb.showRings === 'boolean' ? cb.showRings : undefined,
+        ringStyle,
+        spread: typeof cb.spread === 'number' ? cb.spread : undefined,
       };
     }
     if (l.interlockingMonogram && typeof l.interlockingMonogram === 'object') {

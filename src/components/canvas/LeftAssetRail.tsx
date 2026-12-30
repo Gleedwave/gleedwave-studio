@@ -34,6 +34,7 @@ import {
   Highlighter,
   Brush,
   Eraser,
+  Stamp,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import {
@@ -82,6 +83,7 @@ import {
   DRAW_COLOR_SWATCHES,
   type DrawToolState,
 } from './drawBrushEngine';
+import { LogoArcCreatorPanel } from './LogoArcCreatorPanel';
 
 export type LeftRailTab =
   | 'design'
@@ -91,6 +93,7 @@ export type LeftRailTab =
   | 'photos'
   | 'mockups'
   | 'text'
+  | 'logo-creator'
   | 'draw'
   | 'uploads'
   | 'background'
@@ -163,6 +166,10 @@ interface LeftAssetRailProps {
   drawState?: DrawToolState;
   onChangeDrawState?: (patch: Partial<DrawToolState>) => void;
   onDoneDrawing?: () => void;
+  // General Logo & Arc Creator
+  pageWidth?: number;
+  pageHeight?: number;
+  onInsertLogoLayers?: (layers: CanvasLayer[], optionalBg?: Partial<PageBackground>) => void;
 }
 
 const RAIL_TABS: { id: LeftRailTab; label: string; icon: typeof LayoutTemplate }[] = [
@@ -173,6 +180,7 @@ const RAIL_TABS: { id: LeftRailTab; label: string; icon: typeof LayoutTemplate }
   { id: 'photos', label: 'Photos', icon: ImageIcon },
   { id: 'mockups', label: 'Mockups', icon: MonitorSmartphone },
   { id: 'text', label: 'Text', icon: Type },
+  { id: 'logo-creator', label: 'Logo Maker', icon: Stamp },
   { id: 'draw', label: 'Draw', icon: Pencil },
   { id: 'uploads', label: 'Uploads', icon: Upload },
   { id: 'background', label: 'Background', icon: Palette },
@@ -310,6 +318,9 @@ export function LeftAssetRail({
   drawState = DEFAULT_DRAW_TOOL_STATE,
   onChangeDrawState,
   onDoneDrawing,
+  pageWidth = 1080,
+  pageHeight = 1080,
+  onInsertLogoLayers,
 }: LeftAssetRailProps) {
   const { collection, activeKit, selectKit } = useSharedBrandKit();
   const [tplSearch, setTplSearch] = useState('');
@@ -1498,6 +1509,16 @@ export function LeftAssetRail({
                   )}
                 </div>
               </div>
+            )}
+
+            {/* LOGO & ARC CREATOR TAB */}
+            {activeTab === 'logo-creator' && onInsertLogoLayers && (
+              <LogoArcCreatorPanel
+                pageWidth={pageWidth}
+                pageHeight={pageHeight}
+                currentBackground={background}
+                onInsertLogoLayers={onInsertLogoLayers}
+              />
             )}
           </div>
         </aside>

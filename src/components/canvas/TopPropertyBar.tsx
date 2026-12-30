@@ -712,6 +712,53 @@ export function TopPropertyBar({
                 </div>
               )}
 
+              {/* Inline editable Circular Seal quick controls (Arc Font pill + Divider toggle) */}
+              {single.circularBadge && (
+                <>
+                  <button
+                    id="canvas-seal-font-pill"
+                    type="button"
+                    className="cnv-font-pill-btn"
+                    title="Browse Google Fonts for Circular Seal"
+                    onClick={() => onOpenFontsBrowser?.()}
+                  >
+                    <span
+                      className="cnv-font-pill-label"
+                      style={{ fontFamily: single.circularBadge.fontFamily }}
+                    >
+                      {extractPrimaryFontFamily(single.circularBadge.fontFamily) || 'Cinzel'}
+                    </span>
+                    <ChevronDown size={12} className="cnv-font-pill-caret" />
+                  </button>
+                  <div className="cnv-top-divider-group" role="group" aria-label="Seal divider">
+                    {(
+                      [
+                        ['•', '•'],
+                        ['★', '★'],
+                        ['none', 'None'],
+                      ] as const
+                    ).map(([val, label]) => (
+                      <button
+                        key={val}
+                        type="button"
+                        className={`cnv-top-divider-btn${single.circularBadge!.divider === val ? ' active' : ''}`}
+                        title={`Divider: ${label}`}
+                        onClick={() =>
+                          onUpdateSelected({
+                            circularBadge: {
+                              ...single.circularBadge!,
+                              divider: val,
+                            },
+                          })
+                        }
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+
               {/* Inline editable Monogram Letters when an interlocking monogram is selected */}
               {single.interlockingMonogram && (
                 <div className="cnv-prop-monogram-inputs" title="Edit monogram letters">

@@ -2777,6 +2777,20 @@ export default function CanvasPage() {
           drawState={drawState}
           onChangeDrawState={(patch) => setDrawState((prev) => ({ ...prev, ...patch }))}
           onDoneDrawing={() => setLeftTab('design')}
+          pageWidth={activePage.width}
+          pageHeight={activePage.height}
+          onInsertLogoLayers={(newLayers, optionalBg) => {
+            updateActivePage((p) => ({
+              ...p,
+              ...(optionalBg ? { background: { ...p.background, ...optionalBg } } : {}),
+              layers: [...p.layers, ...newLayers],
+            }));
+            if (newLayers[0]) {
+              setSelectedIds([newLayers[0].id]);
+              setRightPanelOverride('auto');
+            }
+            showToast(`Added ${newLayers[0]?.name || 'Logo'} to canvas`);
+          }}
         />
 
         {/* Right Canvas Column: Contextual Property Bar directly above Artboard Stage & Bottom Bar */}

@@ -186,20 +186,22 @@ export function buildCircularSealBadgeSvg(
   uid = 'seal',
 ): string {
   const safeUid = uid.replace(/[^a-zA-Z0-9_-]/g, '') || 'seal';
-  const radius = config.radius ?? 402;
+  const radius = Math.max(280, Math.min(445, config.radius ?? 402));
   const cx = 500;
   const cy = 500;
-  const outerRingR = config.outerRingRadius ?? 470;
-  const innerRingR = config.innerRingRadius ?? 334;
-  const showRings = config.showRings !== false;
-  const divider = config.divider === '★' ? '★' : '•';
+  const outerRingR = config.outerRingRadius ?? Math.min(486, radius + 68);
+  const innerRingR = config.innerRingRadius ?? Math.max(210, radius - 68);
+  const ringStyle =
+    config.ringStyle ?? (config.showRings === false ? 'none' : 'double');
+  const divider =
+    config.divider === '★' ? '★' : config.divider === 'none' ? 'none' : '•';
   const fontFamily = config.fontFamily || '"Cinzel", "Playfair Display", Georgia, serif';
 
   const topText = (config.topText || '').trim().toUpperCase();
   const bottomText = (config.bottomText || '').trim().toUpperCase();
 
-  const topTrackingEm = 0.24;
-  const bottomTrackingEm = 0.28;
+  const topTrackingEm = Math.max(0.04, Math.min(0.45, config.spread ?? 0.24));
+  const bottomTrackingEm = Math.min(0.48, topTrackingEm + 0.04);
   const topFontSize = computeCircularBadgeFontSize(topText, radius, 54, 24, topTrackingEm);
   const bottomFontSize = computeCircularBadgeFontSize(bottomText, radius, 38, 20, bottomTrackingEm);
 
@@ -211,11 +213,21 @@ export function buildCircularSealBadgeSvg(
 
   const dividerSize = divider === '★' ? 30 : 34;
 
-  const ringsMarkup = showRings
-    ? `<circle cx="${cx}" cy="${cy}" r="${outerRingR}" fill="none" stroke="currentColor" stroke-width="5" />` +
+  let ringsMarkup = '';
+  if (ringStyle === 'double') {
+    ringsMarkup =
+      `<circle cx="${cx}" cy="${cy}" r="${outerRingR}" fill="none" stroke="currentColor" stroke-width="5" />` +
       `<circle cx="${cx}" cy="${cy}" r="${outerRingR - 14}" fill="none" stroke="currentColor" stroke-width="1.75" opacity="0.6" />` +
-      `<circle cx="${cx}" cy="${cy}" r="${innerRingR}" fill="none" stroke="currentColor" stroke-width="2.5" opacity="0.85" />`
-    : '';
+      `<circle cx="${cx}" cy="${cy}" r="${innerRingR}" fill="none" stroke="currentColor" stroke-width="2.5" opacity="0.85" />`;
+  } else if (ringStyle === 'single') {
+    ringsMarkup =
+      `<circle cx="${cx}" cy="${cy}" r="${outerRingR}" fill="none" stroke="currentColor" stroke-width="3.5" />` +
+      `<circle cx="${cx}" cy="${cy}" r="${innerRingR}" fill="none" stroke="currentColor" stroke-width="2" opacity="0.7" />`;
+  } else if (ringStyle === 'dashed') {
+    ringsMarkup =
+      `<circle cx="${cx}" cy="${cy}" r="${outerRingR}" fill="none" stroke="currentColor" stroke-width="4" stroke-dasharray="7 12" stroke-linecap="round" />` +
+      `<circle cx="${cx}" cy="${cy}" r="${innerRingR}" fill="none" stroke="currentColor" stroke-width="2" opacity="0.75" />`;
+  }
 
   const topTextMarkup = topText
     ? `<text fill="currentColor" font-family="${escapeXmlText(fontFamily)}" font-size="${topFontSize}" font-weight="600" letter-spacing="${(topFontSize * topTrackingEm).toFixed(1)}" dominant-baseline="central"><textPath href="#top-${safeUid}" startOffset="50%" text-anchor="middle">${escapeXmlText(topText)}</textPath></text>`
@@ -226,8 +238,10 @@ export function buildCircularSealBadgeSvg(
     : '';
 
   const dividersMarkup =
-    `<text x="${cx - radius}" y="${cy}" fill="currentColor" font-family="Georgia, serif" font-size="${dividerSize}" text-anchor="middle" dominant-baseline="central">${divider}</text>` +
-    `<text x="${cx + radius}" y="${cy}" fill="currentColor" font-family="Georgia, serif" font-size="${dividerSize}" text-anchor="middle" dominant-baseline="central">${divider}</text>`;
+    divider === 'none'
+      ? ''
+      : `<text x="${cx - radius}" y="${cy}" fill="currentColor" font-family="Georgia, serif" font-size="${dividerSize}" text-anchor="middle" dominant-baseline="central">${divider}</text>` +
+        `<text x="${cx + radius}" y="${cy}" fill="currentColor" font-family="Georgia, serif" font-size="${dividerSize}" text-anchor="middle" dominant-baseline="central">${divider}</text>`;
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" fill="currentColor"><defs><path id="top-${safeUid}" d="${topPathD}" /><path id="bot-${safeUid}" d="${bottomPathD}" /></defs>${ringsMarkup}${topTextMarkup}${bottomTextMarkup}${dividersMarkup}</svg>`;
 }

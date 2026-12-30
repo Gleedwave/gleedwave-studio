@@ -4394,3 +4394,258 @@
 .cnv-draw-overlay.eraser {
   cursor: cell;
 }
+
+/* ===== DARK SWAP MARK TILES FIX + CIRCULAR SEAL & LOGO CREATOR STYLES ===== */
+
+.cnv-qf-marks-grid,
+.cnv-qf-mark-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.cnv-qf-mark-tile,
+.cnv-qf-mark-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 9px 6px 8px;
+  border-radius: 9px;
+  border: 1px solid #2e3545;
+  background: #18181b;
+  color: #f1f5f9;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, transform 120ms ease;
+  min-width: 0;
+}
+
+.cnv-qf-mark-tile:hover,
+.cnv-qf-mark-btn:hover {
+  background: #272e3e;
+  border-color: #4b5563;
+}
+
+.cnv-qf-mark-tile.active,
+.cnv-qf-mark-btn.active {
+  background: rgba(79, 70, 229, 0.22);
+  border-color: #818cf8;
+  box-shadow: 0 0 0 1px rgba(129, 140, 248, 0.45);
+}
+
+.cnv-qf-mark-tile.busy {
+  opacity: 0.65;
+}
+
+.cnv-qf-mark-svg-box {
+  width: 34px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #f1f5f9;
+  flex-shrink: 0;
+}
+
+.cnv-qf-mark-name,
+.cnv-qf-mark-label {
+  display: block;
+  width: 100%;
+  font-size: 10px;
+  line-height: 1.2;
+  color: #cbd5e1;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Circular Seal Inspector & Top Bar Quick Controls */
+.cnv-seal-pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.cnv-seal-pill-row .cnv-qf-cat-pill {
+  flex: 1;
+  min-width: 52px;
+  text-align: center;
+}
+
+.cnv-top-divider-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: rgba(15, 23, 42, 0.62);
+}
+
+.cnv-top-divider-btn {
+  min-width: 24px;
+  height: 24px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: #cbd5e1;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cnv-top-divider-btn:hover {
+  background: rgba(51, 65, 85, 0.7);
+  color: #f8fafc;
+}
+
+.cnv-top-divider-btn.active {
+  background: #4f46e5;
+  color: #ffffff;
+}
+
+/* Logo & Arc Creator Left Panel */
+.cnv-logo-creator-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cnv-logo-layout-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.cnv-logo-layout-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 8px 9px;
+  border-radius: 8px;
+  border: 1px solid #2e3545;
+  background: #18181b;
+  color: #f1f5f9;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.cnv-logo-layout-card:hover {
+  background: #272e3e;
+  border-color: #4b5563;
+}
+
+.cnv-logo-layout-card.active {
+  background: rgba(79, 70, 229, 0.22);
+  border-color: #818cf8;
+}
+
+.cnv-logo-layout-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #f8fafc;
+}
+
+.cnv-logo-layout-sub {
+  font-size: 10px;
+  color: #94a3b8;
+  line-height: 1.2;
+}
+
+.cnv-logo-palette-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.cnv-logo-palette-btn {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid #2e3545;
+  background: #18181b;
+  color: #e2e8f0;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.cnv-logo-palette-btn.active {
+  border-color: #818cf8;
+  background: rgba(79, 70, 229, 0.22);
+}
+
+.cnv-logo-palette-chips {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.cnv-logo-palette-chips span {
+  width: 13px;
+  height: 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+}
+
+.cnv-logo-palette-chips span + span {
+  margin-left: -4px;
+}
+
+.cnv-logo-creator-mini-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+  max-height: 170px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.cnv-logo-creator-mini-tile {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 40px;
+  border-radius: 7px;
+  border: 1px solid #2e3545;
+  background: #18181b;
+  color: #f1f5f9;
+  cursor: pointer;
+  padding: 4px;
+}
+
+.cnv-logo-creator-mini-tile:hover {
+  background: #272e3e;
+}
+
+.cnv-logo-creator-mini-tile.active {
+  background: rgba(79, 70, 229, 0.24);
+  border-color: #818cf8;
+}
+
+.cnv-logo-creator-submit {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid #6366f1;
+  background: #4f46e5;
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.cnv-logo-creator-submit:hover {
+  background: #4338ca;
+}

@@ -206,16 +206,18 @@ export function RightContextInspector({
   const [activeMarkCategory, setActiveMarkCategory] = useState<LogoMarkCategory>(
     LOGO_MARK_CATEGORIES[0],
   );
+  const isCircularSeal = Boolean(layer.circularBadge);
   const [markQuery, setMarkQuery] = useState('');
   const [swappingMarkId, setSwappingMarkId] = useState<string | null>(null);
   const [letterFontMode, setLetterFontMode] = useState(false);
 
-  // Reset letterFontMode if layer stops being an editableLetterMark
+  // Reset letterFontMode if layer stops being an editableLetterMark or circularBadge
   useEffect(() => {
-    if (!layer.editableLetterMark) setLetterFontMode(false);
-  }, [layer.id, layer.editableLetterMark]);
+    if (!layer.editableLetterMark && !layer.circularBadge) setLetterFontMode(false);
+  }, [layer.id, layer.editableLetterMark, layer.circularBadge]);
 
-  const showFontsBrowser = isText || (Boolean(layer.editableLetterMark) && letterFontMode);
+  const showFontsBrowser =
+    isText || ((Boolean(layer.editableLetterMark) || isCircularSeal) && letterFontMode);
 
   // Focus search input when triggered from TopPropertyBar ("Font Name" pill or "Swap Mark" button)
   useEffect(() => {
@@ -223,11 +225,13 @@ export function RightContextInspector({
     if (showFontsBrowser) {
       fontSearchInputRef.current?.focus();
       fontSearchInputRef.current?.select();
+    } else if (isCircularSeal) {
+      setLetterFontMode(true);
     } else if (isIconOrShape) {
       markSearchInputRef.current?.focus();
       markSearchInputRef.current?.select();
     }
-  }, [focusSearchSeq, showFontsBrowser, isIconOrShape]);
+  }, [focusSearchSeq, showFontsBrowser, isCircularSeal, isIconOrShape]);
 
   // Lazy-load full Google Fonts catalog (1,961+ fonts) when Fonts Browser is shown
   useEffect(() => {
@@ -323,6 +327,24 @@ export function RightContextInspector({
 
   const handleSelectFont = useCallback(
     async (entry: CuratedFontEntry) => {
+      if (layer.circularBadge) {
+        onUpdateLayer(layer.id, {
+          circularBadge: {
+            ...layer.circularBadge,
+            fontFamily: entry.cssStack,
+          },
+        });
+        await ensureFontLoaded(entry.family, 600);
+        if (typeof document !== 'undefined' && 'fonts' in document) {
+          try {
+            await document.fonts.load(`600 48px "${entry.family}"`);
+          } catch {
+            // non-blocking
+          }
+        }
+        setFontsLoadedTick((t) => t + 1);
+        return;
+      }
       if (layer.editableLetterMark) {
         const nextConfig = {
           ...layer.editableLetterMark,
@@ -483,14 +505,14 @@ export function RightContextInspector({
       {/* ==================== FULL CANVA-STYLE FONTS BROWSER ==================== */}
       {showFontsBrowser && (
         <div className="cnv-ctx-browser-body" data-testid="ctx-font-picker-section">
-          {layer.editableLetterMark && letterFontMode && (
+          {(layer.editableLetterMark || isCircularSeal) && letterFontMode && (
             <div style={{ padding: '8px 12px 0' }}>
               <button
                 type="button"
                 className="cnv-qf-cat-pill"
                 onClick={() => setLetterFontMode(false)}
               >
-                ← Back to Swap Mark
+                ← Back to {isCircularSeal ? 'Circular Seal' : 'Swap Mark'}
               </button>
             </div>
           )}
@@ -531,9 +553,11 @@ export function RightContextInspector({
                   : `${filteredFonts.length.toLocaleString()} fonts`}
               </span>
               <span className="cnv-ctx-meta">
-                {layer.editableLetterMark
-                  ? extractPrimaryFontFamily(layer.editableLetterMark.fontFamily) || 'Playfair Display'
-                  : activeFontFamily}
+                {layer.circularBadge
+                  ? extractPrimaryFontFamily(layer.circularBadge.fontFamily) || 'Cinzel'
+                  : layer.editableLetterMark
+                    ? extractPrimaryFontFamily(layer.editableLetterMark.fontFamily) || 'Playfair Display'
+                    : activeFontFamily}
               </span>
             </div>
           </div>
@@ -551,9 +575,11 @@ export function RightContextInspector({
               </div>
             ) : (
               visibleFonts.map((entry) => {
-                const currentFam = layer.editableLetterMark
-                  ? extractPrimaryFontFamily(layer.editableLetterMark.fontFamily) || 'Playfair Display'
-                  : activeFontFamily;
+                const currentFam = layer.circularBadge
+                  ? extractPrimaryFontFamily(layer.circularBadge.fontFamily) || 'Cinzel'
+                  : layer.editableLetterMark
+                    ? extractPrimaryFontFamily(layer.editableLetterMark.fontFamily) || 'Playfair Display'
+                    : activeFontFamily;
                 return (
                   <LazyFontRow
                     key={entry.id}
@@ -583,9 +609,175 @@ export function RightContextInspector({
         </div>
       )}
 
-      {/* ==================== ICON / SWAP MARK BROWSER ==================== */}
+      {/* ==================== ICON / CIRCULAR SEAL / SWAP MARK BROWSER ==================== */}
       {isIconOrShape && !showFontsBrowser && (
         <div className="cnv-si-scroll">
+          {layer.circularBadge && (() => {
+            const cb = layer.circularBadge;
+            const activeRingStyle = cb.ringStyle ?? (cb.showRings === false ? 'none' : 'double');
+            const activeRadius = Math.round(cb.radius ?? 402);
+            const activeSpread = Number((cb.spread ?? 0.24).toFixed(2));
+            const patchSeal = (patch: Partial<typeof cb>) => {
+              onUpdateLayer(layer.id, {
+                circularBadge: { ...cb, ...patch },
+              });
+            };
+            return (
+              <section className="cnv-si-section" data-testid="ctx-circular-seal-section">
+                <div className="cnv-si-sec-head">
+                  <span>Circular Seal Text</span>
+                  <span className="cnv-ctx-meta">Live Arc</span>
+                </div>
+
+                <label className="cnv-si-label" htmlFor="ctx-seal-top-input">
+                  Top Arc Text
+                </label>
+                <input
+                  id="ctx-seal-top-input"
+                  type="text"
+                  className="cnv-si-input"
+                  value={cb.topText}
+                  placeholder="BRAND NAME"
+                  onChange={(e) => patchSeal({ topText: e.target.value })}
+                />
+
+                <label className="cnv-si-label" htmlFor="ctx-seal-bottom-input" style={{ marginTop: 8 }}>
+                  Bottom Arc Text
+                </label>
+                <input
+                  id="ctx-seal-bottom-input"
+                  type="text"
+                  className="cnv-si-input"
+                  value={cb.bottomText}
+                  placeholder="TAGLINE • EST 2026"
+                  onChange={(e) => patchSeal({ bottomText: e.target.value })}
+                />
+
+                <div className="cnv-si-label" style={{ marginTop: 10 }}>
+                  Divider
+                </div>
+                <div className="cnv-seal-pill-row" role="radiogroup" aria-label="Seal divider">
+                  {(
+                    [
+                      ['•', '• Dot'],
+                      ['★', '★ Star'],
+                      ['none', 'None'],
+                    ] as const
+                  ).map(([val, label]) => (
+                    <button
+                      key={val}
+                      id={`ctx-seal-divider-${val === '•' ? 'dot' : val === '★' ? 'star' : 'none'}`}
+                      type="button"
+                      className={`cnv-qf-cat-pill${cb.divider === val ? ' active' : ''}`}
+                      onClick={() => patchSeal({ divider: val })}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="cnv-si-label" style={{ marginTop: 10 }}>
+                  Ring Style
+                </div>
+                <div className="cnv-seal-pill-row" role="radiogroup" aria-label="Seal ring style">
+                  {(
+                    [
+                      ['double', 'Double'],
+                      ['single', 'Single'],
+                      ['dashed', 'Dashed'],
+                      ['none', 'No Ring'],
+                    ] as const
+                  ).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      className={`cnv-qf-cat-pill${activeRingStyle === val ? ' active' : ''}`}
+                      onClick={() =>
+                        patchSeal({ ringStyle: val, showRings: val !== 'none' })
+                      }
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                <label className="cnv-slider-row" style={{ marginTop: 10 }}>
+                  <div className="cnv-slider-head">
+                    <span>Arc Radius</span>
+                    <span className="mono">{activeRadius}</span>
+                  </div>
+                  <input
+                    id="ctx-seal-radius-slider"
+                    type="range"
+                    min={300}
+                    max={440}
+                    step={2}
+                    value={activeRadius}
+                    onChange={(e) => {
+                      const nextR = Number(e.target.value);
+                      patchSeal({
+                        radius: nextR,
+                        outerRingRadius: Math.min(486, nextR + 68),
+                        innerRingRadius: Math.max(210, nextR - 68),
+                      });
+                    }}
+                  />
+                </label>
+
+                <label className="cnv-slider-row" style={{ marginTop: 8 }}>
+                  <div className="cnv-slider-head">
+                    <span>Curve / Spread</span>
+                    <span className="mono">{activeSpread.toFixed(2)}em</span>
+                  </div>
+                  <input
+                    id="ctx-seal-spread-slider"
+                    type="range"
+                    min={0.06}
+                    max={0.42}
+                    step={0.02}
+                    value={activeSpread}
+                    onChange={(e) => patchSeal({ spread: Number(e.target.value) })}
+                  />
+                </label>
+
+                <div className="cnv-ctx-dim-grid" style={{ marginTop: 10 }}>
+                  <div>
+                    <span className="cnv-si-label">Arc Font</span>
+                    <button
+                      id="ctx-seal-font-btn"
+                      type="button"
+                      className="cnv-qf-cat-pill"
+                      style={{
+                        width: '100%',
+                        height: 32,
+                        textAlign: 'left',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                      onClick={() => setLetterFontMode(true)}
+                    >
+                      {extractPrimaryFontFamily(cb.fontFamily) || 'Cinzel'}
+                    </button>
+                  </div>
+                  <div>
+                    <label className="cnv-si-label" htmlFor="ctx-seal-color-input">
+                      Color
+                    </label>
+                    <input
+                      id="ctx-seal-color-input"
+                      type="color"
+                      className="cnv-si-input"
+                      style={{ padding: 2, height: 32 }}
+                      value={layer.fill && layer.fill !== 'transparent' ? layer.fill : '#1f3a2e'}
+                      onChange={(e) => onUpdateLayer(layer.id, { fill: e.target.value })}
+                    />
+                  </div>
+                </div>
+              </section>
+            );
+          })()}
+
           {layer.editableLetterMark && (
             <section className="cnv-si-section" data-testid="ctx-editable-letter-section">
               <div className="cnv-si-sec-head">
