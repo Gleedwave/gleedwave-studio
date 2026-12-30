@@ -80,6 +80,13 @@ import {
   PHOTO_STARTER_LIBRARY,
   type PhotoLibraryItem,
 } from '../../photo/photoLibrary';
+import {
+  BACKDROP_GRADIENT_PRESETS,
+  BACKDROP_SCENIC_PRESETS,
+  BACKDROP_SOLID_PRESETS,
+  SKY_CATEGORIES,
+  type SkyCategory,
+} from '../../features/photo/photoBackdropsAndSkies';
 import { SKY_PRESETS, type SkyPreset } from '../../utils/photoAiSegmentation';
 import { computeAutoWhiteBalanceFromSource } from './colorEngine';
 import { getColorGradingProcessor, loadHtmlImage } from './renderPipeline';
@@ -141,14 +148,19 @@ function LazyFilmstripThumb({
 }) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const [resolvedUrl, setResolvedUrl] = useState<string>(thumbUrl);
+  const [imgFailed, setImgFailed] = useState(false);
   const ownedBlobRef = useRef<string | null>(null);
 
   useEffect(() => {
+    setImgFailed(false);
     if (thumbUrl) {
       setResolvedUrl(thumbUrl);
       return;
     }
-    if (!sourceFile) return;
+    if (!sourceFile) {
+      setResolvedUrl('');
+      return;
+    }
 
     let cancelled = false;
     const node = wrapRef.current;
@@ -162,10 +174,11 @@ function LazyFilmstripThumb({
           }
           if (ownedBlobRef.current) revokeManagedBlobUrl(ownedBlobRef.current);
           ownedBlobRef.current = nextUrl;
+          setImgFailed(false);
           setResolvedUrl(nextUrl);
         })
         .catch(() => {
-          // Ignore unreadable thumbnail
+          if (!cancelled) setImgFailed(true);
         });
     };
 
@@ -202,18 +215,28 @@ function LazyFilmstripThumb({
   }, []);
 
   return (
-    <div ref={wrapRef} className="dp-film-thumb-inner" style={{ width: '100%', height: '100%' }}>
-      {resolvedUrl ? (
+    <div
+      ref={wrapRef}
+      className="dp-film-thumb-inner"
+      title={alt}
+      aria-label={alt}
+      style={{ width: '100%', height: '100%' }}
+    >
+      {resolvedUrl && !imgFailed ? (
         <img
           src={resolvedUrl}
-          alt={alt}
+          alt=""
+          crossOrigin={/^https?:\/\//i.test(resolvedUrl) ? 'anonymous' : undefined}
           loading="lazy"
           decoding="async"
           className="dp-film-thumb"
           draggable={false}
+          onError={() => setImgFailed(true)}
         />
       ) : (
-        <div className="dp-film-thumb" style={{ background: '#17171c' }} />
+        <div className="dp-film-thumb-placeholder" aria-hidden="true">
+          <ImageIcon size={16} strokeWidth={1.6} />
+        </div>
       )}
     </div>
   );
@@ -524,6 +547,8 @@ export function DesktopPhotoWorkspace({
   targetImageLayer,
   skyLayer,
   transparentBackground,
+  backgroundColor,
+  backgroundGradient,
   onSelectLayer,
   onToggleLayerVisibility,
   onDeleteLayer,
@@ -605,6 +630,7 @@ export function DesktopPhotoWorkspace({
   onRemoveLayerMask,
   onReplaceBackdrop,
   onSelectSkyPreset,
+  onUploadCustomSky,
   onRemoveSkyLayer,
   libraryViewMode,
   onChangeLibraryViewMode,
@@ -638,6 +664,39 @@ export function DesktopPhotoWorkspace({
   const [upscaleRowOpen, setUpscaleRowOpen] = useState(false);
   const [bgRemoveRowOpen, setBgRemoveRowOpen] = useState(false);
   const [skyReplaceRowOpen, setSkyReplaceRowOpen] = useState(false);
+  const [skyCategory, setSkyCategory] = useState<'all' | SkyCategory>('all');
+  const [customBgColor, setCustomBgColor] = useState('#3b82f6');
+  const customBgInputRef = useRef<HTMLInputElement | null>(null);
+  const customSkyInputRef = useRef<HTMLInputElement | null>(null);
+
+  const filteredSkyPresets = useMemo(
+    () =>
+      skyCategory === 'all'
+        ? SKY_PRESETS
+        : SKY_PRESETS.filter((preset) => preset.category === skyCategory),
+    [skyCategory],
+  );
+
+  const handleCustomBackdropFile = useCallback(
+    (e: ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      const url = URL.createObjectURL(file);
+      onReplaceBackdrop('stock', { stockUrl: url, stockTitle: file.name });
+    },
+    [onReplaceBackdrop],
+  );
+
+  const handleCustomSkyFile = useCallback(
+    (e: ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      onUploadCustomSky(file);
+    },
+    [onUploadCustomSky],
+  );
 
   // Left flyout accordion states
   const [presetSearch, setPresetSearch] = useState('');
@@ -1301,7 +1360,7 @@ export function DesktopPhotoWorkspace({
               <button
                 id="photo-tool-select"
                 type="button"
-                className={`dp-rail-btn ${activeTool === 'select' && !cropRect && !expandActive && !leftFlyout ? 'active' : ''}`}
+                className={`dp-rail-btn dp-tone-select ${activeTool === 'select' && !cropRect && !expandActive && !leftFlyout ? 'active' : ''}`}
                 onClick={() => {
                   if (cropRect) onCancelCrop();
                   if (expandActive) onCancelExpand?.();
@@ -1317,7 +1376,7 @@ export function DesktopPhotoWorkspace({
               <button
                 id="photo-tool-smart-select"
                 type="button"
-                className={`dp-rail-btn ${activeTool === 'spot-heal' && objectRemovalMode === 'click' ? 'active' : ''}`}
+                className={`dp-rail-btn dp-tone-select ${activeTool === 'spot-heal' && objectRemovalMode === 'click' ? 'active' : ''}`}
                 onClick={() => {
                   if (cropRect) onCancelCrop();
                   if (expandActive) onCancelExpand?.();
@@ -1335,7 +1394,7 @@ export function DesktopPhotoWorkspace({
               <button
                 id="photo-tool-mask-select"
                 type="button"
-                className={`dp-rail-btn ${leftFlyout === 'layers' && showMaskOverlay ? 'active' : ''}`}
+                className={`dp-rail-btn dp-tone-select ${leftFlyout === 'layers' && showMaskOverlay ? 'active' : ''}`}
                 onClick={() => toggleLeftFlyout('layers')}
                 title="Marquee / Mask Select"
                 aria-label="Mask Select"
@@ -1349,7 +1408,7 @@ export function DesktopPhotoWorkspace({
               <button
                 id="photo-tool-crop"
                 type="button"
-                className={`dp-rail-btn ${cropRect || leftFlyout === 'crop' ? 'active' : ''}`}
+                className={`dp-rail-btn dp-tone-crop ${cropRect || leftFlyout === 'crop' ? 'active' : ''}`}
                 onClick={() => {
                   if (expandActive) onCancelExpand?.();
                   if (cropRect) {
@@ -1369,7 +1428,7 @@ export function DesktopPhotoWorkspace({
               <button
                 id="photo-tool-bg-extend"
                 type="button"
-                className={`dp-rail-btn ${expandActive ? 'active' : ''}`}
+                className={`dp-rail-btn dp-tone-crop ${expandActive ? 'active' : ''}`}
                 onClick={() => {
                   if (cropRect) onCancelCrop();
                   setLeftFlyout(null);
@@ -1388,7 +1447,7 @@ export function DesktopPhotoWorkspace({
               <button
                 id="photo-tool-eyedropper"
                 type="button"
-                className={`dp-rail-btn ${activeTool === 'wb-eyedropper' || activeTool === 'lens-focus-picker' ? 'active' : ''}`}
+                className={`dp-rail-btn dp-tone-ai ${activeTool === 'wb-eyedropper' || activeTool === 'lens-focus-picker' ? 'active' : ''}`}
                 onClick={() => {
                   if (cropRect) onCancelCrop();
                   if (lensBlur.enabled) {
@@ -1411,7 +1470,7 @@ export function DesktopPhotoWorkspace({
               <button
                 id="photo-tool-object-brush"
                 type="button"
-                className={`dp-rail-btn ${activeTool === 'spot-heal' && objectRemovalMode === 'brush' ? 'active' : ''}`}
+                className={`dp-rail-btn dp-tone-retouch ${activeTool === 'spot-heal' && objectRemovalMode === 'brush' ? 'active' : ''}`}
                 onClick={() => {
                   if (cropRect) onCancelCrop();
                   if (expandActive) onCancelExpand?.();
@@ -1429,7 +1488,7 @@ export function DesktopPhotoWorkspace({
               <button
                 id="photo-tool-skin-smooth"
                 type="button"
-                className={`dp-rail-btn ${leftFlyout === 'skin-smooth' || skinSmooth.enabled ? 'active' : ''}`}
+                className={`dp-rail-btn dp-tone-retouch ${leftFlyout === 'skin-smooth' || skinSmooth.enabled ? 'active' : ''}`}
                 onClick={() => toggleLeftFlyout('skin-smooth')}
                 title="Smooth Skin Retouch"
                 aria-label="Smooth Skin Retouch"
@@ -1440,7 +1499,7 @@ export function DesktopPhotoWorkspace({
               <button
                 id="photo-tool-clone"
                 type="button"
-                className={`dp-rail-btn ${activeTool === 'clone-stamp' || leftFlyout === 'clone' ? 'active' : ''}`}
+                className={`dp-rail-btn dp-tone-retouch ${activeTool === 'clone-stamp' || leftFlyout === 'clone' ? 'active' : ''}`}
                 onClick={() => {
                   if (cropRect) onCancelCrop();
                   if (activeTool === 'clone-stamp' && leftFlyout === 'clone') {
@@ -1460,7 +1519,7 @@ export function DesktopPhotoWorkspace({
               <button
                 id="photo-tool-mask-brush"
                 type="button"
-                className={`dp-rail-btn ${activeTool === 'mask-brush' ? 'active' : ''}`}
+                className={`dp-rail-btn dp-tone-retouch ${activeTool === 'mask-brush' ? 'active' : ''}`}
                 onClick={() => {
                   if (cropRect) onCancelCrop();
                   setLeftFlyout('layers');
@@ -1482,7 +1541,7 @@ export function DesktopPhotoWorkspace({
               <button
                 id="photo-tool-light-color"
                 type="button"
-                className={`dp-rail-btn ${leftFlyout === 'light-color' ? 'active' : ''}`}
+                className={`dp-rail-btn dp-tone-adjust ${leftFlyout === 'light-color' ? 'active' : ''}`}
                 onClick={() => toggleLeftFlyout('light-color')}
                 title="Light & Color Sliders"
                 aria-label="Light and Color"
@@ -1494,7 +1553,7 @@ export function DesktopPhotoWorkspace({
               <button
                 id="photo-tool-effects"
                 type="button"
-                className={`dp-rail-btn ${leftFlyout === 'effects-detail' ? 'active' : ''}`}
+                className={`dp-rail-btn dp-tone-adjust ${leftFlyout === 'effects-detail' ? 'active' : ''}`}
                 onClick={() => toggleLeftFlyout('effects-detail')}
                 title="Effects & Detail"
                 aria-label="Effects and Detail"
@@ -1506,7 +1565,7 @@ export function DesktopPhotoWorkspace({
               <button
                 id="photo-tool-presets"
                 type="button"
-                className={`dp-rail-btn ${leftFlyout === 'presets' ? 'active' : ''}`}
+                className={`dp-rail-btn dp-tone-adjust ${leftFlyout === 'presets' ? 'active' : ''}`}
                 onClick={() => toggleLeftFlyout('presets')}
                 title="Presets & LUTs"
                 aria-label="Presets"
@@ -1518,7 +1577,7 @@ export function DesktopPhotoWorkspace({
               <button
                 id="photo-tool-layers"
                 type="button"
-                className={`dp-rail-btn ${leftFlyout === 'layers' ? 'active' : ''}`}
+                className={`dp-rail-btn dp-tone-layers ${leftFlyout === 'layers' ? 'active' : ''}`}
                 onClick={() => toggleLeftFlyout('layers')}
                 title="Layers & Nested Masks"
                 aria-label="Layers and Masks"
@@ -2981,7 +3040,7 @@ export function DesktopPhotoWorkspace({
                         }
                         data-testid="desktop-autopilot-btn"
                       >
-                        <Sparkles size={13} className="dp-topaz-icon" />
+                        <Sparkles size={13} className="dp-topaz-icon dp-icon-ai" />
                         <span>Autopilot</span>
                       </button>
                       <button
@@ -3076,7 +3135,7 @@ export function DesktopPhotoWorkspace({
                           className="dp-topaz-row-label"
                           onClick={() => setUpscaleRowOpen((v) => !v)}
                         >
-                          <ArrowUpRight size={13} className="dp-topaz-icon" />
+                          <ArrowUpRight size={13} className="dp-topaz-icon dp-icon-ai" />
                           <span>Upscale</span>
                         </button>
                         <button
@@ -3163,7 +3222,7 @@ export function DesktopPhotoWorkspace({
                             onSelectTool(activeTool === 'spot-heal' ? 'select' : 'spot-heal')
                           }
                         >
-                          <Wand2 size={13} className="dp-topaz-icon" />
+                          <Wand2 size={13} className="dp-topaz-icon dp-icon-retouch" />
                           <span>Object Remove</span>
                         </button>
                         <button
@@ -3288,7 +3347,7 @@ export function DesktopPhotoWorkspace({
                           disabled={!targetImageLayer || lensBlurBusy}
                           onClick={() => onToggleLensBlur(!lensBlur.enabled)}
                         >
-                          <Aperture size={13} className="dp-topaz-icon" />
+                          <Aperture size={13} className="dp-topaz-icon dp-icon-adjust" />
                           <span>Lens Blur</span>
                         </button>
                         <button
@@ -3429,7 +3488,7 @@ export function DesktopPhotoWorkspace({
                           disabled={expandBusy || !targetImageLayer}
                           onClick={() => onToggleExpand(!expandActive)}
                         >
-                          <Maximize2 size={13} className="dp-topaz-icon" />
+                          <Maximize2 size={13} className="dp-topaz-icon dp-icon-crop" />
                           <span>Background Extend</span>
                         </button>
                         <button
@@ -3507,7 +3566,7 @@ export function DesktopPhotoWorkspace({
                   const isOpen = bgRemoveRowOpen || Boolean(bgRemovalStatus);
                   return (
                     <div
-                      className={`dp-topaz-row ${isOpen ? 'expanded' : ''}`}
+                      className={`dp-topaz-row dp-topaz-tone-retouch ${isOpen ? 'expanded' : ''}`}
                       data-testid="topaz-row-bg-remove"
                     >
                       <div className="dp-topaz-row-head">
@@ -3516,7 +3575,7 @@ export function DesktopPhotoWorkspace({
                           className="dp-topaz-row-label"
                           onClick={() => setBgRemoveRowOpen((v) => !v)}
                         >
-                          <Scissors size={13} className="dp-topaz-icon" />
+                          <Scissors size={13} className="dp-topaz-icon dp-icon-retouch" />
                           <span>Background Remove</span>
                         </button>
                         <button
@@ -3530,7 +3589,7 @@ export function DesktopPhotoWorkspace({
                         />
                       </div>
                       {isOpen && (
-                        <div className="dp-topaz-row-body">
+                        <div className="dp-topaz-row-body" data-testid="desktop-bg-remove-card">
                           <div className="dp-pill-group full">
                             <button
                               type="button"
@@ -3550,32 +3609,129 @@ export function DesktopPhotoWorkspace({
                               </button>
                             )}
                           </div>
-                          <div className="dp-pill-group full">
-                            <button
-                              type="button"
-                              className={`dp-pill-btn ${transparentBackground ? 'active' : ''}`}
-                              onClick={() => onReplaceBackdrop('transparent')}
-                            >
-                              Transparent
-                            </button>
-                            <button
-                              type="button"
-                              className="dp-pill-btn"
-                              onClick={() => onReplaceBackdrop('solid', { color: '#ffffff' })}
-                            >
-                              White
-                            </button>
-                            <button
-                              type="button"
-                              className="dp-pill-btn"
-                              onClick={() => onReplaceBackdrop('solid', { color: '#09090b' })}
-                            >
-                              Dark
-                            </button>
+
+                          <div className="dp-backdrop-section" data-testid="bg-replace-picker">
+                            <div className="dp-backdrop-head">
+                              <span className="dp-backdrop-label">Replace Background</span>
+                              <button
+                                type="button"
+                                className="dp-backdrop-upload-btn"
+                                data-testid="bg-upload-btn"
+                                onClick={() => customBgInputRef.current?.click()}
+                              >
+                                <Upload size={11} /> Upload
+                              </button>
+                              <input
+                                ref={customBgInputRef}
+                                type="file"
+                                accept="image/*"
+                                style={{ display: 'none' }}
+                                onChange={handleCustomBackdropFile}
+                              />
+                            </div>
+
+                            {/* Transparent + Solid Swatches + Custom Color */}
+                            <div className="dp-backdrop-sublabel">Transparent &amp; Solid</div>
+                            <div className="dp-swatch-row">
+                              <button
+                                type="button"
+                                title="Transparent (Checkerboard)"
+                                aria-label="Transparent Background"
+                                className={`dp-swatch-btn checker ${transparentBackground ? 'active' : ''}`}
+                                onClick={() => onReplaceBackdrop('transparent')}
+                              />
+                              {BACKDROP_SOLID_PRESETS.map((solid) => (
+                                <button
+                                  key={solid.id}
+                                  type="button"
+                                  title={solid.name}
+                                  aria-label={solid.name}
+                                  className={`dp-swatch-btn ${
+                                    !transparentBackground &&
+                                    !backgroundGradient.enabled &&
+                                    backgroundColor.toLowerCase() === solid.color.toLowerCase()
+                                      ? 'active'
+                                      : ''
+                                  }`}
+                                  style={{ background: solid.color }}
+                                  onClick={() => onReplaceBackdrop('solid', { color: solid.color })}
+                                />
+                              ))}
+                              <label
+                                className="dp-swatch-btn dp-swatch-color-picker"
+                                title="Custom Solid Color"
+                                style={{ background: customBgColor }}
+                              >
+                                <input
+                                  type="color"
+                                  value={customBgColor}
+                                  aria-label="Custom Background Color"
+                                  onChange={(e) => {
+                                    setCustomBgColor(e.target.value);
+                                    onReplaceBackdrop('solid', { color: e.target.value });
+                                  }}
+                                />
+                                <Plus size={10} />
+                              </label>
+                            </div>
+
+                            {/* Gradients */}
+                            <div className="dp-backdrop-sublabel">Gradients</div>
+                            <div className="dp-gradient-grid">
+                              {BACKDROP_GRADIENT_PRESETS.map((grad) => (
+                                <button
+                                  key={grad.id}
+                                  type="button"
+                                  title={grad.name}
+                                  className={`dp-grad-btn ${
+                                    !transparentBackground &&
+                                    backgroundGradient.enabled &&
+                                    backgroundGradient.color1 === grad.color1 &&
+                                    backgroundGradient.color2 === grad.color2
+                                      ? 'active'
+                                      : ''
+                                  }`}
+                                  style={{ background: grad.css }}
+                                  onClick={() =>
+                                    onReplaceBackdrop('gradient', {
+                                      color1: grad.color1,
+                                      color2: grad.color2,
+                                    })
+                                  }
+                                >
+                                  <span>{grad.name.split(' ')[0]}</span>
+                                </button>
+                              ))}
+                            </div>
+
+                            {/* Scenic / Studio Backdrops */}
+                            <div className="dp-backdrop-sublabel">Scenic &amp; Studio</div>
+                            <div className="dp-scenic-grid">
+                              {BACKDROP_SCENIC_PRESETS.map((scenic) => (
+                                <button
+                                  key={scenic.id}
+                                  type="button"
+                                  title={scenic.name}
+                                  className="dp-scenic-tile"
+                                  onClick={() =>
+                                    onReplaceBackdrop('stock', {
+                                      stockUrl: scenic.url,
+                                      stockTitle: scenic.name,
+                                    })
+                                  }
+                                >
+                                  <img
+                                    src={scenic.url}
+                                    alt=""
+                                    className="dp-scenic-img"
+                                    draggable={false}
+                                  />
+                                  <span className="dp-scenic-name">{scenic.name}</span>
+                                </button>
+                              ))}
+                            </div>
                           </div>
-                          <p className="dp-topaz-desc">
-                            Client-side subject cutout with transparent or studio backdrop fill.
-                          </p>
+
                           <div className="dp-ai-status-slot" role="status" aria-live="polite">
                             {bgRemovalStatus ?? ''}
                           </div>
@@ -3590,7 +3746,7 @@ export function DesktopPhotoWorkspace({
                   const isOpen = skyReplaceRowOpen || Boolean(skyReplaceStatus) || Boolean(skyLayer);
                   return (
                     <div
-                      className={`dp-topaz-row ${isOpen ? 'expanded' : ''}`}
+                      className={`dp-topaz-row dp-topaz-tone-ai ${isOpen ? 'expanded' : ''}`}
                       data-testid="topaz-row-sky-replace"
                     >
                       <div className="dp-topaz-row-head">
@@ -3599,7 +3755,7 @@ export function DesktopPhotoWorkspace({
                           className="dp-topaz-row-label"
                           onClick={() => setSkyReplaceRowOpen((v) => !v)}
                         >
-                          <CloudSun size={13} className="dp-topaz-icon" />
+                          <CloudSun size={13} className="dp-topaz-icon dp-icon-ai" />
                           <span>Sky Replace</span>
                         </button>
                         <button
@@ -3613,23 +3769,72 @@ export function DesktopPhotoWorkspace({
                         />
                       </div>
                       {isOpen && (
-                        <div className="dp-topaz-row-body">
-                          <div className="dp-pill-group full">
-                            {SKY_PRESETS.slice(0, 3).map((preset) => (
+                        <div className="dp-topaz-row-body" data-testid="desktop-sky-replace-card">
+                          <div className="dp-backdrop-head">
+                            <span className="dp-backdrop-label">
+                              Sky Library ({SKY_PRESETS.length})
+                            </span>
+                            <button
+                              type="button"
+                              className="dp-backdrop-upload-btn"
+                              data-testid="sky-upload-btn"
+                              disabled={!targetImageLayer || Boolean(skyReplaceStatus)}
+                              onClick={() => customSkyInputRef.current?.click()}
+                            >
+                              <Upload size={11} /> Custom Sky
+                            </button>
+                            <input
+                              ref={customSkyInputRef}
+                              type="file"
+                              accept="image/*"
+                              style={{ display: 'none' }}
+                              onChange={handleCustomSkyFile}
+                            />
+                          </div>
+
+                          {/* Mood Filter Pills */}
+                          <div className="dp-sky-cats" role="tablist" aria-label="Sky Mood">
+                            {SKY_CATEGORIES.map((cat) => (
+                              <button
+                                key={cat.id}
+                                type="button"
+                                role="tab"
+                                aria-selected={skyCategory === cat.id}
+                                className={`dp-sky-cat-btn ${skyCategory === cat.id ? 'active' : ''}`}
+                                onClick={() => setSkyCategory(cat.id)}
+                              >
+                                {cat.label}
+                              </button>
+                            ))}
+                          </div>
+
+                          {/* Scrollable Multi-Row Sky Thumbnail Grid */}
+                          <div className="dp-sky-grid" data-testid="sky-preset-grid">
+                            {filteredSkyPresets.map((preset) => (
                               <button
                                 key={preset.id}
                                 type="button"
-                                className="dp-pill-btn"
+                                title={preset.name}
+                                className={`dp-sky-tile ${
+                                  skyLayer?.skyConfig?.presetId === preset.id ? 'active' : ''
+                                }`}
                                 disabled={!targetImageLayer || Boolean(skyReplaceStatus)}
                                 onClick={() => {
                                   onSelectSkyPreset(preset);
                                   onReplaceSky(preset);
                                 }}
                               >
-                                {preset.name.split(' ')[0]}
+                                <img
+                                  src={preset.url}
+                                  alt=""
+                                  className="dp-sky-img"
+                                  draggable={false}
+                                />
+                                <span className="dp-sky-name">{preset.name}</span>
                               </button>
                             ))}
                           </div>
+
                           <div className="dp-pill-group full">
                             <button
                               type="button"
@@ -3649,9 +3854,6 @@ export function DesktopPhotoWorkspace({
                               </button>
                             )}
                           </div>
-                          <p className="dp-topaz-desc">
-                            Segments sky regions and blends atmospheric lighting automatically.
-                          </p>
                           <div className="dp-ai-status-slot" role="status" aria-live="polite">
                             {skyReplaceStatus ?? ''}
                           </div>

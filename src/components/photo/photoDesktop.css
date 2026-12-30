@@ -1171,20 +1171,23 @@
 .dp-film-card {
   width: 96px;
   min-width: 96px;
-  background: #181c23;
-  border: 1.5px solid #252b36;
+  max-width: 96px;
+  overflow: hidden;
+  background: #141418;
+  border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 6px;
   padding: 4px;
   display: flex;
   flex-direction: column;
   gap: 4px;
   cursor: pointer;
+  flex-shrink: 0;
   transition: border-color 0.14s ease, background 0.14s ease;
 }
 
 .dp-film-card:hover {
-  border-color: #4b5563;
-  background: #1e232c;
+  border-color: rgba(255, 255, 255, 0.2);
+  background: #1a1a20;
 }
 
 .dp-film-card.active {
@@ -1200,6 +1203,13 @@
   border-radius: 4px;
   overflow: hidden;
   background: #0b0d10;
+  flex-shrink: 0;
+}
+
+.dp-film-thumb-inner {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
 }
 
 .dp-film-thumb {
@@ -1207,6 +1217,16 @@
   height: 100%;
   object-fit: cover;
   display: block;
+}
+
+.dp-film-thumb-placeholder {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #17171c;
+  color: #52525b;
 }
 
 .dp-film-edited-dot {
@@ -1221,6 +1241,9 @@
 }
 
 .dp-film-meta {
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2331,14 +2354,14 @@
 
 .dp-topaz-row {
   background: #141418;
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.11);
   border-radius: 7px;
   transition: background 140ms ease, border-color 140ms ease;
 }
 
 .dp-topaz-row.expanded {
   background: #17171c;
-  border-color: rgba(255, 255, 255, 0.1);
+  border-color: rgba(129, 140, 248, 0.32);
 }
 
 .dp-topaz-row-head {
@@ -2375,9 +2398,44 @@
   flex-shrink: 0;
 }
 
+.dp-icon-select { color: #60a5fa; }
+.dp-icon-crop { color: #fbbf24; }
+.dp-icon-retouch { color: #fb7185; }
+.dp-icon-adjust { color: #a78bfa; }
+.dp-icon-layers { color: #34d399; }
+.dp-icon-ai { color: #38bdf8; }
+
 .dp-topaz-row.expanded .dp-topaz-icon {
-  color: #c7d2fe;
+  filter: brightness(1.12);
 }
+
+/* Left Photoshop Tool Rail — Subtle Group Icon Accents & Clearer Dividers */
+.dp-ps-rail .dp-rail-sep {
+  background: rgba(255, 255, 255, 0.14) !important;
+  height: 1px;
+  width: 24px;
+  margin: 4px auto;
+}
+
+.dp-ps-rail .dp-rail-btn.dp-tone-select { color: rgba(96, 165, 250, 0.86); }
+.dp-ps-rail .dp-rail-btn.dp-tone-crop { color: rgba(251, 191, 36, 0.86); }
+.dp-ps-rail .dp-rail-btn.dp-tone-retouch { color: rgba(251, 113, 133, 0.86); }
+.dp-ps-rail .dp-rail-btn.dp-tone-adjust { color: rgba(167, 139, 250, 0.88); }
+.dp-ps-rail .dp-rail-btn.dp-tone-layers { color: rgba(52, 211, 153, 0.88); }
+.dp-ps-rail .dp-rail-btn.dp-tone-ai { color: rgba(56, 189, 248, 0.88); }
+
+.dp-ps-rail .dp-rail-btn.dp-tone-select:hover,
+.dp-ps-rail .dp-rail-btn.dp-tone-select.active { color: #60a5fa; border-color: rgba(96, 165, 250, 0.45); background: rgba(96, 165, 250, 0.14); }
+.dp-ps-rail .dp-rail-btn.dp-tone-crop:hover,
+.dp-ps-rail .dp-rail-btn.dp-tone-crop.active { color: #fbbf24; border-color: rgba(251, 191, 36, 0.45); background: rgba(251, 191, 36, 0.14); }
+.dp-ps-rail .dp-rail-btn.dp-tone-retouch:hover,
+.dp-ps-rail .dp-rail-btn.dp-tone-retouch.active { color: #fb7185; border-color: rgba(251, 113, 133, 0.45); background: rgba(251, 113, 133, 0.14); }
+.dp-ps-rail .dp-rail-btn.dp-tone-adjust:hover,
+.dp-ps-rail .dp-rail-btn.dp-tone-adjust.active { color: #a78bfa; border-color: rgba(167, 139, 250, 0.45); background: rgba(167, 139, 250, 0.14); }
+.dp-ps-rail .dp-rail-btn.dp-tone-layers:hover,
+.dp-ps-rail .dp-rail-btn.dp-tone-layers.active { color: #34d399; border-color: rgba(52, 211, 153, 0.45); background: rgba(52, 211, 153, 0.14); }
+.dp-ps-rail .dp-rail-btn.dp-tone-ai:hover,
+.dp-ps-rail .dp-rail-btn.dp-tone-ai.active { color: #38bdf8; border-color: rgba(56, 189, 248, 0.45); background: rgba(56, 189, 248, 0.14); }
 
 /* Topaz Pill Toggle Switch */
 .dp-topaz-switch {
@@ -2419,11 +2477,11 @@
 }
 
 .dp-topaz-row-body {
-  padding: 2px 10px 10px;
+  padding: 6px 10px 10px;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  border-top: 1px solid rgba(255, 255, 255, 0.05);
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
 }
 
 .dp-topaz-desc {
@@ -2431,6 +2489,230 @@
   font-size: 10.5px;
   line-height: 1.4;
   color: #71717a;
+}
+
+/* Background Remove — Replacement Backdrops Picker */
+.dp-backdrop-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.dp-backdrop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.dp-backdrop-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: #d4d4d8;
+}
+
+.dp-backdrop-sublabel {
+  font-size: 10px;
+  font-weight: 500;
+  color: #8a8a98;
+  margin-top: 2px;
+}
+
+.dp-backdrop-upload-btn {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: #1f1f26;
+  color: #e4e4e7;
+  font-size: 10px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.dp-backdrop-upload-btn:hover {
+  border-color: rgba(129, 140, 248, 0.55);
+  background: #272732;
+}
+
+.dp-swatch-row {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 5px;
+}
+
+.dp-swatch-btn {
+  height: 22px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  cursor: pointer;
+  padding: 0;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+}
+
+.dp-swatch-btn.checker {
+  background-color: #27272a;
+  background-image:
+    linear-gradient(45deg, #52525b 25%, transparent 25%),
+    linear-gradient(-45deg, #52525b 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #52525b 75%),
+    linear-gradient(-45deg, transparent 75%, #52525b 75%);
+  background-size: 8px 8px;
+  background-position: 0 0, 0 4px, 4px -4px, -4px 0;
+}
+
+.dp-swatch-btn.active {
+  border-color: #60a5fa;
+  box-shadow: 0 0 0 1.5px rgba(96, 165, 250, 0.55);
+}
+
+.dp-swatch-color-picker input[type='color'] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+
+.dp-gradient-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 5px;
+}
+
+.dp-grad-btn {
+  height: 24px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  cursor: pointer;
+  display: flex;
+  align-items: flex-end;
+  padding: 2px 5px;
+  overflow: hidden;
+}
+
+.dp-grad-btn span {
+  font-size: 9.5px;
+  font-weight: 600;
+  color: #ffffff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dp-grad-btn.active {
+  border-color: #60a5fa;
+  box-shadow: 0 0 0 1px rgba(96, 165, 250, 0.55);
+}
+
+.dp-scenic-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+
+.dp-scenic-tile,
+.dp-sky-tile {
+  position: relative;
+  height: 44px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #0d0d11;
+  padding: 0;
+  overflow: hidden;
+  cursor: pointer;
+  display: block;
+}
+
+.dp-scenic-tile:hover,
+.dp-sky-tile:hover {
+  border-color: rgba(255, 255, 255, 0.34);
+}
+
+.dp-sky-tile.active {
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.6);
+}
+
+.dp-scenic-img,
+.dp-sky-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.dp-scenic-name,
+.dp-sky-name {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 2px 4px;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.78));
+  color: #f4f4f5;
+  font-size: 8.5px;
+  font-weight: 500;
+  line-height: 1.15;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Sky Replace — Mood Tabs & 26-Sky Scrollable Grid */
+.dp-sky-cats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.dp-sky-cat-btn {
+  height: 21px;
+  padding: 0 7px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #1a1a21;
+  color: #a1a1aa;
+  font-size: 10px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.dp-sky-cat-btn:hover {
+  color: #f4f4f5;
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.dp-sky-cat-btn.active {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.55);
+  color: #e0f2fe;
+}
+
+.dp-sky-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+  max-height: 196px;
+  overflow-y: auto;
+  padding-right: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: #2e2e38 transparent;
 }
 
 /* Topaz Slider Accent */
@@ -2447,7 +2729,7 @@
 /* Pinned Bottom Full-Width Save Image CTA */
 .dp-topaz-footer {
   padding: 10px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-top: 1px solid rgba(255, 255, 255, 0.11);
   background: #111114;
   flex-shrink: 0;
 }

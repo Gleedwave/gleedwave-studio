@@ -50,6 +50,11 @@ import {
   X,
 } from 'lucide-react';
 import { scalePhotoAdjustments, type SharedColorPreset } from '../../lib/colorPresets';
+import {
+  BACKDROP_GRADIENT_PRESETS,
+  BACKDROP_SCENIC_PRESETS,
+  BACKDROP_SOLID_PRESETS,
+} from '../../features/photo/photoBackdropsAndSkies';
 import { SKY_PRESETS, type SkyPreset } from '../../utils/photoAiSegmentation';
 import { PHOTO_STARTER_LIBRARY, type PhotoLibraryItem } from '../../photo/photoLibrary';
 import type {
@@ -310,7 +315,7 @@ export interface MobilePhotoWorkspaceProps {
   onRemoveLayerMask: (layerId: string) => void;
   onReplaceBackdrop: (
     mode: 'transparent' | 'solid' | 'gradient' | 'stock',
-    payload?: { color?: string; color1?: string; color2?: string },
+    payload?: { color?: string; color1?: string; color2?: string; stockUrl?: string; stockTitle?: string },
   ) => void;
   onReplaceSky: (preset?: SkyPreset) => void;
   onSelectSkyPreset: (preset: SkyPreset) => void;
@@ -1942,20 +1947,58 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
                 >
                   Clear BG
                 </button>
-                <button
-                  type="button"
-                  className="lr-m-sub-chip"
-                  onClick={() => onReplaceBackdrop('solid', { color: '#ffffff' })}
-                >
-                  White BG
-                </button>
-                <button
-                  type="button"
-                  className="lr-m-sub-chip"
-                  onClick={() => onReplaceBackdrop('solid', { color: '#0f172a' })}
-                >
-                  Dark BG
-                </button>
+                {BACKDROP_SOLID_PRESETS.map((solid) => (
+                  <button
+                    key={solid.id}
+                    type="button"
+                    className="lr-m-sub-chip"
+                    onClick={() => onReplaceBackdrop('solid', { color: solid.color })}
+                  >
+                    <span
+                      className="lr-m-sky-dot"
+                      style={{ background: solid.color }}
+                    />
+                    <span>{solid.name.split(' ')[0]}</span>
+                  </button>
+                ))}
+                {BACKDROP_GRADIENT_PRESETS.map((grad) => (
+                  <button
+                    key={grad.id}
+                    type="button"
+                    className="lr-m-sub-chip"
+                    onClick={() =>
+                      onReplaceBackdrop('gradient', {
+                        color1: grad.color1,
+                        color2: grad.color2,
+                      })
+                    }
+                  >
+                    <span
+                      className="lr-m-sky-dot"
+                      style={{ background: grad.css }}
+                    />
+                    <span>{grad.name.split(' ')[0]}</span>
+                  </button>
+                ))}
+                {BACKDROP_SCENIC_PRESETS.map((scenic) => (
+                  <button
+                    key={scenic.id}
+                    type="button"
+                    className="lr-m-sub-chip"
+                    onClick={() =>
+                      onReplaceBackdrop('stock', {
+                        stockUrl: scenic.url,
+                        stockTitle: scenic.name,
+                      })
+                    }
+                  >
+                    <span
+                      className="lr-m-sky-dot"
+                      style={{ background: scenic.previewCss }}
+                    />
+                    <span>{scenic.name.split(' ')[0]}</span>
+                  </button>
+                ))}
                 <button
                   type="button"
                   className="lr-m-sub-chip danger"

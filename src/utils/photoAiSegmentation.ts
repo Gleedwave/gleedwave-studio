@@ -48,9 +48,17 @@ export interface SkyMaskResult {
   elapsedMs: number;
 }
 
+import {
+  PROCEDURAL_SKY_PRESETS,
+  type SkyCategory,
+} from '../features/photo/photoBackdropsAndSkies';
+
+export type { SkyCategory };
+
 export interface SkyPreset {
   id: string;
   name: string;
+  category?: SkyCategory;
   url: string;
   /** Dominant sky RGB (0..255) used for instant Foreground Match relighting */
   dominantRgb: [number, number, number];
@@ -60,58 +68,7 @@ export interface SkyPreset {
   swatchGradient: string;
 }
 
-const R2_SKIES_BASE = 'https://templates.gleedwave.ai/photo/skies';
-
-export const SKY_PRESETS: readonly SkyPreset[] = [
-  {
-    id: 'clear-blue',
-    name: 'Clear Blue',
-    url: `${R2_SKIES_BASE}/clear-blue.jpg`,
-    dominantRgb: [108, 174, 232],
-    luminance: 0.68,
-    swatchGradient: 'linear-gradient(180deg, #185ab2 0%, #408cda 55%, #cee8fa 100%)',
-  },
-  {
-    id: 'golden-sunset',
-    name: 'Golden Sunset',
-    url: `${R2_SKIES_BASE}/golden-sunset.jpg`,
-    dominantRgb: [232, 146, 86],
-    luminance: 0.64,
-    swatchGradient: 'linear-gradient(180deg, #202a56 0%, #d06c4e 55%, #ffe094 100%)',
-  },
-  {
-    id: 'dramatic-clouds',
-    name: 'Dramatic Clouds',
-    url: `${R2_SKIES_BASE}/dramatic-clouds.jpg`,
-    dominantRgb: [122, 144, 168],
-    luminance: 0.56,
-    swatchGradient: 'linear-gradient(180deg, #1e3456 0%, #587292 55%, #ccd8e4 100%)',
-  },
-  {
-    id: 'milky-way-night',
-    name: 'Milky Way / Night',
-    url: `${R2_SKIES_BASE}/milky-way-night.jpg`,
-    dominantRgb: [26, 44, 86],
-    luminance: 0.19,
-    swatchGradient: 'linear-gradient(180deg, #040816 0%, #0e1a3a 60%, #223458 100%)',
-  },
-  {
-    id: 'pastel-dawn',
-    name: 'Pastel Dawn',
-    url: `${R2_SKIES_BASE}/pastel-dawn.jpg`,
-    dominantRgb: [228, 184, 198],
-    luminance: 0.74,
-    swatchGradient: 'linear-gradient(180deg, #4c6ca8 0%, #e2aec2 60%, #feead0 100%)',
-  },
-  {
-    id: 'stormy',
-    name: 'Stormy',
-    url: `${R2_SKIES_BASE}/stormy.jpg`,
-    dominantRgb: [64, 76, 92],
-    luminance: 0.32,
-    swatchGradient: 'linear-gradient(180deg, #121824 0%, #3a4452 55%, #667686 100%)',
-  },
-] as const;
+export const SKY_PRESETS: readonly SkyPreset[] = PROCEDURAL_SKY_PRESETS;
 
 let sharedWorker: Worker | null = null;
 let nextRequestId = 1;

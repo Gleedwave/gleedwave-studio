@@ -225,6 +225,7 @@ interface LayerNodeProps {
   bypassAdjustments: boolean;
   isEditingText: boolean;
   isSelectTool: boolean;
+  allowTransform?: boolean;
   liveRetouchCanvas: HTMLCanvasElement | null;
   straightenDeg: number;
   registerNode: (id: string, node: Konva.Group | null) => void;
@@ -558,6 +559,7 @@ function PhotoLayerNode({
   bypassAdjustments,
   isEditingText,
   isSelectTool,
+  allowTransform = true,
   liveRetouchCanvas,
   straightenDeg,
   registerNode,
@@ -593,7 +595,7 @@ function PhotoLayerNode({
       visible={layer.visible}
       opacity={Math.max(0, Math.min(1, layer.opacity / 100))}
       globalCompositeOperation={blendModeToCompositeOp(layer.blendMode)}
-      draggable={isSelectTool && !layer.locked && !isEditingText}
+      draggable={isSelectTool && allowTransform && !layer.locked && !isEditingText}
       listening={isSelectTool && !layer.locked}
       shadowEnabled={shadowEnabled}
       shadowColor={shadow?.color ?? '#000000'}
@@ -934,6 +936,15 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
     return null;
   }, [selectedLayer, layers]);
 
+  const basePhotoLayerId = useMemo<string | null>(() => {
+    const primary = layers.find(
+      (l) => l.kind === 'image' && l.name !== 'Backdrop' && !l.skyConfig,
+    );
+    if (primary) return primary.id;
+    const firstImg = layers.find((l) => l.kind === 'image');
+    return firstImg?.id ?? null;
+  }, [layers]);
+
   const isSelectTool = !mobileMode && activeTool === 'select' && !cropRect;
   const isPanMode = spacePressed || activeTool === 'pan';
 
@@ -948,7 +959,7 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
     return acc;
   }, [adjustments, layers]);
 
-  // Attach Konva Transformer when in select mode
+  // Attach Konva Transformer when in select mode (never on base photo or while editing a mask)
   useEffect(() => {
     const tr = transformerRef.current;
     if (!tr) return;
@@ -958,6 +969,8 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
       selectedLayer.kind === 'adjustment' ||
       selectedLayer.locked ||
       !selectedLayer.visible ||
+      selectedLayer.id === basePhotoLayerId ||
+      Boolean(activeLocalMask && showMaskOverlay) ||
       editingTextId === selectedLayer.id
     ) {
       tr.nodes([]);
@@ -971,7 +984,15 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
     } else {
       tr.nodes([]);
     }
-  }, [isSelectTool, selectedLayer, layers, editingTextId]);
+  }, [
+    isSelectTool,
+    selectedLayer,
+    basePhotoLayerId,
+    activeLocalMask,
+    showMaskOverlay,
+    layers,
+    editingTextId,
+  ]);
 
   // Expose pixel-exact PNG/JPG/WebP export, fitToScreen, and viewport center
   useImperativeHandle(
@@ -2055,7 +2076,8 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
                 globalAdjustments={stackedAdjustments}
                 bypassAdjustments={bypassAdjustments}
                 isEditingText={editingTextId === layer.id}
-                isSelectTool={isSelectTool}
+                isSelectTool={isSelectTool && !(activeLocalMask && showMaskOverlay)}
+                allowTransform={layer.id !== basePhotoLayerId}
                 liveRetouchCanvas={
                   liveRetouchState?.layerId === layer.id
                     ? liveRetouchState.canvas

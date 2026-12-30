@@ -3606,6 +3606,22 @@ export default function PhotoPage() {
   // Non-Destructive Local Masking Handlers (Radial, Linear, Sky, Subject, Brush, etc.)
   // ============================================================
 
+  const baseImageLayerId = useMemo<string | null>(() => {
+    const primary = state.layers.find(
+      (l) => l.kind === 'image' && l.name !== 'Backdrop' && !l.skyConfig,
+    );
+    if (primary) return primary.id;
+    const firstImg = state.layers.find((l) => l.kind === 'image');
+    return firstImg?.id ?? null;
+  }, [state.layers]);
+
+  const explicitlySelectedMask = useMemo<PhotoLocalMask | null>(() => {
+    if (!selectedMaskId) return null;
+    const masks = targetImageLayer?.localMasks;
+    if (!masks || masks.length === 0) return null;
+    return masks.find((m) => m.id === selectedMaskId) ?? null;
+  }, [targetImageLayer?.localMasks, selectedMaskId]);
+
   const activeLocalMask = useMemo<PhotoLocalMask | null>(() => {
     const masks = targetImageLayer?.localMasks;
     if (!masks || masks.length === 0) return null;
@@ -4165,10 +4181,27 @@ export default function PhotoPage() {
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
-      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedLayer && !selectedLayer.locked) {
-        e.preventDefault();
-        handleDeleteLayer(selectedLayer.id);
-        return;
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (explicitlySelectedMask) {
+          e.preventDefault();
+          handleDeleteLocalMask(explicitlySelectedMask.id, targetImageLayer?.id);
+          return;
+        }
+        if (selectedLayer && skyLayer && selectedLayer.id === skyLayer.id) {
+          e.preventDefault();
+          handleRemoveSkyLayer();
+          return;
+        }
+        if (selectedLayer && selectedLayer.id === baseImageLayerId) {
+          e.preventDefault();
+          showToast('Base photo is protected. Select a mask or overlay to delete.');
+          return;
+        }
+        if (selectedLayer && !selectedLayer.locked) {
+          e.preventDefault();
+          handleDeleteLayer(selectedLayer.id);
+          return;
+        }
       }
       if (e.key === 'Escape') {
         if (isFullScreen) {
@@ -4256,6 +4289,10 @@ export default function PhotoPage() {
     };
   }, [
     selectedLayer,
+    explicitlySelectedMask,
+    targetImageLayer?.id,
+    skyLayer,
+    baseImageLayerId,
     cropRect,
     activeTool,
     activePhotoId,
@@ -4265,6 +4302,8 @@ export default function PhotoPage() {
     handleRedo,
     handleDuplicateLayer,
     handleDeleteLayer,
+    handleDeleteLocalMask,
+    handleRemoveSkyLayer,
     handleSaveJson,
     handleUpdateLayer,
     handleSetPhotoRating,
@@ -4272,6 +4311,7 @@ export default function PhotoPage() {
     handleToggleFullScreen,
     handleExitFullScreen,
     handleNavigateHome,
+    showToast,
     setProjectState,
   ]);
 
@@ -4333,7 +4373,7 @@ export default function PhotoPage() {
               ? showMaskOverlay
               : leftTab === 'masking'
         )
-          ? activeLocalMask
+          ? explicitlySelectedMask
           : null
       }
       showMaskOverlay={showMaskOverlay}
@@ -4356,9 +4396,10 @@ export default function PhotoPage() {
         setLeftTab('transform');
         setLeftCollapsed(false);
       }}
-      onSelectLayer={(id) =>
-        setProjectState((prev) => ({ ...prev, selectedLayerId: id }))
-      }
+      onSelectLayer={(id) => {
+        setSelectedMaskId(null);
+        setProjectState((prev) => ({ ...prev, selectedLayerId: id }));
+      }}
       onBeginInteraction={beginInteraction}
       onUpdateLayerLive={(id, patch) => handleUpdateLayer(id, patch, false)}
       onCommitInteraction={commitInteraction}
@@ -4587,9 +4628,10 @@ export default function PhotoPage() {
           transparentBackground={state.transparentBackground}
           backgroundColor={state.backgroundColor}
           backgroundGradient={state.backgroundGradient ?? DEFAULT_BACKGROUND_GRADIENT}
-          onSelectLayer={(id) =>
-            setProjectState((prev) => ({ ...prev, selectedLayerId: id }))
-          }
+          onSelectLayer={(id) => {
+            setSelectedMaskId(null);
+            setProjectState((prev) => ({ ...prev, selectedLayerId: id }));
+          }}
           onToggleLayerVisibility={(id) => {
             const target = state.layers.find((l) => l.id === id);
             if (target) handleUpdateLayer(id, { visible: !target.visible });
@@ -4666,7 +4708,7 @@ export default function PhotoPage() {
           onApplyAutopilotLight={handleApplyAutopilotLight}
           onDismissAutopilot={handleDismissAutopilot}
           onUpdateSkinSmooth={handleUpdateSkinSmooth}
-          selectedMaskId={activeLocalMask?.id ?? null}
+          selectedMaskId={explicitlySelectedMask?.id ?? null}
           showMaskOverlay={showMaskOverlay}
           maskBrushRadius={maskBrushRadius}
           bgRemovalStatus={bgRemovalStatus}
