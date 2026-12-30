@@ -14,9 +14,14 @@ import {
   Type,
   RotateCcw,
   Plus,
+  Layers,
 } from 'lucide-react';
 import type { Keyframe, Transform } from '../cut-v2/core/schema.ts';
 import { evaluateTransform } from '../cut-v2/compositor/keyframes.ts';
+import { DEFAULT_CHROMA_KEY, applyChromaKey } from '../cut-v2/compositor/chromaKey.ts';
+import type { ChromaKeyParams } from '../cut-v2/compositor/chromaKey.ts';
+import { applyMask } from '../cut-v2/compositor/masks.ts';
+import type { MaskParams, MaskShape } from '../cut-v2/compositor/masks.ts';
 import { parseCubeLut } from '../cut-v2/color/lutParser.ts';
 import type { ParsedLut } from '../cut-v2/color/lutParser.ts';
 import { DEFAULT_COLOR_GRADE, applyColorGrade } from '../cut-v2/color/colorPipeline.ts';
@@ -52,8 +57,9 @@ import { ScopesCanvas } from '../cut-v2/ui/ScopesCanvas.tsx';
 import { WaveformCanvas } from '../cut-v2/ui/WaveformCanvas.tsx';
 import { ExportDialog } from '../cut-v2/ui/ExportDialog.tsx';
 
-type InspectorTab = 'color' | 'audio' | 'graphics';
+type InspectorTab = 'color' | 'vfx' | 'audio' | 'graphics';
 type SelectedTrack = 'video' | 'title' | 'captions' | 'audio';
+type MaskShapeType = MaskShape['type'];
 
 const DEMO_DURATION_MS = 10_000;
 const PREVIEW_W = 480;
@@ -176,9 +182,57 @@ function drawProceduralDemoFrame(
   }
 }
 
+function rgbToHex([r, g, b]: [number, number, number]): string {
+  const toHex = (n: number) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0');
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
+
+function hexToRgb(hex: string): [number, number, number] {
+  const clean = hex.replace(/^#/, '');
+  if (clean.length !== 6) return [0, 177, 64];
+  const r = Number.parseInt(clean.slice(0, 2), 16);
+  const g = Number.parseInt(clean.slice(2, 4), 16);
+  const b = Number.parseInt(clean.slice(4, 6), 16);
+  return Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b) ? [r, g, b] : [0, 177, 64];
+}
+
+function buildMaskShape(shapeType: MaskShapeType): MaskShape {
+  switch (shapeType) {
+    case 'rect':
+      return { type: 'rect', x: 0.5, y: 0.5, width: 0.72, height: 0.72, cornerRadius: 0.05 };
+    case 'polygon':
+      return {
+        type: 'polygon',
+        points: [
+          { x: 0.5, y: 0.08 },
+          { x: 0.88, y: 0.38 },
+          { x: 0.74, y: 0.9 },
+          { x: 0.26, y: 0.9 },
+          { x: 0.12, y: 0.38 },
+        ],
+      };
+    case 'ellipse':
+    default:
+      return { type: 'ellipse', cx: 0.5, cy: 0.5, rx: 0.36, ry: 0.4 };
+  }
+}
+
+function drawCheckerboard(ctx: CanvasRenderingContext2D, w: number, h: number, cell = 12): void {
+  ctx.fillStyle = '#09090b';
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = '#18181f';
+  for (let y = 0; y < h; y += cell) {
+    const rowShift = (Math.floor(y / cell) % 2) * cell;
+    for (let x = rowShift; x < w; x += cell * 2) {
+      ctx.fillRect(x, y, cell, cell);
+    }
+  }
+}
+
 export function CutV2Page() {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const offscreenCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -219,6 +273,27 @@ export function CutV2Page() {
   const [customLut, setCustomLut] = useState<ParsedLut | null>(null);
   const [lutError, setLutError] = useState<string | null>(null);
   const [scopes, setScopes] = useState<VideoScopesResult | null>(null);
+
+  // VFX state (chromaKey.ts + masks.ts — disabled by default for fast-path playback)
+  const [chromaKey, setChromaKey] = useState<ChromaKeyParams>({
+    ...DEFAULT_CHROMA_KEY,
+    enabled: false,
+  });
+  const [maskEnabled, setMaskEnabled] = useState(false);
+  const [maskShapeType, setMaskShapeType] = useState<MaskShapeType>('ellipse');
+  const [maskFeather, setMaskFeather] = useState(12);
+  const [maskInvert, setMaskInvert] = useState(false);
+  const [maskOpacity, setMaskOpacity] = useState(1);
+
+  const maskParams = useMemo<MaskParams>(
+    () => ({
+      shape: buildMaskShape(maskShapeType),
+      feather: maskFeather,
+      invert: maskInvert,
+      opacity: maskOpacity,
+    }),
+    [maskShapeType, maskFeather, maskInvert, maskOpacity]
+  );
 
   // Audio strip & PCM analysis state
   const [audioStrip, setAudioStrip] = useState<AudioStrip>({ ...DEFAULT_AUDIO_STRIP });
@@ -395,16 +470,32 @@ export function CutV2Page() {
     return () => cancelAnimationFrame(rafId);
   }, [isPlaying, durationMs, mediaKind]);
 
-  // Render preview canvas with evaluated transform + colorPipeline + computeVideoScopes
+  // Render preview canvas with optional offscreen VFX (chromaKey -> mask), evaluated transform, colorPipeline, and scopes
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return;
 
+    const drawSourceClip = (targetCtx: CanvasRenderingContext2D) => {
+      if (mediaKind === 'video' && videoRef.current && videoRef.current.readyState >= 2) {
+        targetCtx.drawImage(videoRef.current, 0, 0, PREVIEW_W, PREVIEW_H);
+      } else if (mediaKind === 'image' && imageRef.current && imageRef.current.complete) {
+        targetCtx.drawImage(imageRef.current, 0, 0, PREVIEW_W, PREVIEW_H);
+      } else {
+        drawProceduralDemoFrame(targetCtx, PREVIEW_W, PREVIEW_H, playheadMs);
+      }
+    };
+
+    const hasVfx = chromaKey.enabled || maskEnabled;
+
     ctx.save();
-    ctx.fillStyle = '#09090b';
-    ctx.fillRect(0, 0, PREVIEW_W, PREVIEW_H);
+    if (hasVfx) {
+      drawCheckerboard(ctx, PREVIEW_W, PREVIEW_H);
+    } else {
+      ctx.fillStyle = '#09090b';
+      ctx.fillRect(0, 0, PREVIEW_W, PREVIEW_H);
+    }
 
     // Apply keyframed transform around frame center
     ctx.translate(PREVIEW_W / 2 + evaluatedTransform.x, PREVIEW_H / 2 + evaluatedTransform.y);
@@ -413,12 +504,32 @@ export function CutV2Page() {
     ctx.globalAlpha = evaluatedTransform.opacity;
     ctx.translate(-PREVIEW_W / 2, -PREVIEW_H / 2);
 
-    if (mediaKind === 'video' && videoRef.current && videoRef.current.readyState >= 2) {
-      ctx.drawImage(videoRef.current, 0, 0, PREVIEW_W, PREVIEW_H);
-    } else if (mediaKind === 'image' && imageRef.current && imageRef.current.complete) {
-      ctx.drawImage(imageRef.current, 0, 0, PREVIEW_W, PREVIEW_H);
+    if (hasVfx) {
+      // Reuse a single offscreen canvas buffer for chroma key -> mask pixel pass
+      let offCanvas = offscreenCanvasRef.current;
+      if (!offCanvas) {
+        offCanvas = document.createElement('canvas');
+        offCanvas.width = PREVIEW_W;
+        offCanvas.height = PREVIEW_H;
+        offscreenCanvasRef.current = offCanvas;
+      }
+      const offCtx = offCanvas.getContext('2d', { willReadFrequently: true });
+      if (offCtx) {
+        offCtx.clearRect(0, 0, PREVIEW_W, PREVIEW_H);
+        drawSourceClip(offCtx);
+        const clipFrame = offCtx.getImageData(0, 0, PREVIEW_W, PREVIEW_H);
+        if (chromaKey.enabled) {
+          applyChromaKey(clipFrame, chromaKey, { inPlace: true });
+        }
+        if (maskEnabled) {
+          applyMask(clipFrame, maskParams, { inPlace: true });
+        }
+        offCtx.putImageData(clipFrame, 0, 0);
+        ctx.drawImage(offCanvas, 0, 0);
+      }
     } else {
-      drawProceduralDemoFrame(ctx, PREVIEW_W, PREVIEW_H, playheadMs);
+      // Fast path: skip offscreen buffer & pixel pass completely when VFX are disabled
+      drawSourceClip(ctx);
     }
     ctx.restore();
 
@@ -434,7 +545,7 @@ export function CutV2Page() {
       maxSamplePixels: 16_384,
     });
     setScopes(nextScopes);
-  }, [playheadMs, mediaKind, evaluatedTransform, effectiveGrade]);
+  }, [playheadMs, mediaKind, evaluatedTransform, effectiveGrade, chromaKey, maskEnabled, maskParams]);
 
   // Scrubbing video element when paused
   const handleScrub = (ms: number) => {
@@ -1105,12 +1216,12 @@ export function CutV2Page() {
           </section>
         </div>
 
-        {/* Right: Tabbed Inspector (Color & Scopes | Audio | Graphics) */}
+        {/* Right: Tabbed Inspector (Color | VFX | Audio | Graphics) */}
         <aside className="cutv2-inspector">
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(3, 1fr)',
+              gridTemplateColumns: 'repeat(4, 1fr)',
               borderBottom: '1px solid #1f2430',
               background: '#09090b',
             }}
@@ -1118,6 +1229,7 @@ export function CutV2Page() {
             {(
               [
                 ['color', 'Color', Sliders],
+                ['vfx', 'VFX', Layers],
                 ['audio', 'Audio', Volume2],
                 ['graphics', 'Graphics', Type],
               ] as const
@@ -1132,8 +1244,8 @@ export function CutV2Page() {
                     display: 'inline-flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    gap: 6,
-                    padding: '10px 8px',
+                    gap: 5,
+                    padding: '10px 6px',
                     background: active ? '#111115' : 'transparent',
                     border: 'none',
                     borderBottom: active ? '2px solid #2563eb' : '2px solid transparent',
@@ -1143,13 +1255,227 @@ export function CutV2Page() {
                     cursor: 'pointer',
                   }}
                 >
-                  <Icon size={14} /> {label}
+                  <Icon size={13} /> {label}
                 </button>
               );
             })}
           </div>
 
           <div style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 14, overflowY: 'auto' }}>
+            {inspectorTab === 'vfx' && (
+              <>
+                {/* Chroma Key Section */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12, fontWeight: 700, color: '#e2e8f0', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={chromaKey.enabled}
+                        onChange={(e) =>
+                          setChromaKey((prev) => ({ ...prev, enabled: e.target.checked }))
+                        }
+                      />
+                      Chroma Key
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setChromaKey({ ...DEFAULT_CHROMA_KEY, enabled: chromaKey.enabled })
+                      }
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        padding: '3px 7px',
+                        borderRadius: 6,
+                        border: '1px solid #1f2430',
+                        background: '#09090b',
+                        color: '#94a3b8',
+                        fontSize: 11,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <RotateCcw size={11} /> Reset
+                    </button>
+                  </div>
+
+                  {/* Key Color Picker + Green/Blue Quick Swatches */}
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <label htmlFor="cut-v2-key-color" style={{ fontSize: 12, color: '#cbd5e1' }}>
+                      Key Color
+                    </label>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <button
+                        type="button"
+                        onClick={() => setChromaKey((prev) => ({ ...prev, keyColor: [0, 177, 64] }))}
+                        style={{
+                          padding: '3px 7px',
+                          borderRadius: 5,
+                          border: '1px solid #1f2430',
+                          background: '#09090b',
+                          color: '#4ade80',
+                          fontSize: 11,
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        Green
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setChromaKey((prev) => ({ ...prev, keyColor: [0, 71, 187] }))}
+                        style={{
+                          padding: '3px 7px',
+                          borderRadius: 5,
+                          border: '1px solid #1f2430',
+                          background: '#09090b',
+                          color: '#60a5fa',
+                          fontSize: 11,
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        Blue
+                      </button>
+                      <input
+                        id="cut-v2-key-color"
+                        type="color"
+                        aria-label="Chroma key color"
+                        value={rgbToHex(chromaKey.keyColor)}
+                        onChange={(e) =>
+                          setChromaKey((prev) => ({
+                            ...prev,
+                            keyColor: hexToRgb(e.target.value),
+                          }))
+                        }
+                        style={{
+                          width: 30,
+                          height: 24,
+                          padding: 0,
+                          border: '1px solid #1f2430',
+                          borderRadius: 5,
+                          background: '#09090b',
+                          cursor: 'pointer',
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  {(
+                    [
+                      ['Similarity', chromaKey.similarity, 0, 1, 0.01, (v: number) => setChromaKey((p) => ({ ...p, similarity: v }))],
+                      ['Smoothness', chromaKey.smoothness, 0, 0.5, 0.01, (v: number) => setChromaKey((p) => ({ ...p, smoothness: v }))],
+                      ['Spill Suppression', chromaKey.spillSuppression, 0, 1, 0.02, (v: number) => setChromaKey((p) => ({ ...p, spillSuppression: v }))],
+                    ] as const
+                  ).map(([label, value, min, max, step, onChange]) => (
+                    <div key={label} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+                        <span style={{ color: '#cbd5e1' }}>{label}</span>
+                        <span style={{ color: '#94a3b8', fontFamily: 'monospace' }}>{value.toFixed(2)}</span>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label={label}
+                        min={min}
+                        max={max}
+                        step={step}
+                        value={value}
+                        onChange={(e) => onChange(Number(e.target.value))}
+                        style={{ accentColor: '#2563eb' }}
+                      />
+                    </div>
+                  ))}
+                </div>
+
+                {/* Mask Section */}
+                <div style={{ borderTop: '1px solid #1f2430', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12, fontWeight: 700, color: '#e2e8f0', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={maskEnabled}
+                        onChange={(e) => setMaskEnabled(e.target.checked)}
+                      />
+                      Alpha Mask
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: '#cbd5e1', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={maskInvert}
+                        onChange={(e) => setMaskInvert(e.target.checked)}
+                      />
+                      Invert
+                    </label>
+                  </div>
+
+                  {/* Shape Selector */}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
+                    {(
+                      [
+                        ['rect', 'Rect'],
+                        ['ellipse', 'Ellipse'],
+                        ['polygon', 'Polygon'],
+                      ] as const
+                    ).map(([shapeId, label]) => (
+                      <button
+                        key={shapeId}
+                        type="button"
+                        onClick={() => setMaskShapeType(shapeId)}
+                        style={{
+                          padding: '6px 8px',
+                          borderRadius: 7,
+                          border: '1px solid',
+                          borderColor: maskShapeType === shapeId ? '#2563eb' : '#1f2430',
+                          background: maskShapeType === shapeId ? 'rgba(37, 99, 235, 0.2)' : '#09090b',
+                          color: maskShapeType === shapeId ? '#f8fafc' : '#94a3b8',
+                          fontSize: 11,
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Feather & Opacity Sliders */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+                      <span style={{ color: '#cbd5e1' }}>Feather (px)</span>
+                      <span style={{ color: '#94a3b8', fontFamily: 'monospace' }}>{maskFeather}</span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Mask feather"
+                      min={0}
+                      max={80}
+                      step={1}
+                      value={maskFeather}
+                      onChange={(e) => setMaskFeather(Number(e.target.value))}
+                      style={{ accentColor: '#2563eb' }}
+                    />
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+                      <span style={{ color: '#cbd5e1' }}>Mask Opacity</span>
+                      <span style={{ color: '#94a3b8', fontFamily: 'monospace' }}>{maskOpacity.toFixed(2)}</span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Mask opacity"
+                      min={0}
+                      max={1}
+                      step={0.02}
+                      value={maskOpacity}
+                      onChange={(e) => setMaskOpacity(Number(e.target.value))}
+                      style={{ accentColor: '#2563eb' }}
+                    />
+                  </div>
+                </div>
+              </>
+            )}
+
             {inspectorTab === 'color' && (
               <>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
