@@ -96,4 +96,20 @@ Rebuild / refresh with `npm run stage:r2 -- --dry-run`; see `scripts/upload-stag
 - **License:** MIT License
 - **Usage:** Gleedwave Cut (`src/cut/openReelEngines.ts`, `src/cut/webCodecsPipeline.ts`, `src/cut/mediaBunnyExport.ts`) selectively adapts MIT-licensed patterns from OpenReel Video for sync-lock ripple deletion, Web Audio RMS/transient beat detection, live dialogue-aware audio ducking, byte-budget LRU frame caching, and WebCodecs + MediaBunny export architecture.
 
+---
+
+## Design Icon Library (MIT, hosted on R2 — not bundled in `src/` or `dist/`)
+
+- **Phosphor Icons** (`@phosphor-icons/core`, `fill` and `duotone` weights) — MIT License (https://github.com/phosphor-icons/core).
+- **Tabler Icons** (`@tabler/icons`, `filled` and `outline` weights) — MIT License (https://github.com/tabler/tabler-icons).
+- **Builder:** `npm run icons:r2 -- --dry-run` / `node scripts/build-design-icons.mjs --upload` (hosted at `https://templates.gleedwave.ai/design-assets/icons/`).
+
+---
+
+## Design Logo Marks Library (CC0-1.0 / MIT, hosted on R2 — not bundled in `src/` or `dist/`)
+
+- **Gleedwave Studio Original Logo Marks** (13 bespoke emblems + 4 upgraded organic hand-illustrated v2 hero marks traced via `potrace` & `svgo`: `laurel-wreath-v2`, `minimal-rose-v2`, `croissant-v2`, `surfboard-v2`) — **CC0 1.0 Universal** (Public Domain).
+- **Phosphor Icons** (`@phosphor-icons/core`, 31 curated `fill` emblems) — **MIT License** (https://github.com/phosphor-icons/core).
+- **Builders:** `npm run logo-marks:r2 -- --dry-run` (`scripts/build-logo-marks.mjs`) and `npm run logo-marks:vectorize -- --input <file> --slug <slug> --category <category> [--upload]` (`scripts/vectorize-logo-mark.mjs`), hosted at `https://templates.gleedwave.ai/design-assets/logo-marks/`.
+
 

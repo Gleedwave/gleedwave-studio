@@ -1,4 +1,4 @@
-import { useRef, useState, type DragEvent } from 'react';
+import { useEffect, useRef, useState, type DragEvent } from 'react';
 import {
   Sparkles,
   FileText,
@@ -8,16 +8,35 @@ import {
   QrCode,
   Download,
   Palette,
+  Shapes,
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import type {
   CanvasLayer,
   CanvasPageData,
+  CircularSealBadgeConfig,
+  InterlockingMonogramConfig,
   PageBackground,
   QuickFillConfig,
   QuickFillPalettePreset,
   UploadedAsset,
 } from './types';
+import {
+  deriveMonogramInitials,
+  fetchLogoMarksManifest,
+  getCachedLogoMarksManifest,
+  LOGO_MARK_CATEGORIES,
+  type LogoMarkCategory,
+  type LogoMarkItem,
+  type LogoMarksManifest,
+} from '../../utils/logoMarksLibrary';
+
+const MARK_CATEGORY_SHORT_LABELS: Record<LogoMarkCategory, string> = {
+  'Botanical & Floral': 'Botanical',
+  'Café, Food & Bakery': 'Café & Food',
+  'Craft, Salon & Local Business': 'Craft & Salon',
+  'Outdoor, Coastal & Lifestyle': 'Outdoor',
+};
 
 interface QuickFillInspectorProps {
   open: boolean;
@@ -26,6 +45,12 @@ interface QuickFillInspectorProps {
   page: CanvasPageData;
   uploads: UploadedAsset[];
   onUpdateLayerText: (layerId: string, nextText: string) => void;
+  onUpdateCircularBadge?: (layerId: string, patch: Partial<CircularSealBadgeConfig>) => void;
+  onUpdateInterlockingMonogram?: (
+    layerId: string,
+    patch: Partial<InterlockingMonogramConfig>,
+  ) => void;
+  onSwapLogoMark?: (mark: LogoMarkItem) => void;
   onApplyPalette: (palette: QuickFillPalettePreset) => void;
   onToggleTransparentBg: (transparent: boolean) => void;
   onReplaceSlotPhotoFile: (layerId: string, file: File) => void;
@@ -54,6 +79,9 @@ export function QuickFillInspector({
   page,
   uploads,
   onUpdateLayerText,
+  onUpdateCircularBadge,
+  onUpdateInterlockingMonogram,
+  onSwapLogoMark,
   onApplyPalette,
   onToggleTransparentBg,
   onReplaceSlotPhotoFile,
@@ -66,7 +94,46 @@ export function QuickFillInspector({
   const [qrInput, setQrInput] = useState<string>(quickFill.qrPlaceholderUrl ?? 'https://studio.gleedwave.ai');
   const [qrBusy, setQrBusy] = useState(false);
   const [dragOverSlotId, setDragOverSlotId] = useState<string | null>(null);
+  const [marksManifest, setMarksManifest] = useState<LogoMarksManifest | null>(() =>
+    getCachedLogoMarksManifest(),
+  );
+  const [marksLoading, setMarksLoading] = useState(false);
+  const [activeMarkCategory, setActiveMarkCategory] = useState<LogoMarkCategory>(
+    LOGO_MARK_CATEGORIES[0],
+  );
+  const [swappingMarkId, setSwappingMarkId] = useState<string | null>(null);
   const fileInputsRef = useRef<Record<string, HTMLInputElement | null>>({});
+
+  // Lazy-load the R2 logo-marks manifest once and reuse from module memory cache
+  useEffect(() => {
+    if (!open || quickFill.family !== 'logo') return;
+    const cached = getCachedLogoMarksManifest();
+    if (cached) {
+      setMarksManifest(cached);
+      return;
+    }
+    let cancelled = false;
+    setMarksLoading(true);
+    void fetchLogoMarksManifest().then((m) => {
+      if (!cancelled) {
+        setMarksManifest(m);
+        setMarksLoading(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, quickFill.family]);
+
+  // Auto-select the active mark's category when switching between logo templates
+  const activeLogoIcon = page.layers.find((l) => l.smartRole === 'logo-icon');
+  useEffect(() => {
+    if (!marksManifest || !activeLogoIcon?.logoMarkId) return;
+    const found = marksManifest.marks.find((m) => m.id === activeLogoIcon.logoMarkId);
+    if (found && (LOGO_MARK_CATEGORIES as readonly string[]).includes(found.category)) {
+      setActiveMarkCategory(found.category as LogoMarkCategory);
+    }
+  }, [marksManifest, activeLogoIcon?.logoMarkId]);
 
   if (!open) return null;
 
@@ -182,6 +249,78 @@ export function QuickFillInspector({
                 </>
               )}
 
+              {byRole('logo-monogram-svg')?.interlockingMonogram && onUpdateInterlockingMonogram && (
+                <>
+                  <label className="cnv-si-label" htmlFor="qf-monogram-brand">
+                    Brand Name
+                  </label>
+                  <input
+                    id="qf-monogram-brand"
+                    type="text"
+                    className="cnv-si-input"
+                    value={byRole('logo-monogram-svg')?.interlockingMonogram?.brandName ?? ''}
+                    onChange={(e) => {
+                      const l = byRole('logo-monogram-svg');
+                      if (!l?.interlockingMonogram) return;
+                      const nextBrand = e.target.value;
+                      const [firstLetter, secondLetter] = deriveMonogramInitials(nextBrand);
+                      onUpdateInterlockingMonogram(l.id, {
+                        brandName: nextBrand,
+                        firstLetter,
+                        secondLetter,
+                      });
+                    }}
+                  />
+                  <label className="cnv-si-label" htmlFor="qf-monogram-first">
+                    Monogram Initials
+                  </label>
+                  <div className="cnv-qf-monogram-pair">
+                    <input
+                      id="qf-monogram-first"
+                      type="text"
+                      className="cnv-si-input cnv-qf-monogram-char"
+                      maxLength={1}
+                      aria-label="First monogram initial"
+                      value={
+                        byRole('logo-monogram-svg')?.interlockingMonogram?.firstLetter ??
+                        deriveMonogramInitials(
+                          byRole('logo-monogram-svg')?.interlockingMonogram?.brandName ??
+                            byRole('logo-brand')?.text,
+                        )[0]
+                      }
+                      onChange={(e) => {
+                        const l = byRole('logo-monogram-svg');
+                        if (!l) return;
+                        onUpdateInterlockingMonogram(l.id, {
+                          firstLetter: e.target.value.slice(0, 1).toUpperCase(),
+                        });
+                      }}
+                    />
+                    <input
+                      id="qf-monogram-second"
+                      type="text"
+                      className="cnv-si-input cnv-qf-monogram-char"
+                      maxLength={1}
+                      aria-label="Second monogram initial"
+                      value={
+                        byRole('logo-monogram-svg')?.interlockingMonogram?.secondLetter ??
+                        deriveMonogramInitials(
+                          byRole('logo-monogram-svg')?.interlockingMonogram?.brandName ??
+                            byRole('logo-brand')?.text,
+                        )[1]
+                      }
+                      onChange={(e) => {
+                        const l = byRole('logo-monogram-svg');
+                        if (!l) return;
+                        onUpdateInterlockingMonogram(l.id, {
+                          secondLetter: e.target.value.slice(0, 1).toUpperCase(),
+                        });
+                      }}
+                    />
+                  </div>
+                </>
+              )}
+
               {byRole('logo-brand') && (
                 <>
                   <label className="cnv-si-label" htmlFor="qf-logo-brand">
@@ -217,7 +356,120 @@ export function QuickFillInspector({
                   />
                 </>
               )}
+
+              {byRole('logo-badge')?.circularBadge && onUpdateCircularBadge && (
+                <>
+                  <label className="cnv-si-label" htmlFor="qf-logo-badge-top">
+                    Seal Top Arc (Brand Name)
+                  </label>
+                  <input
+                    id="qf-logo-badge-top"
+                    type="text"
+                    className="cnv-si-input"
+                    value={byRole('logo-badge')?.circularBadge?.topText ?? ''}
+                    onChange={(e) => {
+                      const l = byRole('logo-badge');
+                      if (l) onUpdateCircularBadge(l.id, { topText: e.target.value });
+                    }}
+                  />
+                  <label className="cnv-si-label" htmlFor="qf-logo-badge-bottom">
+                    Seal Bottom Arc (Tagline)
+                  </label>
+                  <input
+                    id="qf-logo-badge-bottom"
+                    type="text"
+                    className="cnv-si-input"
+                    value={byRole('logo-badge')?.circularBadge?.bottomText ?? ''}
+                    onChange={(e) => {
+                      const l = byRole('logo-badge');
+                      if (l) onUpdateCircularBadge(l.id, { bottomText: e.target.value });
+                    }}
+                  />
+                  <div className="cnv-qf-divider-row">
+                    <span className="cnv-si-label" style={{ margin: 0 }}>
+                      Arc Divider
+                    </span>
+                    <div className="cnv-qf-divider-pills">
+                      {(['•', '★'] as const).map((div) => {
+                        const l = byRole('logo-badge');
+                        const active = (l?.circularBadge?.divider ?? '•') === div;
+                        return (
+                          <button
+                            key={div}
+                            type="button"
+                            className={`cnv-qf-cat-pill${active ? ' active' : ''}`}
+                            onClick={() => l && onUpdateCircularBadge(l.id, { divider: div })}
+                          >
+                            {div}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
+              )}
             </section>
+
+            {onSwapLogoMark && activeLogoIcon && (
+              <section className="cnv-si-section" data-testid="qf-swap-mark-section">
+                <div className="cnv-si-sec-head">
+                  <span>Swap Mark</span>
+                  <Shapes size={12} />
+                </div>
+                <div className="cnv-qf-mark-cats" role="tablist" aria-label="Logo mark categories">
+                  {LOGO_MARK_CATEGORIES.map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      role="tab"
+                      aria-selected={activeMarkCategory === cat}
+                      title={cat}
+                      className={`cnv-qf-cat-pill${activeMarkCategory === cat ? ' active' : ''}`}
+                      onClick={() => setActiveMarkCategory(cat)}
+                    >
+                      {MARK_CATEGORY_SHORT_LABELS[cat]}
+                    </button>
+                  ))}
+                </div>
+                {marksLoading && !marksManifest ? (
+                  <div className="cnv-qf-mark-status">Loading 44 vector marks…</div>
+                ) : !marksManifest ? (
+                  <div className="cnv-qf-mark-status">Unable to load R2 logo marks.</div>
+                ) : (
+                  <div className="cnv-qf-mark-grid">
+                    {marksManifest.marks
+                      .filter((m) => m.category === activeMarkCategory)
+                      .map((mark) => {
+                        const isActive = activeLogoIcon.logoMarkId === mark.id;
+                        const isBusy = swappingMarkId === mark.id;
+                        return (
+                          <button
+                            key={mark.id}
+                            type="button"
+                            className={`cnv-qf-mark-btn${isActive ? ' active' : ''}`}
+                            title={mark.name}
+                            aria-label={`Swap logo mark to ${mark.name}`}
+                            disabled={isBusy}
+                            onClick={() => {
+                              setSwappingMarkId(mark.id);
+                              Promise.resolve(onSwapLogoMark(mark)).finally(() => {
+                                setSwappingMarkId((cur) => (cur === mark.id ? null : cur));
+                              });
+                            }}
+                          >
+                            <img
+                              src={mark.url}
+                              alt={mark.name}
+                              loading="lazy"
+                              className="cnv-qf-mark-img"
+                            />
+                          </button>
+                        );
+                      })}
+                  </div>
+                )}
+              </section>
+            )}
 
             {quickFill.palettes && quickFill.palettes.length > 0 && (
               <section className="cnv-si-section">

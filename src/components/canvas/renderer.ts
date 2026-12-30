@@ -7,6 +7,12 @@ import {
 import type { CanvasLayer, CanvasPageData, ExportFormat, ExportSettings } from './types';
 import { preloadFontsForCanvasLayers } from '../../utils/fontLibrary';
 import { resolveEffectiveTextDirection } from '../../lib/multilingualFonts';
+import {
+  buildCircularSealBadgeSvg,
+  buildInterlockingMonogramSvg,
+  getCachedLogoMarkSvg,
+  hydratePageLogoMarks,
+} from '../../utils/logoMarksLibrary';
 
 function escapeXml(str: string): string {
   return str
@@ -170,9 +176,17 @@ function drawTextureOnCanvas(
 async function renderShapeToCanvas(
   ctx: CanvasRenderingContext2D,
   layer: CanvasLayer,
+  renderScale = 1,
+  transparentCutout = false,
 ) {
   const gradId = `exp-shg-${layer.id.replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const { def, fillRef } = buildShapeFillDef(layer, gradId);
+  const resolvedCustomSvg = layer.interlockingMonogram
+    ? buildInterlockingMonogramSvg(layer.interlockingMonogram, layer.id, transparentCutout)
+    : layer.circularBadge
+      ? buildCircularSealBadgeSvg(layer.circularBadge, layer.id)
+      : layer.customSvg ??
+        (layer.logoMarkUrl ? getCachedLogoMarkSvg(layer.logoMarkUrl) ?? undefined : undefined);
   const inner = buildShapeInnerSvg(
     layer.shapeType ?? 'rect',
     layer.w,
@@ -182,9 +196,12 @@ async function renderShapeToCanvas(
     layer.strokeWidth ?? 0,
     layer.radius ?? 0,
     layer.pathData,
-    layer.customSvg,
+    resolvedCustomSvg,
   );
-  const svgStr = `<svg xmlns="http://www.w3.org/2000/svg" width="${layer.w}" height="${layer.h}" viewBox="0 0 ${layer.w} ${layer.h}">${def ? `<defs>${def}</defs>` : ''}${inner}</svg>`;
+  const pixelScale = Math.max(1, renderScale);
+  const svgW = Math.max(1, Math.round(layer.w * pixelScale));
+  const svgH = Math.max(1, Math.round(layer.h * pixelScale));
+  const svgStr = `<svg xmlns="http://www.w3.org/2000/svg" width="${svgW}" height="${svgH}" viewBox="0 0 ${layer.w} ${layer.h}">${def ? `<defs>${def}</defs>` : ''}${inner}</svg>`;
   const dataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgStr)}`;
   const img = await loadImage(dataUrl);
   if (img) {
@@ -497,38 +514,56 @@ export async function renderPageToCanvas(
   scale: number,
   transparentBg: boolean,
 ): Promise<HTMLCanvasElement> {
-  await preloadFontsForCanvasLayers(page.layers);
+  const hydratedPage = await hydratePageLogoMarks(page);
+  const fontLayers: CanvasLayer[] = [
+    ...hydratedPage.layers,
+    ...hydratedPage.layers
+      .filter((l) => Boolean(l.circularBadge?.fontFamily))
+      .map((l) => ({
+        ...l,
+        kind: 'text' as const,
+        fontFamily: l.circularBadge!.fontFamily,
+      })),
+    ...hydratedPage.layers
+      .filter((l) => Boolean(l.interlockingMonogram?.fontFamily))
+      .map((l) => ({
+        ...l,
+        kind: 'text' as const,
+        fontFamily: l.interlockingMonogram!.fontFamily,
+      })),
+  ];
+  await preloadFontsForCanvasLayers(fontLayers);
 
   const canvas = document.createElement('canvas');
-  canvas.width = Math.round(page.width * scale);
-  canvas.height = Math.round(page.height * scale);
+  canvas.width = Math.round(hydratedPage.width * scale);
+  canvas.height = Math.round(hydratedPage.height * scale);
   const ctx = canvas.getContext('2d');
   if (!ctx) return canvas;
 
   ctx.save();
   ctx.scale(scale, scale);
 
-  const bg = page.background;
+  const bg = hydratedPage.background;
   const keepTransparent = transparentBg || bg.mode === 'transparent';
 
   if (!keepTransparent) {
     if (bg.mode === 'solid') {
       ctx.fillStyle = bg.colorA;
-      ctx.fillRect(0, 0, page.width, page.height);
+      ctx.fillRect(0, 0, hydratedPage.width, hydratedPage.height);
     } else if (bg.mode === 'radial') {
-      const cx = page.width * 0.5;
-      const cy = page.height * 0.45;
-      const r = Math.hypot(page.width, page.height) * 0.62;
+      const cx = hydratedPage.width * 0.5;
+      const cy = hydratedPage.height * 0.45;
+      const r = Math.hypot(hydratedPage.width, hydratedPage.height) * 0.62;
       const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
       grad.addColorStop(0, bg.colorA);
       grad.addColorStop(1, bg.colorB);
       ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, page.width, page.height);
+      ctx.fillRect(0, 0, hydratedPage.width, hydratedPage.height);
     } else {
       const rad = ((bg.angle - 90) * Math.PI) / 180;
-      const cx = page.width / 2;
-      const cy = page.height / 2;
-      const r = Math.hypot(page.width, page.height) / 2;
+      const cx = hydratedPage.width / 2;
+      const cy = hydratedPage.height / 2;
+      const r = Math.hypot(hydratedPage.width, hydratedPage.height) / 2;
       const grad = ctx.createLinearGradient(
         cx - Math.cos(rad) * r,
         cy - Math.sin(rad) * r,
@@ -538,12 +573,12 @@ export async function renderPageToCanvas(
       grad.addColorStop(0, bg.colorA);
       grad.addColorStop(1, bg.colorB);
       ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, page.width, page.height);
+      ctx.fillRect(0, 0, hydratedPage.width, hydratedPage.height);
     }
-    drawTextureOnCanvas(ctx, page);
+    drawTextureOnCanvas(ctx, hydratedPage);
   }
 
-  for (const layer of page.layers) {
+  for (const layer of hydratedPage.layers) {
     if (!layer.visible) continue;
     ctx.save();
     ctx.globalAlpha = layer.opacity;
@@ -563,7 +598,7 @@ export async function renderPageToCanvas(
     }
 
     if (layer.kind === 'shape') {
-      await renderShapeToCanvas(ctx, layer);
+      await renderShapeToCanvas(ctx, layer, scale, keepTransparent);
     } else if (layer.kind === 'image') {
       await renderImageToCanvas(ctx, layer);
     } else if (layer.kind === 'video') {
@@ -648,6 +683,16 @@ export function buildPageSvg(page: CanvasPageData, transparentBg: boolean): stri
       const gradId = `shg-${idx}`;
       const { def, fillRef } = buildShapeFillDef(layer, gradId);
       if (def) defs.push(def);
+      const resolvedCustomSvg = layer.interlockingMonogram
+        ? buildInterlockingMonogramSvg(
+            layer.interlockingMonogram,
+            `exp-${idx}`,
+            transparentBg || page.background.mode === 'transparent',
+          )
+        : layer.circularBadge
+          ? buildCircularSealBadgeSvg(layer.circularBadge, `exp-${idx}`)
+          : layer.customSvg ??
+            (layer.logoMarkUrl ? getCachedLogoMarkSvg(layer.logoMarkUrl) ?? undefined : undefined);
       const inner = buildShapeInnerSvg(
         layer.shapeType ?? 'rect',
         layer.w,
@@ -657,7 +702,7 @@ export function buildPageSvg(page: CanvasPageData, transparentBg: boolean): stri
         layer.strokeWidth ?? 0,
         layer.radius ?? 0,
         layer.pathData,
-        layer.customSvg,
+        resolvedCustomSvg,
       );
       layersMarkup.push(
         `  <g opacity="${layer.opacity}" transform="${transform}"${filterAttr}>${inner}</g>`,

@@ -14,7 +14,10 @@
     "templates:smart-trends": "node scripts/export-smart-trends-r2.mjs",
     "stage:r2": "node scripts/upload-stage-models-r2.mjs",
     "board:libraries": "node scripts/sync-excalidraw-libraries.mjs",
-    "board:practice": "node scripts/generate-board-practice.mjs"
+    "board:practice": "node scripts/generate-board-practice.mjs",
+    "icons:r2": "node scripts/build-design-icons.mjs",
+    "logo-marks:r2": "node scripts/build-logo-marks.mjs",
+    "logo-marks:vectorize": "node scripts/vectorize-logo-mark.mjs"
   },
   "dependencies": {
     "@excalidraw/excalidraw": "^0.18.1",

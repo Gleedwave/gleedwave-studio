@@ -312,11 +312,47 @@ export function buildShapeInnerSvg(
       const cleaned = customSvg
         .replace(/<script[\s\S]*?<\/script>/gi, '')
         .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*')/gi, '');
-      const vbMatch = /viewBox\s*=\s*["']([^"']+)["']/i.exec(cleaned);
+      const svgOpenMatch = /<svg([^>]*)>/i.exec(cleaned);
+      const rootAttrsRaw = svgOpenMatch ? svgOpenMatch[1] : '';
+      const vbMatch = /viewBox\s*=\s*["']([^"']+)["']/i.exec(rootAttrsRaw);
       const innerMatch = /<svg[^>]*>([\s\S]*?)<\/svg>/i.exec(cleaned);
       const vb = vbMatch ? vbMatch[1] : `0 0 ${w} ${h}`;
-      const inner = innerMatch ? innerMatch[1] : cleaned;
-      return `<svg x="0" y="0" width="${w}" height="${h}" viewBox="${escapeAttr(vb)}" preserveAspectRatio="none">${inner}</svg>`;
+      const rawInner = innerMatch ? innerMatch[1] : cleaned;
+
+      // Preserve safe presentation attributes from the source root <svg>
+      // (e.g. fill="currentColor", stroke="currentColor", stroke-width, linecap/linejoin)
+      const preservedAttrs: string[] = [];
+      const attrNames = [
+        'fill',
+        'stroke',
+        'stroke-width',
+        'stroke-linecap',
+        'stroke-linejoin',
+        'stroke-miterlimit',
+        'fill-rule',
+      ];
+      for (const name of attrNames) {
+        const re = new RegExp(`\\b${name}\\s*=\\s*["']([^"']+)["']`, 'i');
+        const m = re.exec(rootAttrsRaw);
+        if (m) {
+          preservedAttrs.push(`${name}="${escapeAttr(m[1])}"`);
+        }
+      }
+
+      const activeColor =
+        safeFill && safeFill !== 'transparent' ? safeFill : '#0f172a';
+      const resolveCurrentColor = (str: string) =>
+        str.replace(/\bcurrentColor\b/gi, activeColor);
+
+      const resolvedAttrs = resolveCurrentColor(preservedAttrs.join(' '));
+      const resolvedInner = resolveCurrentColor(rawInner);
+      const hasPreserve = /preserveAspectRatio\s*=/i.test(rootAttrsRaw);
+      const preserveMatch = /preserveAspectRatio\s*=\s*["']([^"']+)["']/i.exec(rootAttrsRaw);
+      const preserveAttr = hasPreserve && preserveMatch
+        ? preserveMatch[1]
+        : 'xMidYMid meet';
+
+      return `<svg x="0" y="0" width="${w}" height="${h}" viewBox="${escapeAttr(vb)}" preserveAspectRatio="${escapeAttr(preserveAttr)}" color="${escapeAttr(activeColor)}"${resolvedAttrs ? ` ${resolvedAttrs}` : ''}>${resolvedInner}</svg>`;
     }
     default: {
       return `<rect x="${pad}" y="${pad}" width="${Math.max(1, w - sw)}" height="${Math.max(1, h - sw)}" fill="${safeFill}" />`;

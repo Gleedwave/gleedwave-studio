@@ -97,6 +97,30 @@ export interface PageBackgroundVideo {
   playbackRate?: number;
 }
 
+export interface CircularSealBadgeConfig {
+  topText: string;
+  bottomText: string;
+  divider: '•' | '★';
+  fontFamily: string;
+  radius?: number;
+  outerRingRadius?: number;
+  innerRingRadius?: number;
+  showRings?: boolean;
+}
+
+export type InterlockingMonogramFrame = 'circle' | 'diamond' | 'rule' | 'none';
+
+export interface InterlockingMonogramConfig {
+  firstLetter: string;
+  secondLetter: string;
+  fontFamily: string;
+  fontWeight?: number;
+  fontStyle?: 'normal' | 'italic';
+  cutoutColor: string;
+  frame: InterlockingMonogramFrame;
+  brandName?: string;
+}
+
 export interface CanvasLayer {
   id: string;
   kind: LayerKind;
@@ -140,7 +164,11 @@ export interface CanvasLayer {
   strokeWidth?: number;
   radius?: number;
   pathData?: string; // 0..100 SVG path (e.g. Canvix graphics)
-  customSvg?: string; // Full inline <svg> markup (e.g. OpenTempl vector art)
+  customSvg?: string; // Full inline <svg> markup (e.g. OpenTempl vector art or hydrated R2 mark)
+  logoMarkId?: string; // R2 logo-marks manifest ID (e.g. "laurel-wreath")
+  logoMarkUrl?: string; // Lazy-loaded R2 logo-mark SVG URL
+  circularBadge?: CircularSealBadgeConfig; // Editable circular <textPath> seal badge config
+  interlockingMonogram?: InterlockingMonogramConfig; // Editable interlocking 2-letter serif monogram
   layerBlur?: number; // Soft shape blur in px (e.g. gradient aura orbs)
 
   // Image & Video shared properties
@@ -749,6 +777,39 @@ function normalizeLayer(l: Record<string, unknown>): CanvasLayer {
     base.radius = typeof l.radius === 'number' ? l.radius : 0;
     base.pathData = typeof l.pathData === 'string' ? l.pathData : undefined;
     base.customSvg = typeof l.customSvg === 'string' ? l.customSvg : undefined;
+    base.logoMarkId = typeof l.logoMarkId === 'string' ? l.logoMarkId : undefined;
+    base.logoMarkUrl = typeof l.logoMarkUrl === 'string' ? l.logoMarkUrl : undefined;
+    if (l.circularBadge && typeof l.circularBadge === 'object') {
+      const cb = l.circularBadge as Record<string, unknown>;
+      base.circularBadge = {
+        topText: typeof cb.topText === 'string' ? cb.topText : '',
+        bottomText: typeof cb.bottomText === 'string' ? cb.bottomText : '',
+        divider: cb.divider === '★' ? '★' : '•',
+        fontFamily: typeof cb.fontFamily === 'string' ? cb.fontFamily : '"Cinzel", Georgia, serif',
+        radius: typeof cb.radius === 'number' ? cb.radius : undefined,
+        outerRingRadius: typeof cb.outerRingRadius === 'number' ? cb.outerRingRadius : undefined,
+        innerRingRadius: typeof cb.innerRingRadius === 'number' ? cb.innerRingRadius : undefined,
+        showRings: typeof cb.showRings === 'boolean' ? cb.showRings : undefined,
+      };
+    }
+    if (l.interlockingMonogram && typeof l.interlockingMonogram === 'object') {
+      const im = l.interlockingMonogram as Record<string, unknown>;
+      const frame =
+        im.frame === 'circle' || im.frame === 'diamond' || im.frame === 'rule' || im.frame === 'none'
+          ? im.frame
+          : 'none';
+      base.interlockingMonogram = {
+        firstLetter: typeof im.firstLetter === 'string' ? im.firstLetter.slice(0, 1) : 'A',
+        secondLetter: typeof im.secondLetter === 'string' ? im.secondLetter.slice(0, 1) : 'B',
+        fontFamily:
+          typeof im.fontFamily === 'string' ? im.fontFamily : '"Playfair Display", Georgia, serif',
+        fontWeight: typeof im.fontWeight === 'number' ? im.fontWeight : 600,
+        fontStyle: im.fontStyle === 'italic' ? 'italic' : 'normal',
+        cutoutColor: typeof im.cutoutColor === 'string' ? im.cutoutColor : '#f4f2ec',
+        frame,
+        brandName: typeof im.brandName === 'string' ? im.brandName : undefined,
+      };
+    }
     base.layerBlur = typeof l.layerBlur === 'number' ? l.layerBlur : undefined;
     base.flipH = Boolean(l.flipH);
     base.flipV = Boolean(l.flipV);

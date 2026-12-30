@@ -4,7 +4,12 @@ import {
   type CanvasDocument,
 } from './types';
 import { createInitialCanvasDocument } from './templates';
+import {
+  getStarterLogoTemplateDocument,
+  STARTER_LOGO_CATALOG_ENTRIES,
+} from './logoStarterTemplates';
 import { preloadFontsForCanvasLayers } from '../../utils/fontLibrary';
+import { hydratePageLogoMarks } from '../../utils/logoMarksLibrary';
 
 /**
  * Single configurable base URL for the Cloudflare R2 template catalog.
@@ -297,23 +302,38 @@ export async function fetchTemplatesIndex(): Promise<TemplateCatalogEntry[]> {
     }
   };
 
+  const mergeWithStarters = (remote: TemplateCatalogEntry[]): TemplateCatalogEntry[] => {
+    const seen = new Set<string>();
+    const merged: TemplateCatalogEntry[] = [];
+    for (const item of [...STARTER_LOGO_CATALOG_ENTRIES, ...remote]) {
+      const key = item.id.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(item);
+    }
+    return merged;
+  };
+
   indexPromise = (async () => {
     try {
       const primary = await tryFetch(`${TEMPLATES_BASE_URL}/templates-index.json`);
       if (primary && primary.length > 0) {
-        cachedIndex = primary;
-        return primary;
+        const merged = mergeWithStarters(primary);
+        cachedIndex = merged;
+        return merged;
       }
       const fallback = await tryFetch(`${TEMPLATES_BASE_URL}/index.json`);
       if (fallback && fallback.length > 0) {
-        cachedIndex = fallback;
-        return fallback;
+        const merged = mergeWithStarters(fallback);
+        cachedIndex = merged;
+        return merged;
       }
-      indexPromise = null;
-      return [];
+      const startersOnly = mergeWithStarters([]);
+      cachedIndex = startersOnly;
+      return startersOnly;
     } catch {
       indexPromise = null;
-      return [];
+      return mergeWithStarters([]);
     }
   })();
 
@@ -369,6 +389,36 @@ export async function fetchTemplateDocument(
   const inflight = docInflight.get(entry.id);
   if (inflight) return inflight;
 
+  const starterDoc = getStarterLogoTemplateDocument(entry.id);
+  if (starterDoc) {
+    const req = (async () => {
+      const hydratedPages = await Promise.all(
+        starterDoc.pages.map((p) => hydratePageLogoMarks(p)),
+      );
+      const hydrated: CanvasDocument = { ...starterDoc, pages: hydratedPages };
+      docCache.set(entry.id, hydrated);
+      const allLayers = hydrated.pages.flatMap((p) => [
+        ...p.layers,
+        ...p.layers
+          .filter((l) => Boolean(l.circularBadge?.fontFamily))
+          .map((l) => ({ ...l, kind: 'text' as const, fontFamily: l.circularBadge!.fontFamily })),
+        ...p.layers
+          .filter((l) => Boolean(l.interlockingMonogram?.fontFamily))
+          .map((l) => ({
+            ...l,
+            kind: 'text' as const,
+            fontFamily: l.interlockingMonogram!.fontFamily,
+          })),
+      ]);
+      void preloadFontsForCanvasLayers(allLayers);
+      return hydrated;
+    })().finally(() => {
+      docInflight.delete(entry.id);
+    });
+    docInflight.set(entry.id, req);
+    return req;
+  }
+
   const relPath = (entry.file || `items/${entry.id}.json`).replace(/^\/+/, '');
   const url = entry.jsonUrl || `${TEMPLATES_BASE_URL}/${relPath}`;
   const req = fetch(url)
@@ -389,6 +439,9 @@ export async function fetchTemplateDocument(
           }
         }
       }
+      normalized.pages = await Promise.all(
+        normalized.pages.map((p) => hydratePageLogoMarks(p)),
+      );
       docCache.set(entry.id, normalized);
       // Lazy-load any curated fonts referenced by this template
       const allLayers = normalized.pages.flatMap((p) => p.layers);

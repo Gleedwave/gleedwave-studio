@@ -84,6 +84,11 @@ import { ArtboardStage } from '../components/canvas/ArtboardStage';
 import { ExportModal } from '../components/canvas/ExportModal';
 import { SmartTrendInspector } from '../components/canvas/SmartTrendInspector';
 import { QuickFillInspector } from '../components/canvas/QuickFillInspector';
+import { fetchLogoMarkSvg, type LogoMarkItem } from '../utils/logoMarksLibrary';
+import type {
+  CircularSealBadgeConfig,
+  InterlockingMonogramConfig,
+} from '../components/canvas/types';
 import {
   analyzePhotoForSmartTrends,
   createSampleEditorialPortraitDataUrl,
@@ -663,12 +668,26 @@ export default function CanvasPage() {
               stroke: l.stroke && l.stroke !== 'transparent' ? pal.accent : l.stroke,
             };
           }
-          if (role === 'logo-icon' && l.customSvg) {
+          if (role === 'logo-icon') {
             const oldPrimary = l.fill || '#0f172a';
-            const updatedSvg = l.customSvg
-              .split(oldPrimary)
-              .join(pal.primary);
+            const updatedSvg =
+              l.customSvg && !/\bcurrentColor\b/i.test(l.customSvg)
+                ? l.customSvg.split(oldPrimary).join(pal.primary)
+                : l.customSvg;
             return { ...l, fill: pal.primary, customSvg: updatedSvg };
+          }
+          if (role === 'logo-badge') {
+            return { ...l, fill: pal.primary };
+          }
+          if (role === 'logo-monogram-svg' && l.interlockingMonogram) {
+            return {
+              ...l,
+              fill: pal.primary,
+              interlockingMonogram: {
+                ...l.interlockingMonogram,
+                cutoutColor: p.background.mode === 'transparent' ? 'transparent' : pal.bg,
+              },
+            };
           }
           if (role === 'flyer-card' && pal.card) {
             return { ...l, fill: pal.card };
@@ -690,6 +709,79 @@ export default function CanvasPage() {
     showToast(`Applied ${pal.name} palette`);
   };
 
+  const handleQuickFillSwapLogoMark = async (mark: LogoMarkItem) => {
+    const svg = await fetchLogoMarkSvg(mark.url);
+    if (!svg) {
+      showToast(`Could not load "${mark.name}" mark.`);
+      return;
+    }
+    commitDocChange((prev) => ({
+      ...prev,
+      pages: prev.pages.map((p) => {
+        if (p.id !== activePage.id) return p;
+        return {
+          ...p,
+          layers: p.layers.map((l) =>
+            l.smartRole === 'logo-icon'
+              ? {
+                  ...l,
+                  kind: 'shape' as const,
+                  shapeType: 'custom-svg' as const,
+                  name: mark.name,
+                  logoMarkId: mark.id,
+                  logoMarkUrl: mark.url,
+                  customSvg: svg,
+                  // Preserve active palette color (fill) so currentColor recolors immediately
+                  fill: l.fill || '#0f172a',
+                }
+              : l,
+          ),
+        };
+      }),
+    }));
+    showToast(`Swapped mark to ${mark.name}`);
+  };
+
+  const handleQuickFillUpdateCircularBadge = (
+    layerId: string,
+    patch: Partial<CircularSealBadgeConfig>,
+  ) => {
+    commitDocChange((prev) => ({
+      ...prev,
+      pages: prev.pages.map((p) => {
+        if (p.id !== activePage.id) return p;
+        return {
+          ...p,
+          layers: p.layers.map((l) =>
+            l.id === layerId && l.circularBadge
+              ? { ...l, circularBadge: { ...l.circularBadge, ...patch } }
+              : l,
+          ),
+        };
+      }),
+    }));
+  };
+
+  const handleQuickFillUpdateMonogram = (
+    layerId: string,
+    patch: Partial<InterlockingMonogramConfig>,
+  ) => {
+    commitDocChange((prev) => ({
+      ...prev,
+      pages: prev.pages.map((p) => {
+        if (p.id !== activePage.id) return p;
+        return {
+          ...p,
+          layers: p.layers.map((l) =>
+            l.id === layerId && l.interlockingMonogram
+              ? { ...l, interlockingMonogram: { ...l.interlockingMonogram, ...patch } }
+              : l,
+          ),
+        };
+      }),
+    }));
+  };
+
   const handleQuickFillToggleTransparentBg = (transparent: boolean) => {
     setShowCheckerboard(transparent);
     commitDocChange((prev) => ({
@@ -702,9 +794,21 @@ export default function CanvasPage() {
             ...p.background,
             mode: transparent ? 'transparent' : 'solid',
           },
-          layers: p.layers.map((l) =>
-            l.smartRole === 'logo-bg-decor' ? { ...l, visible: !transparent } : l,
-          ),
+          layers: p.layers.map((l) => {
+            if (l.smartRole === 'logo-bg-decor') {
+              return { ...l, visible: !transparent };
+            }
+            if (l.smartRole === 'logo-monogram-svg' && l.interlockingMonogram) {
+              return {
+                ...l,
+                interlockingMonogram: {
+                  ...l.interlockingMonogram,
+                  cutoutColor: transparent ? 'transparent' : p.background.colorA,
+                },
+              };
+            }
+            return l;
+          }),
         };
       }),
     }));
@@ -2773,6 +2877,11 @@ export default function CanvasPage() {
             onUpdateLayerText={(layerId, nextText) =>
               handleUpdateLayer(layerId, { text: nextText })
             }
+            onUpdateCircularBadge={handleQuickFillUpdateCircularBadge}
+            onUpdateInterlockingMonogram={handleQuickFillUpdateMonogram}
+            onSwapLogoMark={(mark) => {
+              void handleQuickFillSwapLogoMark(mark);
+            }}
             onApplyPalette={handleQuickFillApplyPalette}
             onToggleTransparentBg={handleQuickFillToggleTransparentBg}
             onReplaceSlotPhotoFile={(layerId, file) => {

@@ -3716,3 +3716,132 @@
 .cnv-root.dark-surround .cnv-qf-toggle-row {
   color: #f8fafc;
 }
+
+.cnv-qf-divider-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.cnv-qf-divider-pills {
+  display: flex;
+  gap: 4px;
+}
+
+.cnv-qf-mark-cats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.cnv-qf-cat-pill {
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  background: rgba(255, 255, 255, 0.72);
+  color: #334155;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.cnv-qf-cat-pill:hover {
+  border-color: rgba(37, 99, 235, 0.45);
+  color: #0f172a;
+}
+
+.cnv-qf-cat-pill.active {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+}
+
+.cnv-qf-mark-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.cnv-qf-mark-btn {
+  aspect-ratio: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  background: rgba(255, 255, 255, 0.85);
+  cursor: pointer;
+  transition: border-color 0.14s ease, transform 0.12s ease, background 0.14s ease;
+}
+
+.cnv-qf-mark-btn:hover {
+  border-color: rgba(37, 99, 235, 0.55);
+  background: #ffffff;
+  transform: translateY(-1px);
+}
+
+.cnv-qf-mark-btn.active {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 1.5px rgba(37, 99, 235, 0.35);
+  background: #eff6ff;
+}
+
+.cnv-qf-mark-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.cnv-qf-mark-status {
+  font-size: 11px;
+  color: #64748b;
+  padding: 8px 4px;
+}
+
+.cnv-root.dark-surround .cnv-qf-cat-pill {
+  background: rgba(30, 41, 59, 0.82);
+  border-color: rgba(148, 163, 184, 0.22);
+  color: #cbd5e1;
+}
+
+.cnv-root.dark-surround .cnv-qf-cat-pill.active {
+  background: #3b82f6;
+  border-color: #3b82f6;
+  color: #ffffff;
+}
+
+.cnv-root.dark-surround .cnv-qf-mark-btn {
+  background: rgba(30, 41, 59, 0.85);
+  border-color: rgba(148, 163, 184, 0.22);
+}
+
+.cnv-root.dark-surround .cnv-qf-mark-btn.active {
+  background: rgba(37, 99, 235, 0.25);
+  border-color: #60a5fa;
+}
+
+.cnv-root.dark-surround .cnv-qf-mark-img {
+  filter: invert(1);
+}
+
+.cnv-qf-monogram-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.cnv-qf-monogram-char {
+  text-align: center;
+  font-weight: 700;
+  font-size: 16px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+

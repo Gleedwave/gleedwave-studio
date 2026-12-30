@@ -8,6 +8,12 @@ import {
   getImageClipPathCss,
 } from './shapeSvg';
 import type { CanvasLayer, CanvasPageData } from './types';
+import {
+  buildCircularSealBadgeSvg,
+  buildInterlockingMonogramSvg,
+  fetchLogoMarkSvg,
+  getCachedLogoMarkSvg,
+} from '../../utils/logoMarksLibrary';
 
 export interface VideoPlaybackHandle {
   play: () => void;
@@ -307,6 +313,32 @@ export function LayerVisual({
   registerVideoHandle,
 }: LayerVisualProps) {
   const uid = useId().replace(/:/g, '');
+  const [loadedLogoSvg, setLoadedLogoSvg] = useState<{ url: string; svg: string } | null>(() => {
+    if (layer.logoMarkUrl && !layer.customSvg) {
+      const cached = getCachedLogoMarkSvg(layer.logoMarkUrl);
+      if (cached) return { url: layer.logoMarkUrl, svg: cached };
+    }
+    return null;
+  });
+
+  useEffect(() => {
+    if (layer.kind !== 'shape' || layer.shapeType !== 'custom-svg') return;
+    if (!layer.logoMarkUrl || layer.customSvg) return;
+    const cached = getCachedLogoMarkSvg(layer.logoMarkUrl);
+    if (cached) {
+      setLoadedLogoSvg({ url: layer.logoMarkUrl, svg: cached });
+      return;
+    }
+    let cancelled = false;
+    void fetchLogoMarkSvg(layer.logoMarkUrl).then((svg) => {
+      if (!cancelled && svg && layer.logoMarkUrl) {
+        setLoadedLogoSvg({ url: layer.logoMarkUrl, svg });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [layer.kind, layer.shapeType, layer.logoMarkUrl, layer.customSvg]);
 
   const shadowCss =
     layer.shadow?.enabled
@@ -316,6 +348,20 @@ export function LayerVisual({
   if (layer.kind === 'shape') {
     const gradId = `shg-${uid}`;
     const { def, fillRef } = buildShapeFillDef(layer, gradId);
+    const resolvedCustomSvg = layer.interlockingMonogram
+      ? buildInterlockingMonogramSvg(
+          layer.interlockingMonogram,
+          uid,
+          layer.interlockingMonogram.cutoutColor === 'transparent',
+        )
+      : layer.circularBadge
+        ? buildCircularSealBadgeSvg(layer.circularBadge, uid)
+        : layer.customSvg ??
+          (layer.logoMarkUrl && loadedLogoSvg?.url === layer.logoMarkUrl
+            ? loadedLogoSvg.svg
+            : layer.logoMarkUrl
+              ? getCachedLogoMarkSvg(layer.logoMarkUrl) ?? undefined
+              : undefined);
     const inner = buildShapeInnerSvg(
       layer.shapeType ?? 'rect',
       layer.w,
@@ -325,7 +371,7 @@ export function LayerVisual({
       layer.strokeWidth ?? 0,
       layer.radius ?? 0,
       layer.pathData,
-      layer.customSvg,
+      resolvedCustomSvg,
     );
     const filterParts = [
       shadowCss ? `drop-shadow(${shadowCss})` : '',
