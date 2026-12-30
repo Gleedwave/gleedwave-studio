@@ -13,8 +13,10 @@
 
 import type {
   SamBackend,
+  SamMaskCandidate,
   SamNormalizedPoint,
   SamProgressStage,
+  SamSelectionGranularity,
   SamWorkerClearResult,
   SamWorkerEncodeResult,
   SamWorkerProgressEvent,
@@ -24,7 +26,13 @@ import type {
   SamWorkerWarmupResult,
 } from './photoSamSegment.worker';
 
-export type { SamBackend, SamNormalizedPoint, SamProgressStage };
+export type {
+  SamBackend,
+  SamMaskCandidate,
+  SamNormalizedPoint,
+  SamProgressStage,
+  SamSelectionGranularity,
+};
 
 export interface SamProgress {
   stage: SamProgressStage;
@@ -60,7 +68,11 @@ export interface SamEncodeResult {
 export interface SamSegmentOptions {
   /** Optional guard to verify the cached embedding matches this imageKey */
   imageKey?: string;
-  /** Edge feather radius in pixels (0 = crisp binary mask, default = 1) */
+  /** Granularity preference: 'whole' (default, full person/object), 'object', or 'part' */
+  selectionGranularity?: SamSelectionGranularity;
+  /** Morphological dilation radius in pixels before feathering (default = 3) */
+  dilateRadius?: number;
+  /** Edge feather radius in pixels (0 = crisp binary mask, default = 2) */
   featherRadius?: number;
   /** Logit threshold for mask binarization (default = 0.0) */
   maskThreshold?: number;
@@ -79,6 +91,8 @@ export interface SamSegmentDetailedResult {
   width: number;
   height: number;
   iouScore: number;
+  selectedMaskIndex: number;
+  candidates: SamMaskCandidate[];
   backend: SamBackend;
   elapsedMs: number;
 }
@@ -397,7 +411,9 @@ export async function segmentAtPointsWithMeta(
       id,
       imageKey: options?.imageKey,
       points: normalizedPoints,
-      featherRadius: options?.featherRadius,
+      selectionGranularity: options?.selectionGranularity ?? 'whole',
+      dilateRadius: options?.dilateRadius ?? 3,
+      featherRadius: options?.featherRadius ?? 2,
       maskThreshold: options?.maskThreshold,
     }),
     [],
@@ -413,6 +429,8 @@ export async function segmentAtPointsWithMeta(
     width: res.width,
     height: res.height,
     iouScore: res.iouScore,
+    selectedMaskIndex: res.selectedMaskIndex,
+    candidates: res.candidates,
     backend: res.backend,
     elapsedMs: res.elapsedMs,
   };

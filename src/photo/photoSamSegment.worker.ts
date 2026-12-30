@@ -31,6 +31,14 @@ const IDB_NAME = 'gleedwave-photo-sam-idb';
 const IDB_STORE = 'model-files';
 
 export type SamBackend = 'webgpu' | 'wasm';
+export type SamSelectionGranularity = 'part' | 'object' | 'whole';
+
+export interface SamMaskCandidate {
+  index: number;
+  area: number;
+  areaFraction: number;
+  iouScore: number;
+}
 
 export type SamProgressStage =
   | 'loading-model'
@@ -65,7 +73,11 @@ export type SamWorkerRequest =
       id: number;
       imageKey?: string;
       points: SamNormalizedPoint[];
-      /** Feather radius in pixels (0 = crisp binary mask, >0 = soft edge). Defaults to 1. */
+      /** Granularity preference: 'whole' (default, full person/object), 'object', or 'part'. */
+      selectionGranularity?: SamSelectionGranularity;
+      /** Morphological dilation radius in pixels before feathering (default 3 px to prevent edge halos). */
+      dilateRadius?: number;
+      /** Feather radius in pixels (0 = crisp binary mask, default = 2 px). */
       featherRadius?: number;
       /** Mask binarization threshold in logit space. Defaults to 0.0. */
       maskThreshold?: number;
@@ -115,6 +127,8 @@ export interface SamWorkerSegmentResult {
   height: number;
   maskImageData: ImageData;
   iouScore: number;
+  selectedMaskIndex: number;
+  candidates: SamMaskCandidate[];
   backend: SamBackend;
   elapsedMs: number;
 }
@@ -638,11 +652,136 @@ function featherAlphaMask(
   return out;
 }
 
+function dilateAlphaMask(
+  alpha: Uint8ClampedArray,
+  width: number,
+  height: number,
+  radius: number,
+): Uint8ClampedArray {
+  const r = Math.max(0, Math.min(8, Math.round(radius)));
+  if (r === 0) return alpha;
+
+  const temp = new Uint8ClampedArray(alpha.length);
+  const out = new Uint8ClampedArray(alpha.length);
+
+  // Horizontal max pass
+  for (let y = 0; y < height; y += 1) {
+    const row = y * width;
+    for (let x = 0; x < width; x += 1) {
+      let maxVal = 0;
+      const x0 = Math.max(0, x - r);
+      const x1 = Math.min(width - 1, x + r);
+      for (let nx = x0; nx <= x1; nx += 1) {
+        const v = alpha[row + nx];
+        if (v > maxVal) {
+          maxVal = v;
+          if (maxVal === 255) break;
+        }
+      }
+      temp[row + x] = maxVal;
+    }
+  }
+
+  // Vertical max pass
+  for (let y = 0; y < height; y += 1) {
+    const row = y * width;
+    const y0 = Math.max(0, y - r);
+    const y1 = Math.min(height - 1, y + r);
+    for (let x = 0; x < width; x += 1) {
+      let maxVal = 0;
+      for (let ny = y0; ny <= y1; ny += 1) {
+        const v = temp[ny * width + x];
+        if (v > maxVal) {
+          maxVal = v;
+          if (maxVal === 255) break;
+        }
+      }
+      out[row + x] = maxVal;
+    }
+  }
+
+  return out;
+}
+
+function measureMaskCandidates(
+  maskTensor: Tensor,
+  scores: Float32Array,
+  width: number,
+  height: number,
+): SamMaskCandidate[] {
+  const dims = maskTensor.dims;
+  const data = maskTensor.data as Uint8Array | Int8Array | Float32Array;
+  const pixelCount = Math.max(1, width * height);
+  const numMasks = dims.length === 4 ? dims[1] : dims.length === 3 ? dims[0] : 1;
+
+  const candidates: SamMaskCandidate[] = [];
+  for (let m = 0; m < numMasks; m += 1) {
+    const offset = m * pixelCount;
+    let area = 0;
+    for (let i = 0; i < pixelCount; i += 1) {
+      if (data[offset + i] > 0) area += 1;
+    }
+    const iouScore = m < scores.length ? Number(scores[m]) : 0;
+    candidates.push({
+      index: m,
+      area,
+      areaFraction: area / pixelCount,
+      iouScore,
+    });
+  }
+  return candidates;
+}
+
+function selectCandidateMaskIndex(
+  candidates: readonly SamMaskCandidate[],
+  granularity: SamSelectionGranularity,
+): SamMaskCandidate {
+  if (candidates.length === 0) {
+    return { index: 0, area: 0, areaFraction: 0, iouScore: 0 };
+  }
+  if (candidates.length === 1) {
+    return candidates[0];
+  }
+
+  const maxIou = Math.max(...candidates.map((c) => c.iouScore));
+  const nonEmpty = candidates.filter((c) => c.area > 0);
+  const pool = nonEmpty.length > 0 ? nonEmpty : [...candidates];
+
+  // Avoid degenerate near-full-canvas background masks (>85% of image) unless all masks are huge
+  const sensible = pool.filter((c) => c.areaFraction <= 0.85);
+  const boundedPool = sensible.length > 0 ? sensible : pool;
+
+  if (granularity === 'part') {
+    return boundedPool.reduce((best, cur) => (cur.iouScore > best.iouScore ? cur : best));
+  }
+
+  if (granularity === 'object') {
+    const byArea = [...boundedPool].sort((a, b) => a.area - b.area);
+    const mid = byArea[Math.floor(byArea.length / 2)];
+    if (mid && mid.iouScore >= maxIou - 0.25) {
+      return mid;
+    }
+    return boundedPool.reduce((best, cur) => (cur.iouScore > best.iouScore ? cur : best));
+  }
+
+  // Default ('whole'): prefer the largest sensible mask whose IoU is close to max
+  // (typically SAM's whole-person / whole-object mask at index 2 rather than a shirt/arm sub-part).
+  const iouFloor = Math.min(maxIou - 0.22, 0.55);
+  const strongWholePool = boundedPool.filter((c) => c.iouScore >= Math.max(0, iouFloor));
+  const finalPool = strongWholePool.length > 0 ? strongWholePool : boundedPool;
+
+  return finalPool.reduce((best, cur) => {
+    if (cur.area !== best.area) return cur.area > best.area ? cur : best;
+    return cur.iouScore > best.iouScore ? cur : best;
+  });
+}
+
 function buildMaskImageData(
   maskTensor: Tensor,
   bestMaskIndex: number,
   width: number,
   height: number,
+  dilateRadius: number,
   featherRadius: number,
 ): ImageData {
   const dims = maskTensor.dims;
@@ -660,8 +799,12 @@ function buildMaskImageData(
     alpha[i] = val > 0 ? 255 : 0;
   }
 
+  const dilatedAlpha =
+    dilateRadius > 0 ? dilateAlphaMask(alpha, width, height, dilateRadius) : alpha;
   const finalAlpha =
-    featherRadius > 0 ? featherAlphaMask(alpha, width, height, featherRadius) : alpha;
+    featherRadius > 0
+      ? featherAlphaMask(dilatedAlpha, width, height, featherRadius)
+      : dilatedAlpha;
 
   // White RGB (255, 255, 255) with soft/binary alpha for masked region;
   // transparent black (0, 0, 0, 0) outside mask.
@@ -837,17 +980,7 @@ async function handleSegment(
 
   throwIfCancelled(req.id);
 
-  // Pick the candidate mask with the highest predicted IoU score.
-  const scores = outputs.iou_scores.data as Float32Array;
-  let bestIdx = 0;
-  let bestScore = scores.length > 0 ? Number(scores[0]) : 0;
-  for (let i = 1; i < scores.length; i += 1) {
-    const score = Number(scores[i]);
-    if (score > bestScore) {
-      bestScore = score;
-      bestIdx = i;
-    }
-  }
+  const scores = new Float32Array(outputs.iou_scores.data as Float32Array);
 
   const postProcessed = await processor.post_process_masks(
     outputs.pred_masks,
@@ -868,15 +1001,41 @@ async function handleSegment(
     throw new Error('SlimSAM decoder returned an empty mask tensor.');
   }
 
-  const featherRadius = req.featherRadius ?? 1;
-  const maskImageData = buildMaskImageData(
+  const granularity: SamSelectionGranularity = req.selectionGranularity ?? 'whole';
+  const candidates = measureMaskCandidates(
     maskTensor,
-    bestIdx,
+    scores,
     cachedEmbedding.width,
     cachedEmbedding.height,
+  );
+  const chosen = selectCandidateMaskIndex(candidates, granularity);
+
+  const dilateRadius = req.dilateRadius ?? 3;
+  const featherRadius = req.featherRadius ?? 2;
+  const maskImageData = buildMaskImageData(
+    maskTensor,
+    chosen.index,
+    cachedEmbedding.width,
+    cachedEmbedding.height,
+    dilateRadius,
     featherRadius,
   );
   disposeTensor(maskTensor);
+
+  console.info(`[Photo SmartSelect] backend=sam:${backend}`, {
+    granularity,
+    points: pointCount,
+    selectedMaskIndex: chosen.index,
+    iouScore: Number(chosen.iouScore.toFixed(3)),
+    areaPct: Number((chosen.areaFraction * 100).toFixed(1)),
+    dilateRadius,
+    featherRadius,
+    candidates: candidates.map((c) => ({
+      idx: c.index,
+      iou: Number(c.iouScore.toFixed(3)),
+      areaPct: Number((c.areaFraction * 100).toFixed(1)),
+    })),
+  });
 
   const response: SamWorkerSegmentResult = {
     type: 'segment-result',
@@ -885,7 +1044,9 @@ async function handleSegment(
     width: cachedEmbedding.width,
     height: cachedEmbedding.height,
     maskImageData,
-    iouScore: bestScore,
+    iouScore: chosen.iouScore,
+    selectedMaskIndex: chosen.index,
+    candidates,
     backend,
     elapsedMs: Math.round(performance.now() - t0),
   };

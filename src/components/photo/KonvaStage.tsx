@@ -113,6 +113,7 @@ interface KonvaStageProps {
   showGrid: boolean;
   activeTool: RetouchTool;
   objectRemovalMode?: ObjectRemovalMode;
+  smartSelectMaskCanvas?: HTMLCanvasElement | null;
   smartSelectOverlayCanvas?: HTMLCanvasElement | null;
   smartSelectPoints?: readonly SmartSelectPoint[];
   smartSelectLayerId?: string | null;
@@ -124,6 +125,7 @@ interface KonvaStageProps {
     normalizedY: number,
     isNegative: boolean,
   ) => void;
+  onRefineSmartSelectMask?: (layerId: string, nextMaskCanvas: HTMLCanvasElement) => void;
   onClearSmartSelect?: () => void;
   onConfirmSmartSelectRemoval?: () => void;
   brushSettings: RetouchBrushSettings;
@@ -656,11 +658,13 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
     showGrid,
     activeTool,
     objectRemovalMode = 'brush',
+    smartSelectMaskCanvas = null,
     smartSelectOverlayCanvas = null,
     smartSelectPoints = [],
     smartSelectLayerId = null,
     smartSelectBusy = false,
     onSmartSelectClick,
+    onRefineSmartSelectMask,
     onClearSmartSelect,
     onConfirmSmartSelectRemoval,
     brushSettings,
@@ -724,6 +728,7 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
 
   // Retouch working state
   const retouchCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const smartMaskRefineEraseRef = useRef<boolean | null>(null);
   const retouchLayerIdRef = useRef<string | null>(null);
   const retouchLastPtRef = useRef<Point2D | null>(null);
   const [liveRetouchState, setLiveRetouchState] = useState<{
@@ -1311,6 +1316,44 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
         return;
       }
 
+      if (
+        activeTool === 'spot-heal' &&
+        objectRemovalMode === 'brush' &&
+        smartSelectMaskCanvas &&
+        smartSelectLayerId === targetImageLayer.id &&
+        onRefineSmartSelectMask
+      ) {
+        const maskCopy = document.createElement('canvas');
+        maskCopy.width = smartSelectMaskCanvas.width;
+        maskCopy.height = smartSelectMaskCanvas.height;
+        const mctx = maskCopy.getContext('2d');
+        if (mctx) {
+          mctx.drawImage(smartSelectMaskCanvas, 0, 0);
+        }
+        const scaleX = maskCopy.width / Math.max(1, targetImageLayer.naturalWidth);
+        const scaleY = maskCopy.height / Math.max(1, targetImageLayer.naturalHeight);
+        const maskPt = { x: pt.x * scaleX, y: pt.y * scaleY };
+        const scaleFactor = maskCopy.width / Math.max(1, targetImageLayer.width);
+        const maskStrokeSettings: RetouchBrushSettings = {
+          ...brushSettings,
+          color: '#ffffff',
+          opacity: 100,
+          hardness: Math.max(70, brushSettings.hardness),
+          size: Math.max(4, brushSettings.size * scaleFactor),
+        };
+        if (altKey) {
+          applyEraserStroke(maskCopy, maskPt, maskPt, maskStrokeSettings);
+        } else {
+          applyBrushStroke(maskCopy, maskPt, maskPt, maskStrokeSettings);
+        }
+        smartMaskRefineEraseRef.current = altKey;
+        retouchCanvasRef.current = maskCopy;
+        retouchLayerIdRef.current = targetImageLayer.id;
+        retouchLastPtRef.current = maskPt;
+        onRefineSmartSelectMask(targetImageLayer.id, maskCopy);
+        return;
+      }
+
       retouchCanvasRef.current = workCanvas;
       retouchLayerIdRef.current = targetImageLayer.id;
       retouchLastPtRef.current = pt;
@@ -1349,7 +1392,10 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
       clientToLayerPixel,
       activeTool,
       objectRemovalMode,
+      smartSelectMaskCanvas,
+      smartSelectLayerId,
       onSmartSelectClick,
+      onRefineSmartSelectMask,
       cloneSourcePickMode,
       onCloneSourcePicked,
       brushSettings,
@@ -1399,6 +1445,28 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
 
       const pt = clientToLayerPixel(clientX, clientY, targetImageLayer);
       if (!pt) return;
+
+      if (smartMaskRefineEraseRef.current !== null && onRefineSmartSelectMask) {
+        const scaleX = workCanvas.width / Math.max(1, targetImageLayer.naturalWidth);
+        const scaleY = workCanvas.height / Math.max(1, targetImageLayer.naturalHeight);
+        const maskPt = { x: pt.x * scaleX, y: pt.y * scaleY };
+        const scaleFactor = workCanvas.width / Math.max(1, targetImageLayer.width);
+        const maskStrokeSettings: RetouchBrushSettings = {
+          ...brushSettings,
+          color: '#ffffff',
+          opacity: 100,
+          hardness: Math.max(70, brushSettings.hardness),
+          size: Math.max(4, brushSettings.size * scaleFactor),
+        };
+        if (smartMaskRefineEraseRef.current) {
+          applyEraserStroke(workCanvas, lastPt, maskPt, maskStrokeSettings);
+        } else {
+          applyBrushStroke(workCanvas, lastPt, maskPt, maskStrokeSettings);
+        }
+        retouchLastPtRef.current = maskPt;
+        onRefineSmartSelectMask(layerId, workCanvas);
+        return;
+      }
 
       if (activeTool === 'layer-mask-brush' || activeTool === 'layer-mask-eraser') {
         const scaleX = workCanvas.width / Math.max(1, targetImageLayer.naturalWidth);
@@ -1452,6 +1520,7 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
       onPaintMaskBrushDab,
       onPaintSkinSmoothDab,
       maskBrushRadius,
+      onRefineSmartSelectMask,
     ],
   );
 
@@ -1463,11 +1532,17 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
     }
     const workCanvas = retouchCanvasRef.current;
     const layerId = retouchLayerIdRef.current;
+    const wasSmartMaskRefine = smartMaskRefineEraseRef.current !== null;
     if (!workCanvas || !layerId) return;
+    smartMaskRefineEraseRef.current = null;
     retouchCanvasRef.current = null;
     retouchLayerIdRef.current = null;
     retouchLastPtRef.current = null;
     cloneOffsetRef.current = null;
+    if (wasSmartMaskRefine) {
+      onRefineSmartSelectMask?.(layerId, workCanvas);
+      return;
+    }
     const dataUrl = workCanvas.toDataURL('image/png');
     setLiveRetouchState(null);
     if ((activeTool === 'layer-mask-brush' || activeTool === 'layer-mask-eraser') && onCommitLayerMask) {
@@ -1475,7 +1550,7 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
       return;
     }
     onCommitRetouchImage(layerId, dataUrl, workCanvas.width, workCanvas.height);
-  }, [activeTool, onCommitRetouchImage, onCommitLayerMask]);
+  }, [activeTool, onCommitRetouchImage, onCommitLayerMask, onRefineSmartSelectMask]);
 
   // Crop overlay pointer move/up
   useEffect(() => {
@@ -1816,7 +1891,6 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
   // Smart Select keyboard shortcuts: Enter to run Remove, Escape to clear mask
   const showSmartSelectActions = Boolean(
     activeTool === 'spot-heal' &&
-      objectRemovalMode === 'click' &&
       smartSelectOverlayCanvas &&
       targetImageLayer &&
       smartSelectLayerId === targetImageLayer.id &&

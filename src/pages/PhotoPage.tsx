@@ -1119,11 +1119,28 @@ export default function PhotoPage() {
     void samSessionState.mod?.clearSamImageCache();
   }, [activePhotoId, targetImageLayer?.id, targetImageLayer?.src, samSessionState]);
 
+  const handleRefineSmartSelectMask = useCallback(
+    (layerId: string, nextMaskCanvas: HTMLCanvasElement) => {
+      setSmartSelectLayerId(layerId);
+      setSmartSelectMaskCanvas(nextMaskCanvas);
+      setSmartSelectOverlayCanvas(buildSmartSelectOverlayCanvas(nextMaskCanvas));
+    },
+    [],
+  );
+
   const handleChangeObjectRemovalMode = useCallback(
     (mode: ObjectRemovalMode) => {
       setObjectRemovalMode(mode);
       if (mode !== 'click') {
-        handleClearSmartSelect();
+        // Abort any in-flight SAM warmup/decode, but keep an existing clicked mask
+        // so the user can paint/erase tiny missed edges in Brush mode before hitting Remove.
+        samAbortRef.current?.abort();
+        samAbortRef.current = null;
+        samSessionState.mod?.cancelPendingSamRequests();
+        setSmartSelectBusy(false);
+        if (!smartSelectMaskCanvas) {
+          setObjectRemovalStatus(null);
+        }
         return;
       }
       // Lazily warm up SlimSAM only when user explicitly selects Click mode
@@ -1153,7 +1170,7 @@ export default function PhotoPage() {
           setObjectRemovalStatus(null);
         });
     },
-    [handleClearSmartSelect, loadSamClient],
+    [loadSamClient, samSessionState, smartSelectMaskCanvas],
   );
 
   const handleRunObjectRemoval = useCallback(
@@ -1282,6 +1299,9 @@ export default function PhotoPage() {
 
         const maskCanvas = await sam.segmentAtPoints(nextPoints, onProgress, {
           imageKey,
+          selectionGranularity: 'whole',
+          dilateRadius: 3,
+          featherRadius: 2,
           signal: controller.signal,
         });
         if (controller.signal.aborted) return;
@@ -1292,7 +1312,11 @@ export default function PhotoPage() {
         setObjectRemovalStatus(null);
       } catch (err) {
         if (err instanceof Error && err.name === 'AbortError') return;
-        console.warn('SlimSAM unavailable, falling back to local region select:', err);
+        console.info('[Photo SmartSelect] backend=fallback:magic-wand', {
+          points: nextPoints.length,
+          isNegative,
+          reason: err instanceof Error ? err.message : String(err),
+        });
         const startX = Math.max(
           0,
           Math.min(sourceCanvas.width - 1, Math.round(normalizedX * sourceCanvas.width)),
@@ -1306,29 +1330,59 @@ export default function PhotoPage() {
           const fallbackMask = document.createElement('canvas');
           fallbackMask.width = wand.width;
           fallbackMask.height = wand.height;
-          const mctx = fallbackMask.getContext('2d');
+          const mctx = fallbackMask.getContext('2d', { willReadFrequently: true });
           if (mctx) {
-            const imgData = mctx.createImageData(wand.width, wand.height);
+            // Accumulate on top of existing clicked mask for this layer (left-click adds, Alt+Click subtracts)
+            if (
+              smartSelectLayerId === layerId &&
+              smartSelectMaskCanvas &&
+              smartSelectMaskCanvas.width === wand.width &&
+              smartSelectMaskCanvas.height === wand.height
+            ) {
+              mctx.drawImage(smartSelectMaskCanvas, 0, 0);
+            }
+            const imgData = mctx.getImageData(0, 0, wand.width, wand.height);
             const d = imgData.data;
-            for (let p = 0; p < wand.mask.length; p += 1) {
-              if (wand.mask[p]) {
-                const i = p * 4;
-                d[i] = 255;
-                d[i + 1] = 255;
-                d[i + 2] = 255;
-                d[i + 3] = 255;
+            const w = wand.width;
+            const h = wand.height;
+            const dilateR = isNegative ? 0 : 2;
+            for (let y = 0; y < h; y += 1) {
+              const row = y * w;
+              for (let x = 0; x < w; x += 1) {
+                if (!wand.mask[row + x]) continue;
+                if (isNegative) {
+                  const i = (row + x) * 4;
+                  d[i] = 0;
+                  d[i + 1] = 0;
+                  d[i + 2] = 0;
+                  d[i + 3] = 0;
+                } else {
+                  const y0 = Math.max(0, y - dilateR);
+                  const y1 = Math.min(h - 1, y + dilateR);
+                  const x0 = Math.max(0, x - dilateR);
+                  const x1 = Math.min(w - 1, x + dilateR);
+                  for (let ny = y0; ny <= y1; ny += 1) {
+                    const nRow = ny * w;
+                    for (let nx = x0; nx <= x1; nx += 1) {
+                      const i = (nRow + nx) * 4;
+                      d[i] = 255;
+                      d[i + 1] = 255;
+                      d[i + 2] = 255;
+                      d[i + 3] = 255;
+                    }
+                  }
+                }
               }
             }
             mctx.putImageData(imgData, 0, 0);
             const overlayCanvas = buildSmartSelectOverlayCanvas(fallbackMask);
             setSmartSelectMaskCanvas(fallbackMask);
             setSmartSelectOverlayCanvas(overlayCanvas);
-            setObjectRemovalStatus(null);
+            setObjectRemovalStatus('Smart select offline — basic select');
             return;
           }
         }
-        setObjectRemovalStatus(null);
-        showToast(err instanceof Error ? err.message : 'Smart select failed.');
+        setObjectRemovalStatus('Smart select offline — basic select');
       } finally {
         if (!controller.signal.aborted) {
           setSmartSelectBusy(false);
@@ -1338,8 +1392,8 @@ export default function PhotoPage() {
     [
       loadSamClient,
       samSessionState,
-      showToast,
       smartSelectLayerId,
+      smartSelectMaskCanvas,
       smartSelectPoints,
       state.layers,
     ],
@@ -3429,6 +3483,7 @@ export default function PhotoPage() {
       showGrid={state.showGrid}
       activeTool={activeTool}
       objectRemovalMode={objectRemovalMode}
+      smartSelectMaskCanvas={smartSelectMaskCanvas}
       smartSelectOverlayCanvas={smartSelectOverlayCanvas}
       smartSelectPoints={smartSelectPoints}
       smartSelectLayerId={smartSelectLayerId}
@@ -3436,6 +3491,7 @@ export default function PhotoPage() {
       onSmartSelectClick={(layerId, sourceCanvas, nx, ny, isNeg) =>
         void handleSmartSelectClick(layerId, sourceCanvas, nx, ny, isNeg)
       }
+      onRefineSmartSelectMask={handleRefineSmartSelectMask}
       onClearSmartSelect={handleClearSmartSelect}
       onConfirmSmartSelectRemoval={() => void handleConfirmSmartSelectRemoval()}
       brushSettings={brushSettings}
