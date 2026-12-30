@@ -63,6 +63,9 @@ export interface TimelineClip {
   startMs: TimeMs;
   durationMs: TimeMs;
   sourceOffsetMs?: TimeMs;
+  sourceDurationMs?: TimeMs;
+  linkedGroupId?: string;
+  looped?: boolean;
   effect?: EffectLayerConfig;
   thumbnails?: string[];
 }

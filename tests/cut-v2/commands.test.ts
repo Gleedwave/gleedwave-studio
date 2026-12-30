@@ -4,12 +4,16 @@ import {
   AddClipCommand,
   AddEffectLayerCommand,
   CommandStack,
+  DuplicateClipCommand,
+  LinkClipsCommand,
   MoveClipCommand,
   RemoveClipCommand,
   RemoveEffectLayerCommand,
   ReorderTrackCommand,
+  SlipClipCommand,
   SplitClipCommand,
   TrimClipCommand,
+  UnlinkClipsCommand,
   UpdateEffectLayerCommand,
   createDefaultTimelineState,
   snapTimeMs,
@@ -265,5 +269,62 @@ describe('cut-v2 CommandStack & RemoveClipCommand', () => {
     assert.equal(state.tracks[0].id, 'FX1');
     assert.equal(getTrackClips(state, 'FX1').length, 1);
     assert.equal(evaluateActiveEffectLayers(state, 2500).hasActiveFx, true);
+  });
+
+  it('links V1 & A1 clips for synchronized Move, Trim, Split, Slip, Duplicate, Delete, and separates cleanly on Unlink', () => {
+    const stack = new CommandStack();
+    let state = createDefaultTimelineState(10_000);
+
+    // Link V1 and A1
+    state = stack.execute(
+      state,
+      new LinkClipsCommand(
+        [
+          { trackId: 'V1', clipId: 'v1-main-1' },
+          { trackId: 'A1', clipId: 'a1-stereo-1' },
+        ],
+        'grp-av-1'
+      )
+    );
+    assert.equal(getTrackClips(state, 'V1')[0].linkedGroupId, 'grp-av-1');
+    assert.equal(getTrackClips(state, 'A1')[0].linkedGroupId, 'grp-av-1');
+
+    // Moving V1 shifts A1 together
+    state = stack.execute(state, new MoveClipCommand('V1', 'v1-main-1', 1500));
+    assert.equal(getTrackClips(state, 'V1')[0].startMs, 1500);
+    assert.equal(getTrackClips(state, 'A1')[0].startMs, 1500);
+
+    // Slipping V1 shifts sourceOffsetMs on both V1 and A1
+    state = stack.execute(state, new SlipClipCommand('V1', 'v1-main-1', 400));
+    assert.equal(getTrackClips(state, 'V1')[0].sourceOffsetMs, 400);
+    assert.equal(getTrackClips(state, 'A1')[0].sourceOffsetMs, 400);
+
+    // Trimming V1 trims A1 together
+    state = stack.execute(state, new TrimClipCommand('V1', 'v1-main-1', 1500, 6000));
+    assert.equal(getTrackClips(state, 'V1')[0].durationMs, 6000);
+    assert.equal(getTrackClips(state, 'A1')[0].durationMs, 6000);
+
+    // Duplicating V1 duplicates both V1 and A1 with a fresh linkedGroupId
+    state = stack.execute(state, new DuplicateClipCommand('V1', 'v1-main-1', '1'));
+    assert.equal(getTrackClips(state, 'V1').length, 2);
+    assert.equal(getTrackClips(state, 'A1').length, 2);
+    state = stack.undo(state);
+    assert.equal(getTrackClips(state, 'V1').length, 1);
+    assert.equal(getTrackClips(state, 'A1').length, 1);
+
+    // Unlink -> moving V1 leaves A1 untouched
+    state = stack.execute(state, new UnlinkClipsCommand('grp-av-1'));
+    assert.equal(getTrackClips(state, 'V1')[0].linkedGroupId, undefined);
+    assert.equal(getTrackClips(state, 'A1')[0].linkedGroupId, undefined);
+
+    state = stack.execute(state, new MoveClipCommand('V1', 'v1-main-1', 2500));
+    assert.equal(getTrackClips(state, 'V1')[0].startMs, 2500);
+    assert.equal(getTrackClips(state, 'A1')[0].startMs, 1500);
+
+    // Undo move + Undo unlink -> linked again
+    state = stack.undo(state);
+    state = stack.undo(state);
+    assert.equal(getTrackClips(state, 'V1')[0].linkedGroupId, 'grp-av-1');
+    assert.equal(getTrackClips(state, 'A1')[0].linkedGroupId, 'grp-av-1');
   });
 });

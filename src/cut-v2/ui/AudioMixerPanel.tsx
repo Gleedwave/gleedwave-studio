@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 interface MixerChannel {
   id: 'A1' | 'A2' | 'A3' | 'Master';
@@ -13,21 +13,36 @@ interface AudioMixerPanelProps {
   masterMuted: boolean;
   isPlaying: boolean;
   playheadMs: number;
+  hasAudio: boolean;
   onChangeMasterGain: (db: number) => void;
   onToggleMasterMute: () => void;
 }
 
-function MeterBars({ level, muted }: { level: number; muted: boolean }) {
-  const segments = 14;
+const MIN_DB = -24;
+const MAX_DB = 12;
+
+function dbToFraction(db: number): number {
+  return Math.max(0, Math.min(1, (db - MIN_DB) / (MAX_DB - MIN_DB)));
+}
+
+function fractionToDb(frac: number): number {
+  const raw = MIN_DB + Math.max(0, Math.min(1, frac)) * (MAX_DB - MIN_DB);
+  return Math.round(raw * 2) / 2;
+}
+
+function VerticalMeterBar({ level, peak, muted }: { level: number; peak: number; muted: boolean }) {
+  const segments = 18;
   const activeCount = muted ? 0 : Math.round(Math.max(0, Math.min(1, level)) * segments);
+  const peakIdx = muted ? -1 : Math.min(segments - 1, Math.round(Math.max(0, Math.min(1, peak)) * (segments - 1)));
+
   return (
     <div
       style={{
         display: 'flex',
         flexDirection: 'column-reverse',
         gap: 1.5,
-        width: 7,
-        height: 82,
+        width: 6,
+        height: 112,
         padding: 1,
         background: '#09090b',
         borderRadius: 2,
@@ -35,9 +50,8 @@ function MeterBars({ level, muted }: { level: number; muted: boolean }) {
       }}
     >
       {Array.from({ length: segments }).map((_, idx) => {
-        const lit = idx < activeCount;
-        const color =
-          idx >= 12 ? '#ef4444' : idx >= 9 ? '#eab308' : '#22c55e';
+        const lit = idx < activeCount || idx === peakIdx;
+        const color = idx >= 15 ? '#ef4444' : idx >= 12 ? '#eab308' : '#22c55e';
         return (
           <span
             key={idx}
@@ -45,10 +59,152 @@ function MeterBars({ level, muted }: { level: number; muted: boolean }) {
               flex: 1,
               borderRadius: 1,
               background: lit ? color : '#18181b',
+              opacity: idx === peakIdx && idx >= activeCount ? 0.95 : 1,
             }}
           />
         );
       })}
+    </div>
+  );
+}
+
+function VerticalFader({
+  id,
+  valueDb,
+  accent,
+  onChange,
+}: {
+  id: string;
+  valueDb: number;
+  accent: string;
+  onChange: (db: number) => void;
+}) {
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const frac = dbToFraction(valueDb);
+  const zeroFrac = dbToFraction(0);
+
+  const updateFromClientY = (clientY: number) => {
+    const el = trackRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.height <= 0) return;
+    const nextFrac = 1 - (clientY - rect.top) / rect.height;
+    onChange(fractionToDb(nextFrac));
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    updateFromClientY(e.clientY);
+
+    const onMove = (ev: PointerEvent) => {
+      updateFromClientY(ev.clientY);
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
+  return (
+    <div
+      ref={trackRef}
+      role="slider"
+      tabIndex={0}
+      aria-label={`${id} vertical fader`}
+      aria-orientation="vertical"
+      aria-valuemin={MIN_DB}
+      aria-valuemax={MAX_DB}
+      aria-valuenow={valueDb}
+      data-testid={`mixer-fader-${id}`}
+      data-gain-db={valueDb}
+      onPointerDown={handlePointerDown}
+      onDoubleClick={() => onChange(0)}
+      onKeyDown={(e) => {
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          onChange(Math.min(MAX_DB, valueDb + 1));
+        } else if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          onChange(Math.max(MIN_DB, valueDb - 1));
+        }
+      }}
+      title="Drag up/down to adjust gain · Double-click to reset to 0 dB"
+      style={{
+        position: 'relative',
+        width: 18,
+        height: 112,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        cursor: 'ns-resize',
+        touchAction: 'none',
+        userSelect: 'none',
+      }}
+    >
+      {/* Fader Rail */}
+      <div
+        style={{
+          position: 'relative',
+          width: 4,
+          height: '100%',
+          borderRadius: 2,
+          background: '#18181b',
+          border: '1px solid #27272a',
+          overflow: 'hidden',
+        }}
+      >
+        {/* Active Fill */}
+        <div
+          style={{
+            position: 'absolute',
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: `${frac * 100}%`,
+            background: accent,
+            opacity: 0.75,
+          }}
+        />
+      </div>
+
+      {/* 0 dB Unity Tick */}
+      <div
+        style={{
+          position: 'absolute',
+          left: 1,
+          right: 1,
+          bottom: `${zeroFrac * 100}%`,
+          height: 1,
+          background: 'rgba(161, 161, 170, 0.45)',
+          pointerEvents: 'none',
+        }}
+      />
+
+      {/* Metallic Fader Cap */}
+      <div
+        style={{
+          position: 'absolute',
+          left: '50%',
+          bottom: `calc(${frac * 100}% - 6px)`,
+          transform: 'translateX(-50%)',
+          width: 16,
+          height: 12,
+          borderRadius: 2,
+          background: 'linear-gradient(180deg, #52525b 0%, #27272a 50%, #3f3f46 100%)',
+          border: '1px solid #71717a',
+          boxShadow: '0 2px 4px rgba(0,0,0,0.65)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          pointerEvents: 'none',
+        }}
+      >
+        <span style={{ width: 10, height: 1.5, background: '#fafafa', borderRadius: 1 }} />
+      </div>
     </div>
   );
 }
@@ -58,16 +214,45 @@ export function AudioMixerPanel({
   masterMuted,
   isPlaying,
   playheadMs,
+  hasAudio,
   onChangeMasterGain,
   onToggleMasterMute,
 }: AudioMixerPanelProps) {
-  const [channels, setChannels] = useState<Record<'A1' | 'A2' | 'A3', { gainDb: number; muted: boolean; solo: boolean }>>({
+  const [channels, setChannels] = useState<
+    Record<'A1' | 'A2' | 'A3', { gainDb: number; muted: boolean; solo: boolean }>
+  >({
     A1: { gainDb: 0, muted: false, solo: false },
     A2: { gainDb: -2, muted: false, solo: false },
     A3: { gainDb: -6, muted: false, solo: false },
   });
+  const [peaks, setPeaks] = useState<Record<string, number>>({
+    A1: 0,
+    A2: 0,
+    A3: 0,
+    Master: 0,
+  });
 
-  const pulse = isPlaying ? 0.55 + 0.35 * Math.abs(Math.sin(playheadMs / 180)) : 0.42;
+  const pulse = !hasAudio
+    ? 0
+    : isPlaying
+      ? 0.56 + 0.36 * Math.abs(Math.sin(playheadMs / 170))
+      : 0.4;
+
+  useEffect(() => {
+    setPeaks((prev) => {
+      const next: Record<string, number> = { ...prev };
+      const gains: Record<string, number> = {
+        A1: channels.A1.muted ? 0 : dbToFraction(channels.A1.gainDb) * pulse,
+        A2: channels.A2.muted ? 0 : dbToFraction(channels.A2.gainDb) * pulse * 0.82,
+        A3: channels.A3.muted ? 0 : dbToFraction(channels.A3.gainDb) * pulse * 0.72,
+        Master: masterMuted ? 0 : dbToFraction(masterGainDb) * pulse * 0.94,
+      };
+      for (const k of Object.keys(gains)) {
+        next[k] = Math.max(gains[k], (prev[k] ?? 0) * 0.92);
+      }
+      return next;
+    });
+  }, [pulse, channels, masterGainDb, masterMuted]);
 
   const strips: MixerChannel[] = [
     { id: 'A1', label: 'A1', ...channels.A1 },
@@ -92,8 +277,8 @@ export function AudioMixerPanel({
       data-testid="audio-mixer-panel"
       aria-label="Audio Mixer"
       style={{
-        width: 216,
-        minWidth: 216,
+        width: 236,
+        minWidth: 236,
         flexShrink: 0,
         borderLeft: '1px solid #27272a',
         background: '#111113',
@@ -125,16 +310,17 @@ export function AudioMixerPanel({
           minHeight: 0,
           display: 'grid',
           gridTemplateColumns: 'repeat(4, 1fr)',
-          gap: 2,
+          gap: 3,
           padding: '6px 5px',
           overflowY: 'auto',
         }}
       >
         {strips.map((ch, idx) => {
           const isMaster = ch.id === 'Master';
-          const normalizedGain = Math.max(0, Math.min(1, (ch.gainDb + 24) / 36));
-          const levelL = normalizedGain * Math.min(1, pulse * (0.85 + idx * 0.06));
-          const levelR = normalizedGain * Math.min(1, pulse * (0.8 + ((idx + 1) % 3) * 0.08));
+          const normalizedGain = dbToFraction(ch.gainDb);
+          const levelL = normalizedGain * Math.min(1, pulse * (0.86 + idx * 0.04));
+          const levelR = normalizedGain * Math.min(1, pulse * (0.82 + ((idx + 1) % 3) * 0.05));
+          const peakHold = peaks[ch.id] ?? 0;
 
           return (
             <div
@@ -211,32 +397,29 @@ export function AudioMixerPanel({
                 )}
               </div>
 
-              {/* Dual Stereo Peak Meters */}
-              <div style={{ display: 'flex', gap: 2, alignItems: 'center' }}>
-                <MeterBars level={levelL} muted={ch.muted || masterMuted} />
-                <MeterBars level={levelR} muted={ch.muted || masterMuted} />
+              {/* Vertical Fader + Tall Stereo Peak Meters side-by-side */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
+                <VerticalFader
+                  id={ch.id}
+                  valueDb={ch.gainDb}
+                  accent={isMaster ? '#3b82f6' : '#10b981'}
+                  onChange={(db) => {
+                    if (isMaster) onChangeMasterGain(db);
+                    else updateChannel(ch.id as 'A1' | 'A2' | 'A3', { gainDb: db });
+                  }}
+                />
+                <div style={{ display: 'flex', gap: 1.5 }}>
+                  <VerticalMeterBar level={levelL} peak={peakHold} muted={ch.muted || masterMuted} />
+                  <VerticalMeterBar level={levelR} peak={peakHold} muted={ch.muted || masterMuted} />
+                </div>
               </div>
 
-              <input
-                type="range"
-                aria-label={`${ch.id} gain dB`}
-                min={-24}
-                max={12}
-                step={0.5}
-                value={ch.gainDb}
-                onChange={(e) => {
-                  const val = Number(e.target.value);
-                  if (isMaster) onChangeMasterGain(val);
-                  else updateChannel(ch.id as 'A1' | 'A2' | 'A3', { gainDb: val });
-                }}
-                style={{
-                  width: 38,
-                  accentColor: isMaster ? '#3b82f6' : '#10b981',
-                  cursor: 'pointer',
-                }}
-              />
-              <span className="cutv2-mono" style={{ fontSize: 8.5, color: '#71717a' }}>
-                {ch.gainDb > 0 ? `+${ch.gainDb.toFixed(0)}` : ch.gainDb.toFixed(0)}dB
+              <span
+                className="cutv2-mono"
+                data-testid={`mixer-db-${ch.id}`}
+                style={{ fontSize: 9, color: '#a1a1aa' }}
+              >
+                {ch.gainDb > 0 ? `+${ch.gainDb.toFixed(1)}` : ch.gainDb.toFixed(1)}
               </span>
             </div>
           );

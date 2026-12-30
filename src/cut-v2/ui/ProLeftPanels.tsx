@@ -87,6 +87,7 @@ export function ProLeftPanels({
 }: ProLeftPanelsProps) {
   const [activeBin, setActiveBin] = useState<MediaBinId>('master');
   const [activeCategory, setActiveCategory] = useState<EffectsCategoryId>('effects');
+  const [thumbSize, setThumbSize] = useState<'M' | 'L'>('L');
 
   if (collapsed) {
     return (
@@ -116,6 +117,38 @@ export function ProLeftPanels({
         <div className="cutv2-panel-header">
           <span className="cutv2-panel-title">Media Pool</span>
           <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            {/* M / L Thumbnail Size Toggle */}
+            <div
+              style={{
+                display: 'inline-flex',
+                borderRadius: 4,
+                border: '1px solid #27272a',
+                overflow: 'hidden',
+              }}
+            >
+              {(['M', 'L'] as const).map((sz) => (
+                <button
+                  key={sz}
+                  type="button"
+                  data-testid={`media-thumb-size-${sz}`}
+                  onClick={() => setThumbSize(sz)}
+                  title={sz === 'L' ? 'Large thumbnails (1 column)' : 'Medium thumbnails (2 columns)'}
+                  style={{
+                    height: 20,
+                    minWidth: 20,
+                    padding: '0 5px',
+                    border: 'none',
+                    background: thumbSize === sz ? '#2563eb' : '#171717',
+                    color: thumbSize === sz ? '#ffffff' : '#a1a1aa',
+                    fontSize: 9.5,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {sz}
+                </button>
+              ))}
+            </div>
             <button
               type="button"
               className="cutv2-icon-btn"
@@ -170,8 +203,17 @@ export function ProLeftPanels({
             </div>
           </div>
 
-          {/* Thumbnail Grid */}
-          <div className="cutv2-media-grid" data-testid="media-pool-grid">
+          {/* Large 16:9 Visual Thumbnail Grid */}
+          <div
+            className="cutv2-media-grid"
+            data-testid="media-pool-grid"
+            data-thumb-size={thumbSize}
+            style={{
+              gridTemplateColumns:
+                thumbSize === 'L' ? 'minmax(0, 1fr)' : 'repeat(2, minmax(0, 1fr))',
+              gap: thumbSize === 'L' ? 8 : 6,
+            }}
+          >
             {visibleMedia.map((item) => {
               const isSelected = item.id === activeMediaId;
               return (
@@ -184,9 +226,9 @@ export function ProLeftPanels({
                   style={{
                     display: 'flex',
                     flexDirection: 'column',
-                    gap: 3,
-                    padding: 3,
-                    borderRadius: 5,
+                    gap: 4,
+                    padding: 4,
+                    borderRadius: 6,
                     border: '1px solid',
                     borderColor: isSelected ? '#3b82f6' : '#27272a',
                     background: isSelected ? 'rgba(37, 99, 235, 0.16)' : '#171717',
@@ -196,11 +238,13 @@ export function ProLeftPanels({
                   }}
                 >
                   <div
+                    data-media-thumb={item.id}
                     style={{
                       position: 'relative',
                       width: '100%',
                       aspectRatio: '16 / 9',
-                      borderRadius: 3,
+                      minHeight: thumbSize === 'L' ? 112 : 64,
+                      borderRadius: 4,
                       overflow: 'hidden',
                       background:
                         item.kind === 'audio'
@@ -218,23 +262,24 @@ export function ProLeftPanels({
                         style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                       />
                     ) : item.kind === 'audio' ? (
-                      <Music size={14} style={{ color: '#6ee7b7' }} />
+                      <Music size={thumbSize === 'L' ? 22 : 15} style={{ color: '#6ee7b7' }} />
                     ) : item.kind === 'image' ? (
-                      <ImageIcon size={14} style={{ color: '#93c5fd' }} />
+                      <ImageIcon size={thumbSize === 'L' ? 22 : 15} style={{ color: '#93c5fd' }} />
                     ) : (
-                      <Film size={14} style={{ color: '#93c5fd' }} />
+                      <Film size={thumbSize === 'L' ? 22 : 15} style={{ color: '#93c5fd' }} />
                     )}
                     <span
                       className="cutv2-mono"
                       style={{
                         position: 'absolute',
-                        right: 3,
-                        bottom: 2,
-                        fontSize: 8.5,
-                        padding: '0 3px',
-                        borderRadius: 2,
-                        background: 'rgba(9, 9, 11, 0.8)',
-                        color: '#e4e4e7',
+                        right: 4,
+                        bottom: 4,
+                        fontSize: 9.5,
+                        fontWeight: 600,
+                        padding: '1px 4px',
+                        borderRadius: 3,
+                        background: 'rgba(9, 9, 11, 0.85)',
+                        color: '#fafafa',
                       }}
                     >
                       {formatDurationShort(item.durationMs)}
@@ -242,12 +287,14 @@ export function ProLeftPanels({
                   </div>
                   <span
                     style={{
-                      fontSize: 9.5,
-                      color: '#d4d4d8',
+                      fontSize: thumbSize === 'L' ? 11 : 9.5,
+                      fontWeight: 500,
+                      color: '#e4e4e7',
                       whiteSpace: 'nowrap',
                       overflow: 'hidden',
                       textOverflow: 'ellipsis',
                       width: '100%',
+                      padding: '0 2px',
                     }}
                   >
                     {item.name}

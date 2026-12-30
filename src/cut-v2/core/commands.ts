@@ -89,15 +89,15 @@ export class AddClipCommand implements TimelineCommand {
 }
 
 /**
- * Removes a clip identified by its exact `trackId` + `clipId`.
- * Stores the removed clip and index so `undo()` restores it cleanly.
+ * Removes a clip identified by its exact `trackId` + `clipId` (and any linked
+ * clips sharing the same `linkedGroupId`). Stores removed clips & indices so
+ * `undo()` restores them cleanly.
  */
 export class RemoveClipCommand implements TimelineCommand {
   readonly label: string;
   private readonly trackId: TrackId;
   private readonly clipId: string;
-  private removedClip: TimelineClip | null = null;
-  private removedIndex = -1;
+  private removedEntries: Array<{ trackId: TrackId; clip: TimelineClip; index: number }> = [];
 
   constructor(trackId: TrackId, clipId: string) {
     this.trackId = trackId;
@@ -106,35 +106,57 @@ export class RemoveClipCommand implements TimelineCommand {
   }
 
   execute(state: TimelineState): TimelineState {
-    return updateTrack(state, this.trackId, (track) => {
+    const primaryTrack = state.tracks.find((t) => t.id === this.trackId);
+    if (!primaryTrack || primaryTrack.locked) return state;
+    const primaryIdx = primaryTrack.clips.findIndex((c) => c.id === this.clipId);
+    if (primaryIdx < 0) return state;
+    const primaryClip = primaryTrack.clips[primaryIdx];
+    const groupId = primaryClip.linkedGroupId;
+
+    const removed: Array<{ trackId: TrackId; clip: TimelineClip; index: number }> = [];
+    const tracks = state.tracks.map((track) => {
       if (track.locked) return track;
-      const idx = track.clips.findIndex((c) => c.id === this.clipId);
-      if (idx < 0) return track;
-      this.removedClip = track.clips[idx];
-      this.removedIndex = idx;
-      const nextClips = track.clips.slice();
-      nextClips.splice(idx, 1);
-      return { ...track, clips: nextClips };
+      let trackChanged = false;
+      const kept: TimelineClip[] = [];
+      track.clips.forEach((c, idx) => {
+        const isPrimary = track.id === this.trackId && c.id === this.clipId;
+        const isLinked = Boolean(groupId && c.linkedGroupId === groupId);
+        if (isPrimary || isLinked) {
+          removed.push({ trackId: track.id, clip: c, index: idx });
+          trackChanged = true;
+        } else {
+          kept.push(c);
+        }
+      });
+      return trackChanged ? { ...track, clips: kept } : track;
     });
+
+    if (removed.length === 0) return state;
+    this.removedEntries = removed;
+    return { ...state, tracks };
   }
 
   undo(state: TimelineState): TimelineState {
-    const clip = this.removedClip;
-    if (!clip) return state;
-    return updateTrack(state, this.trackId, (track) => {
-      if (track.clips.some((c) => c.id === clip.id)) return track;
-      const nextClips = track.clips.slice();
-      const insertAt = Math.max(0, Math.min(nextClips.length, this.removedIndex));
-      nextClips.splice(insertAt, 0, clip);
-      return { ...track, clips: nextClips };
-    });
+    if (this.removedEntries.length === 0) return state;
+    let next = state;
+    for (const entry of this.removedEntries) {
+      next = updateTrack(next, entry.trackId, (track) => {
+        if (track.clips.some((c) => c.id === entry.clip.id)) return track;
+        const nextClips = track.clips.slice();
+        const insertAt = Math.max(0, Math.min(nextClips.length, entry.index));
+        nextClips.splice(insertAt, 0, entry.clip);
+        return { ...track, clips: nextClips };
+      });
+    }
+    return next;
   }
 }
 
 /**
  * Moves a clip horizontally to `nextStartMs` and optionally vertically to a
- * compatible `targetTrackId` (e.g. V2 <-> V1, A1 <-> A2). Undo restores both
- * the previous `trackId` and `startMs`.
+ * compatible `targetTrackId` (e.g. V2 <-> V1, A1 <-> A2). If the clip has a
+ * `linkedGroupId`, all linked clips shift horizontally by the same delta.
+ * Undo restores all previous tracks and `startMs` values.
  */
 export class MoveClipCommand implements TimelineCommand {
   readonly label: string;
@@ -143,6 +165,7 @@ export class MoveClipCommand implements TimelineCommand {
   private readonly clipId: string;
   private readonly nextStartMs: TimeMs;
   private prevStartMs: TimeMs | null = null;
+  private linkedPrevStarts: Array<{ trackId: TrackId; clipId: string; startMs: TimeMs }> = [];
 
   constructor(
     trackId: TrackId,
@@ -174,39 +197,55 @@ export class MoveClipCommand implements TimelineCommand {
       this.prevStartMs = target.startMs;
     }
 
-    if (this.sourceTrackId === this.targetTrackId) {
-      if (target.startMs === this.nextStartMs) return state;
-      return updateTrack(state, this.sourceTrackId, (track) => ({
-        ...track,
-        clips: track.clips
-          .map((c) => (c.id === this.clipId ? { ...c, startMs: this.nextStartMs } : c))
-          .sort((a, b) => a.startMs - b.startMs),
-      }));
-    }
+    const deltaMs = this.nextStartMs - target.startMs;
+    if (this.sourceTrackId === this.targetTrackId && deltaMs === 0) return state;
 
-    const movedClip: TimelineClip = {
+    const groupId = target.linkedGroupId;
+    const prevLinked: Array<{ trackId: TrackId; clipId: string; startMs: TimeMs }> = [];
+
+    const movedPrimary: TimelineClip = {
       ...target,
       trackId: this.targetTrackId,
       startMs: this.nextStartMs,
     };
 
     const tracks = state.tracks.map((track) => {
-      if (track.id === this.sourceTrackId) {
-        return {
-          ...track,
-          clips: track.clips.filter((c) => c.id !== this.clipId),
-        };
+      let clips = track.clips;
+      let changed = false;
+
+      if (this.sourceTrackId === this.targetTrackId) {
+        if (track.id === this.sourceTrackId) {
+          clips = clips.map((c) => (c.id === this.clipId ? movedPrimary : c));
+          changed = true;
+        }
+      } else {
+        if (track.id === this.sourceTrackId) {
+          clips = clips.filter((c) => c.id !== this.clipId);
+          changed = true;
+        }
+        if (track.id === this.targetTrackId) {
+          clips = [...clips.filter((c) => c.id !== this.clipId), movedPrimary];
+          changed = true;
+        }
       }
-      if (track.id === this.targetTrackId) {
-        return {
-          ...track,
-          clips: [...track.clips.filter((c) => c.id !== this.clipId), movedClip].sort(
-            (a, b) => a.startMs - b.startMs
-          ),
-        };
+
+      if (groupId && !track.locked && deltaMs !== 0) {
+        clips = clips.map((c) => {
+          if (c.id !== this.clipId && c.linkedGroupId === groupId) {
+            prevLinked.push({ trackId: track.id, clipId: c.id, startMs: c.startMs });
+            changed = true;
+            return { ...c, startMs: Math.max(0, Math.round(c.startMs + deltaMs)) };
+          }
+          return c;
+        });
       }
-      return track;
+
+      return changed ? { ...track, clips: clips.slice().sort((a, b) => a.startMs - b.startMs) } : track;
     });
+
+    if (this.linkedPrevStarts.length === 0) {
+      this.linkedPrevStarts = prevLinked;
+    }
     return { ...state, tracks };
   }
 
@@ -214,49 +253,59 @@ export class MoveClipCommand implements TimelineCommand {
     if (this.prevStartMs === null) return state;
     const restoreMs = this.prevStartMs;
 
+    let next = state;
     if (this.sourceTrackId === this.targetTrackId) {
-      return updateTrack(state, this.sourceTrackId, (track) => ({
+      next = updateTrack(next, this.sourceTrackId, (track) => ({
         ...track,
         clips: track.clips
           .map((c) => (c.id === this.clipId ? { ...c, startMs: restoreMs } : c))
           .sort((a, b) => a.startMs - b.startMs),
       }));
+    } else {
+      const dstTrack = next.tracks.find((t) => t.id === this.targetTrackId);
+      const clip = dstTrack?.clips.find((c) => c.id === this.clipId);
+      if (clip) {
+        const restoredClip: TimelineClip = {
+          ...clip,
+          trackId: this.sourceTrackId,
+          startMs: restoreMs,
+        };
+        next = {
+          ...next,
+          tracks: next.tracks.map((track) => {
+            if (track.id === this.targetTrackId) {
+              return { ...track, clips: track.clips.filter((c) => c.id !== this.clipId) };
+            }
+            if (track.id === this.sourceTrackId) {
+              return {
+                ...track,
+                clips: [...track.clips.filter((c) => c.id !== this.clipId), restoredClip].sort(
+                  (a, b) => a.startMs - b.startMs
+                ),
+              };
+            }
+            return track;
+          }),
+        };
+      }
     }
 
-    const dstTrack = state.tracks.find((t) => t.id === this.targetTrackId);
-    const clip = dstTrack?.clips.find((c) => c.id === this.clipId);
-    if (!clip) return state;
-
-    const restoredClip: TimelineClip = {
-      ...clip,
-      trackId: this.sourceTrackId,
-      startMs: restoreMs,
-    };
-
-    const tracks = state.tracks.map((track) => {
-      if (track.id === this.targetTrackId) {
-        return {
-          ...track,
-          clips: track.clips.filter((c) => c.id !== this.clipId),
-        };
-      }
-      if (track.id === this.sourceTrackId) {
-        return {
-          ...track,
-          clips: [...track.clips.filter((c) => c.id !== this.clipId), restoredClip].sort(
-            (a, b) => a.startMs - b.startMs
-          ),
-        };
-      }
-      return track;
-    });
-    return { ...state, tracks };
+    for (const linked of this.linkedPrevStarts) {
+      next = updateTrack(next, linked.trackId, (track) => ({
+        ...track,
+        clips: track.clips
+          .map((c) => (c.id === linked.clipId ? { ...c, startMs: linked.startMs } : c))
+          .sort((a, b) => a.startMs - b.startMs),
+      }));
+    }
+    return next;
   }
 }
 
 /**
- * Trims a clip's left or right edge (`startMs`, `durationMs`, `sourceOffsetMs`).
- * Undo restores the exact previous bounds.
+ * Trims a clip's left or right edge (`startMs`, `durationMs`, `sourceOffsetMs`),
+ * and applies matching trim deltas to any linked clips sharing `linkedGroupId`.
+ * Undo restores all previous bounds cleanly.
  */
 export class TrimClipCommand implements TimelineCommand {
   readonly label: string;
@@ -265,7 +314,13 @@ export class TrimClipCommand implements TimelineCommand {
   private readonly nextStartMs: TimeMs;
   private readonly nextDurationMs: TimeMs;
   private readonly nextSourceOffsetMs?: TimeMs;
-  private prevClip: { startMs: TimeMs; durationMs: TimeMs; sourceOffsetMs?: TimeMs } | null = null;
+  private prevBounds: Array<{
+    trackId: TrackId;
+    clipId: string;
+    startMs: TimeMs;
+    durationMs: TimeMs;
+    sourceOffsetMs?: TimeMs;
+  }> = [];
 
   constructor(
     trackId: TrackId,
@@ -284,61 +339,97 @@ export class TrimClipCommand implements TimelineCommand {
   }
 
   execute(state: TimelineState): TimelineState {
-    return updateTrack(state, this.trackId, (track) => {
+    const primaryTrack = state.tracks.find((t) => t.id === this.trackId);
+    if (!primaryTrack || primaryTrack.locked) return state;
+    const target = primaryTrack.clips.find((c) => c.id === this.clipId);
+    if (!target) return state;
+
+    const nextOffset = this.nextSourceOffsetMs ?? target.sourceOffsetMs;
+    if (
+      target.startMs === this.nextStartMs &&
+      target.durationMs === this.nextDurationMs &&
+      target.sourceOffsetMs === nextOffset
+    ) {
+      return state;
+    }
+
+    const deltaStart = this.nextStartMs - target.startMs;
+    const deltaDur = this.nextDurationMs - target.durationMs;
+    const groupId = target.linkedGroupId;
+    const recorded: typeof this.prevBounds = [];
+
+    const tracks = state.tracks.map((track) => {
       if (track.locked) return track;
-      const target = track.clips.find((c) => c.id === this.clipId);
-      if (!target) return track;
-      if (!this.prevClip) {
-        this.prevClip = {
-          startMs: target.startMs,
-          durationMs: target.durationMs,
-          sourceOffsetMs: target.sourceOffsetMs,
-        };
-      }
-      const nextOffset = this.nextSourceOffsetMs ?? target.sourceOffsetMs;
-      if (
-        target.startMs === this.nextStartMs &&
-        target.durationMs === this.nextDurationMs &&
-        target.sourceOffsetMs === nextOffset
-      ) {
-        return track;
-      }
-      return {
+      let changed = false;
+      const nextClips = track.clips.map((c) => {
+        if (track.id === this.trackId && c.id === this.clipId) {
+          recorded.push({
+            trackId: track.id,
+            clipId: c.id,
+            startMs: c.startMs,
+            durationMs: c.durationMs,
+            sourceOffsetMs: c.sourceOffsetMs,
+          });
+          changed = true;
+          return {
+            ...c,
+            startMs: this.nextStartMs,
+            durationMs: this.nextDurationMs,
+            ...(nextOffset !== undefined ? { sourceOffsetMs: nextOffset } : {}),
+          };
+        }
+        if (groupId && c.linkedGroupId === groupId) {
+          recorded.push({
+            trackId: track.id,
+            clipId: c.id,
+            startMs: c.startMs,
+            durationMs: c.durationMs,
+            sourceOffsetMs: c.sourceOffsetMs,
+          });
+          changed = true;
+          return {
+            ...c,
+            startMs: Math.max(0, Math.round(c.startMs + deltaStart)),
+            durationMs: Math.max(MIN_CLIP_DURATION_MS, Math.round(c.durationMs + deltaDur)),
+            ...(c.sourceOffsetMs !== undefined || deltaStart !== 0
+              ? { sourceOffsetMs: Math.max(0, Math.round((c.sourceOffsetMs ?? 0) + deltaStart)) }
+              : {}),
+          };
+        }
+        return c;
+      });
+      return changed
+        ? { ...track, clips: nextClips.sort((a, b) => a.startMs - b.startMs) }
+        : track;
+    });
+
+    if (this.prevBounds.length === 0) {
+      this.prevBounds = recorded;
+    }
+    return { ...state, tracks };
+  }
+
+  undo(state: TimelineState): TimelineState {
+    if (this.prevBounds.length === 0) return state;
+    let next = state;
+    for (const prev of this.prevBounds) {
+      next = updateTrack(next, prev.trackId, (track) => ({
         ...track,
         clips: track.clips
           .map((c) =>
-            c.id === this.clipId
+            c.id === prev.clipId
               ? {
                   ...c,
-                  startMs: this.nextStartMs,
-                  durationMs: this.nextDurationMs,
-                  ...(nextOffset !== undefined ? { sourceOffsetMs: nextOffset } : {}),
+                  startMs: prev.startMs,
+                  durationMs: prev.durationMs,
+                  sourceOffsetMs: prev.sourceOffsetMs,
                 }
               : c
           )
           .sort((a, b) => a.startMs - b.startMs),
-      };
-    });
-  }
-
-  undo(state: TimelineState): TimelineState {
-    const prev = this.prevClip;
-    if (!prev) return state;
-    return updateTrack(state, this.trackId, (track) => ({
-      ...track,
-      clips: track.clips
-        .map((c) =>
-          c.id === this.clipId
-            ? {
-                ...c,
-                startMs: prev.startMs,
-                durationMs: prev.durationMs,
-                sourceOffsetMs: prev.sourceOffsetMs,
-              }
-            : c
-        )
-        .sort((a, b) => a.startMs - b.startMs),
-    }));
+      }));
+    }
+    return next;
   }
 }
 
@@ -562,8 +653,9 @@ export class UpdateEffectLayerCommand implements TimelineCommand {
 }
 
 /**
- * Splits a clip on `trackId` at `splitAtMs` into two contiguous clips.
- * Undo restores the original unsplit clip.
+ * Splits a clip on `trackId` at `splitAtMs` into two contiguous clips (and any
+ * linked clips sharing `linkedGroupId` that span `splitAtMs`).
+ * Undo restores all original unsplit clips.
  */
 export class SplitClipCommand implements TimelineCommand {
   readonly label: string;
@@ -571,7 +663,7 @@ export class SplitClipCommand implements TimelineCommand {
   private readonly clipId: string;
   private readonly splitAtMs: TimeMs;
   private readonly rightClipId: string;
-  private originalClip: TimelineClip | null = null;
+  private splitRecords: Array<{ trackId: TrackId; original: TimelineClip; rightId: string }> = [];
 
   constructor(trackId: TrackId, clipId: string, splitAtMs: TimeMs, rightClipId: string) {
     this.trackId = trackId;
@@ -582,49 +674,310 @@ export class SplitClipCommand implements TimelineCommand {
   }
 
   execute(state: TimelineState): TimelineState {
-    return updateTrack(state, this.trackId, (track) => {
+    const primaryTrack = state.tracks.find((t) => t.id === this.trackId);
+    if (!primaryTrack || primaryTrack.locked) return state;
+    const primaryOrig = primaryTrack.clips.find((c) => c.id === this.clipId);
+    if (!primaryOrig) return state;
+    const primaryEnd = primaryOrig.startMs + primaryOrig.durationMs;
+    if (this.splitAtMs <= primaryOrig.startMs + 50 || this.splitAtMs >= primaryEnd - 50) {
+      return state;
+    }
+
+    const groupId = primaryOrig.linkedGroupId;
+    const rightGroupId = groupId ? `${groupId}-r-${this.rightClipId.slice(-4)}` : undefined;
+    const records: typeof this.splitRecords = [];
+
+    const tracks = state.tracks.map((track) => {
       if (track.locked) return track;
-      const idx = track.clips.findIndex((c) => c.id === this.clipId);
-      if (idx < 0) return track;
-      const orig = track.clips[idx];
-      const clipEnd = orig.startMs + orig.durationMs;
-      if (this.splitAtMs <= orig.startMs + 50 || this.splitAtMs >= clipEnd - 50) {
-        return track;
+      let changed = false;
+      const nextClips: TimelineClip[] = [];
+      for (const c of track.clips) {
+        const isPrimary = track.id === this.trackId && c.id === this.clipId;
+        const isLinked = Boolean(groupId && c.linkedGroupId === groupId);
+        const cEnd = c.startMs + c.durationMs;
+        if ((isPrimary || isLinked) && this.splitAtMs > c.startMs + 50 && this.splitAtMs < cEnd - 50) {
+          const rightId = isPrimary ? this.rightClipId : `${c.id}-r-${this.rightClipId.slice(-4)}`;
+          const leftDur = this.splitAtMs - c.startMs;
+          const rightDur = cEnd - this.splitAtMs;
+          records.push({ trackId: track.id, original: c, rightId });
+          nextClips.push(
+            { ...c, durationMs: leftDur },
+            {
+              ...c,
+              id: rightId,
+              startMs: this.splitAtMs,
+              durationMs: rightDur,
+              sourceOffsetMs: (c.sourceOffsetMs ?? 0) + leftDur,
+              ...(rightGroupId ? { linkedGroupId: rightGroupId } : {}),
+            }
+          );
+          changed = true;
+        } else {
+          nextClips.push(c);
+        }
       }
-
-      this.originalClip = orig;
-      const leftDuration = this.splitAtMs - orig.startMs;
-      const rightDuration = clipEnd - this.splitAtMs;
-
-      const leftClip: TimelineClip = {
-        ...orig,
-        durationMs: leftDuration,
-      };
-      const rightClip: TimelineClip = {
-        ...orig,
-        id: this.rightClipId,
-        startMs: this.splitAtMs,
-        durationMs: rightDuration,
-        sourceOffsetMs: (orig.sourceOffsetMs ?? 0) + leftDuration,
-      };
-
-      const nextClips = track.clips.slice();
-      nextClips.splice(idx, 1, leftClip, rightClip);
-      return { ...track, clips: nextClips };
+      return changed ? { ...track, clips: nextClips } : track;
     });
+
+    if (records.length === 0) return state;
+    this.splitRecords = records;
+    return { ...state, tracks };
   }
 
   undo(state: TimelineState): TimelineState {
-    const orig = this.originalClip;
-    if (!orig) return state;
-    return updateTrack(state, this.trackId, (track) => {
-      const idx = track.clips.findIndex((c) => c.id === this.clipId);
-      if (idx < 0) return track;
-      const nextClips = track.clips
-        .filter((c) => c.id !== this.rightClipId)
-        .map((c) => (c.id === this.clipId ? orig : c));
-      return { ...track, clips: nextClips };
+    if (this.splitRecords.length === 0) return state;
+    let next = state;
+    for (const rec of this.splitRecords) {
+      next = updateTrack(next, rec.trackId, (track) => ({
+        ...track,
+        clips: track.clips
+          .filter((c) => c.id !== rec.rightId)
+          .map((c) => (c.id === rec.original.id ? rec.original : c)),
+      }));
+    }
+    return next;
+  }
+}
+
+/**
+ * Unlinks all clips sharing `linkedGroupId` so they move/trim/delete independently.
+ */
+export class UnlinkClipsCommand implements TimelineCommand {
+  readonly label: string;
+  private readonly linkedGroupId: string;
+  private affected: Array<{ trackId: TrackId; clipId: string }> = [];
+
+  constructor(linkedGroupId: string) {
+    this.linkedGroupId = linkedGroupId;
+    this.label = `Unlink group ${linkedGroupId}`;
+  }
+
+  execute(state: TimelineState): TimelineState {
+    const found: Array<{ trackId: TrackId; clipId: string }> = [];
+    const tracks = state.tracks.map((track) => {
+      let changed = false;
+      const nextClips = track.clips.map((c) => {
+        if (c.linkedGroupId === this.linkedGroupId) {
+          found.push({ trackId: track.id, clipId: c.id });
+          changed = true;
+          const rest = { ...c };
+          delete rest.linkedGroupId;
+          return rest;
+        }
+        return c;
+      });
+      return changed ? { ...track, clips: nextClips } : track;
     });
+    if (found.length === 0) return state;
+    this.affected = found;
+    return { ...state, tracks };
+  }
+
+  undo(state: TimelineState): TimelineState {
+    if (this.affected.length === 0) return state;
+    let next = state;
+    for (const item of this.affected) {
+      next = updateTrack(next, item.trackId, (track) => ({
+        ...track,
+        clips: track.clips.map((c) =>
+          c.id === item.clipId ? { ...c, linkedGroupId: this.linkedGroupId } : c
+        ),
+      }));
+    }
+    return next;
+  }
+}
+
+/**
+ * Links a set of clips across tracks with a shared `linkedGroupId`.
+ */
+export class LinkClipsCommand implements TimelineCommand {
+  readonly label: string;
+  private readonly targets: Array<{ trackId: TrackId; clipId: string }>;
+  private readonly linkedGroupId: string;
+  private prevGroups: Array<{ trackId: TrackId; clipId: string; prevGroupId?: string }> = [];
+
+  constructor(targets: Array<{ trackId: TrackId; clipId: string }>, linkedGroupId: string) {
+    this.targets = targets;
+    this.linkedGroupId = linkedGroupId;
+    this.label = `Link ${targets.length} clips`;
+  }
+
+  execute(state: TimelineState): TimelineState {
+    if (this.targets.length < 2) return state;
+    const prev: typeof this.prevGroups = [];
+    let next = state;
+    for (const target of this.targets) {
+      next = updateTrack(next, target.trackId, (track) => {
+        let changed = false;
+        const nextClips = track.clips.map((c) => {
+          if (c.id === target.clipId) {
+            prev.push({ trackId: track.id, clipId: c.id, prevGroupId: c.linkedGroupId });
+            changed = true;
+            return { ...c, linkedGroupId: this.linkedGroupId };
+          }
+          return c;
+        });
+        return changed ? { ...track, clips: nextClips } : track;
+      });
+    }
+    if (prev.length === 0) return state;
+    this.prevGroups = prev;
+    return next;
+  }
+
+  undo(state: TimelineState): TimelineState {
+    if (this.prevGroups.length === 0) return state;
+    let next = state;
+    for (const entry of this.prevGroups) {
+      next = updateTrack(next, entry.trackId, (track) => ({
+        ...track,
+        clips: track.clips.map((c) => {
+          if (c.id !== entry.clipId) return c;
+          if (entry.prevGroupId) return { ...c, linkedGroupId: entry.prevGroupId };
+          const copy = { ...c };
+          delete copy.linkedGroupId;
+          return copy;
+        }),
+      }));
+    }
+    return next;
+  }
+}
+
+/**
+ * Slips a clip's `sourceOffsetMs` inside its fixed timeline start/duration
+ * (and any linked clips sharing `linkedGroupId`).
+ */
+export class SlipClipCommand implements TimelineCommand {
+  readonly label: string;
+  private readonly trackId: TrackId;
+  private readonly clipId: string;
+  private readonly nextSourceOffsetMs: TimeMs;
+  private prevOffsets: Array<{ trackId: TrackId; clipId: string; sourceOffsetMs?: TimeMs }> = [];
+
+  constructor(trackId: TrackId, clipId: string, nextSourceOffsetMs: TimeMs) {
+    this.trackId = trackId;
+    this.clipId = clipId;
+    this.nextSourceOffsetMs = Math.max(0, Math.round(nextSourceOffsetMs));
+    this.label = `Slip clip ${clipId} on ${trackId}`;
+  }
+
+  execute(state: TimelineState): TimelineState {
+    const primaryTrack = state.tracks.find((t) => t.id === this.trackId);
+    if (!primaryTrack || primaryTrack.locked) return state;
+    const target = primaryTrack.clips.find((c) => c.id === this.clipId);
+    if (!target) return state;
+    const delta = this.nextSourceOffsetMs - (target.sourceOffsetMs ?? 0);
+    if (delta === 0) return state;
+
+    const groupId = target.linkedGroupId;
+    const prev: typeof this.prevOffsets = [];
+    const tracks = state.tracks.map((track) => {
+      if (track.locked) return track;
+      let changed = false;
+      const nextClips = track.clips.map((c) => {
+        const isPrimary = track.id === this.trackId && c.id === this.clipId;
+        const isLinked = Boolean(groupId && c.linkedGroupId === groupId);
+        if (isPrimary || isLinked) {
+          prev.push({ trackId: track.id, clipId: c.id, sourceOffsetMs: c.sourceOffsetMs });
+          changed = true;
+          return {
+            ...c,
+            sourceOffsetMs: Math.max(0, Math.round((c.sourceOffsetMs ?? 0) + delta)),
+          };
+        }
+        return c;
+      });
+      return changed ? { ...track, clips: nextClips } : track;
+    });
+
+    if (prev.length === 0) return state;
+    this.prevOffsets = prev;
+    return { ...state, tracks };
+  }
+
+  undo(state: TimelineState): TimelineState {
+    if (this.prevOffsets.length === 0) return state;
+    let next = state;
+    for (const entry of this.prevOffsets) {
+      next = updateTrack(next, entry.trackId, (track) => ({
+        ...track,
+        clips: track.clips.map((c) =>
+          c.id === entry.clipId ? { ...c, sourceOffsetMs: entry.sourceOffsetMs } : c
+        ),
+      }));
+    }
+    return next;
+  }
+}
+
+/**
+ * Duplicates a clip (and its linked partner if linked) immediately after the original clip.
+ */
+export class DuplicateClipCommand implements TimelineCommand {
+  readonly label: string;
+  private readonly trackId: TrackId;
+  private readonly clipId: string;
+  private readonly suffix: string;
+  private added: Array<{ trackId: TrackId; clipId: string }> = [];
+
+  constructor(trackId: TrackId, clipId: string, suffix: string) {
+    this.trackId = trackId;
+    this.clipId = clipId;
+    this.suffix = suffix;
+    this.label = `Duplicate clip ${clipId} on ${trackId}`;
+  }
+
+  execute(state: TimelineState): TimelineState {
+    const primaryTrack = state.tracks.find((t) => t.id === this.trackId);
+    if (!primaryTrack || primaryTrack.locked) return state;
+    const orig = primaryTrack.clips.find((c) => c.id === this.clipId);
+    if (!orig) return state;
+
+    const groupId = orig.linkedGroupId;
+    const newGroupId = groupId ? `${groupId}-dup-${this.suffix}` : undefined;
+    const created: Array<{ trackId: TrackId; clipId: string }> = [];
+
+    const tracks = state.tracks.map((track) => {
+      if (track.locked) return track;
+      const toClone = track.clips.filter(
+        (c) =>
+          (track.id === this.trackId && c.id === this.clipId) ||
+          Boolean(groupId && c.linkedGroupId === groupId)
+      );
+      if (toClone.length === 0) return track;
+      const clones: TimelineClip[] = toClone.map((c) => {
+        const cloneId = `${c.id}-dup-${this.suffix}`;
+        created.push({ trackId: track.id, clipId: cloneId });
+        return {
+          ...c,
+          id: cloneId,
+          startMs: c.startMs + c.durationMs,
+          ...(newGroupId ? { linkedGroupId: newGroupId } : {}),
+        };
+      });
+      return {
+        ...track,
+        clips: [...track.clips, ...clones].sort((a, b) => a.startMs - b.startMs),
+      };
+    });
+
+    if (created.length === 0) return state;
+    this.added = created;
+    return { ...state, tracks };
+  }
+
+  undo(state: TimelineState): TimelineState {
+    if (this.added.length === 0) return state;
+    let next = state;
+    for (const item of this.added) {
+      next = updateTrack(next, item.trackId, (track) => ({
+        ...track,
+        clips: track.clips.filter((c) => c.id !== item.clipId),
+      }));
+    }
+    return next;
   }
 }
 

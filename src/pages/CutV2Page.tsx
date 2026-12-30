@@ -35,12 +35,16 @@ import type {
 import {
   AddEffectLayerCommand,
   CommandStack,
+  DuplicateClipCommand,
+  LinkClipsCommand,
   MoveClipCommand,
   RemoveClipCommand,
   RemoveEffectLayerCommand,
   ReorderTrackCommand,
+  SlipClipCommand,
   SplitClipCommand,
   TrimClipCommand,
+  UnlinkClipsCommand,
   UpdateEffectLayerCommand,
   createProTimelineState,
 } from '../cut-v2/core/commands.ts';
@@ -430,9 +434,22 @@ export function CutV2Page() {
     [maskShapeType, maskFeather, maskInvert, maskOpacity]
   );
 
-  // Audio strip & PCM analysis state
+  // Audio strip & PCM analysis state (demo starts with audio; cleared on user import unless file has real audio)
   const [audioStrip, setAudioStrip] = useState<AudioStrip>({ ...DEFAULT_AUDIO_STRIP });
   const [audioPcm, setAudioPcm] = useState<Float32Array>(() => createDemoAudioPcm(10, 48_000));
+  const [hasAudio, setHasAudio] = useState<boolean>(true);
+  const [markers, setMarkers] = useState<number[]>([]);
+
+  // Dynamic timeline span so extending or duplicating clips smoothly expands the timeline
+  const timelineDurationMs = useMemo(() => {
+    let maxEnd = durationMs;
+    for (const track of timelineState.tracks) {
+      for (const clip of track.clips) {
+        maxEnd = Math.max(maxEnd, clip.startMs + clip.durationMs);
+      }
+    }
+    return Math.max(durationMs, maxEnd);
+  }, [durationMs, timelineState.tracks]);
 
   // Graphics: Title overlay & Captions (hidden automatically when user loads their own media)
   const [titleEnabled, setTitleEnabled] = useState(false);
@@ -597,12 +614,15 @@ export function CutV2Page() {
     setCanRedo(commandStackRef.current.canRedo());
   }, []);
 
+  useEffect(() => {
+    syncHistoryFlags();
+  }, [timelineState, syncHistoryFlags]);
+
   const runTimelineCommand = useCallback(
     (command: TimelineCommand) => {
       setTimelineState((prev) => commandStackRef.current.execute(prev, command));
-      syncHistoryFlags();
     },
-    [syncHistoryFlags]
+    []
   );
 
   // Command stack operations (matched by actual trackId + clipId, never hardcoded to V1)
@@ -624,6 +644,90 @@ export function CutV2Page() {
     const rightClipId = `${clipId}-r-${Date.now().toString(36)}`;
     runTimelineCommand(new SplitClipCommand(trackId, clipId, playheadMs, rightClipId));
   }, [selectedClip, playheadMs, runTimelineCommand]);
+
+  const handleSplitClipAt = useCallback(
+    (trackId: TrackId, clipId: string, splitMs: number) => {
+      const rightClipId = `${clipId}-r-${Date.now().toString(36)}`;
+      runTimelineCommand(new SplitClipCommand(trackId, clipId, splitMs, rightClipId));
+    },
+    [runTimelineCommand]
+  );
+
+  const handleSlipClip = useCallback(
+    (trackId: TrackId, clipId: string, nextSourceOffsetMs: number) => {
+      runTimelineCommand(new SlipClipCommand(trackId, clipId, nextSourceOffsetMs));
+    },
+    [runTimelineCommand]
+  );
+
+  const handleDuplicateSelectedClip = useCallback(() => {
+    if (!selectedClip) return;
+    const { trackId, clipId } = selectedClip;
+    const newId = `${clipId}-dup-${Date.now().toString(36)}`;
+    runTimelineCommand(new DuplicateClipCommand(trackId, clipId, newId));
+    setSelectedClip({ trackId, clipId: newId });
+  }, [selectedClip, runTimelineCommand]);
+
+  const handleToggleLinkSelected = useCallback(() => {
+    if (!selectedClip) {
+      // Fallback: if V1 and A1 both have a first clip, toggle their link
+      const v1 = timelineState.tracks.find((t) => t.id === 'V1')?.clips[0];
+      const a1 = timelineState.tracks.find((t) => t.id === 'A1')?.clips[0];
+      if (!v1 || !a1) return;
+      if (v1.linkedGroupId) {
+        runTimelineCommand(new UnlinkClipsCommand(v1.linkedGroupId));
+      } else {
+        runTimelineCommand(
+          new LinkClipsCommand(
+            [
+              { trackId: 'V1', clipId: v1.id },
+              { trackId: 'A1', clipId: a1.id },
+            ],
+            `av-${Date.now().toString(36)}`
+          )
+        );
+      }
+      return;
+    }
+
+    const track = timelineState.tracks.find((t) => t.id === selectedClip.trackId);
+    const clip = track?.clips.find((c) => c.id === selectedClip.clipId);
+    if (!track || !clip) return;
+
+    if (clip.linkedGroupId) {
+      runTimelineCommand(new UnlinkClipsCommand(clip.linkedGroupId));
+      return;
+    }
+
+    // Link selected video clip with matching/first audio clip (or vice versa)
+    const partnerKind = track.kind === 'video' ? 'audio' : track.kind === 'audio' ? 'video' : null;
+    if (!partnerKind) return;
+    const partnerTrack = timelineState.tracks.find(
+      (t) => t.kind === partnerKind && t.clips.length > 0
+    );
+    const partnerClip =
+      partnerTrack?.clips.find((c) => Math.abs(c.startMs - clip.startMs) < 300) ??
+      partnerTrack?.clips[0];
+    if (!partnerTrack || !partnerClip) return;
+
+    runTimelineCommand(
+      new LinkClipsCommand(
+        [
+          { trackId: track.id, clipId: clip.id },
+          { trackId: partnerTrack.id, clipId: partnerClip.id },
+        ],
+        `av-${Date.now().toString(36)}`
+      )
+    );
+  }, [selectedClip, timelineState.tracks, runTimelineCommand]);
+
+  const handleAddMarker = useCallback(() => {
+    const t = Math.round(playheadMsRef.current);
+    setMarkers((prev) => {
+      if (prev.some((m) => Math.abs(m - t) < 120)) return prev;
+      return [...prev, t].sort((a, b) => a - b);
+    });
+  }, []);
 
   const handleMoveClip = useCallback(
     (sourceTrackId: TrackId, clipId: string, nextStartMs: number, targetTrackId?: TrackId) => {
@@ -1005,16 +1109,28 @@ export function CutV2Page() {
     }
   }, []);
 
-  // Upsert the active imported media clip onto V1 Main Video so the V1 clip bar is always visible
+  // Upsert the active imported media clip onto V1 Main Video (and optionally clear demo audio / attach real linked A1)
   const syncImportedClipToV1 = useCallback(
-    (clipName: string, clipDurationMs: number, thumbnailUrl?: string) => {
+    (
+      clipName: string,
+      clipDurationMs: number,
+      thumbnailUrl?: string,
+      opts?: { clearDemoAudio?: boolean; linkedAudio?: boolean }
+    ) => {
       const safeDur = Math.max(1000, Math.round(clipDurationMs));
       const filmstrip = thumbnailUrl ? Array.from({ length: 8 }, () => thumbnailUrl) : undefined;
       setTimelineState((prev) => ({
         ...prev,
         tracks: prev.tracks.map((track) => {
           if (track.id === 'V1') {
+            const existingMain = track.clips.find((c) => c.id === 'v1-main-1');
             const otherClips = track.clips.filter((c) => c.id !== 'v1-main-1');
+            const nextLinkedGroup =
+              opts?.linkedAudio === true
+                ? 'av-main-1'
+                : opts?.clearDemoAudio
+                  ? undefined
+                  : existingMain?.linkedGroupId;
             return {
               ...track,
               clips: [
@@ -1022,25 +1138,77 @@ export function CutV2Page() {
                   id: 'v1-main-1',
                   trackId: 'V1',
                   name: clipName,
-                  startMs: 0,
+                  startMs: existingMain?.startMs ?? 0,
                   durationMs: safeDur,
-                  ...(filmstrip ? { thumbnails: filmstrip } : {}),
+                  sourceDurationMs: safeDur,
+                  ...(nextLinkedGroup ? { linkedGroupId: nextLinkedGroup } : {}),
+                  ...(filmstrip
+                    ? { thumbnails: filmstrip }
+                    : existingMain?.thumbnails
+                      ? { thumbnails: existingMain.thumbnails }
+                      : {}),
                 },
                 ...otherClips,
               ],
             };
           }
-          if (track.id === 'A1' || track.id === 'A3') {
+          if (track.id === 'A1') {
+            if (opts?.linkedAudio) {
+              return {
+                ...track,
+                clips: [
+                  {
+                    id: 'a1-main-1',
+                    trackId: 'A1',
+                    name: `${clipName} (Audio)`,
+                    startMs: 0,
+                    durationMs: safeDur,
+                    sourceDurationMs: safeDur,
+                    linkedGroupId: 'av-main-1',
+                  },
+                ],
+              };
+            }
+            if (opts?.clearDemoAudio) {
+              return { ...track, clips: [] };
+            }
+            // Keep existing real user A1 clip duration synced when video metadata resolves
             return {
               ...track,
-              clips: track.clips.map((c) => ({
-                ...c,
-                startMs: Math.min(c.startMs, Math.max(0, safeDur - 400)),
-                durationMs: Math.min(c.durationMs, safeDur),
-              })),
+              clips: track.clips.map((c) =>
+                c.id === 'a1-main-1'
+                  ? { ...c, durationMs: safeDur, sourceDurationMs: safeDur }
+                  : {
+                      ...c,
+                      startMs: Math.min(c.startMs, Math.max(0, safeDur - 400)),
+                      durationMs: Math.min(c.durationMs, safeDur),
+                    }
+              ),
             };
           }
-          if (track.id === 'V2' || track.id === 'A2') {
+          if (track.id === 'A2' || track.id === 'A3') {
+            if (opts?.clearDemoAudio) {
+              // Remove fake demo green audio bars on user import
+              return { ...track, clips: [] };
+            }
+            return {
+              ...track,
+              clips: track.clips.map((c) => {
+                const nextStart =
+                  c.startMs >= safeDur - 300 ? Math.round(safeDur * 0.12) : c.startMs;
+                const nextDur = Math.max(
+                  300,
+                  Math.min(c.durationMs, Math.max(300, safeDur - nextStart))
+                );
+                return { ...c, startMs: nextStart, durationMs: nextDur };
+              }),
+            };
+          }
+          if (track.id === 'V2') {
+            if (opts?.clearDemoAudio) {
+              // Clear demo B-roll overlay placeholder when user loads their own clip
+              return { ...track, clips: track.clips.filter((c) => c.id !== 'v2-overlay-1') };
+            }
             return {
               ...track,
               clips: track.clips.map((c) => {
@@ -1061,16 +1229,52 @@ export function CutV2Page() {
     []
   );
 
+  // Extract real mono PCM waveform from an imported media file using Web Audio decodeAudioData
+  const extractRealAudioFromFile = useCallback(
+    async (file: File): Promise<{ pcm: Float32Array; durationMs: number } | null> => {
+      const AudioCtxCtor =
+        typeof window !== 'undefined'
+          ? window.AudioContext ||
+            (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+          : undefined;
+      if (!AudioCtxCtor) return null;
+      const tempCtx = new AudioCtxCtor();
+      try {
+        const arrayBuffer = await file.arrayBuffer();
+        const decoded = await tempCtx.decodeAudioData(arrayBuffer.slice(0));
+        if (!decoded || decoded.length === 0 || decoded.numberOfChannels === 0) {
+          return null;
+        }
+        const len = decoded.length;
+        const chCount = decoded.numberOfChannels;
+        const mono = new Float32Array(len);
+        for (let ch = 0; ch < chCount; ch++) {
+          const data = decoded.getChannelData(ch);
+          for (let i = 0; i < len; i++) {
+            mono[i] += data[i] / chCount;
+          }
+        }
+        return { pcm: mono, durationMs: Math.max(1000, Math.round(decoded.duration * 1000)) };
+      } catch {
+        // Video has no audio stream or unsupported audio codec — leave audio lanes cleanly empty
+        return null;
+      } finally {
+        void tempCtx.close().catch(() => {});
+      }
+    },
+    []
+  );
+
   // Scrubbing video element when paused
   const handleScrub = useCallback(
     (ms: number) => {
-      const clamped = Math.max(0, Math.min(durationMs, ms));
+      const clamped = Math.max(0, Math.min(timelineDurationMs, ms));
       setPlayheadMs(clamped);
       if (mediaKind === 'video' && videoRef.current) {
         videoRef.current.currentTime = clamped / 1000;
       }
     },
-    [durationMs, mediaKind]
+    [timelineDurationMs, mediaKind]
   );
 
   const resetForCleanUserMedia = useCallback(() => {
@@ -1117,6 +1321,10 @@ export function CutV2Page() {
     setPlayheadMs(0);
     setIsPlaying(false);
 
+    // Clear demo audio immediately so fake green sine-wave bars never linger under user footage
+    setHasAudio(false);
+    setAudioPcm(new Float32Array(0));
+
     // Immediately add to Media Pool and V1 Main Video track so V1 clip bar is visible right away
     const initialDur = durationMs > 0 ? durationMs : DEMO_DURATION_MS;
     const newItem: MediaPoolItem = {
@@ -1128,11 +1336,21 @@ export function CutV2Page() {
       url,
     };
     setMediaPool((prev) => [newItem, ...prev]);
-    syncImportedClipToV1(file.name, initialDur);
+    syncImportedClipToV1(file.name, initialDur, undefined, { clearDemoAudio: true });
     setSelectedClip({ trackId: 'V1', clipId: 'v1-main-1' });
 
     if (isVideo) {
       setMediaKind('video');
+      // Decode real audio stream via Web Audio API; if present, link V1 + A1 with real waveform
+      void extractRealAudioFromFile(file).then((decoded) => {
+        if (!decoded) return;
+        setAudioPcm(decoded.pcm);
+        setHasAudio(true);
+        syncImportedClipToV1(file.name, decoded.durationMs, undefined, {
+          clearDemoAudio: true,
+          linkedAudio: true,
+        });
+      });
     } else if (isImage) {
       setMediaKind('image');
       setDurationMs(DEMO_DURATION_MS);
@@ -2156,7 +2374,7 @@ export function CutV2Page() {
           {/* Interactive Multi-Track Resizable Timeline (V3 FX / V2 / V1 / A1 / A2 / A3) + Right Audio Mixer */}
           <TimelineDock
             timelineState={timelineState}
-            durationMs={durationMs}
+            durationMs={timelineDurationMs}
             playheadMs={playheadMs}
             fps={projectSettings.fps}
             mediaName={mediaName}
@@ -2165,6 +2383,8 @@ export function CutV2Page() {
             timelineZoom={timelineZoom}
             timelineHeight={timelineHeight}
             waveform={waveform}
+            hasAudio={hasAudio}
+            markers={markers}
             scaleKeyframes={keyframesEnabled ? scaleKeyframes : []}
             rightSlot={
               <AudioMixerPanel
@@ -2172,6 +2392,7 @@ export function CutV2Page() {
                 masterMuted={audioStrip.muted}
                 isPlaying={isPlaying}
                 playheadMs={playheadMs}
+                hasAudio={hasAudio}
                 onChangeMasterGain={(db) => {
                   ensureAudioStripNodes();
                   setAudioStrip((s) => ({ ...s, gainDb: db }));
@@ -2189,6 +2410,11 @@ export function CutV2Page() {
             onSelectClip={handleSelectClip}
             onScrub={handleScrub}
             onSplitSelected={handleSplitSelectedClip}
+            onSplitClipAt={handleSplitClipAt}
+            onSlipClip={handleSlipClip}
+            onDuplicateSelected={handleDuplicateSelectedClip}
+            onToggleLinkSelected={handleToggleLinkSelected}
+            onAddMarker={handleAddMarker}
             onDeleteSelected={handleDeleteSelectedClip}
             onAddKeyframe={handleAddScaleKeyframe}
             onAddEffectLayer={() => handleAddEffectLayer('colorGrade')}
