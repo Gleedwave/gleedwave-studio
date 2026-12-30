@@ -617,11 +617,37 @@ export default function PhotoPage() {
     return depthSessionState.rendererPromise;
   }, [depthSessionState]);
 
+  // AI Upscale (SPAN ONNX 2x / 4x) state & lazy loader
+  const [upscaleScale, setUpscaleScale] = useState<2 | 4>(2);
+  const [upscaleStatus, setUpscaleStatus] = useState<string | null>(null);
+  const [upscaleBusy, setUpscaleBusy] = useState(false);
+  const [upscaleSessionState] = useState(() => ({
+    loaded: false,
+    mod: null as typeof import('../features/photo/upscaleWebClient') | null,
+    loadPromise: null as Promise<typeof import('../features/photo/upscaleWebClient')> | null,
+  }));
+  const upscaleAbortRef = useRef<AbortController | null>(null);
+
+  const loadUpscaleClient = useCallback(async () => {
+    if (upscaleSessionState.mod) return upscaleSessionState.mod;
+    if (!upscaleSessionState.loadPromise) {
+      upscaleSessionState.loaded = true;
+      upscaleSessionState.loadPromise = import('../features/photo/upscaleWebClient').then(
+        (mod) => {
+          upscaleSessionState.mod = mod;
+          return mod;
+        },
+      );
+    }
+    return upscaleSessionState.loadPromise;
+  }, [upscaleSessionState]);
+
   useEffect(() => {
     return () => {
       samAbortRef.current?.abort();
       lamaAbortRef.current?.abort();
       depthAbortRef.current?.abort();
+      upscaleAbortRef.current?.abort();
       if (samSessionState.mod) {
         samSessionState.mod.disposeSamWorker();
       } else if (samSessionState.loaded && samSessionState.loadPromise) {
@@ -637,8 +663,13 @@ export default function PhotoPage() {
       } else if (depthSessionState.loaded && depthSessionState.loadPromise) {
         void depthSessionState.loadPromise.then((mod) => mod.disposeDepthWorker());
       }
+      if (upscaleSessionState.mod) {
+        upscaleSessionState.mod.disposeUpscaleWorker();
+      } else if (upscaleSessionState.loaded && upscaleSessionState.loadPromise) {
+        void upscaleSessionState.loadPromise.then((mod) => mod.disposeUpscaleWorker());
+      }
     };
-  }, [samSessionState, lamaSessionState, depthSessionState]);
+  }, [samSessionState, lamaSessionState, depthSessionState, upscaleSessionState]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -1700,6 +1731,113 @@ export default function PhotoPage() {
       renderLensBlurPreviewFromCache(resetCfg);
     }
   }, [lensBlur.enabled, renderLensBlurPreviewFromCache]);
+
+  const handleCancelUpscale = useCallback(() => {
+    upscaleAbortRef.current?.abort();
+    upscaleAbortRef.current = null;
+    upscaleSessionState.mod?.cancelPendingUpscaleRequests();
+    setUpscaleBusy(false);
+    setUpscaleStatus(null);
+  }, [upscaleSessionState]);
+
+  const handleRunUpscale = useCallback(
+    async (scaleOverride?: 2 | 4) => {
+      if (!targetImageLayer || upscaleBusy) return;
+      const factor = scaleOverride ?? upscaleScale;
+
+      upscaleAbortRef.current?.abort();
+      const controller = new AbortController();
+      upscaleAbortRef.current = controller;
+
+      setUpscaleBusy(true);
+      setUpscaleStatus(
+        upscaleSessionState.loaded
+          ? 'Upscaling image...'
+          : 'Preparing AI Upscale (one-time)...',
+      );
+
+      try {
+        const [upscaleClient, img] = await Promise.all([
+          loadUpscaleClient(),
+          loadHtmlImage(targetImageLayer.src),
+        ]);
+        if (controller.signal.aborted) return;
+
+        const srcCanvas = document.createElement('canvas');
+        srcCanvas.width = img.naturalWidth || img.width || targetImageLayer.naturalWidth || 1;
+        srcCanvas.height = img.naturalHeight || img.height || targetImageLayer.naturalHeight || 1;
+        const sctx = srcCanvas.getContext('2d');
+        if (!sctx) throw new Error('Canvas 2D context unavailable for AI Upscale.');
+        sctx.drawImage(img, 0, 0, srcCanvas.width, srcCanvas.height);
+
+        let outCanvas: HTMLCanvasElement;
+        let usedFallback = false;
+        let backendLabel = '';
+
+        try {
+          const res = await upscaleClient.upscaleCanvasWithSpan(
+            srcCanvas,
+            factor,
+            (p) => {
+              if (controller.signal.aborted) return;
+              setUpscaleStatus(p.message);
+              if (p.backend) {
+                setActiveAiBackend(`SPAN ${factor}x · ${p.backend.toUpperCase()}`);
+              }
+            },
+            { signal: controller.signal },
+          );
+          if (controller.signal.aborted) return;
+          outCanvas = res.canvas;
+          backendLabel = `SPAN ${factor}× (${res.backend.toUpperCase()})`;
+          setActiveAiBackend(`SPAN ${factor}x · ${res.backend.toUpperCase()}`);
+        } catch (err) {
+          if (err instanceof Error && err.name === 'AbortError') return;
+          console.warn('SPAN ONNX model unreachable, using HD sharpen fallback:', err);
+          usedFallback = true;
+          setUpscaleStatus('AI Upscale model unavailable — used HD sharpen');
+          outCanvas = upscaleClient.upscaleCanvasFallback(srcCanvas, factor);
+        }
+
+        const dataUrl = outCanvas.toDataURL('image/png');
+        handleUpdateLayer(
+          targetImageLayer.id,
+          {
+            src: dataUrl,
+            naturalWidth: outCanvas.width,
+            naturalHeight: outCanvas.height,
+          },
+          true,
+        );
+        if (usedFallback) {
+          showToast(
+            `AI Upscale model unavailable — used HD sharpen (${outCanvas.width}×${outCanvas.height}).`,
+          );
+        } else {
+          setUpscaleStatus(null);
+          showToast(`Upscaled ${backendLabel} to ${outCanvas.width}×${outCanvas.height}.`);
+        }
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+        console.error('Upscale failed:', err);
+        setUpscaleStatus(null);
+        showToast(err instanceof Error ? err.message : 'AI Upscale failed.');
+      } finally {
+        if (!controller.signal.aborted) {
+          setUpscaleBusy(false);
+        }
+      }
+    },
+    [
+      handleUpdateLayer,
+      loadUpscaleClient,
+      showToast,
+      targetImageLayer,
+      upscaleBusy,
+      upscaleScale,
+      upscaleSessionState.loaded,
+    ],
+  );
 
   const handleRemoveBackground = useCallback(async () => {
     if (!targetImageLayer) return;
@@ -3911,6 +4049,12 @@ export default function PhotoPage() {
           onUpdateLensBlur={handleUpdateLensBlur}
           onApplyLensBlur={handleApplyLensBlur}
           onResetLensBlur={handleResetLensBlur}
+          upscaleScale={upscaleScale}
+          upscaleStatus={upscaleStatus}
+          upscaleBusy={upscaleBusy}
+          onChangeUpscaleScale={setUpscaleScale}
+          onRunUpscale={(scale) => void handleRunUpscale(scale)}
+          onCancelUpscale={handleCancelUpscale}
           brushSettings={brushSettings}
           cloneSourcePickMode={cloneSourcePickMode}
           bgRemovalStatus={bgRemovalStatus}
@@ -4074,6 +4218,12 @@ export default function PhotoPage() {
           onUpdateLensBlur={handleUpdateLensBlur}
           onApplyLensBlur={handleApplyLensBlur}
           onResetLensBlur={handleResetLensBlur}
+          upscaleScale={upscaleScale}
+          upscaleStatus={upscaleStatus}
+          upscaleBusy={upscaleBusy}
+          onChangeUpscaleScale={setUpscaleScale}
+          onRunUpscale={(scale) => void handleRunUpscale(scale)}
+          onCancelUpscale={handleCancelUpscale}
           brushSettings={brushSettings}
           onUpdateBrushSettings={(patch) =>
             setBrushSettings((prev) => ({ ...prev, ...patch }))

@@ -265,6 +265,12 @@ export interface MobilePhotoWorkspaceProps {
   onUpdateLensBlur?: (patch: Partial<LensBlurState>) => void;
   onApplyLensBlur?: () => void;
   onResetLensBlur?: () => void;
+  upscaleScale?: 2 | 4;
+  upscaleStatus?: string | null;
+  upscaleBusy?: boolean;
+  onChangeUpscaleScale?: (scale: 2 | 4) => void;
+  onRunUpscale?: (scale?: 2 | 4) => void;
+  onCancelUpscale?: () => void;
   onUpdateBrushSettings: (patch: Partial<RetouchBrushSettings>) => void;
   onRequestCloneSourcePick: () => void;
   onUpdateSkinSmooth: (patch: Partial<SkinSmoothConfig>, recordHistory?: boolean) => void;
@@ -368,6 +374,12 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
     onUpdateLensBlur,
     onApplyLensBlur,
     onResetLensBlur,
+    upscaleScale = 2,
+    upscaleStatus = null,
+    upscaleBusy = false,
+    onChangeUpscaleScale,
+    onRunUpscale,
+    onCancelUpscale,
     onUpdateBrushSettings,
     onRequestCloneSourcePick,
     onUpdateSkinSmooth,
@@ -1166,8 +1178,58 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
           data-category="detail"
           aria-label="Detail Adjustments"
         >
-          {renderAdjustmentSlider(DETAIL_PARAMS, detailSub)}
+          {upscaleStatus ? (
+            <div
+              className="lr-m-slider-row"
+              role="status"
+              aria-live="polite"
+              style={{ justifyContent: 'center', fontSize: 12, opacity: 0.9 }}
+            >
+              {upscaleStatus}
+            </div>
+          ) : (
+            renderAdjustmentSlider(DETAIL_PARAMS, detailSub)
+          )}
           <div className="lr-m-chip-scroll">
+            {onRunUpscale && (
+              <>
+                <button
+                  type="button"
+                  className={`lr-m-sub-chip is-toggle ${upscaleScale === 2 ? 'active' : ''}`}
+                  disabled={upscaleBusy}
+                  onClick={() => onChangeUpscaleScale?.(2)}
+                >
+                  2×
+                </button>
+                <button
+                  type="button"
+                  className={`lr-m-sub-chip is-toggle ${upscaleScale === 4 ? 'active' : ''}`}
+                  disabled={upscaleBusy}
+                  onClick={() => onChangeUpscaleScale?.(4)}
+                >
+                  4×
+                </button>
+                {upscaleBusy ? (
+                  <button
+                    type="button"
+                    className="lr-m-sub-chip"
+                    onClick={onCancelUpscale}
+                  >
+                    Cancel
+                  </button>
+                ) : (
+                  <button
+                    id="photo-mobile-upscale-run"
+                    type="button"
+                    className="lr-m-sub-chip active"
+                    disabled={!targetImageLayer}
+                    onClick={() => onRunUpscale(upscaleScale)}
+                  >
+                    Upscale {upscaleScale}×
+                  </button>
+                )}
+              </>
+            )}
             {DETAIL_PARAMS.map((p) => {
               const val = (adj[p.key] as number | undefined) ?? (p.defaultVal ?? 0);
               const mod = Math.abs(val - (p.defaultVal ?? 0)) > 0.01;

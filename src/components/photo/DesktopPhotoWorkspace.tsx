@@ -192,6 +192,12 @@ export interface DesktopPhotoWorkspaceProps {
   onUpdateLensBlur?: (patch: Partial<LensBlurState>) => void;
   onApplyLensBlur?: () => void;
   onResetLensBlur?: () => void;
+  upscaleScale?: 2 | 4;
+  upscaleStatus?: string | null;
+  upscaleBusy?: boolean;
+  onChangeUpscaleScale?: (scale: 2 | 4) => void;
+  onRunUpscale?: (scale?: 2 | 4) => void;
+  onCancelUpscale?: () => void;
   brushSettings: RetouchBrushSettings;
   onUpdateBrushSettings: (patch: Partial<RetouchBrushSettings>) => void;
   cropRect: CropRect | null;
@@ -435,6 +441,12 @@ export function DesktopPhotoWorkspace({
   onUpdateLensBlur,
   onApplyLensBlur,
   onResetLensBlur,
+  upscaleScale: aiUpscaleScale = 2,
+  upscaleStatus = null,
+  upscaleBusy = false,
+  onChangeUpscaleScale,
+  onRunUpscale,
+  onCancelUpscale,
   brushSettings,
   onUpdateBrushSettings,
   cropRect,
@@ -2445,6 +2457,64 @@ export function DesktopPhotoWorkspace({
                           </div>
                         </div>
                       )}
+                    </div>
+                  )}
+
+                  {/* 7. AI Upscale (SPAN 2x / 4x) Card */}
+                  {onRunUpscale && (
+                    <div className="dp-card" data-testid="desktop-upscale-card">
+                      <div className="dp-card-head">
+                        <span className="dp-card-title">AI Upscale</span>
+                        <span className="dp-slider-val mono">{aiUpscaleScale}×</span>
+                      </div>
+                      <div className="dp-card-body">
+                        <div className="dp-pill-group full">
+                          <button
+                            type="button"
+                            className={`dp-pill-btn ${aiUpscaleScale === 2 ? 'active' : ''}`}
+                            disabled={upscaleBusy}
+                            onClick={() => onChangeUpscaleScale?.(2)}
+                          >
+                            2×
+                          </button>
+                          <button
+                            type="button"
+                            className={`dp-pill-btn ${aiUpscaleScale === 4 ? 'active' : ''}`}
+                            disabled={upscaleBusy}
+                            onClick={() => onChangeUpscaleScale?.(4)}
+                          >
+                            4×
+                          </button>
+                          {upscaleBusy ? (
+                            <button
+                              type="button"
+                              className="dp-pill-btn"
+                              onClick={onCancelUpscale}
+                            >
+                              <X size={11} /> Cancel
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className="dp-pill-btn active"
+                              disabled={!targetImageLayer}
+                              onClick={() => onRunUpscale(aiUpscaleScale)}
+                            >
+                              <Sparkles size={11} /> Run
+                            </button>
+                          )}
+                        </div>
+                        {upscaleStatus && (
+                          <div
+                            className="dp-slider-head"
+                            role="status"
+                            aria-live="polite"
+                            style={{ marginTop: 4 }}
+                          >
+                            <span className="dp-slider-label">{upscaleStatus}</span>
+                          </div>
+                        )}
+                      </div>
                     </div>
                   )}
 
