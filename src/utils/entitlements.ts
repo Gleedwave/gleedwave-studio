@@ -7,6 +7,14 @@ export type StudioTier = 'free' | 'pro';
 
 const ENTITLEMENT_STORAGE_KEY = 'gleedwave_studio_tier_v1';
 
+/**
+ * Pre-launch switch: unlocks all Pro templates while `/pricing` and billing
+ * are not yet live. Set to `false` (or set `VITE_UNLOCK_PRO_TEMPLATES=false`)
+ * to re-enable Pro gating in one line.
+ */
+export const PRELAUNCH_UNLOCK_ALL_PRO =
+  (import.meta.env.VITE_UNLOCK_PRO_TEMPLATES as string | undefined) !== 'false';
+
 export function getUserStudioTier(): StudioTier {
   if (typeof window === 'undefined') return 'free';
   try {
@@ -19,6 +27,7 @@ export function getUserStudioTier(): StudioTier {
 }
 
 export function hasProEntitlement(): boolean {
+  if (PRELAUNCH_UNLOCK_ALL_PRO) return true;
   return getUserStudioTier() === 'pro';
 }
 
