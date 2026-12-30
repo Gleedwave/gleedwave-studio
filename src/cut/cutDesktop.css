@@ -955,9 +955,9 @@
 
 /* ── Zone 5: Bottom Multi-Track Timeline ─────────────────────────────────── */
 .cut-desk-timeline {
-  height: 226px;
-  min-height: 196px;
-  max-height: 290px;
+  height: 210px;
+  min-height: 186px;
+  max-height: 276px;
   background: var(--desk-bg-1);
   display: flex;
   flex-direction: column;
@@ -966,8 +966,8 @@
 }
 
 .cut-desk-timeline.expanded {
-  height: 310px;
-  max-height: 360px;
+  height: 294px;
+  max-height: 344px;
 }
 
 .cut-desk-tl-toolbar {
@@ -1016,17 +1016,6 @@
   font-weight: 700;
   color: var(--desk-text-3);
   text-transform: uppercase;
-}
-
-.cut-desk-tl-cache-head {
-  height: 16px;
-  border-bottom: 1px solid var(--desk-border);
-  display: flex;
-  align-items: center;
-  padding: 0 8px;
-  font-size: 9px;
-  font-weight: 600;
-  color: var(--desk-text-3);
 }
 
 .cut-desk-tl-track-head {
@@ -1141,29 +1130,6 @@
   display: flex;
   align-items: center;
   pointer-events: none;
-}
-
-/* Render Cache Bar (Green cached / Red unrendered) */
-.cut-desk-tl-cache-row {
-  height: 16px;
-  border-bottom: 1px solid var(--desk-border);
-  position: relative;
-  background: rgba(255, 255, 255, 0.02);
-}
-
-.cut-desk-cache-seg {
-  position: absolute;
-  top: 5px;
-  height: 6px;
-  border-radius: 3px;
-}
-
-.cut-desk-cache-seg.cached {
-  background: linear-gradient(90deg, #16a34a, #22c55e);
-}
-
-.cut-desk-cache-seg.unrendered {
-  background: linear-gradient(90deg, #dc2626, #ef4444);
 }
 
 .cut-desk-tl-lane {
@@ -1710,7 +1676,7 @@
   line-height: 1.45;
 }
 
-/* Export & Batch Queue Drawer */
+/* Export Actions */
 .cut-desk-primary-btn {
   width: 100%;
   height: 34px;
@@ -1750,37 +1716,6 @@
 
 .cut-desk-secondary-btn:hover {
   background: var(--desk-bg-hover);
-}
-
-.cut-desk-queue-drawer {
-  border-top: 1px solid var(--desk-border);
-  background: var(--desk-bg-0);
-  padding: 8px 10px;
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.cut-desk-queue-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  cursor: pointer;
-}
-
-.cut-desk-queue-bar {
-  width: 100%;
-  height: 5px;
-  border-radius: 999px;
-  background: var(--desk-bg-3);
-  overflow: hidden;
-}
-
-.cut-desk-queue-fill {
-  height: 100%;
-  background: linear-gradient(90deg, #3b82f6, #22c55e);
-  transition: width 160ms ease;
 }
 
 /* Toggle Switch */

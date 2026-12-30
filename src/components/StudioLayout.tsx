@@ -145,11 +145,17 @@ export function StudioLayout() {
 
   const isBrainRoute = location.pathname === '/brain';
   const isPhotoRoute = location.pathname.startsWith('/photo');
+  const isDesignRoute =
+    location.pathname.startsWith('/design') || location.pathname.startsWith('/canvas');
+  const isDesignEditRoute =
+    location.pathname.startsWith('/design/edit') || location.pathname.startsWith('/canvas/edit');
 
   return (
     <div
       className={`studio-shell ${collapsed ? 'sidebar-collapsed' : ''} ${
         isPhotoRoute ? 'studio-shell-photo' : ''
+      } ${isDesignRoute ? 'studio-shell-design' : ''} ${
+        isDesignEditRoute ? 'studio-shell-design-edit' : ''
       }`}
     >
       {mobileSidebarOpen && (

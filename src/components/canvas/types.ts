@@ -145,6 +145,8 @@ export interface CanvasLayer {
 
   // Image & Video shared properties
   src?: string;
+  originalSrc?: string;
+  bgRemoved?: boolean;
   assetId?: string;
   fit?: ImageFit;
   flipH?: boolean;

@@ -26,6 +26,7 @@ import {
   ExternalLink,
   MonitorSmartphone,
   Wand2,
+  Crown,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import {
@@ -191,6 +192,7 @@ const CatalogTemplateCard = memo(function CatalogTemplateCard({
       type="button"
       className={`cnv-template-card ${isActive ? 'active' : ''}`}
       data-category={entry.category}
+      data-tier={entry.tier}
       onClick={onClick}
       title={`${entry.title} (${entry.width}×${entry.height} · ${entry.aspectRatio || entry.aspect_ratio})`}
     >
@@ -202,6 +204,13 @@ const CatalogTemplateCard = memo(function CatalogTemplateCard({
         )}
 
         <span className="cnv-template-source-pill">{entry.aspectRatio || entry.aspect_ratio}</span>
+
+        {entry.tier === 'pro' && (
+          <span className="cnv-template-pro-pill" title="Gleedwave Pro template">
+            <Crown size={9} />
+            <span>Pro</span>
+          </span>
+        )}
 
         {entry.pageCount && entry.pageCount > 1 && (
           <span className="cnv-template-pages-pill mono">{entry.pageCount}p</span>
@@ -290,6 +299,7 @@ export function LeftAssetRail({
   const [tplType, setTplType] = useState<'all' | 'static' | 'video'>(
     () => defaultTemplateMediaType || 'all',
   );
+  const [tplTier, setTplTier] = useState<'all' | 'free' | 'pro'>('all');
   const [tplVisibleCount, setTplVisibleCount] = useState<number>(RAIL_PAGE_SIZE);
   const userOverrodeCatRef = useRef(false);
   const lastDocFilterKeyRef = useRef<string | undefined>(documentFilterKey);
@@ -353,6 +363,7 @@ export function LeftAssetRail({
           tplFormat === 'All' ||
           ratio.toLowerCase() === tplFormat.toLowerCase();
         const matchesType = tplType === 'all' || entry.type === tplType;
+        const matchesTier = tplTier === 'all' || entry.tier === tplTier;
         const matchesQuery =
           !q ||
           entry.title.toLowerCase().includes(q) ||
@@ -360,10 +371,10 @@ export function LeftAssetRail({
           entry.source.toLowerCase().includes(q) ||
           ratio.toLowerCase().includes(q) ||
           (entry.tags ?? []).some((tag) => tag.toLowerCase().includes(q));
-        return matchesCat && matchesFmt && matchesType && matchesQuery;
+        return matchesCat && matchesFmt && matchesType && matchesTier && matchesQuery;
       });
     },
-    [catalogEntries, tplCategory, tplFormat, tplType, deferredSearch],
+    [catalogEntries, tplCategory, tplFormat, tplType, tplTier, deferredSearch],
   );
 
   const paginatedCatalog = useMemo(
@@ -499,6 +510,30 @@ export function LeftAssetRail({
                       </button>
                     );
                   })}
+                </div>
+
+                <div className="cnv-tier-filter-row" role="group" aria-label="Filter templates by tier">
+                  {(
+                    [
+                      ['all', 'All'],
+                      ['free', 'Free'],
+                      ['pro', 'Pro'],
+                    ] as const
+                  ).map(([tierVal, label]) => (
+                    <button
+                      key={tierVal}
+                      id={`canvas-rail-tier-${tierVal}`}
+                      type="button"
+                      className={`cnv-tier-pill ${tplTier === tierVal ? 'active' : ''}`}
+                      onClick={() => {
+                        setTplTier(tierVal);
+                        setTplVisibleCount(RAIL_PAGE_SIZE);
+                      }}
+                    >
+                      {tierVal === 'pro' && <Crown size={11} />}
+                      <span>{label}</span>
+                    </button>
+                  ))}
                 </div>
 
                 <div className="cnv-rail-filter-pair">

@@ -1673,6 +1673,7 @@ export function buildR2SmartTrendExportBundle(
       title: meta.name,
       category: meta.category,
       tags: meta.tags,
+      tier: 'free',
       aspectRatio: '4:5',
       aspect_ratio: '4:5',
       jsonUrl: `items/${meta.id}.json`,

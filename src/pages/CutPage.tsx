@@ -139,6 +139,7 @@ import {
 } from '../cut/cutAssetDb';
 import { CutCollapsibleSuiteRail } from '../cut/CutSuiteSwitcher';
 import { DesktopCutWorkspace } from '../cut/DesktopCutWorkspace';
+import { ResponsiveCutWorkspace } from '../cut/ResponsiveCutWorkspace';
 import {
   detectWebCodecsCapabilities,
   type WebCodecsCapabilities,
@@ -437,13 +438,25 @@ export default function CutPage() {
       ? window.matchMedia('(min-width: 1200px)').matches
       : true,
   );
+  const [isMobileLayout, setIsMobileLayout] = useState<boolean>(() =>
+    typeof window !== 'undefined'
+      ? window.matchMedia('(max-width: 767px)').matches
+      : false,
+  );
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const mql = window.matchMedia('(min-width: 1200px)');
-    const onChange = (e: MediaQueryListEvent) => setIsDesktopProLayout(e.matches);
-    setIsDesktopProLayout(mql.matches);
-    mql.addEventListener('change', onChange);
-    return () => mql.removeEventListener('change', onChange);
+    const deskMql = window.matchMedia('(min-width: 1200px)');
+    const mobMql = window.matchMedia('(max-width: 767px)');
+    const onDeskChange = (e: MediaQueryListEvent) => setIsDesktopProLayout(e.matches);
+    const onMobChange = (e: MediaQueryListEvent) => setIsMobileLayout(e.matches);
+    setIsDesktopProLayout(deskMql.matches);
+    setIsMobileLayout(mobMql.matches);
+    deskMql.addEventListener('change', onDeskChange);
+    mobMql.addEventListener('change', onMobChange);
+    return () => {
+      deskMql.removeEventListener('change', onDeskChange);
+      mobMql.removeEventListener('change', onMobChange);
+    };
   }, []);
 
   const [handoffMenuOpen, setHandoffMenuOpen] = useState(false);
@@ -5107,15 +5120,107 @@ export default function CutPage() {
           }}
           deliver={deliver}
           onChangeDeliver={(next) => patchPersisted({ deliver: next })}
-          queue={queue}
-          progress={progress}
           statusMessage={statusMessage}
-          onAddToQueue={handleAddQueueJob}
-          onRemoveFromQueue={(id) => setQueue((prev) => prev.filter((q) => q.id !== id))}
-          onRenderQueue={() => void handleRenderAllQueue()}
           onRenderImmediate={() => void executeDeliverJob(deliver)}
           onOpenExportModal={() => setExportModalOpen(true)}
           loadingStockId={loadingStockId}
+        />
+      ) : searchParams.get('cutLegacy') !== '1' ? (
+        <ResponsiveCutWorkspace
+          isMobile={isMobileLayout}
+          projectName={projectName}
+          hasUnsavedChanges={past.length > 0}
+          canUndo={past.length > 0}
+          canRedo={future.length > 0}
+          onUndo={handleUndo}
+          onRedo={handleRedo}
+          onNavigateBack={() => navigate('/')}
+          onSaveProject={() => void handleSaveProject()}
+          onOpenExportModal={() => setExportModalOpen(true)}
+          aspectRatio={aspectRatio}
+          onChangeAspectRatio={handleChangeAspectRatio}
+          reframeMode={reframeMode}
+          onToggleReframeMode={() =>
+            patchPersisted({ reframeMode: reframeMode === 'fill' ? 'fit' : 'fill' })
+          }
+          viewerNode={renderProgramViewer({ allowSourceToggle: false, hideTransport: true })}
+          playhead={playhead}
+          totalDuration={totalDuration}
+          shuttleRate={shuttleRate}
+          zoom={zoom}
+          onSetZoom={(nextZoom) => patchPersisted({ zoom: nextZoom })}
+          onSetPlayhead={(t) => {
+            setShuttleRate(0);
+            setPlayhead(t);
+          }}
+          onTogglePlay={handleTogglePlay}
+          onPrevCut={handlePrevCut}
+          onNextCut={handleNextCut}
+          mediaBin={mediaBin}
+          mediaBinById={mediaBinById}
+          v1Clips={v1Clips}
+          v2Clips={v2Clips}
+          a1Clips={a1Clips}
+          a2Clips={a2Clips}
+          t1Clips={t1Clips}
+          o1Clips={o1Clips}
+          activeV1Clip={activeV1Clip}
+          selectedKeys={selectedKeys}
+          onSelectKeys={setSelectedKeys}
+          onTriggerImport={() => mediaInputRef.current?.click()}
+          onOpenStockPhotos={() => {
+            setStockPhotoTarget('V1');
+            setStockPickerOpen(true);
+          }}
+          onAddStockClip={(clip) => void handleAddStockClip(clip)}
+          onAddAssetToTimeline={(asset, track, atTime) => {
+            const safeTrack: 'V1' | 'V2' | 'A1' | 'A2' =
+              track === 'A1' || track === 'A2' || track === 'V2' ? track : 'V1';
+            addAssetToTimeline(asset, safeTrack, atTime);
+          }}
+          onAddTitlePreset={(clip, atTime) => {
+            if (typeof atTime === 'number') setPlayhead(atTime);
+            handleAddTitlePreset(clip);
+          }}
+          onAddOverlayPreset={(preset, atTime) => {
+            if (typeof atTime === 'number') setPlayhead(atTime);
+            handleAddOverlayPreset(preset);
+          }}
+          onGenerateSfx={(sfxId) => void handleGenerateSfx(sfxId)}
+          onApplyLutPreset={handleApplyLutPreset}
+          onPatchV1={patchV1Clip}
+          onCycleCutTransition={handleCycleCutTransition}
+          onSplitAtTime={handleSplitAtTime}
+          onDeleteSelected={() => handleDeleteSelected(false)}
+          onStartClipEditHistory={() => {
+            dragSnapshotRef.current = currentSnapshot();
+          }}
+          onUpdateClipTiming={(track, clipId, patch) => {
+            if (track === 'V1') {
+              setV1Clips((prev) =>
+                (prev ?? []).map((c) => (c.id === clipId ? { ...c, ...patch } : c)),
+              );
+            } else if (track === 'V2') {
+              setV2Clips((prev) =>
+                (prev ?? []).map((c) => (c.id === clipId ? { ...c, ...patch } : c)),
+              );
+            } else if (track === 'A1') {
+              setA1Clips((prev) =>
+                (prev ?? []).map((c) => (c.id === clipId ? { ...c, ...patch } : c)),
+              );
+            } else if (track === 'A2') {
+              setA2Clips((prev) =>
+                (prev ?? []).map((c) => (c.id === clipId ? { ...c, ...patch } : c)),
+              );
+            }
+          }}
+          onFinishClipDrag={(_track, moved) => {
+            if (moved && dragSnapshotRef.current) {
+              pushHistory(dragSnapshotRef.current);
+            }
+            dragSnapshotRef.current = null;
+          }}
+          titlePresets={TITLE_PRESETS}
         />
       ) : (
         <>

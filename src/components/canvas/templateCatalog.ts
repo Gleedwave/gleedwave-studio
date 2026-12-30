@@ -42,6 +42,7 @@ export const CORE_TEMPLATE_CATEGORIES = [
 export type TemplateCatalogCategory = string;
 
 export type TemplateMediaType = 'static' | 'video';
+export type TemplateTier = 'free' | 'pro';
 
 export interface TemplateCatalogEntry {
   id: string;
@@ -49,6 +50,7 @@ export interface TemplateCatalogEntry {
   category: TemplateCatalogCategory;
   legacyCategory?: string;
   tags: string[];
+  tier: TemplateTier;
   aspectRatio: string;
   aspect_ratio: string;
   jsonUrl: string;
@@ -172,12 +174,27 @@ function normalizeEntry(raw: Record<string, unknown>): TemplateCatalogEntry {
         ? raw.aspect_ratio
         : inferAspectLabel(width, height);
 
+  const pageCount = typeof raw.pageCount === 'number' ? raw.pageCount : 1;
+  let tier: TemplateTier;
+  if (raw.tier === 'pro' || raw.tier === 'free') {
+    tier = raw.tier;
+  } else if (type === 'video' || pageCount > 1) {
+    tier = 'pro';
+  } else {
+    let hash = 0;
+    for (let i = 0; i < id.length; i++) {
+      hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
+    }
+    tier = hash % 10 < 3 ? 'pro' : 'free';
+  }
+
   return {
     id,
     title: String(raw.title ?? id),
     category: (typeof raw.category === 'string' && raw.category) ? raw.category : 'Instagram Post',
     legacyCategory: typeof raw.legacyCategory === 'string' ? raw.legacyCategory : undefined,
     tags: Array.isArray(raw.tags) ? raw.tags.map(String) : [],
+    tier,
     aspectRatio: aspect,
     aspect_ratio: aspect,
     jsonUrl: resolvedJson,
@@ -201,7 +218,7 @@ function normalizeEntry(raw: Record<string, unknown>): TemplateCatalogEntry {
     ink: typeof raw.ink === 'string' ? raw.ink : undefined,
     headline: typeof raw.headline === 'string' ? raw.headline : undefined,
     swatches: Array.isArray(raw.swatches) ? raw.swatches.map(String) : undefined,
-    pageCount: typeof raw.pageCount === 'number' ? raw.pageCount : 1,
+    pageCount,
   };
 }
 

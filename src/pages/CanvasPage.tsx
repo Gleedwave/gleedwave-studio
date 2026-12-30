@@ -2,11 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
+  Home,
   Undo2,
   Redo2,
-  Share2,
   ChevronDown,
   Maximize2,
+  Minimize2,
   Check,
   Loader2,
   CloudUpload,
@@ -18,6 +19,10 @@ import {
   Sun,
   Image as ImageIcon,
   Scissors,
+  Sparkles,
+  RotateCcw,
+  Cpu,
+  Download,
 } from 'lucide-react';
 import { useStudioProject } from '../utils/projectStore';
 import { useBrainStore } from '../utils/brainStore';
@@ -93,7 +98,12 @@ import {
   type SmartTrendParams,
   type SmartTrendTemplateId,
 } from '../components/canvas/smartTrendTemplates';
-import type { BackgroundRemovalProgress } from '../utils/backgroundRemoval';
+import {
+  removeBackgroundClientSide,
+  type BackgroundRemovalProgress,
+} from '../utils/backgroundRemoval';
+import { canAccessTier } from '../utils/entitlements';
+import { ProUpgradeModal } from '../components/canvas/ProUpgradeModal';
 import { preloadGoogleFonts } from '../lib/googleFonts';
 import type { TextPreset } from '../lib/textPresets';
 import '../components/canvas/canvas.css';
@@ -164,10 +174,40 @@ export default function CanvasPage() {
     ];
     return requested && valid.includes(requested) ? requested : null;
   });
-  const [darkSurround, setDarkSurround] = useState(false);
+  const [darkSurround, setDarkSurround] = useState(true);
   const [showCheckerboard, setShowCheckerboard] = useState(false);
   const [showGuides, setShowGuides] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [isFullScreen, setIsFullScreen] = useState(false);
+  const [webGpuReady, setWebGpuReady] = useState(false);
+  const [zoomSelectValue, setZoomSelectValue] = useState<'fit' | '50' | '100' | '200'>('fit');
+  const [externalZoomCommand, setExternalZoomCommand] = useState<{
+    mode: 'fit' | 'manual';
+    scale?: number;
+    seq: number;
+  } | null>(null);
+  const [bgRemovalBusyLayerId, setBgRemovalBusyLayerId] = useState<string | null>(null);
+  const [bgRemovalStatus, setBgRemovalStatus] = useState<string | null>(null);
+  const [proModalTemplate, setProModalTemplate] = useState<string | null>(null);
+
+  // Detect real browser WebGPU support (strictly client-side)
+  useEffect(() => {
+    let cancelled = false;
+    const nav = navigator as Navigator & { gpu?: { requestAdapter: () => Promise<unknown> } };
+    if (nav.gpu && typeof nav.gpu.requestAdapter === 'function') {
+      nav.gpu
+        .requestAdapter()
+        .then((adapter) => {
+          if (!cancelled) setWebGpuReady(Boolean(adapter));
+        })
+        .catch(() => {
+          if (!cancelled) setWebGpuReady(false);
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Smart Trend Templates Engine state (cached client-side analysis + live right inspector)
   const [activeSmartTrendId, setActiveSmartTrendId] = useState<SmartTrendTemplateId | null>(null);
@@ -535,6 +575,10 @@ export default function CanvasPage() {
   // ---- Templates (Catalog + Built-in) ----
 
   const handleSelectCatalogTemplate = async (entry: TemplateCatalogEntry) => {
+    if (!canAccessTier(entry.tier)) {
+      setProModalTemplate(entry.title);
+      return;
+    }
     setLoadingTemplateId(entry.id);
     try {
       const loaded = await fetchTemplateDocument(entry);
@@ -1686,9 +1730,19 @@ export default function CanvasPage() {
         return;
       }
       if (e.key === 'Escape') {
+        if (isFullScreen) {
+          e.preventDefault();
+          setIsFullScreen(false);
+          return;
+        }
         setSelectedIds([]);
         setResizeMenuOpen(false);
         setShareMenuOpen(false);
+        return;
+      }
+      if (!mod && !e.altKey && key === 'f') {
+        e.preventDefault();
+        setIsFullScreen((v) => !v);
         return;
       }
 
@@ -1720,6 +1774,7 @@ export default function CanvasPage() {
     activePage.layers,
     selectedIds,
     selectedLayers,
+    isFullScreen,
     handleUndo,
     handleRedo,
     handleDuplicateSelected,
@@ -1729,29 +1784,166 @@ export default function CanvasPage() {
     updateActivePage,
   ]);
 
+  const handleGoHome = useCallback(() => {
+    if (past.length > 0) {
+      const ok = window.confirm('You have unsaved design edits. Return to Gleedwave Studio Home?');
+      if (!ok) return;
+    }
+    navigate('/');
+  }, [past.length, navigate]);
+
+  const handleZoomPresetChange = useCallback((val: 'fit' | '50' | '100' | '200') => {
+    setZoomSelectValue(val);
+    setExternalZoomCommand((prev) => ({
+      mode: val === 'fit' ? 'fit' : 'manual',
+      scale: val === 'fit' ? undefined : Number(val) / 100,
+      seq: (prev?.seq ?? 0) + 1,
+    }));
+  }, []);
+
+  const handleRemoveBackground = useCallback(
+    async (layerId: string) => {
+      const layer = activePage.layers.find((l) => l.id === layerId && l.kind === 'image');
+      if (!layer || !layer.src || bgRemovalBusyLayerId) return;
+      const sourceUrl = layer.originalSrc || layer.src;
+      setBgRemovalBusyLayerId(layerId);
+      setBgRemovalStatus('Preparing…');
+      try {
+        const res = await fetch(sourceUrl);
+        const blob = await res.blob();
+        const cutout = await removeBackgroundClientSide(blob, (p) => {
+          setBgRemovalStatus(`${Math.round(p.percent)}%`);
+        });
+        // Single undoable history step swapping src to transparent PNG cutout
+        updateActivePage((p) => ({
+          ...p,
+          layers: p.layers.map((l) =>
+            l.id === layerId
+              ? {
+                  ...l,
+                  originalSrc: l.originalSrc || l.src,
+                  src: cutout.dataUrl,
+                  bgRemoved: true,
+                }
+              : l,
+          ),
+        }));
+        showToast('Background removed (100% client-side).');
+      } catch {
+        showToast('Could not remove background on this image.');
+      } finally {
+        setBgRemovalBusyLayerId(null);
+        setBgRemovalStatus(null);
+      }
+    },
+    [activePage.layers, bgRemovalBusyLayerId, updateActivePage, showToast],
+  );
+
+  const handleRestoreOriginalImage = useCallback(
+    (layerId: string) => {
+      const layer = activePage.layers.find((l) => l.id === layerId && l.kind === 'image');
+      if (!layer || !layer.originalSrc) return;
+      updateActivePage((p) => ({
+        ...p,
+        layers: p.layers.map((l) =>
+          l.id === layerId && l.originalSrc
+            ? {
+                ...l,
+                src: l.originalSrc,
+                bgRemoved: false,
+              }
+            : l,
+        ),
+      }));
+      showToast('Restored original image.');
+    },
+    [activePage.layers, updateActivePage, showToast],
+  );
+
+  const selectedImageLayer = useMemo(() => {
+    if (selectedIds.length !== 1) return null;
+    const found = activePage.layers.find((l) => l.id === selectedIds[0]);
+    return found?.kind === 'image' && found.src ? found : null;
+  }, [activePage.layers, selectedIds]);
+
   const currentPresetLabel =
     CANVAS_SIZE_PRESETS.find(
       (p) => p.width === activePage.width && p.height === activePage.height,
     )?.label ?? 'Custom Size';
 
   return (
-    <div className={`cnv-root ${darkSurround ? 'dark-surround' : ''}`}>
-      {/* 1. Compact Single-Row Top Toolbar */}
-      <header className="cnv-topbar">
-        {/* Left: Back to Design, Project Name, Undo/Redo, Saved status */}
+    <div
+      id="design-editor-workspace"
+      className={`cnv-root ${darkSurround ? 'dark-surround' : ''} ${isFullScreen ? 'cnv-fullscreen' : ''}`}
+    >
+      {/* Floating Top-Left Pill in Full Screen */}
+      {isFullScreen && (
+        <div
+          id="design-fullscreen-pill"
+          className="cnv-fs-pill"
+          role="toolbar"
+          aria-label="Full screen controls"
+        >
+          <button
+            id="design-exit-fullscreen-btn"
+            type="button"
+            className="cnv-fs-pill-btn"
+            onClick={() => setIsFullScreen(false)}
+          >
+            <Minimize2 size={12} />
+            <span>Exit Full Screen</span>
+          </button>
+          <Link
+            id="design-fs-back-btn"
+            to="/design"
+            className="cnv-fs-pill-btn"
+          >
+            <ArrowLeft size={12} />
+            <span>Back</span>
+          </Link>
+          <button
+            id="design-fs-home-btn"
+            type="button"
+            className="cnv-fs-pill-btn"
+            onClick={handleGoHome}
+          >
+            <Home size={12} />
+            <span>Home</span>
+          </button>
+        </div>
+      )}
+
+      {/* 1. Slim Dark-Charcoal Obsidian Top Bar (Matching /photo & /cut) */}
+      <header className="cnv-topbar cnv-obsidian-topbar" aria-label="Gleedwave Design Header">
+        {/* Left: Studio Home + Back to Projects */}
         <div className="cnv-topbar-left">
+          <button
+            id="design-home-btn"
+            type="button"
+            className="cnv-obsidian-btn"
+            title="Return to Gleedwave Studio Home (/)"
+            onClick={handleGoHome}
+          >
+            <Home size={13} />
+            <span>Studio Home</span>
+          </button>
+
           <Link
             id="canvas-back-home-btn"
             to="/design"
-            className="cnv-back-btn"
-            title="Back to Design Home"
+            className="cnv-obsidian-btn"
+            title="Back to Design Projects (/design)"
           >
-            <ArrowLeft size={14} />
-            <span>Back to Design</span>
+            <ArrowLeft size={13} />
+            <span>Back to Projects</span>
           </Link>
+        </div>
 
-          <span className="cnv-prop-sep" />
-
+        {/* Center: Inline-editable title, Undo/Redo, Zoom dropdown, Resize */}
+        <div
+          className="cnv-topbar-center cnv-dropdown-anchor"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
           <input
             id="project-name-canvas"
             type="text"
@@ -1787,23 +1979,21 @@ export default function CanvasPage() {
             </button>
           </div>
 
-          {saveStatus === 'saving' && (
-            <span className="cnv-save-badge">
-              <Loader2 size={11} className="spin" /> Saving…
-            </span>
-          )}
-          {saveStatus === 'saved' && (
-            <span className="cnv-save-badge saved">
-              <Check size={11} /> Saved
-            </span>
-          )}
-        </div>
+          <select
+            id="design-zoom-select"
+            aria-label="Canvas Zoom"
+            className="cnv-zoom-select"
+            value={zoomSelectValue}
+            onChange={(e) =>
+              handleZoomPresetChange(e.target.value as 'fit' | '50' | '100' | '200')
+            }
+          >
+            <option value="fit">Fit</option>
+            <option value="50">50%</option>
+            <option value="100">100%</option>
+            <option value="200">200%</option>
+          </select>
 
-        {/* Center: Resize / Design Dimensions Preset Dropdown */}
-        <div
-          className="cnv-topbar-center cnv-dropdown-anchor"
-          onPointerDown={(e) => e.stopPropagation()}
-        >
           <button
             id="canvas-resize-dropdown-btn"
             type="button"
@@ -1816,13 +2006,23 @@ export default function CanvasPage() {
             }}
             title="Resize design dimensions"
           >
-            <Maximize2 size={12} />
             <span className="cnv-resize-label">{currentPresetLabel}</span>
             <span className="cnv-resize-dim mono">
               {activePage.width}×{activePage.height}
             </span>
-            <ChevronDown size={13} />
+            <ChevronDown size={12} />
           </button>
+
+          {saveStatus === 'saving' && (
+            <span className="cnv-save-badge">
+              <Loader2 size={11} className="spin" /> Saving…
+            </span>
+          )}
+          {saveStatus === 'saved' && (
+            <span className="cnv-save-badge saved">
+              <Check size={11} /> Saved
+            </span>
+          )}
 
           {resizeMenuOpen && (
             <div className="cnv-dropdown-panel resize-dropdown">
@@ -1901,11 +2101,20 @@ export default function CanvasPage() {
           )}
         </div>
 
-        {/* Right: Light/Dark surround toggle + Save to Drive + Export / Share Dropdown */}
+        {/* Right: Engine pill, Surround toggle, Full Screen toggle, Export */}
         <div
           className="cnv-topbar-right"
           onPointerDown={(e) => e.stopPropagation()}
         >
+          <span
+            id="design-engine-pill"
+            className={`cnv-engine-pill ${webGpuReady ? 'webgpu' : 'wasm'}`}
+            title="100% client-side rendering engine"
+          >
+            <Cpu size={11} />
+            <span>{webGpuReady ? 'WebGPU Ready' : 'WASM Mode'}</span>
+          </span>
+
           <button
             id="canvas-theme-toggle-btn"
             type="button"
@@ -1922,21 +2131,14 @@ export default function CanvasPage() {
           </button>
 
           <button
-            id="canvas-topbar-drive-btn"
+            id="design-fullscreen-toggle-btn"
             type="button"
-            className="cnv-top-btn"
-            onClick={() => {
-              setExportModalFormat('png');
-              setExportModalOpen(true);
-            }}
-            title={
-              DRIVE_API_URL
-                ? 'Save design to Gleedwave Drive'
-                : 'Connect Drive R2'
-            }
+            className="cnv-top-icon-btn"
+            onClick={() => setIsFullScreen((v) => !v)}
+            title={isFullScreen ? 'Exit Full Screen (Esc)' : 'Full Screen (F)'}
+            aria-label={isFullScreen ? 'Exit Full Screen' : 'Enter Full Screen'}
           >
-            <CloudUpload size={13} />
-            <span>{DRIVE_API_URL ? 'Save to Drive' : 'Save to Drive'}</span>
+            {isFullScreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
           </button>
 
           <div className="cnv-dropdown-anchor">
@@ -1949,8 +2151,8 @@ export default function CanvasPage() {
                 setShareMenuOpen((v) => !v);
               }}
             >
-              <Share2 size={13} />
-              <span>Export / Share</span>
+              <Download size={13} />
+              <span>Export</span>
               <ChevronDown size={13} />
             </button>
 
@@ -2068,7 +2270,7 @@ export default function CanvasPage() {
                   }}
                 >
                   <span className="cnv-dropdown-item-l">
-                    <SlidersHorizontal size={14} /> Export options & Drive R2…
+                    <SlidersHorizontal size={14} /> Export options &amp; Drive R2…
                   </span>
                 </button>
               </div>
@@ -2238,6 +2440,7 @@ export default function CanvasPage() {
             showCheckerboard={showCheckerboard}
             showGuides={showGuides}
             snapEnabled
+            externalZoomCommand={externalZoomCommand}
             onToggleGuides={() => setShowGuides((v) => !v)}
             onSelectIds={setSelectedIds}
             onLiveUpdateLayers={updateActivePageLayersLive}
@@ -2248,6 +2451,10 @@ export default function CanvasPage() {
             onDuplicatePage={handleDuplicatePage}
             onMovePage={handleMovePage}
             onDeletePage={handleDeletePage}
+            onRemoveBackground={(id) => void handleRemoveBackground(id)}
+            onRestoreOriginalImage={handleRestoreOriginalImage}
+            bgRemovalBusyLayerId={bgRemovalBusyLayerId}
+            bgRemovalStatus={bgRemovalStatus}
             onDropStockPhoto={(photo, pt) => {
               void handleInsertStockPhoto(photo, pt, true);
             }}
@@ -2276,6 +2483,62 @@ export default function CanvasPage() {
             }}
           />
         </div>
+
+        {/* Right Image Inspector (when an image layer is selected & not in Smart Trend Inspector) */}
+        {selectedImageLayer && !smartTrendInspectorOpen && !isFullScreen && (
+          <aside
+            id="design-image-inspector"
+            className="cnv-right-img-inspector"
+            aria-label="Image Layer Inspector"
+          >
+            <div className="cnv-right-insp-head">
+              <span>Image Layer</span>
+              <span className="mono cnv-right-insp-dim">
+                {Math.round(selectedImageLayer.w)}×{Math.round(selectedImageLayer.h)}
+              </span>
+            </div>
+
+            <div className="cnv-right-insp-section">
+              <div className="cnv-right-insp-label">Client-Side Cutout</div>
+              <button
+                id="design-inspector-remove-bg-btn"
+                type="button"
+                className="cnv-right-insp-primary-btn"
+                disabled={bgRemovalBusyLayerId === selectedImageLayer.id}
+                onClick={() => void handleRemoveBackground(selectedImageLayer.id)}
+              >
+                {bgRemovalBusyLayerId === selectedImageLayer.id ? (
+                  <>
+                    <Loader2 size={13} className="spin" />
+                    <span>{bgRemovalStatus || 'Removing…'}</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles size={13} />
+                    <span>Remove Background</span>
+                  </>
+                )}
+              </button>
+
+              {selectedImageLayer.originalSrc && (
+                <button
+                  id="design-inspector-restore-bg-btn"
+                  type="button"
+                  className="cnv-right-insp-secondary-btn"
+                  disabled={bgRemovalBusyLayerId === selectedImageLayer.id}
+                  onClick={() => handleRestoreOriginalImage(selectedImageLayer.id)}
+                >
+                  <RotateCcw size={13} />
+                  <span>Restore Original</span>
+                </button>
+              )}
+              <p className="cnv-right-insp-hint">
+                Runs 100% locally in your browser (zero server GPU). Swaps to a transparent PNG in
+                one undoable step.
+              </p>
+            </div>
+          </aside>
+        )}
 
         {/* Right Smart Trend Inspector (live editing without re-running background removal) */}
         {activeSmartTrendId && (
@@ -2321,6 +2584,12 @@ export default function CanvasPage() {
         doc={doc}
         pages={doc.pages}
         activePage={activePage}
+      />
+
+      <ProUpgradeModal
+        open={Boolean(proModalTemplate)}
+        templateTitle={proModalTemplate ?? undefined}
+        onClose={() => setProModalTemplate(null)}
       />
     </div>
   );

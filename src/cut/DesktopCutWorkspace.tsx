@@ -8,10 +8,8 @@ import {
   type ReactNode,
 } from 'react';
 import {
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
-  ChevronUp,
   Download,
   Eye,
   EyeOff,
@@ -60,7 +58,6 @@ import {
   type AudioClip,
   type ClipColorGrade,
   type ColorWheelValue,
-  type DeliverQueueItem,
   type DeliverSettings,
   type MediaAsset,
   type OverlayClip,
@@ -77,7 +74,7 @@ import type { ClipDragMode } from './MagneticTimeline';
 import type { WebCodecsCapabilities } from './webCodecsPipeline';
 import './cutDesktop.css';
 
-type DesktopModeTab = 'media' | 'color' | 'timeline' | 'export';
+type DesktopModeTab = 'media' | 'color' | 'timeline';
 type DesktopInspectorTab = 'color' | 'enhance' | 'masks' | 'export';
 type DesktopScopeView = 'all' | 'parade' | 'waveform' | 'vectorscope';
 
@@ -398,12 +395,7 @@ export interface DesktopCutWorkspaceProps {
 
   deliver: DeliverSettings;
   onChangeDeliver: (next: DeliverSettings) => void;
-  queue: DeliverQueueItem[];
-  progress: number;
   statusMessage: string;
-  onAddToQueue: () => void;
-  onRemoveFromQueue: (id: string) => void;
-  onRenderQueue: () => void;
   onRenderImmediate: () => void;
   onOpenExportModal: () => void;
   loadingStockId: string | null;
@@ -492,12 +484,7 @@ export function DesktopCutWorkspace({
   onResetGrade,
   deliver,
   onChangeDeliver,
-  queue,
-  progress,
   statusMessage,
-  onAddToQueue,
-  onRemoveFromQueue,
-  onRenderQueue,
   onRenderImmediate,
   onOpenExportModal,
   loadingStockId,
@@ -515,7 +502,6 @@ export function DesktopCutWorkspace({
   const [colorMgmtEnabled, setColorMgmtEnabled] = useState<boolean>(true);
   const [skinToneIsolate, setSkinToneIsolate] = useState<number>(35);
   const [expandedEnhanceId, setExpandedEnhanceId] = useState<string | null>('ai-upscale');
-  const [queueDrawerOpen, setQueueDrawerOpen] = useState<boolean>(true);
   const [webGpuReady, setWebGpuReady] = useState<boolean>(false);
   const [hevcSupported, setHevcSupported] = useState<boolean>(false);
   const [exportCodecChoice, setExportCodecChoice] = useState<'h265-10bit' | 'h264-mp4' | 'vp9-webm'>('h264-mp4');
@@ -613,10 +599,6 @@ export function DesktopCutWorkspace({
     } else if (tab === 'color') {
       setRightCollapsed(false);
       setInspectorTab('color');
-    } else if (tab === 'export') {
-      setRightCollapsed(false);
-      setInspectorTab('export');
-      setQueueDrawerOpen(true);
     }
   };
 
@@ -850,26 +832,6 @@ export function DesktopCutWorkspace({
     return items;
   }, [v2Clips, o1Clips, t1Clips]);
 
-  // Render cache segments (green for cached/clean clips, red for graded/FX clips needing render)
-  const cacheSegments = useMemo(() => {
-    if (v1Clips.length === 0) {
-      return [{ id: 'empty-cache', left: 0, width: 140, status: 'cached' as const }];
-    }
-    return v1Clips.map((clip) => {
-      const hasHeavyGrade =
-        clip.color.contrast !== 100 ||
-        clip.color.saturation !== 100 ||
-        clip.color.exposure !== 0 ||
-        (clip.effects?.length ?? 0) > 0;
-      return {
-        id: clip.id,
-        left: clip.start * pxPerSec,
-        width: Math.max(16, clip.duration * pxPerSec),
-        status: hasHeavyGrade ? ('unrendered' as const) : ('cached' as const),
-      };
-    });
-  }, [v1Clips, pxPerSec]);
-
   return (
     <div
       id="cut-desktop-pro-workspace"
@@ -946,7 +908,6 @@ export function DesktopCutWorkspace({
                 ['media', 'MEDIA'],
                 ['color', 'ENHANCE & COLOR'],
                 ['timeline', 'TIMELINE'],
-                ['export', 'BATCH EXPORT'],
               ] as const
             ).map(([id, label]) => (
               <button
@@ -1552,7 +1513,6 @@ export function DesktopCutWorkspace({
               {/* Left Track Headers */}
               <div className="cut-desk-tl-headers">
                 <div className="cut-desk-tl-ruler-head cut-desk-mono">Timecode</div>
-                <div className="cut-desk-tl-cache-head">Render Cache</div>
 
                 <div className="cut-desk-tl-track-head v2">
                   <div className="cut-desk-tl-track-label">
@@ -1663,22 +1623,6 @@ export function DesktopCutWorkspace({
                       >
                         {fmtTimecode(t).slice(0, 8)}
                       </div>
-                    ))}
-                  </div>
-
-                  {/* Render Cache Bar (Green cached / Red unrendered) */}
-                  <div className="cut-desk-tl-cache-row" aria-label="Render Cache Bar">
-                    {cacheSegments.map((seg) => (
-                      <div
-                        key={seg.id}
-                        className={`cut-desk-cache-seg ${seg.status}`}
-                        style={{ left: seg.left, width: seg.width }}
-                        title={
-                          seg.status === 'cached'
-                            ? 'Cached in browser frame buffer'
-                            : 'Active grade / FX — live preview'
-                        }
-                      />
                     ))}
                   </div>
 
@@ -2450,101 +2394,14 @@ export function DesktopCutWorkspace({
                       <Download size={14} /> Render &amp; Export Video
                     </button>
 
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
-                      <button
-                        type="button"
-                        className="cut-desk-secondary-btn"
-                        onClick={onAddToQueue}
-                      >
-                        + Add to Queue
-                      </button>
-                      <button
-                        type="button"
-                        className="cut-desk-secondary-btn"
-                        onClick={onOpenExportModal}
-                      >
-                        Advanced…
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      className="cut-desk-secondary-btn"
+                      onClick={onOpenExportModal}
+                    >
+                      Advanced Export Settings…
+                    </button>
                   </div>
-                </>
-              )}
-            </div>
-
-            {/* Bottom Compact Batch Queue Drawer */}
-            <div className="cut-desk-queue-drawer">
-              <div
-                className="cut-desk-queue-head"
-                role="button"
-                tabIndex={0}
-                onClick={() => setQueueDrawerOpen((v) => !v)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    setQueueDrawerOpen((v) => !v);
-                  }
-                }}
-              >
-                <span className="cut-desk-section-title">
-                  Batch Render Queue ({queue.length})
-                </span>
-                {queueDrawerOpen ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
-              </div>
-
-              {queueDrawerOpen && (
-                <>
-                  <div className="cut-desk-queue-bar">
-                    <div
-                      className="cut-desk-queue-fill"
-                      style={{ width: `${Math.max(0, Math.min(100, progress))}%` }}
-                    />
-                  </div>
-                  {queue.length === 0 ? (
-                    <div style={{ fontSize: 10.5, color: 'var(--desk-text-3)' }}>
-                      Queue empty · Click &ldquo;+ Add to Queue&rdquo; or Render directly.
-                    </div>
-                  ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 84, overflowY: 'auto' }}>
-                      {queue.map((job) => (
-                        <div
-                          key={job.id}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            fontSize: 10.5,
-                            color: 'var(--desk-text-1)',
-                          }}
-                        >
-                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {job.name} ({job.resolution})
-                          </span>
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                            <span className="cut-desk-mono" style={{ fontSize: 9.5, color: 'var(--desk-text-2)' }}>
-                              {job.status}
-                            </span>
-                            <button
-                              type="button"
-                              className="cut-desk-wheel-reset"
-                              aria-label={`Remove ${job.name}`}
-                              onClick={() => onRemoveFromQueue(job.id)}
-                            >
-                              <Trash2 size={10} />
-                            </button>
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                  <button
-                    id="cut-desk-footer-render-btn"
-                    type="button"
-                    className="cut-desk-primary-btn"
-                    onClick={queue.length > 0 ? onRenderQueue : onRenderImmediate}
-                  >
-                    <Download size={13} />
-                    <span>{queue.length > 0 ? `Render Queue (${queue.length})` : 'Render & Export Video'}</span>
-                  </button>
                 </>
               )}
             </div>

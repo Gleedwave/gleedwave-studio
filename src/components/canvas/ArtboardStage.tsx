@@ -21,6 +21,9 @@ import {
   Lock,
   Grid3x3,
   Maximize2,
+  Sparkles,
+  RotateCcw,
+  Loader2,
 } from 'lucide-react';
 import { LayerVisual, PageThumbnail, type VideoPlaybackHandle } from './LayerContent';
 import { buildBackgroundCss, buildTextureOverlayCss } from './shapeSvg';
@@ -39,6 +42,7 @@ interface ArtboardStageProps {
   showCheckerboard: boolean;
   showGuides: boolean;
   snapEnabled: boolean;
+  externalZoomCommand?: { mode: 'fit' | 'manual'; scale?: number; seq: number } | null;
   onToggleGuides: () => void;
   onSelectIds: (ids: string[]) => void;
   onLiveUpdateLayers: (updater: (layers: CanvasLayer[]) => CanvasLayer[]) => void;
@@ -52,6 +56,10 @@ interface ArtboardStageProps {
   onDropStockPhoto?: (photo: StockPhoto, dropPoint?: { x: number; y: number }) => void;
   onDropFiles?: (files: FileList | File[], dropPoint?: { x: number; y: number }) => void;
   onDropUploadAsset?: (assetId: string, dropPoint?: { x: number; y: number }) => void;
+  onRemoveBackground?: (layerId: string) => void;
+  onRestoreOriginalImage?: (layerId: string) => void;
+  bgRemovalBusyLayerId?: string | null;
+  bgRemovalStatus?: string | null;
 }
 
 interface InteractionState {
@@ -80,6 +88,7 @@ export function ArtboardStage({
   showCheckerboard,
   showGuides,
   snapEnabled,
+  externalZoomCommand,
   onToggleGuides,
   onSelectIds,
   onLiveUpdateLayers,
@@ -93,6 +102,10 @@ export function ArtboardStage({
   onDropStockPhoto,
   onDropFiles,
   onDropUploadAsset,
+  onRemoveBackground,
+  onRestoreOriginalImage,
+  bgRemovalBusyLayerId,
+  bgRemovalStatus,
 }: ArtboardStageProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const artboardRef = useRef<HTMLDivElement>(null);
@@ -201,6 +214,15 @@ export function ArtboardStage({
     setZoomMode('fit');
     setPan({ x: 0, y: 0 });
   }, []);
+
+  useEffect(() => {
+    if (!externalZoomCommand) return;
+    if (externalZoomCommand.mode === 'fit') {
+      handleFitZoom();
+    } else if (typeof externalZoomCommand.scale === 'number') {
+      handleSetZoom(externalZoomCommand.scale);
+    }
+  }, [externalZoomCommand, handleFitZoom, handleSetZoom]);
 
   const handleWheel = (e: ReactWheelEvent<HTMLDivElement>) => {
     if (e.ctrlKey || e.metaKey) {
@@ -946,6 +968,54 @@ export function ArtboardStage({
                 }}
               />
             )}
+
+            {/* Floating Image Quick-Action Bar (Remove Background / Restore Original) */}
+            {(() => {
+              if (selectedIds.length !== 1 || !onRemoveBackground) return null;
+              const imgLayer = activePage.layers.find(
+                (l) => l.id === selectedIds[0] && l.kind === 'image' && l.visible && l.src,
+              );
+              if (!imgLayer) return null;
+              const isBusy = bgRemovalBusyLayerId === imgLayer.id;
+              const hasOriginal = Boolean(imgLayer.originalSrc);
+              const leftPx = (imgLayer.x + imgLayer.w / 2) * effectiveScale;
+              const topPx = Math.max(8, imgLayer.y * effectiveScale - 42);
+              return (
+                <div
+                  id="design-image-quick-bar"
+                  className="cnv-img-quick-bar"
+                  style={{ left: leftPx, top: topPx }}
+                  role="toolbar"
+                  aria-label="Image Quick Actions"
+                  onPointerDown={(e) => e.stopPropagation()}
+                >
+                  <button
+                    id="design-quick-remove-bg-btn"
+                    type="button"
+                    className="cnv-img-quick-btn primary"
+                    disabled={isBusy}
+                    onClick={() => onRemoveBackground(imgLayer.id)}
+                  >
+                    {isBusy ? <Loader2 size={12} className="spin" /> : <Sparkles size={12} />}
+                    <span>
+                      {isBusy ? bgRemovalStatus || 'Removing BG…' : 'Remove Background'}
+                    </span>
+                  </button>
+                  {hasOriginal && onRestoreOriginalImage && (
+                    <button
+                      id="design-quick-restore-bg-btn"
+                      type="button"
+                      className="cnv-img-quick-btn"
+                      disabled={isBusy}
+                      onClick={() => onRestoreOriginalImage(imgLayer.id)}
+                    >
+                      <RotateCcw size={12} />
+                      <span>Restore Original</span>
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         </div>
       </div>

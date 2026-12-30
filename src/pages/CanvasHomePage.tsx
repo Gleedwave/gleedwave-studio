@@ -18,6 +18,8 @@ import {
   Table2,
   FileText,
   Maximize2,
+  Minimize2,
+  Cpu,
   Upload,
   MoreHorizontal,
   Search,
@@ -72,6 +74,8 @@ import {
 } from '../components/canvas/promptStarter';
 import { PageThumbnail } from '../components/canvas/LayerContent';
 import { TemplateMediaThumb } from '../components/canvas/TemplateMediaThumb';
+import { canAccessTier } from '../utils/entitlements';
+import { ProUpgradeModal } from '../components/canvas/ProUpgradeModal';
 import '../components/canvas/canvasHome.css';
 
 type HeroMode = 'designs' | 'templates' | 'ai';
@@ -547,6 +551,52 @@ export default function CanvasHomePage() {
     return { galleryCategories: cats, galleryFormats: fmts };
   }, [catalog]);
 
+  const [galleryTier, setGalleryTier] = useState<'all' | 'free' | 'pro'>('all');
+  const [proModalTemplate, setProModalTemplate] = useState<string | null>(null);
+  const [isFullScreen, setIsFullScreen] = useState(false);
+  const [webGpuReady, setWebGpuReady] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    const nav = navigator as Navigator & { gpu?: { requestAdapter: () => Promise<unknown> } };
+    if (nav.gpu && typeof nav.gpu.requestAdapter === 'function') {
+      nav.gpu
+        .requestAdapter()
+        .then((adapter) => {
+          if (!cancelled) setWebGpuReady(Boolean(adapter));
+        })
+        .catch(() => {
+          if (!cancelled) setWebGpuReady(false);
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isEditing =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+      if (e.key === 'Escape' && isFullScreen) {
+        e.preventDefault();
+        setIsFullScreen(false);
+        return;
+      }
+      if (!isEditing && !e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setIsFullScreen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isFullScreen]);
+
   const filteredTemplates = useMemo(() => {
     const q = deferredGallerySearch.trim().toLowerCase();
     return catalog.filter((entry) => {
@@ -559,6 +609,7 @@ export default function CanvasHomePage() {
         galleryFormat === 'All' ||
         ratio.toLowerCase() === galleryFormat.toLowerCase();
       const typeOk = galleryMediaType === 'all' || entry.type === galleryMediaType;
+      const tierOk = galleryTier === 'all' || entry.tier === galleryTier;
       const qOk =
         !q ||
         entry.title.toLowerCase().includes(q) ||
@@ -566,9 +617,9 @@ export default function CanvasHomePage() {
         entry.source.toLowerCase().includes(q) ||
         ratio.toLowerCase().includes(q) ||
         (entry.tags ?? []).some((t) => t.toLowerCase().includes(q));
-      return catOk && fmtOk && typeOk && qOk;
+      return catOk && fmtOk && typeOk && tierOk && qOk;
     });
-  }, [catalog, galleryCategory, galleryFormat, galleryMediaType, deferredGallerySearch]);
+  }, [catalog, galleryCategory, galleryFormat, galleryMediaType, galleryTier, deferredGallerySearch]);
 
   const totalGalleryPages = Math.max(1, Math.ceil(filteredTemplates.length / GALLERY_PAGE_SIZE));
   const safeGalleryPage = Math.min(galleryPage, totalGalleryPages);
@@ -665,6 +716,10 @@ export default function CanvasHomePage() {
   };
 
   const handleLaunchTemplate = async (entry: TemplateCatalogEntry) => {
+    if (!canAccessTier(entry.tier)) {
+      setProModalTemplate(entry.title);
+      return;
+    }
     setLaunchingTemplateId(entry.id);
     try {
       const loaded = await fetchTemplateDocument(entry);
@@ -907,7 +962,82 @@ export default function CanvasHomePage() {
   };
 
   return (
-    <div className="cnvh-shell">
+    <div className={`cnvh-shell-outer ${isFullScreen ? 'cnvh-fullscreen' : ''}`}>
+      {isFullScreen && (
+        <div
+          id="design-home-fullscreen-pill"
+          className="cnvh-fs-pill"
+          role="toolbar"
+          aria-label="Full screen controls"
+        >
+          <button
+            id="design-home-exit-fullscreen-btn"
+            type="button"
+            className="cnvh-fs-pill-btn"
+            onClick={() => setIsFullScreen(false)}
+          >
+            <Minimize2 size={12} />
+            <span>Exit Full Screen</span>
+          </button>
+          <button
+            id="design-home-fs-home-btn"
+            type="button"
+            className="cnvh-fs-pill-btn"
+            onClick={() => navigate('/')}
+          >
+            <Home size={12} />
+            <span>Home</span>
+          </button>
+        </div>
+      )}
+
+      <header
+        id="design-home-obsidian-bar"
+        className="cnvh-obsidian-topbar"
+        aria-label="Gleedwave Design Header"
+      >
+        <div className="cnvh-obsidian-left">
+          <button
+            id="design-home-studio-btn"
+            type="button"
+            className="cnvh-obsidian-btn"
+            title="Return to Gleedwave Studio Home (/)"
+            onClick={() => navigate('/')}
+          >
+            <Home size={13} />
+            <span>Studio Home</span>
+          </button>
+          <span className="cnvh-obsidian-title">Gleedwave Design</span>
+        </div>
+
+        <div className="cnvh-obsidian-right">
+          <span className={`cnvh-engine-pill ${webGpuReady ? 'webgpu' : 'wasm'}`}>
+            <Cpu size={11} />
+            <span>{webGpuReady ? 'WebGPU Ready' : 'WASM Mode'}</span>
+          </span>
+          <button
+            id="design-home-fullscreen-btn"
+            type="button"
+            className="cnvh-obsidian-icon-btn"
+            title={isFullScreen ? 'Exit Full Screen (Esc)' : 'Full Screen (F)'}
+            aria-label={isFullScreen ? 'Exit Full Screen' : 'Enter Full Screen'}
+            onClick={() => setIsFullScreen((v) => !v)}
+          >
+            {isFullScreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+          </button>
+          <button
+            id="design-home-new-btn"
+            type="button"
+            className="cnvh-obsidian-primary-btn"
+            onClick={() => void handleLaunchPreset('Instagram Post', 1080, 1080)}
+          >
+            <Plus size={13} />
+            <span>New Design</span>
+          </button>
+        </div>
+      </header>
+
+      <div className="cnvh-shell">
       <input
         ref={uploadInputRef}
         id="canvas-home-upload-input"
@@ -1703,6 +1833,30 @@ export default function CanvasHomePage() {
                     ))}
                   </select>
 
+                  <div className="cnvh-tier-filter-row" role="group" aria-label="Filter templates by tier">
+                    {(
+                      [
+                        ['all', 'All'],
+                        ['free', 'Free'],
+                        ['pro', 'Pro'],
+                      ] as const
+                    ).map(([tierVal, label]) => (
+                      <button
+                        key={tierVal}
+                        id={`canvas-home-tier-${tierVal}`}
+                        type="button"
+                        className={`cnvh-tier-pill ${galleryTier === tierVal ? 'active' : ''}`}
+                        onClick={() => {
+                          setGalleryTier(tierVal);
+                          setGalleryPage(1);
+                        }}
+                      >
+                        {tierVal === 'pro' && <Crown size={11} />}
+                        <span>{label}</span>
+                      </button>
+                    ))}
+                  </div>
+
                   <select
                     id="canvas-home-type-filter"
                     aria-label="Filter by static or video templates"
@@ -1754,11 +1908,18 @@ export default function CanvasHomePage() {
                           id={`canvas-home-tpl-${entry.id}`}
                           type="button"
                           className="cnvh-tpl-card"
+                          data-tier={entry.tier}
                           onClick={() => void handleLaunchTemplate(entry)}
                         >
                           <div className="cnvh-tpl-preview">
                             <TemplateMediaThumb entry={entry} />
                             <span className="cnvh-tpl-source">{entry.aspect_ratio}</span>
+                            {entry.tier === 'pro' && (
+                              <span className="cnvh-tpl-pro-pill" title="Gleedwave Pro template">
+                                <Crown size={10} />
+                                <span>Pro</span>
+                              </span>
+                            )}
                             {entry.pageCount && entry.pageCount > 1 && (
                               <span className="cnvh-tpl-pages mono">{entry.pageCount}p</span>
                             )}
@@ -1939,6 +2100,13 @@ export default function CanvasHomePage() {
         </div>
       )}
       </div>
+
+      <ProUpgradeModal
+        open={Boolean(proModalTemplate)}
+        templateTitle={proModalTemplate ?? undefined}
+        onClose={() => setProModalTemplate(null)}
+      />
+    </div>
     </div>
   );
 }
