@@ -1,21 +1,19 @@
 /**
- * Lazy-loaded Whisper WASM Web Worker for client-side Auto-Captions.
+ * Lazy-loaded Whisper WebGPU/WASM Web Worker for client-side Auto-Captions.
  *
- * Installation note for full local Whisper ONNX/WASM inference:
- *   npm install @huggingface/transformers
+ * Dynamically imports `@huggingface/transformers` ONLY inside this Web Worker
+ * when the user clicks Auto-Captions, keeping the main `CutV2Page` chunk lean
+ * with zero static model weights or ONNX runtime imports on startup.
  *
- * When `@huggingface/transformers` is installed, this worker dynamically loads
- * `Xenova/whisper-tiny.en` (or a caller-supplied `modelId`) on demand inside
- * the worker thread so zero model weights or ONNX runtimes are bundled into
- * the main CutV2Page startup chunk.
- *
- * When `@huggingface/transformers` is not installed, the worker falls back to
- * a lightweight RMS energy/VAD segmenter so the UI flow, progress bar, and
- * SRT/VTT export pipeline remain testable end-to-end without blocking startup.
+ * Defaults to `onnx-community/whisper-tiny.en` with quantized WebGPU execution
+ * and automatic WASM fallback (`dtype: 'q8'`), caching weights in the browser
+ * for offline reuse. If model download fails or the browser is offline with an
+ * uncached model, gracefully falls back to the pure-TS RMS energy/VAD segmenter.
  */
-import type { TranscriptSegment, TranscriptWord } from './whisperAdapter.ts';
+import type { TranscriptSegment } from './whisperAdapter.ts';
 
 export type WhisperWorkerPhase = 'downloading' | 'transcribing';
+export type WhisperExecutionDevice = 'webgpu' | 'wasm';
 
 export interface WhisperWorkerTranscribeMessage {
   type: 'transcribe';
@@ -40,6 +38,7 @@ export interface WhisperWorkerResultMessage {
   segments: TranscriptSegment[];
   language?: string;
   engine: 'whisper-transformers' | 'vad-stub';
+  device?: WhisperExecutionDevice;
   notice?: string;
 }
 
@@ -74,24 +73,16 @@ type TransformersAsrPipeline = (
   }
 ) => Promise<TransformersAsrOutput>;
 
-interface TransformersModule {
-  pipeline: (
-    task: 'automatic-speech-recognition',
-    model: string,
-    options?: {
-      progress_callback?: (info: { status?: string; progress?: number; file?: string }) => void;
-    }
-  ) => Promise<TransformersAsrPipeline>;
-}
-
 interface WorkerScopeLike {
   onmessage: ((event: MessageEvent<WhisperWorkerTranscribeMessage>) => void) | null;
   postMessage(message: WhisperWorkerResponse): void;
 }
 
+const DEFAULT_MODEL_ID = 'onnx-community/whisper-tiny.en';
 const workerScope = globalThis as unknown as WorkerScopeLike;
 
 let cachedModelId: string | null = null;
+let cachedDevice: WhisperExecutionDevice | null = null;
 let cachedPipeline: TransformersAsrPipeline | null = null;
 
 function emitProgress(
@@ -109,42 +100,79 @@ function emitProgress(
   });
 }
 
-async function tryLoadTransformersPipeline(
-  id: number,
-  modelId: string
-): Promise<TransformersAsrPipeline | null> {
-  if (cachedPipeline && cachedModelId === modelId) {
-    return cachedPipeline;
-  }
-
+async function detectWebGpuAdapter(): Promise<boolean> {
   try {
-    // Dynamic specifier prevents Vite from statically bundling optional weights/runtime
-    const moduleName = '@huggingface/transformers';
-    const mod = (await import(/* @vite-ignore */ moduleName)) as unknown as TransformersModule;
-    if (typeof mod.pipeline !== 'function') {
-      return null;
+    const nav = globalThis.navigator as
+      | (Navigator & { gpu?: { requestAdapter: () => Promise<unknown | null> } })
+      | undefined;
+    if (!nav?.gpu || typeof nav.gpu.requestAdapter !== 'function') {
+      return false;
     }
-
-    emitProgress(id, 'downloading', 5, `Downloading ${modelId}…`);
-    const asr = await mod.pipeline('automatic-speech-recognition', modelId, {
-      progress_callback: (info) => {
-        const pct = typeof info.progress === 'number' ? info.progress : 25;
-        const label = info.file ? `Downloading ${info.file}…` : `Downloading ${modelId}…`;
-        emitProgress(id, 'downloading', pct * 0.65, label);
-      },
-    });
-    cachedPipeline = asr;
-    cachedModelId = modelId;
-    return asr;
+    const adapter = await nav.gpu.requestAdapter();
+    return adapter !== null;
   } catch {
-    return null;
+    return false;
   }
 }
 
+async function loadWhisperPipeline(
+  id: number,
+  modelId: string
+): Promise<{ asr: TransformersAsrPipeline; device: WhisperExecutionDevice }> {
+  if (cachedPipeline && cachedModelId === modelId && cachedDevice) {
+    return { asr: cachedPipeline, device: cachedDevice };
+  }
+
+  // Dynamic import keeps @huggingface/transformers completely out of CutV2Page's chunk
+  const transformers = await import('@huggingface/transformers');
+  transformers.env.allowLocalModels = false;
+  transformers.env.useBrowserCache = true;
+
+  const preferWebGpu = await detectWebGpuAdapter();
+  const deviceOrder: WhisperExecutionDevice[] = preferWebGpu ? ['webgpu', 'wasm'] : ['wasm'];
+
+  let lastError: unknown = null;
+
+  for (const device of deviceOrder) {
+    const deviceLabel = device === 'webgpu' ? 'WebGPU' : 'WASM';
+    emitProgress(id, 'downloading', 8, `Downloading ${modelId} (${deviceLabel})…`);
+
+    try {
+      const asr = (await transformers.pipeline('automatic-speech-recognition', modelId, {
+        device,
+        dtype: 'q8',
+        progress_callback: (info: { status?: string; progress?: number; file?: string }) => {
+          const rawPct = typeof info.progress === 'number' ? info.progress : 20;
+          const fileSuffix = info.file ? ` (${info.file.split('/').pop()})` : '';
+          emitProgress(
+            id,
+            'downloading',
+            10 + rawPct * 0.6,
+            `Downloading model${fileSuffix}…`
+          );
+        },
+      })) as unknown as TransformersAsrPipeline;
+
+      cachedPipeline = asr;
+      cachedModelId = modelId;
+      cachedDevice = device;
+      return { asr, device };
+    } catch (err: unknown) {
+      lastError = err;
+      if (device === 'webgpu') {
+        emitProgress(id, 'downloading', 12, 'WebGPU unavailable — falling back to WASM…');
+      }
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error('Unable to load Whisper model for WebGPU or WASM');
+}
+
 /**
- * Lightweight energy/VAD fallback when `@huggingface/transformers` is not installed.
- * Slices 16 kHz mono PCM into speech-like active windows so caption wrapping & export
- * can be verified cleanly while guiding the user to install Whisper weights.
+ * Pure-TS RMS energy/VAD fallback used when model download fails or the
+ * browser is offline with an uncached model.
  */
 function buildVadStubSegments(audio: Float32Array, sampleRate: number): TranscriptSegment[] {
   const durationSec = sampleRate > 0 ? audio.length / sampleRate : 0;
@@ -190,10 +218,45 @@ function buildVadStubSegments(audio: Float32Array, sampleRate: number): Transcri
       segments.push({
         startSec: Number(cursor.toFixed(2)),
         endSec: Number(segEnd.toFixed(2)),
-        text: `[Auto-Caption Segment ${segIndex}] Install @huggingface/transformers for local Whisper transcription.`,
+        text: `[VAD Speech Segment ${segIndex}]`,
       });
       segIndex++;
     }
+  }
+
+  return segments;
+}
+
+function mapChunksToSegments(
+  output: TransformersAsrOutput,
+  durationSec: number
+): TranscriptSegment[] {
+  const chunks = output.chunks ?? [];
+  const segments: TranscriptSegment[] = [];
+
+  for (let i = 0; i < chunks.length; i++) {
+    const chunk = chunks[i];
+    const text = (chunk.text ?? '').trim();
+    if (!text) continue;
+    const startSec =
+      typeof chunk.timestamp?.[0] === 'number' && Number.isFinite(chunk.timestamp[0])
+        ? Math.max(0, chunk.timestamp[0])
+        : segments.length > 0
+          ? segments[segments.length - 1].endSec
+          : 0;
+    const endSec =
+      typeof chunk.timestamp?.[1] === 'number' && Number.isFinite(chunk.timestamp[1])
+        ? Math.max(startSec, chunk.timestamp[1])
+        : Math.max(startSec + 0.4, durationSec);
+    segments.push({ text, startSec, endSec });
+  }
+
+  if (segments.length === 0 && output.text && output.text.trim().length > 0) {
+    segments.push({
+      text: output.text.trim(),
+      startSec: 0,
+      endSec: Math.max(0.5, durationSec),
+    });
   }
 
   return segments;
@@ -203,69 +266,42 @@ workerScope.onmessage = async (event: MessageEvent<WhisperWorkerTranscribeMessag
   const msg = event.data;
   if (!msg || msg.type !== 'transcribe') return;
 
-  const { id, audio, sampleRate, modelId, language } = msg;
+  const { id, audio, sampleRate, language } = msg;
+  const modelId = msg.modelId || DEFAULT_MODEL_ID;
+  const durationSec = sampleRate > 0 ? audio.length / sampleRate : 0;
 
   try {
-    emitProgress(id, 'downloading', 10, `Downloading model (${modelId})…`);
-    const asr = await tryLoadTransformersPipeline(id, modelId);
+    emitProgress(id, 'downloading', 5, `Loading ${modelId}…`);
+    const { asr, device } = await loadWhisperPipeline(id, modelId);
 
-    if (asr) {
-      emitProgress(id, 'transcribing', 72, 'Transcribing audio with Whisper WASM…');
-      const output = await asr(audio, {
-        return_timestamps: 'word',
-        chunk_length_s: 30,
-        stride_length_s: 5,
-        ...(language ? { language } : {}),
-      });
+    const deviceLabel = device === 'webgpu' ? 'WebGPU' : 'WASM';
+    emitProgress(id, 'transcribing', 75, `Transcribing audio (${deviceLabel})…`);
 
-      const chunks = output.chunks ?? [];
-      const words: TranscriptWord[] = [];
-      for (const chunk of chunks) {
-        const text = (chunk.text ?? '').trim();
-        if (!text) continue;
-        const startSec = chunk.timestamp?.[0] ?? 0;
-        const endSec = chunk.timestamp?.[1] ?? startSec + 0.3;
-        words.push({ text, startSec, endSec });
-      }
+    const isEnglishOnly = modelId.endsWith('.en');
+    const output = await asr(audio, {
+      return_timestamps: true,
+      chunk_length_s: 30,
+      stride_length_s: 5,
+      ...(!isEnglishOnly && language ? { language } : {}),
+    });
 
-      const segments: TranscriptSegment[] =
-        words.length > 0
-          ? [
-              {
-                text: (output.text ?? words.map((w) => w.text).join(' ')).trim(),
-                startSec: words[0].startSec,
-                endSec: words[words.length - 1].endSec,
-                words,
-              },
-            ]
-          : output.text
-            ? [
-                {
-                  text: output.text.trim(),
-                  startSec: 0,
-                  endSec: sampleRate > 0 ? audio.length / sampleRate : 0,
-                },
-              ]
-            : [];
+    const segments = mapChunksToSegments(output, durationSec);
+    emitProgress(id, 'transcribing', 100, `Transcription complete (${deviceLabel})`);
 
-      emitProgress(id, 'transcribing', 100, 'Transcription complete');
-      workerScope.postMessage({
-        type: 'result',
-        id,
-        segments,
-        language,
-        engine: 'whisper-transformers',
-      });
-      return;
-    }
-
-    // Adapter stub fallback when optional @huggingface/transformers package is absent
-    emitProgress(id, 'downloading', 45, 'Checking local Whisper runtime…');
-    await new Promise((resolve) => setTimeout(resolve, 60));
-    emitProgress(id, 'transcribing', 80, 'Transcribing (VAD adapter stub)…');
+    workerScope.postMessage({
+      type: 'result',
+      id,
+      segments,
+      language,
+      engine: 'whisper-transformers',
+      device,
+    });
+  } catch (err: unknown) {
+    // Graceful fallback to pure-TS RMS/VAD segmenter when offline or model download fails
+    const reason = err instanceof Error ? err.message : String(err);
+    emitProgress(id, 'transcribing', 85, 'Model unavailable — running offline VAD fallback…');
     const segments = buildVadStubSegments(audio, sampleRate);
-    await new Promise((resolve) => setTimeout(resolve, 60));
-    emitProgress(id, 'transcribing', 100, 'Captions ready');
+    emitProgress(id, 'transcribing', 100, 'Fallback captions ready');
 
     workerScope.postMessage({
       type: 'result',
@@ -273,14 +309,7 @@ workerScope.onmessage = async (event: MessageEvent<WhisperWorkerTranscribeMessag
       segments,
       language,
       engine: 'vad-stub',
-      notice:
-        'Whisper WASM runtime (@huggingface/transformers) is not installed; generated VAD-timed stub cues. Run `npm install @huggingface/transformers` to enable full local Whisper transcription.',
-    });
-  } catch (err: unknown) {
-    workerScope.postMessage({
-      type: 'error',
-      id,
-      error: err instanceof Error ? err.message : String(err),
+      notice: `Whisper model unavailable (${reason}); generated offline VAD fallback segments.`,
     });
   }
 };

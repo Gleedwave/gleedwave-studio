@@ -1,6 +1,7 @@
 import type { TimeMs } from '../core/schema.ts';
 import type { CaptionCue } from './captions.ts';
 import type {
+  WhisperExecutionDevice,
   WhisperWorkerPhase,
   WhisperWorkerResponse,
   WhisperWorkerTranscribeMessage,
@@ -311,7 +312,7 @@ export function createLazyWhisperAdapter(
 }
 
 export const WHISPER_TARGET_SAMPLE_RATE = 16_000;
-export const DEFAULT_WHISPER_MODEL_ID = 'Xenova/whisper-tiny.en';
+export const DEFAULT_WHISPER_MODEL_ID = 'onnx-community/whisper-tiny.en';
 
 /**
  * Resamples a mono PCM buffer to `targetSampleRate` (default 16 kHz for Whisper)
@@ -429,6 +430,7 @@ export interface WhisperWorkerTranscribeResult {
   segments: TranscriptSegment[];
   cues: CaptionCue[];
   engine: 'whisper-transformers' | 'vad-stub';
+  device?: WhisperExecutionDevice;
   notice?: string;
 }
 
@@ -500,6 +502,7 @@ export function createWhisperWorkerAdapter(
               segments: msg.segments,
               cues,
               engine: msg.engine,
+              ...(msg.device !== undefined ? { device: msg.device } : {}),
               ...(msg.notice !== undefined ? { notice: msg.notice } : {}),
             });
           } else if (msg.type === 'error') {
