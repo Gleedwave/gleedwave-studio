@@ -15,8 +15,18 @@ import {
   RotateCcw,
   Plus,
   Layers,
+  Undo2,
+  Redo2,
+  Trash2,
+  Scissors,
 } from 'lucide-react';
-import type { Keyframe, Transform } from '../cut-v2/core/schema.ts';
+import type { Keyframe, TimelineState, TrackId, Transform } from '../cut-v2/core/schema.ts';
+import {
+  CommandStack,
+  RemoveClipCommand,
+  SplitClipCommand,
+  createDefaultTimelineState,
+} from '../cut-v2/core/commands.ts';
 import { evaluateTransform } from '../cut-v2/compositor/keyframes.ts';
 import { DEFAULT_CHROMA_KEY } from '../cut-v2/compositor/chromaKey.ts';
 import type { ChromaKeyParams } from '../cut-v2/compositor/chromaKey.ts';
@@ -70,7 +80,6 @@ import { WaveformCanvas } from '../cut-v2/ui/WaveformCanvas.tsx';
 import { ExportDialog } from '../cut-v2/ui/ExportDialog.tsx';
 
 type InspectorTab = 'color' | 'vfx' | 'audio' | 'graphics';
-type SelectedTrack = 'video' | 'title' | 'captions' | 'audio';
 type MaskShapeType = MaskShape['type'];
 
 const DEMO_DURATION_MS = 10_000;
@@ -242,6 +251,7 @@ export function CutV2Page() {
   const audioCtxRef = useRef<AudioContext | null>(null);
   const stripNodesRef = useRef<ChannelStripNodes | null>(null);
   const whisperAdapterRef = useRef<WhisperWorkerAdapter | null>(null);
+  const commandStackRef = useRef<CommandStack>(new CommandStack());
 
   const [rendererBackend, setRendererBackend] = useState<'webgl2' | 'canvas2d'>('canvas2d');
   const [autoCaptionRunning, setAutoCaptionRunning] = useState(false);
@@ -251,7 +261,13 @@ export function CutV2Page() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('color');
-  const [selectedTrack, setSelectedTrack] = useState<SelectedTrack>('video');
+  const [timelineState, setTimelineState] = useState<TimelineState>(() =>
+    createDefaultTimelineState(DEMO_DURATION_MS)
+  );
+  const [selectedClip, setSelectedClip] = useState<{ trackId: TrackId; clipId: string } | null>(
+    null
+  );
+  const [, setHistoryTick] = useState(0);
 
   // Media & playback state
   const [mediaKind, setMediaKind] = useState<'demo' | 'video' | 'image'>('demo');
@@ -427,12 +443,79 @@ export function CutV2Page() {
     }
   }, []);
 
+  // Command stack operations (matched by actual trackId + clipId, never hardcoded to V1)
+  const handleDeleteSelectedClip = useCallback(() => {
+    if (!selectedClip) return;
+    const { trackId, clipId } = selectedClip;
+    setTimelineState((prev) =>
+      commandStackRef.current.execute(prev, new RemoveClipCommand(trackId, clipId))
+    );
+    setSelectedClip(null);
+    setHistoryTick((t) => t + 1);
+  }, [selectedClip]);
+
+  const handleSplitSelectedClip = useCallback(() => {
+    if (!selectedClip) return;
+    const { trackId, clipId } = selectedClip;
+    const rightClipId = `${clipId}-r-${Date.now().toString(36)}`;
+    setTimelineState((prev) =>
+      commandStackRef.current.execute(prev, new SplitClipCommand(trackId, clipId, playheadMs, rightClipId))
+    );
+    setHistoryTick((t) => t + 1);
+  }, [selectedClip, playheadMs]);
+
+  const handleUndo = useCallback(() => {
+    if (!commandStackRef.current.canUndo()) return;
+    setTimelineState((prev) => commandStackRef.current.undo(prev));
+    setSelectedClip(null);
+    setHistoryTick((t) => t + 1);
+  }, []);
+
+  const handleRedo = useCallback(() => {
+    if (!commandStackRef.current.canRedo()) return;
+    setTimelineState((prev) => commandStackRef.current.redo(prev));
+    setSelectedClip(null);
+    setHistoryTick((t) => t + 1);
+  }, []);
+
   useEffect(() => {
     const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
     const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (e.key === 'f' || e.key === 'F') {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      const key = e.key.toLowerCase();
+      if ((e.metaKey || e.ctrlKey) && key === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) {
+          handleRedo();
+        } else {
+          handleUndo();
+        }
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && key === 'y') {
+        e.preventDefault();
+        handleRedo();
+        return;
+      }
+
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (selectedClip) {
+          e.preventDefault();
+          handleDeleteSelectedClip();
+        }
+      } else if (key === 'f') {
         e.preventDefault();
         void toggleFullscreen();
       } else if (e.key === 'Escape' && isFullscreen) {
@@ -448,7 +531,7 @@ export function CutV2Page() {
       document.removeEventListener('fullscreenchange', onFsChange);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [toggleFullscreen, isFullscreen]);
+  }, [toggleFullscreen, isFullscreen, selectedClip, handleDeleteSelectedClip, handleUndo, handleRedo]);
 
   // Playback loop
   useEffect(() => {
@@ -1167,7 +1250,7 @@ export function CutV2Page() {
             </div>
           </section>
 
-          {/* Bottom Multi-Track Timeline Strip */}
+          {/* Bottom Multi-Track Timeline Strip (V2 / V1 / A1 / A2) */}
           <section
             style={{
               background: '#111115',
@@ -1180,9 +1263,96 @@ export function CutV2Page() {
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-              <span style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                Timeline · {selectedTrack.toUpperCase()} Selected
-              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.05em', marginRight: 4 }}>
+                  Timeline{selectedClip ? ` · ${selectedClip.trackId}` : ''}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleUndo}
+                  disabled={!commandStackRef.current.canUndo()}
+                  title="Undo (Ctrl/Cmd+Z)"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    padding: '4px 8px',
+                    borderRadius: 6,
+                    border: '1px solid #1f2430',
+                    background: '#09090b',
+                    color: commandStackRef.current.canUndo() ? '#e2e8f0' : '#475569',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    cursor: commandStackRef.current.canUndo() ? 'pointer' : 'not-allowed',
+                  }}
+                >
+                  <Undo2 size={12} /> Undo
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRedo}
+                  disabled={!commandStackRef.current.canRedo()}
+                  title="Redo (Ctrl/Cmd+Shift+Z / Ctrl+Y)"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    padding: '4px 8px',
+                    borderRadius: 6,
+                    border: '1px solid #1f2430',
+                    background: '#09090b',
+                    color: commandStackRef.current.canRedo() ? '#e2e8f0' : '#475569',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    cursor: commandStackRef.current.canRedo() ? 'pointer' : 'not-allowed',
+                  }}
+                >
+                  <Redo2 size={12} /> Redo
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSplitSelectedClip}
+                  disabled={!selectedClip}
+                  title="Split selected clip at playhead"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    padding: '4px 8px',
+                    borderRadius: 6,
+                    border: '1px solid #1f2430',
+                    background: '#09090b',
+                    color: selectedClip ? '#e2e8f0' : '#475569',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    cursor: selectedClip ? 'pointer' : 'not-allowed',
+                  }}
+                >
+                  <Scissors size={12} /> Split
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDeleteSelectedClip}
+                  disabled={!selectedClip}
+                  title="Delete selected clip (Delete / Backspace)"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    padding: '4px 8px',
+                    borderRadius: 6,
+                    border: '1px solid',
+                    borderColor: selectedClip ? 'rgba(239, 68, 68, 0.45)' : '#1f2430',
+                    background: selectedClip ? 'rgba(239, 68, 68, 0.14)' : '#09090b',
+                    color: selectedClip ? '#fca5a5' : '#475569',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    cursor: selectedClip ? 'pointer' : 'not-allowed',
+                  }}
+                >
+                  <Trash2 size={12} /> Delete
+                </button>
+              </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <span style={{ fontSize: 11, color: '#64748b' }}>
                   In {(inPointMs / 1000).toFixed(1)}s – Out {(outPointMs / 1000).toFixed(1)}s
@@ -1209,136 +1379,202 @@ export function CutV2Page() {
               </div>
             </div>
 
-            {/* Track Rows */}
-            <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {/* V1 Video + Keyframe Diamonds */}
+            {/* 4-Track Layout: Left Fixed Headers (flex-shrink: 0) + Right Lanes */}
+            <div
+              style={{
+                display: 'flex',
+                borderRadius: 8,
+                border: '1px solid #1f2430',
+                background: '#09090b',
+                overflow: 'hidden',
+              }}
+            >
+              {/* Track Headers Column */}
               <div
-                onClick={() => setSelectedTrack('video')}
                 style={{
-                  position: 'relative',
-                  height: 32,
-                  borderRadius: 7,
-                  border: '1px solid',
-                  borderColor: selectedTrack === 'video' ? '#2563eb' : '#1f2430',
-                  background: 'rgba(37, 99, 235, 0.14)',
-                  padding: '0 10px',
+                  width: 128,
+                  minWidth: 128,
+                  flexShrink: 0,
+                  borderRight: '1px solid #1f2430',
+                  background: '#111115',
                   display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  cursor: 'pointer',
+                  flexDirection: 'column',
                 }}
               >
-                <span style={{ fontSize: 11, fontWeight: 600, color: '#bfdbfe' }}>
-                  V1 · {mediaName}
-                </span>
-                {scaleKeyframes.map((kf) => {
-                  const pct = durationMs > 0 ? Math.min(100, Math.max(0, (kf.timeMs / durationMs) * 100)) : 0;
+                {timelineState.tracks.map((track) => {
+                  const rowHeight = track.id === 'V1' ? 40 : track.id === 'A1' ? 38 : 34;
+                  const badgeColor =
+                    track.id === 'V2'
+                      ? '#c4b5fd'
+                      : track.id === 'V1'
+                        ? '#5eead4'
+                        : track.id === 'A1'
+                          ? '#4ade80'
+                          : '#38bdf8';
                   return (
-                    <button
-                      key={kf.timeMs}
-                      type="button"
-                      title={`Scale keyframe ${kf.value}x @ ${kf.timeMs}ms (${kf.easing ?? 'linear'})`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleScrub(kf.timeMs);
-                      }}
+                    <div
+                      key={track.id}
                       style={{
-                        position: 'absolute',
-                        left: `calc(${pct}% - 5px)`,
-                        top: '50%',
-                        width: 10,
-                        height: 10,
-                        padding: 0,
-                        transform: 'translateY(-50%) rotate(45deg)',
-                        background: '#facc15',
-                        border: '1px solid #09090b',
-                        cursor: 'pointer',
+                        height: rowHeight,
+                        flexShrink: 0,
+                        padding: '0 8px',
+                        borderBottom: '1px solid #1f2430',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        justifyContent: 'center',
+                        boxSizing: 'border-box',
                       }}
-                    />
+                    >
+                      <span style={{ fontSize: 11, fontWeight: 700, color: badgeColor, lineHeight: 1.15 }}>
+                        {track.label}
+                      </span>
+                      <span style={{ fontSize: 9.5, color: '#64748b', lineHeight: 1.15, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {track.subtitle}
+                      </span>
+                    </div>
                   );
                 })}
               </div>
 
-              {/* T1 Title Track */}
-              <div
-                onClick={() => {
-                  setSelectedTrack('title');
-                  setInspectorTab('graphics');
-                }}
-                style={{
-                  height: 26,
-                  borderRadius: 7,
-                  border: '1px solid',
-                  borderColor: selectedTrack === 'title' ? '#2563eb' : '#1f2430',
-                  background: 'rgba(139, 92, 246, 0.14)',
-                  padding: '0 10px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  fontSize: 11,
-                  color: '#ddd6fe',
-                  cursor: 'pointer',
-                }}
-              >
-                T1 · {TITLE_PRESETS[titlePreset].label}: &ldquo;{titleText}&rdquo;
-              </div>
+              {/* Track Lanes Column */}
+              <div style={{ position: 'relative', flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+                {timelineState.tracks.map((track) => {
+                  const rowHeight = track.id === 'V1' ? 40 : track.id === 'A1' ? 38 : 34;
+                  const clipBg =
+                    track.id === 'V2'
+                      ? 'rgba(139, 92, 246, 0.24)'
+                      : track.id === 'V1'
+                        ? 'rgba(37, 99, 235, 0.22)'
+                        : track.id === 'A1'
+                          ? 'rgba(16, 185, 129, 0.16)'
+                          : 'rgba(14, 165, 233, 0.2)';
+                  const clipText =
+                    track.id === 'V2'
+                      ? '#ddd6fe'
+                      : track.id === 'V1'
+                        ? '#bfdbfe'
+                        : track.id === 'A1'
+                          ? '#a7f3d0'
+                          : '#bae6fd';
 
-              {/* C1 Captions Track */}
-              <div
-                onClick={() => {
-                  setSelectedTrack('captions');
-                  setInspectorTab('graphics');
-                }}
-                style={{
-                  height: 26,
-                  borderRadius: 7,
-                  border: '1px solid',
-                  borderColor: selectedTrack === 'captions' ? '#2563eb' : '#1f2430',
-                  background: 'rgba(16, 185, 129, 0.12)',
-                  padding: '0 10px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  fontSize: 11,
-                  color: '#a7f3d0',
-                  cursor: 'pointer',
-                }}
-              >
-                C1 · Captions ({captionCues.length} cues)
-              </div>
+                  return (
+                    <div
+                      key={track.id}
+                      data-track-id={track.id}
+                      style={{
+                        position: 'relative',
+                        height: rowHeight,
+                        flexShrink: 0,
+                        borderBottom: '1px solid #1f2430',
+                        boxSizing: 'border-box',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      {/* Embedded A1 Waveform backdrop */}
+                      {track.id === 'A1' && track.clips.length > 0 && (
+                        <div style={{ position: 'absolute', inset: 0, opacity: 0.45, pointerEvents: 'none' }}>
+                          <WaveformCanvas
+                            waveform={waveform}
+                            playheadFraction={playheadFraction}
+                            height={rowHeight}
+                            color="#34d399"
+                          />
+                        </div>
+                      )}
 
-              {/* A1 Audio Waveform Track */}
-              <div
-                onClick={() => {
-                  setSelectedTrack('audio');
-                  setInspectorTab('audio');
-                }}
-                style={{
-                  borderRadius: 7,
-                  border: '1px solid',
-                  borderColor: selectedTrack === 'audio' ? '#2563eb' : '#1f2430',
-                  overflow: 'hidden',
-                  cursor: 'pointer',
-                }}
-              >
-                <WaveformCanvas
-                  waveform={waveform}
-                  playheadFraction={playheadFraction}
-                  height={38}
-                  color="#38bdf8"
+                      {track.clips.map((clip) => {
+                        const leftPct = durationMs > 0 ? Math.min(100, Math.max(0, (clip.startMs / durationMs) * 100)) : 0;
+                        const widthPct = durationMs > 0 ? Math.min(100 - leftPct, Math.max(4, (clip.durationMs / durationMs) * 100)) : 100;
+                        const isSelected =
+                          selectedClip?.trackId === track.id && selectedClip?.clipId === clip.id;
+
+                        return (
+                          <div
+                            key={clip.id}
+                            data-clip-id={clip.id}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedClip({ trackId: track.id, clipId: clip.id });
+                              if (track.id === 'V2') setInspectorTab('vfx');
+                              else if (track.id === 'A1' || track.id === 'A2') setInspectorTab('audio');
+                            }}
+                            style={{
+                              position: 'absolute',
+                              top: 3,
+                              bottom: 3,
+                              left: `${leftPct}%`,
+                              width: `${widthPct}%`,
+                              borderRadius: 6,
+                              border: '1px solid',
+                              borderColor: isSelected ? '#2563eb' : 'rgba(255, 255, 255, 0.14)',
+                              boxShadow: isSelected ? '0 0 0 1px #2563eb' : undefined,
+                              background: clipBg,
+                              padding: '0 8px',
+                              display: 'flex',
+                              alignItems: 'center',
+                              fontSize: 11,
+                              fontWeight: 600,
+                              color: clipText,
+                              whiteSpace: 'nowrap',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              cursor: 'pointer',
+                              boxSizing: 'border-box',
+                            }}
+                          >
+                            {track.id === 'V1' && clip.id === 'v1-main-1' ? mediaName : clip.name}
+                          </div>
+                        );
+                      })}
+
+                      {/* V1 Keyframe Diamonds */}
+                      {track.id === 'V1' &&
+                        scaleKeyframes.map((kf) => {
+                          const pct =
+                            durationMs > 0 ? Math.min(100, Math.max(0, (kf.timeMs / durationMs) * 100)) : 0;
+                          return (
+                            <button
+                              key={kf.timeMs}
+                              type="button"
+                              title={`Scale keyframe ${kf.value}x @ ${kf.timeMs}ms (${kf.easing ?? 'linear'})`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleScrub(kf.timeMs);
+                              }}
+                              style={{
+                                position: 'absolute',
+                                left: `calc(${pct}% - 5px)`,
+                                top: '50%',
+                                width: 10,
+                                height: 10,
+                                padding: 0,
+                                transform: 'translateY(-50%) rotate(45deg)',
+                                background: '#facc15',
+                                border: '1px solid #09090b',
+                                cursor: 'pointer',
+                                zIndex: 2,
+                              }}
+                            />
+                          );
+                        })}
+                    </div>
+                  );
+                })}
+
+                {/* Global Playhead Line */}
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    bottom: 0,
+                    left: `${playheadFraction * 100}%`,
+                    width: 1.5,
+                    background: '#2563eb',
+                    pointerEvents: 'none',
+                    zIndex: 3,
+                  }}
                 />
               </div>
-
-              {/* Global Playhead Line */}
-              <div
-                style={{
-                  position: 'absolute',
-                  top: 0,
-                  bottom: 0,
-                  left: `${playheadFraction * 100}%`,
-                  width: 1.5,
-                  background: '#2563eb',
-                  pointerEvents: 'none',
-                }}
-              />
             </div>
           </section>
         </div>

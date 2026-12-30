@@ -29,3 +29,30 @@ export interface Transform {
   opacity: number;
   keyframes?: TransformKeyframes;
 }
+
+export type TrackId = 'V2' | 'V1' | 'A1' | 'A2';
+
+export type TrackKind = 'video' | 'audio';
+
+export interface TimelineClip {
+  id: string;
+  trackId: TrackId;
+  name: string;
+  startMs: TimeMs;
+  durationMs: TimeMs;
+  sourceOffsetMs?: TimeMs;
+}
+
+export interface TimelineTrack {
+  id: TrackId;
+  label: string;
+  subtitle: string;
+  kind: TrackKind;
+  muted?: boolean;
+  locked?: boolean;
+  clips: TimelineClip[];
+}
+
+export interface TimelineState {
+  tracks: TimelineTrack[];
+}
