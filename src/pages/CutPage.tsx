@@ -2931,9 +2931,12 @@ export default function CutPage() {
 
   const handleDeleteSelected = useCallback(
     (forceRipple = false) => {
-      if (selectedKeys.length === 0) return;
+      if (selectedKeys.length === 0) {
+        showCutToast('Select a clip on the timeline to delete.');
+        return;
+      }
       const shouldRipple = forceRipple || magneticRipple;
-      pushHistory(currentSnapshot());
+      const snapshotBefore = currentSnapshot();
 
       if (shouldRipple) {
         const plan = computeRippleDeletePlan({
@@ -2951,6 +2954,7 @@ export default function CutPage() {
           showCutToast('Unlock track before ripple deleting.');
           return;
         }
+        pushHistory(snapshotBefore);
         setV1Clips(plan.v1Clips);
         setV2Clips(plan.v2Clips);
         setA1Clips(plan.a1Clips);
@@ -2967,22 +2971,27 @@ export default function CutPage() {
       }
 
       const toRemove = new Set(selectedKeys);
-      const isLocked = (lane: string) => Boolean(lockedTracks?.[lane]);
+      const isLocked = (defaultTrack: TrackId, lane?: string) =>
+        Boolean(lockedTracks?.[defaultTrack] || (lane && lockedTracks?.[lane]));
+      const matchesRemoval = (defaultTrack: TrackId, id: string, lane?: string) =>
+        toRemove.has(clipKey(defaultTrack, id)) || (lane ? toRemove.has(`${lane}:${id}`) : false);
+
       const brokenGroups = new Set<string>();
       for (const c of v1Clips ?? []) {
-        if (c.linkedGroupId && !isLocked(c.lane ?? 'V1') && toRemove.has(clipKey('V1', c.id))) {
+        if (c.linkedGroupId && !isLocked('V1', c.lane) && matchesRemoval('V1', c.id, c.lane)) {
           brokenGroups.add(c.linkedGroupId);
         }
       }
       for (const c of a1Clips ?? []) {
-        if (c.linkedGroupId && !isLocked(c.lane ?? 'A1') && toRemove.has(clipKey('A1', c.id))) {
+        if (c.linkedGroupId && !isLocked('A1', c.lane) && matchesRemoval('A1', c.id, c.lane)) {
           brokenGroups.add(c.linkedGroupId);
         }
       }
 
+      pushHistory(snapshotBefore);
       setV1Clips((prev) =>
         (prev ?? [])
-          .filter((c) => isLocked(c.lane ?? 'V1') || !toRemove.has(clipKey('V1', c.id)))
+          .filter((c) => isLocked('V1', c.lane) || !matchesRemoval('V1', c.id, c.lane))
           .map((c) =>
             c.linkedGroupId && brokenGroups.has(c.linkedGroupId)
               ? { ...c, linkedGroupId: undefined }
@@ -2990,11 +2999,11 @@ export default function CutPage() {
           ),
       );
       setV2Clips((prev) =>
-        (prev ?? []).filter((c) => isLocked(c.lane ?? 'V2') || !toRemove.has(clipKey('V2', c.id))),
+        (prev ?? []).filter((c) => isLocked('V2', c.lane) || !matchesRemoval('V2', c.id, c.lane)),
       );
       setA1Clips((prev) =>
         (prev ?? [])
-          .filter((c) => isLocked(c.lane ?? 'A1') || !toRemove.has(clipKey('A1', c.id)))
+          .filter((c) => isLocked('A1', c.lane) || !matchesRemoval('A1', c.id, c.lane))
           .map((c) =>
             c.linkedGroupId && brokenGroups.has(c.linkedGroupId)
               ? { ...c, linkedGroupId: undefined }
@@ -3002,14 +3011,14 @@ export default function CutPage() {
           ),
       );
       setA2Clips((prev) =>
-        (prev ?? []).filter((c) => isLocked(c.lane ?? 'A2') || !toRemove.has(clipKey('A2', c.id))),
+        (prev ?? []).filter((c) => isLocked('A2', c.lane) || !matchesRemoval('A2', c.id, c.lane)),
       );
       patchPersisted({
         t1Clips: (t1Clips ?? []).filter(
-          (c) => isLocked(c.lane ?? 'T1') || !toRemove.has(clipKey('T1', c.id)),
+          (c) => isLocked('T1', c.lane) || !matchesRemoval('T1', c.id, c.lane),
         ),
         o1Clips: (o1Clips ?? []).filter(
-          (c) => isLocked(c.lane ?? 'O1') || !toRemove.has(clipKey('O1', c.id)),
+          (c) => isLocked('O1', c.lane) || !matchesRemoval('O1', c.id, c.lane),
         ),
       });
       setSelectedKeys([]);

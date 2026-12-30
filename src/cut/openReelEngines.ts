@@ -433,18 +433,29 @@ export function computeRippleDeletePlan(input: RippleDeleteInput): RippleDeleteO
 
   // Collect linkedGroupIds of any selected unlocked clips so linked V/A pairs delete cleanly together
   const linkedGroups = new Set<string>();
-  const collectGroup = (track: LaneId, id: string, group?: string) => {
-    if (lockedTracks[track]) return;
-    if (keySet.has(`${track}:${id}`) && group) linkedGroups.add(group);
-  };
-  input.v1Clips.forEach((c) => collectGroup(c.lane ?? 'V1', c.id, c.linkedGroupId));
-  input.v2Clips.forEach((c) => collectGroup(c.lane ?? 'V2', c.id, c.linkedGroupId));
-  input.a1Clips.forEach((c) => collectGroup(c.lane ?? 'A1', c.id, c.linkedGroupId));
-  input.a2Clips.forEach((c) => collectGroup(c.lane ?? 'A2', c.id, c.linkedGroupId));
+  const isLockedLane = (defaultLane: LaneId, lane: LaneId): boolean =>
+    Boolean(lockedTracks[lane] || lockedTracks[defaultLane]);
 
-  const isClipDoomed = (track: LaneId, id: string, group?: string): boolean => {
-    if (lockedTracks[track]) return false;
-    return keySet.has(`${track}:${id}`) || Boolean(group && linkedGroups.has(group));
+  const matchesSelection = (defaultLane: LaneId, lane: LaneId, id: string): boolean =>
+    keySet.has(`${defaultLane}:${id}`) || keySet.has(`${lane}:${id}`);
+
+  const collectGroup = (defaultLane: LaneId, lane: LaneId, id: string, group?: string) => {
+    if (isLockedLane(defaultLane, lane)) return;
+    if (matchesSelection(defaultLane, lane, id) && group) linkedGroups.add(group);
+  };
+  input.v1Clips.forEach((c) => collectGroup('V1', c.lane ?? 'V1', c.id, c.linkedGroupId));
+  input.v2Clips.forEach((c) => collectGroup('V2', c.lane ?? 'V2', c.id, c.linkedGroupId));
+  input.a1Clips.forEach((c) => collectGroup('A1', c.lane ?? 'A1', c.id, c.linkedGroupId));
+  input.a2Clips.forEach((c) => collectGroup('A2', c.lane ?? 'A2', c.id, c.linkedGroupId));
+
+  const isClipDoomed = (
+    defaultLane: LaneId,
+    lane: LaneId,
+    id: string,
+    group?: string,
+  ): boolean => {
+    if (isLockedLane(defaultLane, lane)) return false;
+    return matchesSelection(defaultLane, lane, id) || Boolean(group && linkedGroups.has(group));
   };
 
   const deletedSpans: { start: number; end: number }[] = [];
@@ -457,7 +468,7 @@ export function computeRippleDeletePlan(input: RippleDeleteInput): RippleDeleteO
     const kept: T[] = [];
     for (const c of list) {
       const lane = c.lane ?? defaultLane;
-      if (isClipDoomed(lane, c.id, c.linkedGroupId)) {
+      if (isClipDoomed(defaultLane, lane, c.id, c.linkedGroupId)) {
         deletedSpans.push({ start: c.start, end: c.start + c.duration });
         removedCount += 1;
       } else {

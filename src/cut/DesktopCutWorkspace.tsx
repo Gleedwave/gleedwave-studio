@@ -1221,10 +1221,16 @@ export function DesktopCutWorkspace({
                       type="button"
                       className={`cut-desk-clip-card ${isActive ? 'active' : ''}`}
                       onClick={() => {
-                        const existing = v1Clips.find((c) => c.mediaId === asset.id);
-                        if (existing) {
-                          onSelectKeys([clipKey('V1', existing.id)]);
-                          onSetPlayhead(Number((existing.start + 0.05).toFixed(2)));
+                        const existingV1 = v1Clips.find((c) => c.mediaId === asset.id);
+                        const existingV2 = !existingV1
+                          ? v2Clips.find((c) => c.mediaId === asset.id)
+                          : undefined;
+                        if (existingV1) {
+                          onSelectKeys([clipKey('V1', existingV1.id)]);
+                          onSetPlayhead(Number((existingV1.start + 0.05).toFixed(2)));
+                        } else if (existingV2) {
+                          onSelectKeys([clipKey('V2', existingV2.id)]);
+                          onSetPlayhead(Number((existingV2.start + 0.05).toFixed(2)));
                         } else {
                           onAddAssetToTimeline(asset, asset.kind === 'audio' ? 'A1' : 'V1');
                         }

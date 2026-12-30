@@ -1008,6 +1008,7 @@
 
 .cut-desk-tl-ruler-head {
   height: 22px;
+  flex-shrink: 0;
   border-bottom: 1px solid var(--desk-border);
   display: flex;
   align-items: center;
@@ -1025,6 +1026,7 @@
   padding: 0 8px;
   border-bottom: 1px solid var(--desk-border);
   gap: 4px;
+  flex-shrink: 0;
 }
 
 .cut-desk-tl-track-head.v2 {
