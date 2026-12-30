@@ -101,6 +101,8 @@ import {
   type LibraryViewMode,
   type LocalMaskAdjustments,
   type LocalMaskKind,
+  DEFAULT_LENS_BLUR,
+  type LensBlurState,
   type ObjectRemovalMode,
   type PhotoLayer,
   type PhotoLocalMask,
@@ -183,6 +185,13 @@ export interface DesktopPhotoWorkspaceProps {
   smartSelectBusy?: boolean;
   onClearSmartSelect?: () => void;
   onConfirmSmartSelectRemoval?: () => void;
+  lensBlur?: LensBlurState;
+  lensBlurStatus?: string | null;
+  lensBlurBusy?: boolean;
+  onToggleLensBlur?: (enabled: boolean) => void;
+  onUpdateLensBlur?: (patch: Partial<LensBlurState>) => void;
+  onApplyLensBlur?: () => void;
+  onResetLensBlur?: () => void;
   brushSettings: RetouchBrushSettings;
   onUpdateBrushSettings: (patch: Partial<RetouchBrushSettings>) => void;
   cropRect: CropRect | null;
@@ -419,6 +428,13 @@ export function DesktopPhotoWorkspace({
   smartSelectBusy = false,
   onClearSmartSelect,
   onConfirmSmartSelectRemoval,
+  lensBlur = DEFAULT_LENS_BLUR,
+  lensBlurStatus = null,
+  lensBlurBusy = false,
+  onToggleLensBlur,
+  onUpdateLensBlur,
+  onApplyLensBlur,
+  onResetLensBlur,
   brushSettings,
   onUpdateBrushSettings,
   cropRect,
@@ -2294,6 +2310,143 @@ export function DesktopPhotoWorkspace({
                       )}
                     </div>
                   </div>
+
+                  {/* 6. AI Lens Blur (Depth Anything V2) Card */}
+                  {onToggleLensBlur && (
+                    <div className="dp-card" data-testid="desktop-lens-blur-card">
+                      <div className="dp-card-head">
+                        <span className="dp-card-title">AI Lens Blur</span>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={lensBlur.enabled}
+                          disabled={!targetImageLayer || lensBlurBusy}
+                          className={`dp-switch ${lensBlur.enabled ? 'on' : ''}`}
+                          onClick={() => onToggleLensBlur(!lensBlur.enabled)}
+                          aria-label="Toggle AI Lens Blur"
+                        />
+                      </div>
+                      {(lensBlur.enabled || lensBlurStatus) && (
+                        <div className="dp-card-body">
+                          {lensBlurStatus && (
+                            <div
+                              className="dp-slider-head"
+                              role="status"
+                              aria-live="polite"
+                              style={{ marginBottom: 4 }}
+                            >
+                              <span className="dp-slider-label">{lensBlurStatus}</span>
+                            </div>
+                          )}
+                          <div className="dp-slider-row">
+                            <div className="dp-slider-head">
+                              <span className="dp-slider-label">Blur</span>
+                              <span className="dp-slider-val mono">
+                                {Math.round(lensBlur.blurStrength)}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={100}
+                              value={lensBlur.blurStrength}
+                              disabled={lensBlurBusy}
+                              onChange={(e) =>
+                                onUpdateLensBlur?.({ blurStrength: Number(e.target.value) })
+                              }
+                              className="dp-range"
+                              style={
+                                {
+                                  '--dp-pct': `${lensBlur.blurStrength}%`,
+                                } as React.CSSProperties
+                              }
+                            />
+                          </div>
+                          <div className="dp-slider-row">
+                            <div className="dp-slider-head">
+                              <span className="dp-slider-label">Focus</span>
+                              <span className="dp-slider-val mono">
+                                {Math.round(lensBlur.focusDistance)}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={100}
+                              value={lensBlur.focusDistance}
+                              disabled={lensBlurBusy}
+                              onChange={(e) =>
+                                onUpdateLensBlur?.({ focusDistance: Number(e.target.value) })
+                              }
+                              className="dp-range"
+                              style={
+                                {
+                                  '--dp-pct': `${lensBlur.focusDistance}%`,
+                                } as React.CSSProperties
+                              }
+                            />
+                          </div>
+                          <div className="dp-slider-row">
+                            <div className="dp-slider-head">
+                              <span className="dp-slider-label">Range</span>
+                              <span className="dp-slider-val mono">
+                                {Math.round(lensBlur.focusRange)}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={100}
+                              value={lensBlur.focusRange}
+                              disabled={lensBlurBusy}
+                              onChange={(e) =>
+                                onUpdateLensBlur?.({ focusRange: Number(e.target.value) })
+                              }
+                              className="dp-range"
+                              style={
+                                {
+                                  '--dp-pct': `${lensBlur.focusRange}%`,
+                                } as React.CSSProperties
+                              }
+                            />
+                          </div>
+                          <div className="dp-pill-group full">
+                            <button
+                              type="button"
+                              className={`dp-pill-btn ${activeTool === 'lens-focus-picker' ? 'active' : ''}`}
+                              disabled={lensBlurBusy}
+                              onClick={() =>
+                                onSelectTool(
+                                  activeTool === 'lens-focus-picker'
+                                    ? 'select'
+                                    : 'lens-focus-picker',
+                                )
+                              }
+                              title="Click subject on canvas to set focus plane"
+                            >
+                              <MousePointerClick size={11} /> Pick Focus
+                            </button>
+                            <button
+                              type="button"
+                              className="dp-pill-btn"
+                              disabled={lensBlurBusy}
+                              onClick={onResetLensBlur}
+                            >
+                              <RotateCcw size={11} /> Reset
+                            </button>
+                            <button
+                              type="button"
+                              className="dp-pill-btn active"
+                              disabled={lensBlurBusy}
+                              onClick={onApplyLensBlur}
+                            >
+                              <Check size={11} /> Apply
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {/* Quick Actions */}
                   <div className="dp-quick-actions-row">

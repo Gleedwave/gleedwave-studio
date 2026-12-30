@@ -128,6 +128,8 @@ interface KonvaStageProps {
   onRefineSmartSelectMask?: (layerId: string, nextMaskCanvas: HTMLCanvasElement) => void;
   onClearSmartSelect?: () => void;
   onConfirmSmartSelectRemoval?: () => void;
+  lensBlurPreview?: { layerId: string; canvas: HTMLCanvasElement; tick: number } | null;
+  onPickLensFocusPoint?: (normalizedX: number, normalizedY: number) => void;
   brushSettings: RetouchBrushSettings;
   cloneSourcePickMode: boolean;
   onCloneSourcePicked: () => void;
@@ -667,6 +669,8 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
     onRefineSmartSelectMask,
     onClearSmartSelect,
     onConfirmSmartSelectRemoval,
+    lensBlurPreview = null,
+    onPickLensFocusPoint,
     brushSettings,
     cloneSourcePickMode,
     onCloneSourcePicked,
@@ -1309,6 +1313,13 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
         return;
       }
 
+      if (activeTool === 'lens-focus-picker' && onPickLensFocusPoint) {
+        const nx = Math.max(0, Math.min(1, pt.x / Math.max(1, workCanvas.width)));
+        const ny = Math.max(0, Math.min(1, pt.y / Math.max(1, workCanvas.height)));
+        onPickLensFocusPoint(nx, ny);
+        return;
+      }
+
       if (activeTool === 'spot-heal' && objectRemovalMode === 'click') {
         const nx = Math.max(0, Math.min(1, pt.x / Math.max(1, workCanvas.width)));
         const ny = Math.max(0, Math.min(1, pt.y / Math.max(1, workCanvas.height)));
@@ -1408,6 +1419,7 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
       onSampleWhiteBalance,
       onSampleMaskColor,
       onCommitLayerMask,
+      onPickLensFocusPoint,
     ],
   );
 
@@ -1638,7 +1650,8 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
       activeTool === 'mask-color-picker' ||
       activeTool === 'layer-mask-brush' ||
       activeTool === 'layer-mask-eraser' ||
-      activeTool === 'skin-smooth-brush');
+      activeTool === 'skin-smooth-brush' ||
+      activeTool === 'lens-focus-picker');
 
   const clearHoldBefore = useCallback(() => {
     if (holdTimerRef.current !== null) {
@@ -2041,7 +2054,11 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
                 isEditingText={editingTextId === layer.id}
                 isSelectTool={isSelectTool}
                 liveRetouchCanvas={
-                  liveRetouchState?.layerId === layer.id ? liveRetouchState.canvas : null
+                  liveRetouchState?.layerId === layer.id
+                    ? liveRetouchState.canvas
+                    : lensBlurPreview?.layerId === layer.id
+                      ? lensBlurPreview.canvas
+                      : null
                 }
                 straightenDeg={
                   targetImageLayer?.id === layer.id ? straightenPreviewDeg : 0

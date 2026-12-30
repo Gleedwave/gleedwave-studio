@@ -43,6 +43,7 @@ import {
   DEFAULT_ADJUSTMENTS,
   DEFAULT_BACKGROUND_GRADIENT,
   DEFAULT_DOCUMENT_BORDER,
+  DEFAULT_LENS_BLUR,
   DEFAULT_LOCAL_MASK_ADJUSTMENTS,
   DEFAULT_RETOUCH_SETTINGS,
   DEFAULT_SKIN_SMOOTH,
@@ -63,6 +64,7 @@ import {
   type FrameMaskKind,
   type ImageLayer,
   type LayerMaskData,
+  type LensBlurState,
   type LibraryCollection,
   type LibraryViewMode,
   type LocalMaskAdjustments,
@@ -564,10 +566,62 @@ export default function PhotoPage() {
     return lamaSessionState.loadPromise;
   }, [lamaSessionState]);
 
+  // AI Lens Blur (Depth Anything V2 Small) state & lazy loader
+  const [lensBlur, setLensBlur] = useState<LensBlurState>(DEFAULT_LENS_BLUR);
+  const [lensBlurStatus, setLensBlurStatus] = useState<string | null>(null);
+  const [lensBlurBusy, setLensBlurBusy] = useState(false);
+  const [lensBlurPreview, setLensBlurPreview] = useState<{
+    layerId: string;
+    canvas: HTMLCanvasElement;
+    tick: number;
+  } | null>(null);
+  const [depthSessionState] = useState(() => ({
+    loaded: false,
+    mod: null as typeof import('../features/photo/depthWebClient') | null,
+    loadPromise: null as Promise<typeof import('../features/photo/depthWebClient')> | null,
+    renderer: null as typeof import('../features/photo/lensBlurRenderer') | null,
+    rendererPromise: null as Promise<typeof import('../features/photo/lensBlurRenderer')> | null,
+  }));
+  const depthAbortRef = useRef<AbortController | null>(null);
+  const lensBlurSourceCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lensBlurLayerIdRef = useRef<string | null>(null);
+  const lensBlurDepthRef = useRef<{
+    depth: Float32Array;
+    width: number;
+    height: number;
+    imageKey: string;
+  } | null>(null);
+
+  const loadDepthClient = useCallback(async () => {
+    if (depthSessionState.mod) return depthSessionState.mod;
+    if (!depthSessionState.loadPromise) {
+      depthSessionState.loaded = true;
+      depthSessionState.loadPromise = import('../features/photo/depthWebClient').then((mod) => {
+        depthSessionState.mod = mod;
+        return mod;
+      });
+    }
+    return depthSessionState.loadPromise;
+  }, [depthSessionState]);
+
+  const loadLensBlurRenderer = useCallback(async () => {
+    if (depthSessionState.renderer) return depthSessionState.renderer;
+    if (!depthSessionState.rendererPromise) {
+      depthSessionState.rendererPromise = import('../features/photo/lensBlurRenderer').then(
+        (mod) => {
+          depthSessionState.renderer = mod;
+          return mod;
+        },
+      );
+    }
+    return depthSessionState.rendererPromise;
+  }, [depthSessionState]);
+
   useEffect(() => {
     return () => {
       samAbortRef.current?.abort();
       lamaAbortRef.current?.abort();
+      depthAbortRef.current?.abort();
       if (samSessionState.mod) {
         samSessionState.mod.disposeSamWorker();
       } else if (samSessionState.loaded && samSessionState.loadPromise) {
@@ -578,8 +632,13 @@ export default function PhotoPage() {
       } else if (lamaSessionState.loaded && lamaSessionState.loadPromise) {
         void lamaSessionState.loadPromise.then((mod) => mod.disposeLamaWorker());
       }
+      if (depthSessionState.mod) {
+        depthSessionState.mod.disposeDepthWorker();
+      } else if (depthSessionState.loaded && depthSessionState.loadPromise) {
+        void depthSessionState.loadPromise.then((mod) => mod.disposeDepthWorker());
+      }
     };
-  }, [samSessionState, lamaSessionState]);
+  }, [samSessionState, lamaSessionState, depthSessionState]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -1424,6 +1483,223 @@ export default function PhotoPage() {
     smartSelectMaskCanvas,
     state.layers,
   ]);
+
+  // Reset active Lens Blur preview when switching photos or layers
+  useEffect(() => {
+    depthAbortRef.current?.abort();
+    depthAbortRef.current = null;
+    lensBlurSourceCanvasRef.current = null;
+    lensBlurLayerIdRef.current = null;
+    lensBlurDepthRef.current = null;
+    setLensBlurPreview(null);
+    setLensBlurStatus(null);
+    setLensBlurBusy(false);
+    setLensBlur((cur) => (cur.enabled ? { ...cur, enabled: false } : cur));
+  }, [activePhotoId, targetImageLayer?.id]);
+
+  const renderLensBlurPreviewFromCache = useCallback(
+    (nextCfg: LensBlurState) => {
+      const sourceCanvas = lensBlurSourceCanvasRef.current;
+      const depthMap = lensBlurDepthRef.current;
+      const layerId = lensBlurLayerIdRef.current;
+      const renderer = depthSessionState.renderer;
+      if (!nextCfg.enabled || !sourceCanvas || !depthMap || !layerId || !renderer) {
+        setLensBlurPreview(null);
+        return;
+      }
+      const previewCanvas = renderer.renderLensBlurCanvas(
+        sourceCanvas,
+        depthMap,
+        {
+          blurStrength: nextCfg.blurStrength,
+          focusDistance: nextCfg.focusDistance,
+          focusRange: nextCfg.focusRange,
+        },
+        { maxDimension: 1080 },
+      );
+      setLensBlurPreview({ layerId, canvas: previewCanvas, tick: Date.now() });
+    },
+    [depthSessionState],
+  );
+
+  const handleToggleLensBlur = useCallback(
+    async (enabled: boolean) => {
+      if (!enabled) {
+        depthAbortRef.current?.abort();
+        depthAbortRef.current = null;
+        setLensBlur((cur) => ({ ...cur, enabled: false }));
+        setLensBlurPreview(null);
+        setLensBlurStatus(null);
+        setLensBlurBusy(false);
+        setActiveTool((cur) => (cur === 'lens-focus-picker' ? 'select' : cur));
+        return;
+      }
+      if (!targetImageLayer) return;
+
+      depthAbortRef.current?.abort();
+      const controller = new AbortController();
+      depthAbortRef.current = controller;
+
+      const nextCfg: LensBlurState = { ...lensBlur, enabled: true };
+      setLensBlur(nextCfg);
+      setLensBlurBusy(true);
+      setLensBlurStatus(
+        depthSessionState.loaded ? 'Analyzing depth...' : 'Preparing lens blur (one-time)...',
+      );
+
+      try {
+        const [depthClient, renderer, img] = await Promise.all([
+          loadDepthClient(),
+          loadLensBlurRenderer(),
+          loadHtmlImage(targetImageLayer.src),
+        ]);
+        if (controller.signal.aborted) return;
+
+        const srcCanvas = document.createElement('canvas');
+        srcCanvas.width = img.naturalWidth || img.width || targetImageLayer.naturalWidth || 1;
+        srcCanvas.height = img.naturalHeight || img.height || targetImageLayer.naturalHeight || 1;
+        const sctx = srcCanvas.getContext('2d');
+        if (!sctx) throw new Error('Canvas 2D context unavailable for Lens Blur.');
+        sctx.drawImage(img, 0, 0, srcCanvas.width, srcCanvas.height);
+
+        const srcSig = `${targetImageLayer.src.length}:${targetImageLayer.src.slice(0, 48)}:${targetImageLayer.src.slice(-48)}`;
+        const imageKey = `${targetImageLayer.id}:${srcSig}`;
+
+        let depthRes: { depth: Float32Array; width: number; height: number; backend: string };
+        try {
+          const est = await depthClient.estimateDepthMap(
+            srcCanvas,
+            imageKey,
+            (p) => {
+              if (controller.signal.aborted) return;
+              setLensBlurStatus(p.message);
+              if (p.backend) {
+                setActiveAiBackend(`Depth V2 · ${p.backend.toUpperCase()}`);
+              }
+            },
+            { signal: controller.signal },
+          );
+          if (controller.signal.aborted) return;
+          depthRes = est;
+          setLensBlurStatus(null);
+        } catch (depthErr) {
+          if (depthErr instanceof Error && depthErr.name === 'AbortError') return;
+          console.warn('Depth Anything V2 unavailable, falling back to radial depth:', depthErr);
+          depthRes = depthClient.buildFallbackRadialDepthMap(srcCanvas.width, srcCanvas.height);
+          setLensBlurStatus('Depth AI offline — radial bokeh');
+        }
+
+        lensBlurSourceCanvasRef.current = srcCanvas;
+        lensBlurLayerIdRef.current = targetImageLayer.id;
+        lensBlurDepthRef.current = {
+          depth: depthRes.depth,
+          width: depthRes.width,
+          height: depthRes.height,
+          imageKey,
+        };
+
+        const previewCanvas = renderer.renderLensBlurCanvas(
+          srcCanvas,
+          depthRes,
+          {
+            blurStrength: nextCfg.blurStrength,
+            focusDistance: nextCfg.focusDistance,
+            focusRange: nextCfg.focusRange,
+          },
+          { maxDimension: 1080 },
+        );
+        setLensBlurPreview({
+          layerId: targetImageLayer.id,
+          canvas: previewCanvas,
+          tick: Date.now(),
+        });
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+        console.error('Lens Blur failed:', err);
+        setLensBlur((cur) => ({ ...cur, enabled: false }));
+        setLensBlurStatus(null);
+        showToast(err instanceof Error ? err.message : 'Lens Blur failed.');
+      } finally {
+        if (!controller.signal.aborted) {
+          setLensBlurBusy(false);
+        }
+      }
+    },
+    [
+      depthSessionState.loaded,
+      lensBlur,
+      loadDepthClient,
+      loadLensBlurRenderer,
+      showToast,
+      targetImageLayer,
+    ],
+  );
+
+  const handleUpdateLensBlur = useCallback(
+    (patch: Partial<LensBlurState>) => {
+      setLensBlur((cur) => {
+        const next = { ...cur, ...patch };
+        if (next.enabled) {
+          renderLensBlurPreviewFromCache(next);
+        }
+        return next;
+      });
+    },
+    [renderLensBlurPreviewFromCache],
+  );
+
+  const handlePickLensFocusPoint = useCallback(
+    (nx: number, ny: number) => {
+      const depthMap = lensBlurDepthRef.current;
+      const depthClient = depthSessionState.mod;
+      if (!depthMap || !depthClient) return;
+      const sampledFocus = depthClient.sampleFocusDistanceAtPoint(depthMap, nx, ny);
+      setLensBlur((cur) => {
+        const next: LensBlurState = {
+          ...cur,
+          enabled: true,
+          focusDistance: sampledFocus,
+          focusPoint: { x: nx, y: ny },
+        };
+        renderLensBlurPreviewFromCache(next);
+        return next;
+      });
+      setActiveTool('select');
+    },
+    [depthSessionState, renderLensBlurPreviewFromCache],
+  );
+
+  const handleApplyLensBlur = useCallback(() => {
+    const sourceCanvas = lensBlurSourceCanvasRef.current;
+    const depthMap = lensBlurDepthRef.current;
+    const layerId = lensBlurLayerIdRef.current;
+    const renderer = depthSessionState.renderer;
+    if (!sourceCanvas || !depthMap || !layerId || !renderer) return;
+
+    const fullResCanvas = renderer.renderLensBlurCanvas(sourceCanvas, depthMap, {
+      blurStrength: lensBlur.blurStrength,
+      focusDistance: lensBlur.focusDistance,
+      focusRange: lensBlur.focusRange,
+    });
+    const dataUrl = fullResCanvas.toDataURL('image/png');
+    handleUpdateLayer(layerId, { src: dataUrl }, true);
+    lensBlurSourceCanvasRef.current = null;
+    lensBlurLayerIdRef.current = null;
+    lensBlurDepthRef.current = null;
+    setLensBlurPreview(null);
+    setLensBlurStatus(null);
+    setLensBlur((cur) => ({ ...cur, enabled: false, focusPoint: null }));
+    setActiveTool((cur) => (cur === 'lens-focus-picker' ? 'select' : cur));
+    showToast('Lens Blur applied.');
+  }, [depthSessionState, handleUpdateLayer, lensBlur, showToast]);
+
+  const handleResetLensBlur = useCallback(() => {
+    const resetCfg: LensBlurState = { ...DEFAULT_LENS_BLUR, enabled: lensBlur.enabled };
+    setLensBlur(resetCfg);
+    if (resetCfg.enabled) {
+      renderLensBlurPreviewFromCache(resetCfg);
+    }
+  }, [lensBlur.enabled, renderLensBlurPreviewFromCache]);
 
   const handleRemoveBackground = useCallback(async () => {
     if (!targetImageLayer) return;
@@ -3494,6 +3770,8 @@ export default function PhotoPage() {
       onRefineSmartSelectMask={handleRefineSmartSelectMask}
       onClearSmartSelect={handleClearSmartSelect}
       onConfirmSmartSelectRemoval={() => void handleConfirmSmartSelectRemoval()}
+      lensBlurPreview={lensBlurPreview}
+      onPickLensFocusPoint={handlePickLensFocusPoint}
       brushSettings={brushSettings}
       cloneSourcePickMode={cloneSourcePickMode}
       onCloneSourcePicked={() => {
@@ -3626,6 +3904,13 @@ export default function PhotoPage() {
           smartSelectBusy={smartSelectBusy}
           onClearSmartSelect={handleClearSmartSelect}
           onConfirmSmartSelectRemoval={() => void handleConfirmSmartSelectRemoval()}
+          lensBlur={lensBlur}
+          lensBlurStatus={lensBlurStatus}
+          lensBlurBusy={lensBlurBusy}
+          onToggleLensBlur={(enabled) => void handleToggleLensBlur(enabled)}
+          onUpdateLensBlur={handleUpdateLensBlur}
+          onApplyLensBlur={handleApplyLensBlur}
+          onResetLensBlur={handleResetLensBlur}
           brushSettings={brushSettings}
           cloneSourcePickMode={cloneSourcePickMode}
           bgRemovalStatus={bgRemovalStatus}
@@ -3782,6 +4067,13 @@ export default function PhotoPage() {
           smartSelectBusy={smartSelectBusy}
           onClearSmartSelect={handleClearSmartSelect}
           onConfirmSmartSelectRemoval={() => void handleConfirmSmartSelectRemoval()}
+          lensBlur={lensBlur}
+          lensBlurStatus={lensBlurStatus}
+          lensBlurBusy={lensBlurBusy}
+          onToggleLensBlur={(enabled) => void handleToggleLensBlur(enabled)}
+          onUpdateLensBlur={handleUpdateLensBlur}
+          onApplyLensBlur={handleApplyLensBlur}
+          onResetLensBlur={handleResetLensBlur}
           brushSettings={brushSettings}
           onUpdateBrushSettings={(patch) =>
             setBrushSettings((prev) => ({ ...prev, ...patch }))

@@ -27,7 +27,8 @@ export type RetouchTool =
   | 'mask-color-picker'
   | 'layer-mask-brush'
   | 'layer-mask-eraser'
-  | 'skin-smooth-brush';
+  | 'skin-smooth-brush'
+  | 'lens-focus-picker';
 
 export type ObjectRemovalMode = 'brush' | 'click';
 
@@ -36,6 +37,22 @@ export interface SmartSelectPoint {
   y: number;
   label: 1 | 0;
 }
+
+export interface LensBlurState {
+  enabled: boolean;
+  blurStrength: number; // 0..100
+  focusDistance: number; // 0..100 (0 = far, 100 = near)
+  focusRange: number; // 0..100
+  focusPoint: { x: number; y: number } | null;
+}
+
+export const DEFAULT_LENS_BLUR: LensBlurState = {
+  enabled: false,
+  blurStrength: 45,
+  focusDistance: 75,
+  focusRange: 28,
+  focusPoint: null,
+};
 
 export interface RetouchBrushSettings {
   size: number; // 2..200 px

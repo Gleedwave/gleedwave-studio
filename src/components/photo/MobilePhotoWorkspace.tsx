@@ -67,6 +67,8 @@ import {
   type LayerMaskData,
   type LocalMaskAdjustments,
   type LocalMaskKind,
+  DEFAULT_LENS_BLUR,
+  type LensBlurState,
   type ObjectRemovalMode,
   type PhotoLayer,
   type PhotoLocalMask,
@@ -256,6 +258,13 @@ export interface MobilePhotoWorkspaceProps {
   smartSelectBusy?: boolean;
   onClearSmartSelect?: () => void;
   onConfirmSmartSelectRemoval?: () => void;
+  lensBlur?: LensBlurState;
+  lensBlurStatus?: string | null;
+  lensBlurBusy?: boolean;
+  onToggleLensBlur?: (enabled: boolean) => void;
+  onUpdateLensBlur?: (patch: Partial<LensBlurState>) => void;
+  onApplyLensBlur?: () => void;
+  onResetLensBlur?: () => void;
   onUpdateBrushSettings: (patch: Partial<RetouchBrushSettings>) => void;
   onRequestCloneSourcePick: () => void;
   onUpdateSkinSmooth: (patch: Partial<SkinSmoothConfig>, recordHistory?: boolean) => void;
@@ -352,6 +361,13 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
     smartSelectBusy = false,
     onClearSmartSelect,
     onConfirmSmartSelectRemoval,
+    lensBlur = DEFAULT_LENS_BLUR,
+    lensBlurStatus = null,
+    lensBlurBusy = false,
+    onToggleLensBlur,
+    onUpdateLensBlur,
+    onApplyLensBlur,
+    onResetLensBlur,
     onUpdateBrushSettings,
     onRequestCloneSourcePick,
     onUpdateSkinSmooth,
@@ -388,7 +404,10 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
   // Per-category active sub-tools
   const [lightSub, setLightSub] = useState<string>('exposure');
   const [colorSub, setColorSub] = useState<string>('temperature');
-  const [effectsMode, setEffectsMode] = useState<'standard' | 'creative'>('standard');
+  const [effectsMode, setEffectsMode] = useState<'standard' | 'creative' | 'lens-blur'>('standard');
+  const [lensBlurParam, setLensBlurParam] = useState<
+    'blurStrength' | 'focusDistance' | 'focusRange'
+  >('blurStrength');
   const [effectsSub, setEffectsSub] = useState<string>('texture');
   const [creativeSub, setCreativeSub] = useState<string>('blur');
   const [detailSub, setDetailSub] = useState<string>('sharpen');
@@ -956,6 +975,130 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
     }
 
     if (activeCategory === 'effects') {
+      if (effectsMode === 'lens-blur') {
+        const paramLabel =
+          lensBlurParam === 'blurStrength'
+            ? 'Blur'
+            : lensBlurParam === 'focusDistance'
+              ? 'Focus'
+              : 'Range';
+        const paramValue =
+          lensBlurParam === 'blurStrength'
+            ? lensBlur.blurStrength
+            : lensBlurParam === 'focusDistance'
+              ? lensBlur.focusDistance
+              : lensBlur.focusRange;
+        const paramDefault =
+          lensBlurParam === 'blurStrength'
+            ? DEFAULT_LENS_BLUR.blurStrength
+            : lensBlurParam === 'focusDistance'
+              ? DEFAULT_LENS_BLUR.focusDistance
+              : DEFAULT_LENS_BLUR.focusRange;
+
+        return (
+          <section
+            className="lr-m-context-strip"
+            data-testid="mobile-context-strip"
+            data-category="effects"
+            aria-label="AI Lens Blur"
+          >
+            {lensBlurStatus ? (
+              <div
+                className="lr-m-slider-row"
+                role="status"
+                aria-live="polite"
+                style={{ justifyContent: 'center', fontSize: 12, opacity: 0.9 }}
+              >
+                {lensBlurStatus}
+              </div>
+            ) : (
+              <MobilePhotoSlider
+                id={`photo-mobile-slider-lens-${lensBlurParam}`}
+                label={paramLabel}
+                value={paramValue}
+                min={0}
+                max={100}
+                step={1}
+                defaultValue={paramDefault}
+                disabled={!targetImageLayer || lensBlurBusy || !lensBlur.enabled}
+                formatValue={(v) => `${Math.round(v)}`}
+                onChange={(v) => onUpdateLensBlur?.({ [lensBlurParam]: v })}
+              />
+            )}
+            <div className="lr-m-chip-scroll">
+              <button
+                type="button"
+                className="lr-m-sub-chip is-toggle"
+                onClick={() => setEffectsMode('standard')}
+              >
+                ← Effects
+              </button>
+              <button
+                type="button"
+                className={`lr-m-sub-chip is-toggle ${lensBlur.enabled ? 'active' : ''}`}
+                disabled={!targetImageLayer || lensBlurBusy}
+                onClick={() => onToggleLensBlur?.(!lensBlur.enabled)}
+              >
+                {lensBlur.enabled ? 'On' : 'Off'}
+              </button>
+              <button
+                type="button"
+                className={`lr-m-sub-chip ${lensBlurParam === 'blurStrength' ? 'active' : ''}`}
+                onClick={() => setLensBlurParam('blurStrength')}
+              >
+                Blur
+              </button>
+              <button
+                type="button"
+                className={`lr-m-sub-chip ${lensBlurParam === 'focusDistance' ? 'active' : ''}`}
+                onClick={() => setLensBlurParam('focusDistance')}
+              >
+                Focus
+              </button>
+              <button
+                type="button"
+                className={`lr-m-sub-chip ${lensBlurParam === 'focusRange' ? 'active' : ''}`}
+                onClick={() => setLensBlurParam('focusRange')}
+              >
+                Range
+              </button>
+              <button
+                type="button"
+                className={`lr-m-sub-chip is-toggle ${activeTool === 'lens-focus-picker' ? 'active' : ''}`}
+                disabled={!lensBlur.enabled || lensBlurBusy}
+                onClick={() =>
+                  onSelectTool(
+                    activeTool === 'lens-focus-picker' ? 'select' : 'lens-focus-picker',
+                  )
+                }
+              >
+                Pick Focus
+              </button>
+              {lensBlur.enabled && (
+                <>
+                  <button
+                    type="button"
+                    className="lr-m-sub-chip"
+                    disabled={lensBlurBusy}
+                    onClick={onResetLensBlur}
+                  >
+                    Reset
+                  </button>
+                  <button
+                    type="button"
+                    className="lr-m-sub-chip active"
+                    disabled={lensBlurBusy}
+                    onClick={onApplyLensBlur}
+                  >
+                    Apply
+                  </button>
+                </>
+              )}
+            </div>
+          </section>
+        );
+      }
+
       const activeList = effectsMode === 'creative' ? CREATIVE_PARAMS : EFFECTS_PARAMS;
       const activeKey = effectsMode === 'creative' ? creativeSub : effectsSub;
       return (
@@ -967,6 +1110,22 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
         >
           {renderAdjustmentSlider(activeList, activeKey)}
           <div className="lr-m-chip-scroll">
+            {onToggleLensBlur && (
+              <button
+                id="photo-mobile-sub-lens-blur"
+                type="button"
+                className={`lr-m-sub-chip is-toggle ${lensBlur.enabled ? 'active' : ''}`}
+                onClick={() => {
+                  setEffectsMode('lens-blur');
+                  if (!lensBlur.enabled && targetImageLayer) {
+                    onToggleLensBlur(true);
+                  }
+                }}
+              >
+                <span>Lens Blur</span>
+                {lensBlur.enabled && <i className="lr-m-chip-dot" aria-hidden="true" />}
+              </button>
+            )}
             <button
               id="photo-mobile-sub-creative-toggle"
               type="button"
