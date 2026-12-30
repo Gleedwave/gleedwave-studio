@@ -426,6 +426,64 @@ export function MaskCanvasOverlay({
           ))}
         </svg>
       )}
+
+      {mask.alphaGrid && mask.alphaGrid.w > 0 && mask.alphaGrid.h > 0 && (
+        <AlphaGridRubylithCanvas
+          alphaGrid={mask.alphaGrid}
+          inverted={isInverted}
+          width={width}
+          height={height}
+        />
+      )}
     </div>
+  );
+}
+
+function AlphaGridRubylithCanvas({
+  alphaGrid,
+  inverted,
+  width,
+  height,
+}: {
+  alphaGrid: { w: number; h: number; data: number[] };
+  inverted: boolean;
+  width: number;
+  height: number;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const c = canvasRef.current;
+    if (!c) return;
+    c.width = alphaGrid.w;
+    c.height = alphaGrid.h;
+    const ctx = c.getContext('2d');
+    if (!ctx) return;
+    const img = ctx.createImageData(alphaGrid.w, alphaGrid.h);
+    const out = img.data;
+    const src = alphaGrid.data;
+    for (let i = 0; i < alphaGrid.w * alphaGrid.h; i++) {
+      const raw = src[i] ?? 0;
+      const a = inverted ? 255 - raw : raw;
+      out[i * 4] = 244;
+      out[i * 4 + 1] = 63;
+      out[i * 4 + 2] = 94;
+      out[i * 4 + 3] = Math.round(a * 0.42);
+    }
+    ctx.putImageData(img, 0, 0);
+  }, [alphaGrid, inverted]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      style={{
+        position: 'absolute',
+        inset: 0,
+        width,
+        height,
+        pointerEvents: 'none',
+        imageRendering: 'auto',
+      }}
+    />
   );
 }

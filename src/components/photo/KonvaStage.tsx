@@ -114,6 +114,8 @@ interface KonvaStageProps {
   showGrid: boolean;
   activeTool: RetouchTool;
   objectRemovalMode?: ObjectRemovalMode;
+  objectRemovalOp?: 'add' | 'subtract';
+  onChangeObjectRemovalOp?: (op: 'add' | 'subtract') => void;
   smartSelectMaskCanvas?: HTMLCanvasElement | null;
   smartSelectOverlayCanvas?: HTMLCanvasElement | null;
   smartSelectPoints?: readonly SmartSelectPoint[];
@@ -664,6 +666,8 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
     showGrid,
     activeTool,
     objectRemovalMode = 'brush',
+    objectRemovalOp = 'add',
+    onChangeObjectRemovalOp,
     smartSelectMaskCanvas = null,
     smartSelectOverlayCanvas = null,
     smartSelectPoints = [],
@@ -1347,22 +1351,37 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
       if (activeTool === 'spot-heal' && objectRemovalMode === 'click') {
         const nx = Math.max(0, Math.min(1, pt.x / Math.max(1, workCanvas.width)));
         const ny = Math.max(0, Math.min(1, pt.y / Math.max(1, workCanvas.height)));
-        onSmartSelectClick?.(targetImageLayer.id, workCanvas, nx, ny, altKey);
+        onSmartSelectClick?.(
+          targetImageLayer.id,
+          workCanvas,
+          nx,
+          ny,
+          altKey || objectRemovalOp === 'subtract',
+        );
         return;
       }
 
       if (
         activeTool === 'spot-heal' &&
         objectRemovalMode === 'brush' &&
-        smartSelectMaskCanvas &&
-        smartSelectLayerId === targetImageLayer.id &&
         onRefineSmartSelectMask
       ) {
+        const isErase = altKey || objectRemovalOp === 'subtract';
+        const hasExistingMask = Boolean(
+          smartSelectMaskCanvas && smartSelectLayerId === targetImageLayer.id,
+        );
+        if (isErase && !hasExistingMask) {
+          return;
+        }
         const maskCopy = document.createElement('canvas');
-        maskCopy.width = smartSelectMaskCanvas.width;
-        maskCopy.height = smartSelectMaskCanvas.height;
+        maskCopy.width = hasExistingMask && smartSelectMaskCanvas
+          ? smartSelectMaskCanvas.width
+          : workCanvas.width;
+        maskCopy.height = hasExistingMask && smartSelectMaskCanvas
+          ? smartSelectMaskCanvas.height
+          : workCanvas.height;
         const mctx = maskCopy.getContext('2d');
-        if (mctx) {
+        if (mctx && hasExistingMask && smartSelectMaskCanvas) {
           mctx.drawImage(smartSelectMaskCanvas, 0, 0);
         }
         const scaleX = maskCopy.width / Math.max(1, targetImageLayer.naturalWidth);
@@ -1376,12 +1395,12 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
           hardness: Math.max(70, brushSettings.hardness),
           size: Math.max(4, brushSettings.size * scaleFactor),
         };
-        if (altKey) {
+        if (isErase) {
           applyEraserStroke(maskCopy, maskPt, maskPt, maskStrokeSettings);
         } else {
           applyBrushStroke(maskCopy, maskPt, maskPt, maskStrokeSettings);
         }
-        smartMaskRefineEraseRef.current = altKey;
+        smartMaskRefineEraseRef.current = isErase;
         retouchCanvasRef.current = maskCopy;
         retouchLayerIdRef.current = targetImageLayer.id;
         retouchLastPtRef.current = maskPt;
@@ -1427,6 +1446,7 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
       clientToLayerPixel,
       activeTool,
       objectRemovalMode,
+      objectRemovalOp,
       smartSelectMaskCanvas,
       smartSelectLayerId,
       onSmartSelectClick,
@@ -2368,6 +2388,64 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
               '0 10px 28px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.08)',
           }}
         >
+          {onChangeObjectRemovalOp && (
+            <div
+              role="group"
+              aria-label="Mask Refinement Operation"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                padding: 2,
+                borderRadius: 999,
+                background: 'rgba(255, 255, 255, 0.06)',
+                border: '1px solid rgba(255, 255, 255, 0.12)',
+              }}
+            >
+              <button
+                type="button"
+                data-testid="canvas-pill-op-add"
+                aria-pressed={objectRemovalOp === 'add'}
+                onClick={() => onChangeObjectRemovalOp('add')}
+                style={{
+                  minHeight: mobileMode ? 26 : 22,
+                  padding: '0 8px',
+                  borderRadius: 999,
+                  border: 'none',
+                  background: objectRemovalOp === 'add' ? 'rgba(37, 99, 235, 0.85)' : 'transparent',
+                  color: objectRemovalOp === 'add' ? '#ffffff' : '#d4d4d8',
+                  fontSize: 11.5,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                }}
+                title="Add to removal mask"
+              >
+                + Add
+              </button>
+              <button
+                type="button"
+                data-testid="canvas-pill-op-subtract"
+                aria-pressed={objectRemovalOp === 'subtract'}
+                onClick={() => onChangeObjectRemovalOp('subtract')}
+                style={{
+                  minHeight: mobileMode ? 26 : 22,
+                  padding: '0 8px',
+                  borderRadius: 999,
+                  border: 'none',
+                  background:
+                    objectRemovalOp === 'subtract' ? 'rgba(244, 63, 94, 0.85)' : 'transparent',
+                  color: objectRemovalOp === 'subtract' ? '#ffffff' : '#d4d4d8',
+                  fontSize: 11.5,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                }}
+                title="Subtract from removal mask"
+              >
+                - Sub
+              </button>
+            </div>
+          )}
           <button
             type="button"
             disabled={smartSelectBusy}

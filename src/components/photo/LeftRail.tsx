@@ -271,6 +271,14 @@ function getLocalMaskIcon(kind: LocalMaskKind) {
       return Sliders;
     case 'color':
       return Pipette;
+    case 'object':
+    case 'face':
+    case 'eyes':
+    case 'skin-body':
+    case 'hair':
+    case 'clothes':
+    default:
+      return User;
   }
 }
 

@@ -981,7 +981,24 @@ export function evaluateLocalMaskWeight(
   let w = 0;
   const feather = Math.max(0.02, mask.feather / 100);
 
-  if (mask.kind === 'radial') {
+  if (mask.alphaGrid && mask.alphaGrid.w > 0 && mask.alphaGrid.h > 0 && mask.alphaGrid.data.length >= mask.alphaGrid.w * mask.alphaGrid.h) {
+    const { w: gw, h: gh, data: gdata } = mask.alphaGrid;
+    const gx = clamp01(u) * (gw - 1);
+    const gy = clamp01(v) * (gh - 1);
+    const x0 = Math.floor(gx);
+    const y0 = Math.floor(gy);
+    const x1 = Math.min(gw - 1, x0 + 1);
+    const y1 = Math.min(gh - 1, y0 + 1);
+    const fx = gx - x0;
+    const fy = gy - y0;
+    const v00 = gdata[y0 * gw + x0] / 255;
+    const v10 = gdata[y0 * gw + x1] / 255;
+    const v01 = gdata[y1 * gw + x0] / 255;
+    const v11 = gdata[y1 * gw + x1] / 255;
+    const top = v00 + (v10 - v00) * fx;
+    const bot = v01 + (v11 - v01) * fx;
+    w = top + (bot - top) * fy;
+  } else if (mask.kind === 'radial') {
     const dx0 = u - mask.cx;
     const dy0 = v - mask.cy;
     const rad = (-mask.rotation * Math.PI) / 180;
@@ -1005,12 +1022,24 @@ export function evaluateLocalMaskWeight(
     const vert = 1 - smoothstep(0.18, 0.68, v);
     const brightCool = smoothstep(0.25, 0.75, lum + (b - r) * 0.35);
     w = clamp01(vert * (0.55 + 0.45 * brightCool));
-  } else if (mask.kind === 'subject' || mask.kind === 'background') {
+  } else if (mask.kind === 'subject' || mask.kind === 'background' || mask.kind === 'object') {
     const dx = (u - 0.5) / 0.32;
     const dy = (v - 0.5) / 0.38;
     const d = Math.hypot(dx, dy);
     const subj = 1 - smoothstep(0.45, 1.12, d);
     w = mask.kind === 'background' ? 1 - subj : subj;
+  } else if (
+    mask.kind === 'face' ||
+    mask.kind === 'eyes' ||
+    mask.kind === 'skin-body' ||
+    mask.kind === 'hair' ||
+    mask.kind === 'clothes'
+  ) {
+    const cy = mask.kind === 'clothes' ? 0.76 : mask.kind === 'hair' ? 0.22 : 0.38;
+    const rx = mask.kind === 'eyes' ? 0.14 : mask.kind === 'clothes' ? 0.3 : 0.18;
+    const ry = mask.kind === 'eyes' ? 0.06 : mask.kind === 'clothes' ? 0.24 : 0.2;
+    const d = Math.hypot((u - 0.5) / rx, (v - cy) / ry);
+    w = 1 - smoothstep(0.5, 1.15, d);
   } else if (mask.kind === 'luminance') {
     const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) * 100;
     const f = Math.max(3, mask.feather * 0.35);

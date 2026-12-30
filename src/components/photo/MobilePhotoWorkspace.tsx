@@ -248,6 +248,7 @@ export interface MobilePhotoWorkspaceProps {
   ) => void;
   onPatchAdjustments: (patch: Partial<ColorAdjustments>) => void;
   onApplyColorPreset: (preset: SharedColorPreset) => void;
+  onHoverColorPreset?: (preset: SharedColorPreset | null) => void;
   onChangeLutIntensity: (intensity: number) => void;
   onClearActiveLut: () => void;
   onImportCubeFile: (file: File) => void;
@@ -277,7 +278,9 @@ export interface MobilePhotoWorkspaceProps {
   onUpdateSkew: (skewX: number, skewY: number) => void;
   onSelectTool: (tool: RetouchTool) => void;
   objectRemovalMode?: ObjectRemovalMode;
+  objectRemovalOp?: 'add' | 'subtract';
   onChangeObjectRemovalMode?: (mode: ObjectRemovalMode) => void;
+  onChangeObjectRemovalOp?: (op: 'add' | 'subtract') => void;
   objectRemovalStatus?: string | null;
   hasSmartSelectMask?: boolean;
   smartSelectBusy?: boolean;
@@ -372,6 +375,7 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
     onChangeAdjustment,
     onPatchAdjustments,
     onApplyColorPreset,
+    onHoverColorPreset,
     onChangeLutIntensity,
     onClearActiveLut,
     onImportCubeFile,
@@ -401,7 +405,9 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
     onUpdateSkew,
     onSelectTool,
     objectRemovalMode = 'brush',
+    objectRemovalOp = 'add',
     onChangeObjectRemovalMode,
+    onChangeObjectRemovalOp,
     objectRemovalStatus = null,
     hasSmartSelectMask = false,
     smartSelectBusy = false,
@@ -783,7 +789,14 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
                   id={`photo-mobile-preset-${preset.id}`}
                   type="button"
                   className={`lr-m-preset-thumb-btn ${isAct ? 'active' : ''}`}
-                  onClick={() => onApplyColorPreset(preset)}
+                  onPointerEnter={() => onHoverColorPreset?.(preset)}
+                  onPointerDown={() => onHoverColorPreset?.(preset)}
+                  onPointerLeave={() => onHoverColorPreset?.(null)}
+                  onPointerCancel={() => onHoverColorPreset?.(null)}
+                  onClick={() => {
+                    onHoverColorPreset?.(null);
+                    onApplyColorPreset(preset);
+                  }}
                 >
                   <span className="lr-m-preset-thumb-img">
                     {thumb && (
@@ -1666,6 +1679,30 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
                   <MousePointerClick size={12} />
                   <span>Click</span>
                 </button>
+                {onChangeObjectRemovalOp && (
+                  <>
+                    <button
+                      type="button"
+                      className={`lr-m-sub-chip is-toggle ${objectRemovalOp === 'add' ? 'active' : ''}`}
+                      onClick={() => {
+                        onSelectTool('spot-heal');
+                        onChangeObjectRemovalOp('add');
+                      }}
+                    >
+                      <span>+ Add</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`lr-m-sub-chip is-toggle ${objectRemovalOp === 'subtract' ? 'active' : ''}`}
+                      onClick={() => {
+                        onSelectTool('spot-heal');
+                        onChangeObjectRemovalOp('subtract');
+                      }}
+                    >
+                      <span>- Sub</span>
+                    </button>
+                  </>
+                )}
                 {hasSmartSelectMask && (
                   <>
                     <button
@@ -2152,6 +2189,30 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
                 <Brush size={12} />
                 <span>Brush</span>
               </button>
+              {(
+                [
+                  ['object', 'Object'],
+                  ['face', 'Face'],
+                  ['eyes', 'Eyes'],
+                  ['skin-body', 'Skin / Body'],
+                  ['hair', 'Hair'],
+                  ['clothes', 'Clothes'],
+                ] as const
+              ).map(([kind, label]) => (
+                <button
+                  key={kind}
+                  id={`photo-mobile-mask-${kind}`}
+                  type="button"
+                  className="lr-m-sub-chip"
+                  onClick={() => {
+                    setMaskView('local');
+                    onCreateMask(kind);
+                  }}
+                >
+                  <Sparkles size={11} />
+                  <span>{label}</span>
+                </button>
+              ))}
               {activeMask && (
                 <>
                   <button

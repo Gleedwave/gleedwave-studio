@@ -638,6 +638,12 @@ function maskKindToInt(kind: PhotoLocalMask['kind']): number {
     case 'color':
       return 6;
     case 'brush':
+    case 'object':
+    case 'face':
+    case 'eyes':
+    case 'skin-body':
+    case 'hair':
+    case 'clothes':
       return 7;
   }
 }
@@ -648,6 +654,34 @@ function rasterizeBrushMasksToRgba(brushMasks: PhotoLocalMask[], size = 256): Ui
   const count = Math.min(4, brushMasks.length);
   for (let ch = 0; ch < count; ch++) {
     const mask = brushMasks[ch];
+    if (
+      mask.alphaGrid &&
+      mask.alphaGrid.w > 0 &&
+      mask.alphaGrid.h > 0 &&
+      mask.alphaGrid.data.length >= mask.alphaGrid.w * mask.alphaGrid.h
+    ) {
+      const { w: gw, h: gh, data: gdata } = mask.alphaGrid;
+      for (let y = 0; y < size; y++) {
+        const gy = (y / (size - 1)) * (gh - 1);
+        const y0 = Math.floor(gy);
+        const y1 = Math.min(gh - 1, y0 + 1);
+        const fy = gy - y0;
+        for (let x = 0; x < size; x++) {
+          const gx = (x / (size - 1)) * (gw - 1);
+          const x0 = Math.floor(gx);
+          const x1 = Math.min(gw - 1, x0 + 1);
+          const fx = gx - x0;
+          const v00 = gdata[y0 * gw + x0] ?? 0;
+          const v10 = gdata[y0 * gw + x1] ?? 0;
+          const v01 = gdata[y1 * gw + x0] ?? 0;
+          const v11 = gdata[y1 * gw + x1] ?? 0;
+          const top = v00 + (v10 - v00) * fx;
+          const bot = v01 + (v11 - v01) * fx;
+          bytes[(y * size + x) * 4 + ch] = Math.round(top + (bot - top) * fy);
+        }
+      }
+      continue;
+    }
     const strokes = mask.strokes ?? [];
     if (strokes.length === 0) continue;
     const feather = Math.max(0.05, mask.feather / 100);
@@ -1021,10 +1055,18 @@ export class WebGL2AdjustmentRenderer {
       const activeMasks = (localMasks ?? [])
         .filter((m) => m.visible && !isLocalMaskAdjustmentsNeutral(m.adjustments))
         .slice(0, 8);
-      const brushMasks = activeMasks.filter((m) => m.kind === 'brush').slice(0, 4);
+      const isRasterMask = (m: PhotoLocalMask) =>
+        m.kind === 'brush' || Boolean(m.alphaGrid);
+      const brushMasks = activeMasks.filter(isRasterMask).slice(0, 4);
       if (brushMasks.length > 0) {
         const brushKey = JSON.stringify(
-          brushMasks.map((m) => [m.id, m.feather, m.strokes?.length ?? 0, m.strokes?.slice(-1)]),
+          brushMasks.map((m) => [
+            m.id,
+            m.feather,
+            m.strokes?.length ?? 0,
+            m.strokes?.slice(-1),
+            m.alphaGrid ? `${m.alphaGrid.w}x${m.alphaGrid.h}:${m.alphaGrid.data.length}` : null,
+          ]),
         );
         if (brushKey !== this.uploadedBrushKey) {
           const bytes = rasterizeBrushMasksToRgba(brushMasks, 256);
@@ -1078,12 +1120,15 @@ export class WebGL2AdjustmentRenderer {
 
         activeMasks.forEach((m, idx) => {
           const o = idx * 4;
-          meta[o] = maskKindToInt(m.kind);
+          meta[o] = isRasterMask(m) ? 7 : maskKindToInt(m.kind);
           meta[o + 1] = m.inverted ? 1 : 0;
           meta[o + 2] = m.mode === 'subtract' ? 1 : 0;
           meta[o + 3] = m.feather / 100;
 
-          if (m.kind === 'radial') {
+          if (isRasterMask(m)) {
+            const chIdx = brushMasks.findIndex((bm) => bm.id === m.id);
+            geomA[o] = Math.max(0, chIdx);
+          } else if (m.kind === 'radial') {
             geomA[o] = m.cx;
             geomA[o + 1] = m.cy;
             geomA[o + 2] = Math.max(0.02, m.rx);
@@ -1101,9 +1146,6 @@ export class WebGL2AdjustmentRenderer {
             geomA[o + 1] = m.targetColor[1];
             geomA[o + 2] = m.targetColor[2];
             geomA[o + 3] = m.colorRange / 100;
-          } else if (m.kind === 'brush') {
-            const chIdx = brushMasks.findIndex((bm) => bm.id === m.id);
-            geomA[o] = Math.max(0, chIdx);
           }
 
           geomB[o] = (m.rotation * Math.PI) / 180;

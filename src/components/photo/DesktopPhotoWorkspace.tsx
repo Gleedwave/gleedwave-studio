@@ -38,6 +38,7 @@ import {
   Magnet,
   Maximize2,
   Minimize2,
+  Minus,
   MousePointer2,
   MousePointerClick,
   PanelRightClose,
@@ -50,11 +51,12 @@ import {
   Scissors,
   Search,
   Settings,
+  Shirt,
   Sliders,
+  Smile,
   Sparkles,
   SplitSquareHorizontal,
   Square,
-  Star,
   Trash2,
   Undo2,
   Upload,
@@ -273,6 +275,7 @@ export interface DesktopPhotoWorkspaceProps {
   layers: PhotoLayer[];
   selectedLayerId: string | null;
   targetImageLayer: ImageLayer | null;
+  originalImageSrc?: string;
   skyLayer: ImageLayer | null;
   transparentBackground: boolean;
   backgroundColor: string;
@@ -302,7 +305,9 @@ export interface DesktopPhotoWorkspaceProps {
   activeTool: RetouchTool;
   onSelectTool: (tool: RetouchTool) => void;
   objectRemovalMode?: ObjectRemovalMode;
+  objectRemovalOp?: 'add' | 'subtract';
   onChangeObjectRemovalMode?: (mode: ObjectRemovalMode) => void;
+  onChangeObjectRemovalOp?: (op: 'add' | 'subtract') => void;
   objectRemovalStatus?: string | null;
   hasSmartSelectMask?: boolean;
   smartSelectBusy?: boolean;
@@ -481,6 +486,12 @@ const CREATE_MASK_BUTTONS: { kind: LocalMaskKind; label: string; Icon: typeof Us
   { kind: 'subject', label: 'Subject', Icon: User },
   { kind: 'sky', label: 'Sky', Icon: CloudSun },
   { kind: 'background', label: 'Background', Icon: Layers },
+  { kind: 'object', label: 'Object', Icon: MousePointerClick },
+  { kind: 'face', label: 'Face', Icon: Smile },
+  { kind: 'eyes', label: 'Eyes', Icon: Eye },
+  { kind: 'skin-body', label: 'Skin / Body', Icon: User },
+  { kind: 'hair', label: 'Hair', Icon: Sparkles },
+  { kind: 'clothes', label: 'Clothes', Icon: Shirt },
   { kind: 'brush', label: 'Brush', Icon: Brush },
   { kind: 'linear', label: 'Linear', Icon: AlignJustify },
   { kind: 'radial', label: 'Radial', Icon: Circle },
@@ -545,6 +556,7 @@ export function DesktopPhotoWorkspace({
   layers,
   selectedLayerId,
   targetImageLayer,
+  originalImageSrc,
   skyLayer,
   transparentBackground,
   backgroundColor,
@@ -567,7 +579,9 @@ export function DesktopPhotoWorkspace({
   activeTool,
   onSelectTool,
   objectRemovalMode = 'brush',
+  objectRemovalOp = 'add',
   onChangeObjectRemovalMode,
+  onChangeObjectRemovalOp,
   objectRemovalStatus = null,
   hasSmartSelectMask = false,
   smartSelectBusy = false,
@@ -639,7 +653,6 @@ export function DesktopPhotoWorkspace({
   photoMetaMap,
   onSelectProjectPhoto,
   onSelectStockPhoto,
-  onSetPhotoRating,
   onImportImageClick,
   onImportFilmstripClick,
   onOpenNewModal,
@@ -697,6 +710,41 @@ export function DesktopPhotoWorkspace({
     },
     [onUploadCustomSky],
   );
+
+  const hoverPresetRafRef = useRef<number | null>(null);
+  const schedulePresetPreview = useCallback(
+    (preset: SharedColorPreset | null) => {
+      if (hoverPresetRafRef.current !== null) {
+        window.cancelAnimationFrame(hoverPresetRafRef.current);
+      }
+      hoverPresetRafRef.current = window.requestAnimationFrame(() => {
+        hoverPresetRafRef.current = null;
+        onHoverColorPreset(preset);
+      });
+    },
+    [onHoverColorPreset],
+  );
+
+  useEffect(() => {
+    return () => {
+      if (hoverPresetRafRef.current !== null) {
+        window.cancelAnimationFrame(hoverPresetRafRef.current);
+      }
+    };
+  }, []);
+
+  const handleChangeCompareMode = useCallback(
+    (nextMode: DesktopCompareMode) => {
+      setCompareMode(nextMode);
+      window.requestAnimationFrame(() => {
+        onSetZoomPreset('fit');
+      });
+    },
+    [onSetZoomPreset],
+  );
+
+  const [renamingMaskId, setRenamingMaskId] = useState<string | null>(null);
+  const [renamingMaskValue, setRenamingMaskValue] = useState('');
 
   // Left flyout accordion states
   const [presetSearch, setPresetSearch] = useState('');
@@ -2120,14 +2168,15 @@ export function DesktopPhotoWorkspace({
                                         <div
                                           key={preset.id}
                                           className={`dp-preset-item ${isActive ? 'active' : ''}`}
-                                          onMouseEnter={() => onHoverColorPreset(preset)}
-                                          onMouseLeave={() => onHoverColorPreset(null)}
+                                          data-testid={`preset-item-${preset.id}`}
+                                          onMouseEnter={() => schedulePresetPreview(preset)}
+                                          onMouseLeave={() => schedulePresetPreview(null)}
                                         >
                                           <button
                                             type="button"
                                             className="dp-preset-item-btn"
                                             onClick={() => {
-                                              onHoverColorPreset(null);
+                                              schedulePresetPreview(null);
                                               onApplyColorPreset(preset);
                                             }}
                                           >
@@ -2210,14 +2259,28 @@ export function DesktopPhotoWorkspace({
                     </div>
                     <div className="dp-layers-tree">
                       {topDownLayers.map((layer) => {
-                        const isSel = layer.id === selectedLayerId;
+                        const selectedTarget =
+                          selectedMaskId && targetImageLayer
+                            ? ({
+                                type: 'mask',
+                                layerId: targetImageLayer.id,
+                                maskId: selectedMaskId,
+                              } as const)
+                            : selectedLayerId
+                              ? ({ type: 'layer', id: selectedLayerId } as const)
+                              : null;
+                        const isSel =
+                          selectedTarget?.type === 'layer' && selectedTarget.id === layer.id;
                         const nestedMasks =
                           layer.kind === 'image' ? (layer.localMasks ?? []) : [];
                         return (
                           <div key={layer.id} className="dp-layer-branch">
                             <div
                               className={`dp-layer-row ${isSel ? 'active' : ''}`}
-                              onClick={() => onSelectLayer(layer.id)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onSelectLayer(layer.id);
+                              }}
                             >
                               <button
                                 type="button"
@@ -2249,12 +2312,19 @@ export function DesktopPhotoWorkspace({
                             {nestedMasks.length > 0 && (
                               <div className="dp-nested-masks">
                                 {nestedMasks.map((mask, idx) => {
-                                  const isMaskSel = mask.id === activeLocalMask?.id;
+                                  const isMaskSel =
+                                    selectedTarget?.type === 'mask' &&
+                                    selectedTarget.layerId === layer.id &&
+                                    selectedTarget.maskId === mask.id;
+                                  const isRenaming = renamingMaskId === mask.id;
                                   return (
                                     <div
                                       key={mask.id}
                                       className={`dp-nested-mask-row ${isMaskSel ? 'active' : ''}`}
-                                      onClick={() => onSelectMask(mask.id, layer.id)}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        onSelectMask(mask.id, layer.id);
+                                      }}
                                     >
                                       <button
                                         type="button"
@@ -2272,7 +2342,47 @@ export function DesktopPhotoWorkspace({
                                       >
                                         {mask.visible ? <Eye size={10} /> : <EyeOff size={10} />}
                                       </button>
-                                      <span className="dp-nested-mask-name">{mask.name}</span>
+                                      {isRenaming ? (
+                                        <input
+                                          type="text"
+                                          className="dp-inline-rename-input"
+                                          value={renamingMaskValue}
+                                          autoFocus
+                                          onClick={(e) => e.stopPropagation()}
+                                          onChange={(e) => setRenamingMaskValue(e.target.value)}
+                                          onBlur={() => {
+                                            const trimmed = renamingMaskValue.trim();
+                                            if (trimmed && trimmed !== mask.name) {
+                                              onUpdateMask(mask.id, { name: trimmed }, true, layer.id);
+                                            }
+                                            setRenamingMaskId(null);
+                                          }}
+                                          onKeyDown={(e) => {
+                                            e.stopPropagation();
+                                            if (e.key === 'Enter') {
+                                              const trimmed = renamingMaskValue.trim();
+                                              if (trimmed && trimmed !== mask.name) {
+                                                onUpdateMask(mask.id, { name: trimmed }, true, layer.id);
+                                              }
+                                              setRenamingMaskId(null);
+                                            } else if (e.key === 'Escape') {
+                                              setRenamingMaskId(null);
+                                            }
+                                          }}
+                                        />
+                                      ) : (
+                                        <span
+                                          className="dp-nested-mask-name"
+                                          title="Double-click to rename mask"
+                                          onDoubleClick={(e) => {
+                                            e.stopPropagation();
+                                            setRenamingMaskId(mask.id);
+                                            setRenamingMaskValue(mask.name);
+                                          }}
+                                        >
+                                          {mask.name}
+                                        </span>
+                                      )}
                                       <div className="dp-nested-mask-actions">
                                         <button
                                           type="button"
@@ -2613,13 +2723,41 @@ export function DesktopPhotoWorkspace({
             <div className="dp-gallery-host">{galleryElement}</div>
           ) : (
             <div className="dp-canvas-host">
-              <div className="dp-canvas-stage-wrap">
-                {children}
+              <div
+                className={`dp-canvas-stage-wrap ${showSideBySideOverlay ? 'is-side-by-side' : ''}`}
+              >
+                {/* Side-by-Side Left Pane: Untouched Original (Before) */}
+                {showSideBySideOverlay && (originalImageSrc || targetImageLayer?.src) && (
+                  <div className="dp-side-original-card" data-testid="photo-side-original">
+                    <span className="dp-split-badge left">Before</span>
+                    <img
+                      src={originalImageSrc || targetImageLayer?.src}
+                      alt=""
+                      crossOrigin={
+                        /^https?:\/\//i.test(originalImageSrc || targetImageLayer?.src || '')
+                          ? 'anonymous'
+                          : undefined
+                      }
+                      className="dp-side-original-img"
+                      draggable={false}
+                    />
+                  </div>
+                )}
+
+                {showSideBySideOverlay ? (
+                  <div className="dp-side-after-wrap" data-testid="photo-side-after">
+                    <span className="dp-split-badge right">After</span>
+                    {children}
+                  </div>
+                ) : (
+                  children
+                )}
 
                 {/* Split View Interactive Before/After Overlay */}
-                {showSplitOverlay && viewportMetrics && targetImageLayer?.src && (
+                {showSplitOverlay && viewportMetrics && (originalImageSrc || targetImageLayer?.src) && (
                   <div
                     className="dp-split-overlay"
+                    data-testid="photo-split-overlay"
                     style={{
                       left: viewportMetrics.artboardX,
                       top: viewportMetrics.artboardY,
@@ -2632,8 +2770,13 @@ export function DesktopPhotoWorkspace({
                       style={{ width: `${splitPercent}%` }}
                     >
                       <img
-                        src={targetImageLayer.src}
-                        alt="Original before edits"
+                        src={originalImageSrc || targetImageLayer?.src}
+                        alt=""
+                        crossOrigin={
+                          /^https?:\/\//i.test(originalImageSrc || targetImageLayer?.src || '')
+                            ? 'anonymous'
+                            : undefined
+                        }
                         className="dp-split-before-img"
                         style={{
                           width: viewportMetrics.docWidth * viewportMetrics.zoom,
@@ -2641,9 +2784,9 @@ export function DesktopPhotoWorkspace({
                         }}
                         draggable={false}
                       />
-                      <span className="dp-split-badge left">Original</span>
+                      <span className="dp-split-badge left">Before</span>
                     </div>
-                    <span className="dp-split-badge right">Enhanced</span>
+                    <span className="dp-split-badge right">After</span>
                     <div
                       className="dp-split-divider"
                       style={{ left: `${splitPercent}%` }}
@@ -2663,19 +2806,6 @@ export function DesktopPhotoWorkspace({
                         <ChevronRight size={10} />
                       </div>
                     </div>
-                  </div>
-                )}
-
-                {/* Side-by-Side Comparison Strip */}
-                {showSideBySideOverlay && targetImageLayer?.src && (
-                  <div className="dp-side-original-card" data-testid="photo-side-original">
-                    <span className="dp-split-badge left">Original</span>
-                    <img
-                      src={targetImageLayer.src}
-                      alt="Original comparison"
-                      className="dp-side-original-img"
-                      draggable={false}
-                    />
                   </div>
                 )}
 
@@ -2766,10 +2896,10 @@ export function DesktopPhotoWorkspace({
             </div>
           )}
 
-          {/* COLLAPSIBLE FILMSTRIP DRAWER (Toggled by Open Images in bottom bar) */}
+          {/* COLLAPSIBLE FILMSTRIP DRAWER (Toggled by Open Images in bottom bar — Thumbnails Only) */}
           {!isFullScreen && filmstripOpen && (
             <section
-              className="dp-filmstrip-zone"
+              className="dp-filmstrip-zone dp-filmstrip-section"
               data-testid="photo-bottom-filmstrip"
               aria-label="Project Filmstrip"
             >
@@ -2791,14 +2921,14 @@ export function DesktopPhotoWorkspace({
                 >
                   {filmstripEntries.map((entry) => {
                     const isActive = entry.id === activePhotoId;
-                    const rating = photoMetaMap[entry.id]?.rating ?? 0;
                     return (
                       <div
                         key={entry.id}
                         className={`dp-film-card ${isActive ? 'active' : ''}`}
+                        title={entry.title}
                         style={{
                           contentVisibility: 'auto',
-                          containIntrinsicSize: '94px 68px',
+                          containIntrinsicSize: '72px 54px',
                         }}
                         onClick={() => {
                           if (entry.projectItem) onSelectProjectPhoto(entry.projectItem.id);
@@ -2812,27 +2942,6 @@ export function DesktopPhotoWorkspace({
                             alt={entry.title}
                           />
                           {entry.edited && <span className="dp-film-edited-dot" title="Edited" />}
-                        </div>
-                        <div className="dp-film-meta">
-                          <span className="dp-film-title" title={entry.title}>
-                            {entry.title}
-                          </span>
-                          <div className="dp-film-stars" aria-label={`Rating ${rating} of 5`}>
-                            {[1, 2, 3, 4, 5].map((n) => (
-                              <button
-                                key={n}
-                                type="button"
-                                className={`dp-star-btn ${n <= rating ? 'filled' : ''}`}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onSetPhotoRating(entry.id, rating === n ? 0 : n);
-                                }}
-                                aria-label={`Rate ${n} stars`}
-                              >
-                                <Star size={8} fill={n <= rating ? 'currentColor' : 'none'} />
-                              </button>
-                            ))}
-                          </div>
                         </div>
                       </div>
                     );
@@ -2864,27 +2973,30 @@ export function DesktopPhotoWorkspace({
                   <button
                     type="button"
                     className={`dp-bottom-icon-btn ${compareMode === 'single' ? 'active' : ''}`}
-                    onClick={() => setCompareMode('single')}
+                    onClick={() => handleChangeCompareMode('single')}
                     title="Single View"
                     aria-label="Single View"
+                    data-testid="view-mode-single"
                   >
                     <Square size={12} />
                   </button>
                   <button
                     type="button"
                     className={`dp-bottom-icon-btn ${compareMode === 'split' ? 'active' : ''}`}
-                    onClick={() => setCompareMode('split')}
+                    onClick={() => handleChangeCompareMode('split')}
                     title="Split Before / After"
                     aria-label="Split Before and After"
+                    data-testid="view-mode-split"
                   >
                     <SplitSquareHorizontal size={12} />
                   </button>
                   <button
                     type="button"
                     className={`dp-bottom-icon-btn ${compareMode === 'side-by-side' ? 'active' : ''}`}
-                    onClick={() => setCompareMode('side-by-side')}
+                    onClick={() => handleChangeCompareMode('side-by-side')}
                     title="Side-by-Side Comparison"
                     aria-label="Side-by-Side"
+                    data-testid="view-mode-side"
                   >
                     <Columns2 size={12} />
                   </button>
@@ -3267,34 +3379,37 @@ export function DesktopPhotoWorkspace({
                               </button>
                             </div>
                           )}
-                          {objectRemovalMode === 'click' ? (
-                            <div className="dp-action-slot">
-                              {hasSmartSelectMask ? (
-                                <div className="dp-pill-group full">
-                                  <button
-                                    type="button"
-                                    className="dp-pill-btn"
-                                    disabled={smartSelectBusy}
-                                    onClick={onClearSmartSelect}
-                                  >
-                                    <X size={12} /> Clear
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="dp-pill-btn active"
-                                    disabled={smartSelectBusy}
-                                    onClick={onConfirmSmartSelectRemoval}
-                                  >
-                                    <Check size={12} /> Remove
-                                  </button>
-                                </div>
-                              ) : (
-                                <span className="dp-topaz-desc">
-                                  Click object to select · Alt+Click to exclude
-                                </span>
-                              )}
+                          {onChangeObjectRemovalOp && (
+                            <div
+                              className="dp-pill-group full"
+                              role="group"
+                              aria-label="Object Removal Operation"
+                            >
+                              <button
+                                type="button"
+                                data-testid="obj-remove-op-add"
+                                className={`dp-pill-btn ${objectRemovalOp === 'add' ? 'active' : ''}`}
+                                onClick={() => {
+                                  if (activeTool !== 'spot-heal') onSelectTool('spot-heal');
+                                  onChangeObjectRemovalOp('add');
+                                }}
+                              >
+                                <Plus size={12} /> Add
+                              </button>
+                              <button
+                                type="button"
+                                data-testid="obj-remove-op-subtract"
+                                className={`dp-pill-btn ${objectRemovalOp === 'subtract' ? 'active' : ''}`}
+                                onClick={() => {
+                                  if (activeTool !== 'spot-heal') onSelectTool('spot-heal');
+                                  onChangeObjectRemovalOp('subtract');
+                                }}
+                              >
+                                <Minus size={12} /> Subtract
+                              </button>
                             </div>
-                          ) : (
+                          )}
+                          {objectRemovalMode === 'brush' && (
                             <div className="dp-slider-row">
                               <div className="dp-slider-head">
                                 <span className="dp-slider-label">Brush Size</span>
@@ -3318,6 +3433,34 @@ export function DesktopPhotoWorkspace({
                               />
                             </div>
                           )}
+                          <div className="dp-action-slot">
+                            {hasSmartSelectMask ? (
+                              <div className="dp-pill-group full">
+                                <button
+                                  type="button"
+                                  className="dp-pill-btn"
+                                  disabled={smartSelectBusy}
+                                  onClick={onClearSmartSelect}
+                                >
+                                  <X size={12} /> Clear
+                                </button>
+                                <button
+                                  type="button"
+                                  className="dp-pill-btn active"
+                                  disabled={smartSelectBusy}
+                                  onClick={onConfirmSmartSelectRemoval}
+                                >
+                                  <Check size={12} /> Remove
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="dp-topaz-desc">
+                                {objectRemovalMode === 'click'
+                                  ? 'Click to add · Subtract or Alt+Click to exclude'
+                                  : 'Paint over object to mask · Subtract to refine edges'}
+                              </span>
+                            )}
+                          </div>
                           <div
                             className="dp-ai-status-slot"
                             role="status"

@@ -575,6 +575,7 @@ export default function PhotoPage() {
   const [skyReplaceStatus, setSkyReplaceStatus] = useState<string | null>(null);
   const [activeAiBackend, setActiveAiBackend] = useState<string | null>(null);
   const [objectRemovalMode, setObjectRemovalMode] = useState<ObjectRemovalMode>('brush');
+  const [objectRemovalOp, setObjectRemovalOp] = useState<'add' | 'subtract'>('add');
   const [objectRemovalStatus, setObjectRemovalStatus] = useState<string | null>(null);
   const [smartSelectMaskCanvas, setSmartSelectMaskCanvas] = useState<HTMLCanvasElement | null>(null);
   const [smartSelectOverlayCanvas, setSmartSelectOverlayCanvas] = useState<HTMLCanvasElement | null>(null);
@@ -767,6 +768,19 @@ export default function PhotoPage() {
     }
     return null;
   }, [selectedLayer, state.layers]);
+
+  const [originalSrcByLayer, setOriginalSrcByLayer] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (!targetImageLayer?.id || !targetImageLayer.src) return;
+    setOriginalSrcByLayer((prev) => {
+      if (prev[targetImageLayer.id]) return prev;
+      return { ...prev, [targetImageLayer.id]: targetImageLayer.src };
+    });
+  }, [targetImageLayer?.id, targetImageLayer?.src]);
+
+  const originalImageSrc = targetImageLayer
+    ? (originalSrcByLayer[targetImageLayer.id] ?? targetImageLayer.src)
+    : undefined;
 
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -3636,8 +3650,11 @@ export default function PhotoPage() {
     (kind: LocalMaskKind) => {
       if (!targetImageLayer) return;
       const targetId = targetImageLayer.id;
+      const targetSrc = targetImageLayer.src;
       const existing = targetImageLayer.localMasks ?? [];
-      const mask = createDefaultLocalMask(kind, existing.length + 1);
+      const sameKindCount = existing.filter((m) => m.kind === kind).length;
+      const mask = createDefaultLocalMask(kind, sameKindCount + 1);
+
       commitDocChange((prev) => ({
         ...prev,
         layers: prev.layers.map((l) =>
@@ -3655,9 +3672,77 @@ export default function PhotoPage() {
       } else if (activeTool === 'mask-brush' || activeTool === 'mask-color-picker') {
         setActiveTool('select');
       }
+
+      if (
+        kind === 'face' ||
+        kind === 'eyes' ||
+        kind === 'skin-body' ||
+        kind === 'hair' ||
+        kind === 'clothes'
+      ) {
+        showToast(`Created ${mask.name} mask.`);
+        void Promise.all([
+          import('../features/photo/partMaskParser'),
+          loadHtmlImage(targetSrc),
+        ])
+          .then(([{ computePeoplePartMaskGrid }, img]) => {
+            const alphaGrid = computePeoplePartMaskGrid(img, kind, 96);
+            setProjectState((prev) => ({
+              ...prev,
+              layers: prev.layers.map((l) =>
+                l.id === targetId && l.kind === 'image'
+                  ? {
+                      ...l,
+                      localMasks: (l.localMasks ?? []).map((m) =>
+                        m.id === mask.id ? { ...m, alphaGrid } : m,
+                      ),
+                    }
+                  : l,
+              ),
+            }));
+          })
+          .catch(() => {
+            // Fallback analytical mask weight in colorEngine already active
+          });
+        return;
+      }
+
+      if (kind === 'object') {
+        if (smartSelectMaskCanvas && smartSelectLayerId === targetId) {
+          void import('../features/photo/partMaskParser').then(({ canvasMaskToAlphaGrid }) => {
+            const alphaGrid = canvasMaskToAlphaGrid(smartSelectMaskCanvas, 96);
+            setProjectState((prev) => ({
+              ...prev,
+              layers: prev.layers.map((l) =>
+                l.id === targetId && l.kind === 'image'
+                  ? {
+                      ...l,
+                      localMasks: (l.localMasks ?? []).map((m) =>
+                        m.id === mask.id ? { ...m, alphaGrid } : m,
+                      ),
+                    }
+                  : l,
+              ),
+            }));
+          });
+          showToast(`Created ${mask.name} from selected object.`);
+        } else {
+          showToast(`Created ${mask.name} mask. Adjust sliders or use Click Select.`);
+        }
+        return;
+      }
+
       showToast(`Created ${mask.name} mask.`);
     },
-    [targetImageLayer, commitDocChange, activeTool, showToast],
+    [
+      targetImageLayer,
+      commitDocChange,
+      activeTool,
+      showToast,
+      smartSelectMaskCanvas,
+      smartSelectLayerId,
+      setProjectState,
+    ],
   );
 
   const handleUpdateLocalMask = useCallback(
@@ -3833,7 +3918,7 @@ export default function PhotoPage() {
   );
 
   const stageLayers = useMemo<PhotoLayer[]>(() => {
-    if (!hoveredPreset || (!isDesktopProLayout && leftTab !== 'effects') || !targetImageLayer) {
+    if (!hoveredPreset || !targetImageLayer) {
       return state.layers;
     }
     const targetId = targetImageLayer.id;
@@ -4333,6 +4418,8 @@ export default function PhotoPage() {
       showGrid={state.showGrid}
       activeTool={activeTool}
       objectRemovalMode={objectRemovalMode}
+      objectRemovalOp={objectRemovalOp}
+      onChangeObjectRemovalOp={setObjectRemovalOp}
       smartSelectMaskCanvas={smartSelectMaskCanvas}
       smartSelectOverlayCanvas={smartSelectOverlayCanvas}
       smartSelectPoints={smartSelectPoints}
@@ -4476,6 +4563,8 @@ export default function PhotoPage() {
           straightenDeg={straightenDeg}
           activeTool={activeTool}
           objectRemovalMode={objectRemovalMode}
+          objectRemovalOp={objectRemovalOp}
+          onChangeObjectRemovalOp={setObjectRemovalOp}
           onChangeObjectRemovalMode={handleChangeObjectRemovalMode}
           objectRemovalStatus={objectRemovalStatus}
           hasSmartSelectMask={Boolean(
@@ -4529,6 +4618,7 @@ export default function PhotoPage() {
           onChangeAdjustment={handleChangeAdjustment}
           onPatchAdjustments={handlePatchAdjustments}
           onApplyColorPreset={handleApplyColorPreset}
+          onHoverColorPreset={setHoveredPreset}
           onChangeLutIntensity={handleChangeLutIntensity}
           onClearActiveLut={handleClearActiveLut}
           onImportCubeFile={(file) => void handleImportCubeFile(file)}
@@ -4624,6 +4714,7 @@ export default function PhotoPage() {
           layers={state.layers}
           selectedLayerId={state.selectedLayerId}
           targetImageLayer={targetImageLayer}
+          originalImageSrc={originalImageSrc}
           skyLayer={skyLayer}
           transparentBackground={state.transparentBackground}
           backgroundColor={state.backgroundColor}
@@ -4661,6 +4752,8 @@ export default function PhotoPage() {
             if (tool !== 'spot-heal') handleClearSmartSelect();
           }}
           objectRemovalMode={objectRemovalMode}
+          objectRemovalOp={objectRemovalOp}
+          onChangeObjectRemovalOp={setObjectRemovalOp}
           onChangeObjectRemovalMode={handleChangeObjectRemovalMode}
           objectRemovalStatus={objectRemovalStatus}
           hasSmartSelectMask={Boolean(

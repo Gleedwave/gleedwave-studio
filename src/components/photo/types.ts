@@ -569,6 +569,12 @@ export type LocalMaskKind =
   | 'subject'
   | 'sky'
   | 'background'
+  | 'object'
+  | 'face'
+  | 'eyes'
+  | 'skin-body'
+  | 'hair'
+  | 'clothes'
   | 'brush'
   | 'linear'
   | 'radial'
@@ -641,6 +647,8 @@ export interface PhotoLocalMask {
   colorRange: number; // 5..100
   // Brush strokes (when kind === 'brush')
   strokes?: LocalMaskBrushStroke[];
+  // Compact raster alpha grid (0..255) for AI Object & People Part masks
+  alphaGrid?: { w: number; h: number; data: number[] };
   // Per-mask local adjustments
   adjustments: LocalMaskAdjustments;
 }
@@ -650,6 +658,12 @@ export function createDefaultLocalMask(kind: LocalMaskKind, index = 1): PhotoLoc
     subject: 'Subject',
     sky: 'Sky',
     background: 'Background',
+    object: `Object ${index}`,
+    face: `Face ${index}`,
+    eyes: `Eyes ${index}`,
+    'skin-body': `Skin / Body ${index}`,
+    hair: `Hair ${index}`,
+    clothes: `Clothes ${index}`,
     brush: `Brush ${index}`,
     linear: `Linear Gradient ${index}`,
     radial: `Radial Gradient ${index}`,

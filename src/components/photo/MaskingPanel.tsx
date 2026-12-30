@@ -105,6 +105,18 @@ function getMaskKindTitle(kind: LocalMaskKind): string {
       return 'Select Sky';
     case 'background':
       return 'Select Background';
+    case 'object':
+      return 'Select Object';
+    case 'face':
+      return 'Face';
+    case 'eyes':
+      return 'Eyes';
+    case 'skin-body':
+      return 'Skin / Body';
+    case 'hair':
+      return 'Hair';
+    case 'clothes':
+      return 'Clothes';
     case 'brush':
       return 'Brush Mask';
   }
