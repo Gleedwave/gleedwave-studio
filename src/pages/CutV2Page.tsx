@@ -20,6 +20,9 @@ import {
   Undo2,
   Redo2,
   Trash2,
+  Video,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react';
 import type {
   EffectLayerConfig,
@@ -39,7 +42,7 @@ import {
   SplitClipCommand,
   TrimClipCommand,
   UpdateEffectLayerCommand,
-  createDefaultTimelineState,
+  createProTimelineState,
 } from '../cut-v2/core/commands.ts';
 import type { TimelineCommand } from '../cut-v2/core/commands.ts';
 import {
@@ -97,16 +100,17 @@ import type { TitlePresetId } from '../cut-v2/graphics/titleTemplates.ts';
 import { ScopesCanvas } from '../cut-v2/ui/ScopesCanvas.tsx';
 import { WaveformCanvas } from '../cut-v2/ui/WaveformCanvas.tsx';
 import { ExportDialog } from '../cut-v2/ui/ExportDialog.tsx';
-import { LeftToolRail } from '../cut-v2/ui/LeftToolRail.tsx';
-import type { LeftRailTab, ProjectSettings } from '../cut-v2/ui/LeftToolRail.tsx';
+import { ProLeftPanels } from '../cut-v2/ui/ProLeftPanels.tsx';
+import type { MediaPoolItem } from '../cut-v2/ui/ProLeftPanels.tsx';
 import { TimelineDock } from '../cut-v2/ui/TimelineDock.tsx';
+import { AudioMixerPanel } from '../cut-v2/ui/AudioMixerPanel.tsx';
 
-type InspectorTab = 'color' | 'vfx' | 'audio' | 'graphics';
+type InspectorTab = 'video' | 'color' | 'vfx' | 'audio' | 'graphics';
 type MaskShapeType = MaskShape['type'];
 
 const DEMO_DURATION_MS = 10_000;
-const PREVIEW_W = 480;
-const PREVIEW_H = 270;
+const PREVIEW_W = 960;
+const PREVIEW_H = 540;
 
 const BUILTIN_LUTS: Record<string, { label: string; cube: string | null }> = {
   none: { label: 'None (Bypass)', cube: null },
@@ -294,28 +298,71 @@ export function CutV2Page() {
   const [autoCaptionError, setAutoCaptionError] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
-  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('color');
-  const [leftRailTab, setLeftRailTab] = useState<LeftRailTab>('media');
-  const [leftRailCollapsed, setLeftRailCollapsed] = useState(false);
-  const [timelineHeight, setTimelineHeight] = useState(236);
-  const [projectSettings, setProjectSettings] = useState<ProjectSettings>({
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('video');
+  const [leftPanelsCollapsed, setLeftPanelsCollapsed] = useState(false);
+  const [timelineHeight, setTimelineHeight] = useState(252);
+  const [projectTitle, setProjectTitle] = useState('My Sequence');
+  const [videoFrameTick, setVideoFrameTick] = useState(0);
+  const [projectSettings] = useState({
     resolution: '1920x1080',
     fps: 30,
     aspectRatio: '16:9',
   });
   const [timelineState, setTimelineState] = useState<TimelineState>(() =>
-    createDefaultTimelineState(DEMO_DURATION_MS)
+    createProTimelineState(DEMO_DURATION_MS)
   );
-  const [selectedClip, setSelectedClip] = useState<{ trackId: TrackId; clipId: string } | null>(
-    null
-  );
+  const [selectedClip, setSelectedClip] = useState<{ trackId: TrackId; clipId: string } | null>({
+    trackId: 'V1',
+    clipId: 'v1-main-1',
+  });
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
 
-  // Media & playback state
+  // Collapsible Inspector Sections
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>({
+    composite: true,
+    transform: true,
+    cropping: false,
+    colorGrade: true,
+    filmLut: true,
+    vignetteBlur: true,
+    chromaKey: true,
+    alphaMask: true,
+  });
+  const toggleSection = (key: string) =>
+    setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
+
+  // Media Pool & playback state
   const [mediaKind, setMediaKind] = useState<'demo' | 'video' | 'image'>('demo');
   const [mediaName, setMediaName] = useState('Studio Demo Clip');
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
+  const [activeMediaId, setActiveMediaId] = useState<string>('demo-main');
+  const [mediaPool, setMediaPool] = useState<MediaPoolItem[]>([
+    {
+      id: 'demo-main',
+      name: 'Studio Demo Clip',
+      kind: 'video',
+      bin: 'master',
+      durationMs: DEMO_DURATION_MS,
+      url: null,
+    },
+    {
+      id: 'demo-broll',
+      name: 'City Roam Overlay.mp4',
+      kind: 'video',
+      bin: 'broll',
+      durationMs: 4800,
+      url: null,
+    },
+    {
+      id: 'demo-audio',
+      name: 'Stereo Bed 48kHz.wav',
+      kind: 'audio',
+      bin: 'audio',
+      durationMs: DEMO_DURATION_MS,
+      url: null,
+    },
+  ]);
   const [durationMs, setDurationMs] = useState(DEMO_DURATION_MS);
   const [playheadMs, setPlayheadMs] = useState(1200);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -330,26 +377,39 @@ export function CutV2Page() {
     playheadMsRef.current = playheadMs;
   }, [playheadMs]);
 
-  // Transform keyframes wired to compositor/keyframes.ts
+  // Neutral Transform & Composite state (scale: 1.0, rotation: 0° by default — no floating/tilted borders)
+  const [baseTransform, setBaseTransform] = useState({
+    x: 0,
+    y: 0,
+    scale: 1,
+    rotation: 0,
+    opacity: 1,
+    blendMode: 'normal' as 'normal' | 'multiply' | 'screen' | 'overlay',
+    cropTop: 0,
+    cropBottom: 0,
+    cropLeft: 0,
+    cropRight: 0,
+  });
+  const [keyframesEnabled, setKeyframesEnabled] = useState(false);
   const [scaleKeyframes, setScaleKeyframes] = useState<Keyframe<number>[]>([
-    { timeMs: 0, value: 0.96, easing: 'easeInOut' },
-    { timeMs: 4500, value: 1.06, easing: 'bezier', bezier: [0.42, 0, 0.58, 1] },
-    { timeMs: 10000, value: 1.0, easing: 'easeOut' },
+    { timeMs: 0, value: 1.0, easing: 'linear' },
+    { timeMs: 10000, value: 1.0, easing: 'linear' },
   ]);
   const [rotationKeyframes] = useState<Keyframe<number>[]>([
-    { timeMs: 0, value: -1.5, easing: 'easeInOut' },
-    { timeMs: 5000, value: 1.5, easing: 'easeInOut' },
+    { timeMs: 0, value: 0, easing: 'linear' },
     { timeMs: 10000, value: 0, easing: 'linear' },
   ]);
 
-  // Color grade & LUT state
+  // Color grade, LUT, Vignette, & Blur state (neutral full-color defaults)
   const [grade, setGrade] = useState<ColorGrade>({ ...DEFAULT_COLOR_GRADE });
+  const [baseVignette, setBaseVignette] = useState(0);
+  const [baseBlurPx, setBaseBlurPx] = useState(0);
   const [lutPresetId, setLutPresetId] = useState<string>('none');
   const [customLut, setCustomLut] = useState<ParsedLut | null>(null);
   const [lutError, setLutError] = useState<string | null>(null);
   const [scopes, setScopes] = useState<VideoScopesResult | null>(null);
 
-  // VFX state (chromaKey.ts + masks.ts — disabled by default for fast-path playback)
+  // VFX state (chromaKey.ts + masks.ts — disabled by default for full-color unobstructed playback)
   const [chromaKey, setChromaKey] = useState<ChromaKeyParams>({
     ...DEFAULT_CHROMA_KEY,
     enabled: false,
@@ -374,7 +434,9 @@ export function CutV2Page() {
   const [audioStrip, setAudioStrip] = useState<AudioStrip>({ ...DEFAULT_AUDIO_STRIP });
   const [audioPcm, setAudioPcm] = useState<Float32Array>(() => createDemoAudioPcm(10, 48_000));
 
-  // Graphics: Title overlay & Captions
+  // Graphics: Title overlay & Captions (hidden automatically when user loads their own media)
+  const [titleEnabled, setTitleEnabled] = useState(false);
+  const [captionsEnabled, setCaptionsEnabled] = useState(false);
   const [titlePreset, setTitlePreset] = useState<TitlePresetId>('lowerThird');
   const [titleText, setTitleText] = useState('Gleedwave Cut v2');
   const [titleSubtitle, setTitleSubtitle] = useState('WebCodecs · Color Scopes · LUFS');
@@ -424,21 +486,28 @@ export function CutV2Page() {
     [chromaKey, evaluatedFx.chromaKeyEnabled]
   );
 
+  const effectiveVignette = Math.min(1, baseVignette + evaluatedFx.vignette);
+  const effectiveBlurPx = Math.min(24, baseBlurPx + evaluatedFx.blurPx);
+
   const transformSpec = useMemo<Transform>(
     () => ({
-      x: 0,
-      y: 0,
-      scaleX: 1,
-      scaleY: 1,
-      rotation: 0,
-      opacity: 1,
-      keyframes: {
-        scaleX: scaleKeyframes,
-        scaleY: scaleKeyframes,
-        rotation: rotationKeyframes,
-      },
+      x: baseTransform.x,
+      y: baseTransform.y,
+      scaleX: baseTransform.scale,
+      scaleY: baseTransform.scale,
+      rotation: baseTransform.rotation,
+      opacity: baseTransform.opacity,
+      ...(keyframesEnabled
+        ? {
+            keyframes: {
+              scaleX: scaleKeyframes,
+              scaleY: scaleKeyframes,
+              rotation: rotationKeyframes,
+            },
+          }
+        : {}),
     }),
-    [scaleKeyframes, rotationKeyframes]
+    [baseTransform, keyframesEnabled, scaleKeyframes, rotationKeyframes]
   );
 
   const evaluatedTransform = useMemo(
@@ -505,11 +574,8 @@ export function CutV2Page() {
         whisperAdapterRef.current.terminate();
         whisperAdapterRef.current = null;
       }
-      if (mediaUrl) {
-        URL.revokeObjectURL(mediaUrl);
-      }
     };
-  }, [mediaUrl]);
+  }, []);
 
   // Fullscreen toggle + F / Esc / Space keyboard shortcuts
   const toggleFullscreen = useCallback(async () => {
@@ -588,22 +654,32 @@ export function CutV2Page() {
     [runTimelineCommand]
   );
 
+  const handleToggleTrackLock = useCallback((trackId: TrackId) => {
+    setTimelineState((prev) => ({
+      ...prev,
+      tracks: prev.tracks.map((t) => (t.id === trackId ? { ...t, locked: !t.locked } : t)),
+    }));
+  }, []);
+
   const handleAddEffectLayer = useCallback(
     (preset: EffectLayerPreset = 'colorGrade') => {
       const fxId = `fx-${Date.now().toString(36)}`;
       const start = Math.max(0, Math.min(durationMs - 1000, Math.round(playheadMsRef.current)));
-      const dur = Math.min(Math.max(2500, Math.round(durationMs * 0.45)), Math.max(1000, durationMs - start));
+      const dur = Math.min(
+        Math.max(2500, Math.round(durationMs * 0.45)),
+        Math.max(1000, durationMs - start)
+      );
       const clip = {
         id: fxId,
-        trackId: 'FX1' as const,
+        trackId: 'V3' as const,
         name: EFFECT_LAYER_PRESET_LABELS[preset],
         startMs: start,
         durationMs: dur,
         effect: createDefaultEffectConfig(preset),
       };
-      runTimelineCommand(new AddEffectLayerCommand(clip, 'FX1'));
-      setSelectedClip({ trackId: 'FX1', clipId: fxId });
-      setInspectorTab('color');
+      runTimelineCommand(new AddEffectLayerCommand(clip, 'V3'));
+      setSelectedClip({ trackId: 'V3', clipId: fxId });
+      setInspectorTab('vfx');
     },
     [durationMs, runTimelineCommand]
   );
@@ -628,8 +704,15 @@ export function CutV2Page() {
   const handleSelectClip = useCallback((selection: { trackId: TrackId; clipId: string } | null) => {
     setSelectedClip(selection);
     if (!selection) return;
-    if (selection.trackId === 'V2') setInspectorTab('vfx');
-    else if (selection.trackId === 'A1' || selection.trackId === 'A2') setInspectorTab('audio');
+    if (selection.trackId === 'V3' || selection.trackId === 'V2') setInspectorTab('vfx');
+    else if (selection.trackId === 'V1') setInspectorTab('video');
+    else if (
+      selection.trackId === 'A1' ||
+      selection.trackId === 'A2' ||
+      selection.trackId === 'A3'
+    ) {
+      setInspectorTab('audio');
+    }
   }, []);
 
   const handleUndo = useCallback(() => {
@@ -762,9 +845,9 @@ export function CutV2Page() {
     const renderer = rendererRef.current;
     if (!previewCanvas || !renderer) return;
 
-    // Stage active clip + keyframed transform onto a reusable 2D canvas
+    // Stage active clip + transform onto a reusable 2D canvas at full preview resolution
     let srcCanvas = offscreenCanvasRef.current;
-    if (!srcCanvas) {
+    if (!srcCanvas || srcCanvas.width !== PREVIEW_W || srcCanvas.height !== PREVIEW_H) {
       srcCanvas = document.createElement('canvas');
       srcCanvas.width = PREVIEW_W;
       srcCanvas.height = PREVIEW_H;
@@ -775,28 +858,71 @@ export function CutV2Page() {
 
     srcCtx.save();
     srcCtx.clearRect(0, 0, PREVIEW_W, PREVIEW_H);
-    if (evaluatedFx.blurPx > 0) {
-      srcCtx.filter = `blur(${evaluatedFx.blurPx}px)`;
-    } else {
-      srcCtx.filter = 'none';
+    srcCtx.fillStyle = '#000000';
+    srcCtx.fillRect(0, 0, PREVIEW_W, PREVIEW_H);
+
+    // Optional Cropping clip rect
+    if (
+      baseTransform.cropTop > 0 ||
+      baseTransform.cropBottom > 0 ||
+      baseTransform.cropLeft > 0 ||
+      baseTransform.cropRight > 0
+    ) {
+      const cx0 = (baseTransform.cropLeft / 100) * PREVIEW_W;
+      const cy0 = (baseTransform.cropTop / 100) * PREVIEW_H;
+      const cw = Math.max(1, PREVIEW_W - cx0 - (baseTransform.cropRight / 100) * PREVIEW_W);
+      const ch = Math.max(1, PREVIEW_H - cy0 - (baseTransform.cropBottom / 100) * PREVIEW_H);
+      srcCtx.beginPath();
+      srcCtx.rect(cx0, cy0, cw, ch);
+      srcCtx.clip();
     }
+
+    srcCtx.filter = effectiveBlurPx > 0 ? `blur(${effectiveBlurPx}px)` : 'none';
     srcCtx.translate(PREVIEW_W / 2 + evaluatedTransform.x, PREVIEW_H / 2 + evaluatedTransform.y);
-    srcCtx.rotate((evaluatedTransform.rotation * Math.PI) / 180);
-    srcCtx.scale(evaluatedTransform.scaleX, evaluatedTransform.scaleY);
+    if (evaluatedTransform.rotation !== 0) {
+      srcCtx.rotate((evaluatedTransform.rotation * Math.PI) / 180);
+    }
+    if (evaluatedTransform.scaleX !== 1 || evaluatedTransform.scaleY !== 1) {
+      srcCtx.scale(evaluatedTransform.scaleX, evaluatedTransform.scaleY);
+    }
     srcCtx.globalAlpha = evaluatedTransform.opacity;
     srcCtx.translate(-PREVIEW_W / 2, -PREVIEW_H / 2);
 
+    const drawSourceFitted = (el: HTMLVideoElement | HTMLImageElement, natW: number, natH: number) => {
+      if (natW <= 0 || natH <= 0) {
+        srcCtx.drawImage(el, 0, 0, PREVIEW_W, PREVIEW_H);
+        return;
+      }
+      const scaleFit =
+        previewFit === 'fit'
+          ? Math.min(PREVIEW_W / natW, PREVIEW_H / natH)
+          : Math.max(PREVIEW_W / natW, PREVIEW_H / natH);
+      const dw = natW * scaleFit;
+      const dh = natH * scaleFit;
+      const dx = (PREVIEW_W - dw) * 0.5;
+      const dy = (PREVIEW_H - dh) * 0.5;
+      srcCtx.drawImage(el, dx, dy, dw, dh);
+    };
+
     if (mediaKind === 'video' && videoRef.current && videoRef.current.readyState >= 2) {
-      srcCtx.drawImage(videoRef.current, 0, 0, PREVIEW_W, PREVIEW_H);
+      drawSourceFitted(
+        videoRef.current,
+        videoRef.current.videoWidth || PREVIEW_W,
+        videoRef.current.videoHeight || PREVIEW_H
+      );
     } else if (mediaKind === 'image' && imageRef.current && imageRef.current.complete) {
-      srcCtx.drawImage(imageRef.current, 0, 0, PREVIEW_W, PREVIEW_H);
+      drawSourceFitted(
+        imageRef.current,
+        imageRef.current.naturalWidth || PREVIEW_W,
+        imageRef.current.naturalHeight || PREVIEW_H
+      );
     } else {
       drawProceduralDemoFrame(srcCtx, PREVIEW_W, PREVIEW_H, playheadMs);
     }
     srcCtx.restore();
 
-    // Non-destructive FX Layer Vignette pass (works on both WebGL2 and Canvas2D fallback)
-    if (evaluatedFx.vignette > 0) {
+    // Non-destructive Vignette pass (works identically on WebGL2 and Canvas2D fallback)
+    if (effectiveVignette > 0) {
       srcCtx.save();
       const cx = PREVIEW_W * 0.5;
       const cy = PREVIEW_H * 0.5;
@@ -804,7 +930,7 @@ export function CutV2Page() {
       const rOuter = Math.hypot(cx, cy);
       const vig = srcCtx.createRadialGradient(cx, cy, rInner, cx, cy, rOuter);
       vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
-      vig.addColorStop(1, `rgba(0, 0, 0, ${(evaluatedFx.vignette * 0.82).toFixed(3)})`);
+      vig.addColorStop(1, `rgba(0, 0, 0, ${(effectiveVignette * 0.82).toFixed(3)})`);
       srcCtx.fillStyle = vig;
       srcCtx.fillRect(0, 0, PREVIEW_W, PREVIEW_H);
       srcCtx.restore();
@@ -850,8 +976,12 @@ export function CutV2Page() {
   }, [
     playheadMs,
     mediaKind,
+    videoFrameTick,
+    previewFit,
+    baseTransform,
     evaluatedTransform,
-    evaluatedFx,
+    effectiveVignette,
+    effectiveBlurPx,
     effectiveGrade,
     effectiveChromaKey,
     maskEnabled,
@@ -859,6 +989,77 @@ export function CutV2Page() {
     maskParams,
     rendererBackend,
   ]);
+
+  // Helper to capture crisp RGB thumbnail data URL from loaded video or image
+  const captureSourceThumbnail = useCallback((el: HTMLVideoElement | HTMLImageElement): string | null => {
+    try {
+      const thumbCanvas = document.createElement('canvas');
+      thumbCanvas.width = 160;
+      thumbCanvas.height = 90;
+      const ctx = thumbCanvas.getContext('2d');
+      if (!ctx) return null;
+      ctx.drawImage(el, 0, 0, 160, 90);
+      return thumbCanvas.toDataURL('image/jpeg', 0.72);
+    } catch {
+      return null;
+    }
+  }, []);
+
+  // Upsert the active imported media clip onto V1 Main Video so the V1 clip bar is always visible
+  const syncImportedClipToV1 = useCallback(
+    (clipName: string, clipDurationMs: number, thumbnailUrl?: string) => {
+      const safeDur = Math.max(1000, Math.round(clipDurationMs));
+      const filmstrip = thumbnailUrl ? Array.from({ length: 8 }, () => thumbnailUrl) : undefined;
+      setTimelineState((prev) => ({
+        ...prev,
+        tracks: prev.tracks.map((track) => {
+          if (track.id === 'V1') {
+            const otherClips = track.clips.filter((c) => c.id !== 'v1-main-1');
+            return {
+              ...track,
+              clips: [
+                {
+                  id: 'v1-main-1',
+                  trackId: 'V1',
+                  name: clipName,
+                  startMs: 0,
+                  durationMs: safeDur,
+                  ...(filmstrip ? { thumbnails: filmstrip } : {}),
+                },
+                ...otherClips,
+              ],
+            };
+          }
+          if (track.id === 'A1' || track.id === 'A3') {
+            return {
+              ...track,
+              clips: track.clips.map((c) => ({
+                ...c,
+                startMs: Math.min(c.startMs, Math.max(0, safeDur - 400)),
+                durationMs: Math.min(c.durationMs, safeDur),
+              })),
+            };
+          }
+          if (track.id === 'V2' || track.id === 'A2') {
+            return {
+              ...track,
+              clips: track.clips.map((c) => {
+                const nextStart =
+                  c.startMs >= safeDur - 300 ? Math.round(safeDur * 0.12) : c.startMs;
+                const nextDur = Math.max(
+                  300,
+                  Math.min(c.durationMs, Math.max(300, safeDur - nextStart))
+                );
+                return { ...c, startMs: nextStart, durationMs: nextDur };
+              }),
+            };
+          }
+          return track;
+        }),
+      }));
+    },
+    []
+  );
 
   // Scrubbing video element when paused
   const handleScrub = useCallback(
@@ -872,17 +1073,67 @@ export function CutV2Page() {
     [durationMs, mediaKind]
   );
 
+  const resetForCleanUserMedia = useCallback(() => {
+    // 1. Neutral transform (scale: 1.0, rotation: 0°, no floating/tilted borders)
+    setBaseTransform({
+      x: 0,
+      y: 0,
+      scale: 1,
+      rotation: 0,
+      opacity: 1,
+      blendMode: 'normal',
+      cropTop: 0,
+      cropBottom: 0,
+      cropLeft: 0,
+      cropRight: 0,
+    });
+    setKeyframesEnabled(false);
+    // 2. Neutral full-color pipeline (no LUT, no desaturation, no chroma key, no mask)
+    setGrade({ ...DEFAULT_COLOR_GRADE });
+    setBaseVignette(0);
+    setBaseBlurPx(0);
+    setLutPresetId('none');
+    setChromaKey({ ...DEFAULT_CHROMA_KEY, enabled: false });
+    setMaskEnabled(false);
+    // 3. Hide/clear demo text overlays so user video is completely unobstructed
+    setTitleEnabled(false);
+    setCaptionsEnabled(false);
+    setTitleText('');
+    setTitleSubtitle('');
+    setCaptionsText('');
+  }, []);
+
   const handleLoadMedia = (file: File) => {
-    if (mediaUrl) URL.revokeObjectURL(mediaUrl);
     const url = URL.createObjectURL(file);
+    const itemId = `media-${Date.now().toString(36)}`;
+    const isVideo = file.type.startsWith('video/') || /\.(mp4|mov|webm|m4v|mkv)$/i.test(file.name);
+    const isImage = !isVideo && file.type.startsWith('image/');
+
+    resetForCleanUserMedia();
     setMediaUrl(url);
     setMediaName(file.name);
+    setProjectTitle(file.name.replace(/\.[^.]+$/, '') || 'My Sequence');
+    setActiveMediaId(itemId);
     setPlayheadMs(0);
     setIsPlaying(false);
 
-    if (file.type.startsWith('video/')) {
+    // Immediately add to Media Pool and V1 Main Video track so V1 clip bar is visible right away
+    const initialDur = durationMs > 0 ? durationMs : DEMO_DURATION_MS;
+    const newItem: MediaPoolItem = {
+      id: itemId,
+      name: file.name,
+      kind: isImage ? 'image' : 'video',
+      bin: 'master',
+      durationMs: initialDur,
+      url,
+    };
+    setMediaPool((prev) => [newItem, ...prev]);
+    syncImportedClipToV1(file.name, initialDur);
+    setSelectedClip({ trackId: 'V1', clipId: 'v1-main-1' });
+
+    if (isVideo) {
       setMediaKind('video');
-    } else if (file.type.startsWith('image/')) {
+    } else if (isImage) {
       setMediaKind('image');
       setDurationMs(DEMO_DURATION_MS);
       setInPointMs(0);
@@ -891,9 +1142,43 @@ export function CutV2Page() {
       img.src = url;
       img.onload = () => {
         imageRef.current = img;
-        setPlayheadMs((p) => (p === 0 ? 1 : 0));
+        const thumb = captureSourceThumbnail(img) ?? undefined;
+        if (thumb) {
+          setMediaPool((prev) =>
+            prev.map((m) => (m.id === itemId ? { ...m, thumbnailUrl: thumb } : m))
+          );
+          syncImportedClipToV1(file.name, DEMO_DURATION_MS, thumb);
+        }
+        setVideoFrameTick((t) => t + 1);
       };
     }
+  };
+
+  const handleSelectMediaPoolItem = (item: MediaPoolItem) => {
+    setActiveMediaId(item.id);
+    if (item.kind === 'audio') {
+      setSelectedClip({ trackId: 'A1', clipId: 'a1-stereo-1' });
+      setInspectorTab('audio');
+      return;
+    }
+    if (!item.url) {
+      setMediaKind('demo');
+      setMediaName(item.name);
+      syncImportedClipToV1(item.name, item.durationMs, item.thumbnailUrl);
+      setSelectedClip({ trackId: 'V1', clipId: 'v1-main-1' });
+      return;
+    }
+    resetForCleanUserMedia();
+    setMediaUrl(item.url);
+    setMediaName(item.name);
+    setMediaKind(item.kind === 'image' ? 'image' : 'video');
+    setDurationMs(item.durationMs);
+    setInPointMs(0);
+    setOutPointMs(item.durationMs);
+    setPlayheadMs(0);
+    syncImportedClipToV1(item.name, item.durationMs, item.thumbnailUrl);
+    setSelectedClip({ trackId: 'V1', clipId: 'v1-main-1' });
+    setVideoFrameTick((t) => t + 1);
   };
 
   const handleUploadLut = async (file: File) => {
@@ -909,6 +1194,7 @@ export function CutV2Page() {
   };
 
   const handleAddScaleKeyframe = () => {
+    setKeyframesEnabled(true);
     const t = Math.round(playheadMs);
     setScaleKeyframes((prev) => {
       const existing = prev.findIndex((k) => Math.abs(k.timeMs - t) < 120);
@@ -1026,104 +1312,154 @@ export function CutV2Page() {
           padding: 0 12px;
           background: #111113;
           border-bottom: 1px solid #27272a;
-          display: flex;
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
           align-items: center;
-          justify-content: space-between;
           gap: 10px;
           flex-shrink: 0;
         }
         .cutv2-main {
           flex: 1;
           display: grid;
-          grid-template-columns: auto minmax(0, 1fr) 332px;
+          grid-template-columns: auto minmax(0, 1fr) 316px;
           min-height: 0;
           background: #09090b;
         }
-        .cutv2-rail-shell {
-          display: flex;
-          flex-shrink: 0;
-          background: #111113;
-          border-right: 1px solid #27272a;
-          min-height: 0;
-        }
-        .cutv2-icon-rail {
-          width: 56px;
-          min-width: 56px;
+        .cutv2-left-collapsed {
+          width: 36px;
+          min-width: 36px;
           flex-shrink: 0;
           background: #111113;
           border-right: 1px solid #27272a;
           display: flex;
           flex-direction: column;
           align-items: center;
-          padding: 8px 4px;
-          gap: 4px;
-          box-sizing: border-box;
+          padding-top: 8px;
         }
-        .cutv2-rail-btn {
-          width: 46px;
-          min-height: 44px;
-          padding: 5px 2px;
-          border-radius: 6px;
-          border: 1px solid transparent;
-          background: transparent;
-          color: #a1a1aa;
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          justify-content: center;
-          gap: 3px;
-          cursor: pointer;
-          transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
-        }
-        .cutv2-rail-btn:hover {
-          background: #171717;
-          color: #f4f4f5;
-        }
-        .cutv2-rail-btn.active {
-          background: #171717;
-          border-color: #27272a;
-          color: #fafafa;
-          box-shadow: inset 2px 0 0 #2563eb;
-        }
-        .cutv2-rail-btn-label {
-          font-size: 9.5px;
-          font-weight: 500;
-          line-height: 1;
-          white-space: nowrap;
-        }
-        .cutv2-rail-panel {
-          width: 224px;
-          min-width: 224px;
+        .cutv2-left-column {
+          width: 288px;
+          min-width: 288px;
           flex-shrink: 0;
           background: #111113;
+          border-right: 1px solid #27272a;
           display: flex;
           flex-direction: column;
           min-height: 0;
           overflow: hidden;
         }
-        .cutv2-rail-panel-header {
-          height: 34px;
-          padding: 0 10px;
+        .cutv2-media-pool {
+          flex: 1.15;
+          min-height: 200px;
+          display: flex;
+          flex-direction: column;
           border-bottom: 1px solid #27272a;
+          overflow: hidden;
+        }
+        .cutv2-effects-library {
+          flex: 1;
+          min-height: 200px;
+          display: flex;
+          flex-direction: column;
+          overflow: hidden;
+        }
+        .cutv2-panel-header {
+          height: 32px;
+          padding: 0 9px;
+          border-bottom: 1px solid #27272a;
+          background: #111113;
           display: flex;
           align-items: center;
           justify-content: space-between;
+          gap: 6px;
           flex-shrink: 0;
         }
-        .cutv2-rail-panel-title {
+        .cutv2-panel-title {
           font-size: 11px;
           font-weight: 600;
           color: #e4e4e7;
-          letter-spacing: 0.02em;
+          letter-spacing: 0.01em;
+          white-space: nowrap;
         }
-        .cutv2-rail-panel-body {
-          padding: 10px;
-          display: flex;
-          flex-direction: column;
-          gap: 8px;
-          overflow-y: auto;
+        .cutv2-split-body {
           flex: 1;
           min-height: 0;
+          display: flex;
+          overflow: hidden;
+        }
+        .cutv2-sub-nav {
+          width: 96px;
+          min-width: 96px;
+          flex-shrink: 0;
+          border-right: 1px solid #27272a;
+          background: #0d0d10;
+          padding: 5px 4px;
+          display: flex;
+          flex-direction: column;
+          gap: 2px;
+          overflow-y: auto;
+        }
+        .cutv2-sub-nav-item {
+          display: flex;
+          align-items: center;
+          gap: 5px;
+          padding: 5px 6px;
+          border-radius: 4px;
+          border: none;
+          background: transparent;
+          color: #a1a1aa;
+          font-size: 10.5px;
+          font-weight: 500;
+          text-align: left;
+          cursor: pointer;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        .cutv2-sub-nav-item:hover {
+          background: #171717;
+          color: #f4f4f5;
+        }
+        .cutv2-sub-nav-item.active {
+          background: #1e293b;
+          color: #fafafa;
+        }
+        .cutv2-media-grid {
+          flex: 1;
+          min-width: 0;
+          padding: 6px;
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          align-content: start;
+          gap: 5px;
+          overflow-y: auto;
+        }
+        .cutv2-fx-list {
+          flex: 1;
+          min-width: 0;
+          padding: 6px;
+          display: flex;
+          flex-direction: column;
+          gap: 4px;
+          overflow-y: auto;
+        }
+        .cutv2-fx-item {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          padding: 6px 7px;
+          border-radius: 4px;
+          border: 1px solid #27272a;
+          background: #171717;
+          color: #d4d4d8;
+          font-size: 10.5px;
+          font-weight: 500;
+          text-align: left;
+          cursor: pointer;
+        }
+        .cutv2-fx-item:hover {
+          background: #222226;
+          border-color: #3f3f46;
+          color: #fafafa;
         }
         .cutv2-left {
           display: flex;
@@ -1144,7 +1480,7 @@ export function CutV2Page() {
           display: flex;
           align-items: center;
           justify-content: center;
-          padding: 12px 16px 8px;
+          padding: 10px 14px 6px;
           min-height: 220px;
           background: #09090b;
         }
@@ -1153,7 +1489,7 @@ export function CutV2Page() {
           grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
           align-items: center;
           gap: 10px;
-          padding: 6px 14px 8px;
+          padding: 6px 14px 7px;
           background: #111113;
           border-top: 1px solid #27272a;
           flex-shrink: 0;
@@ -1172,6 +1508,20 @@ export function CutV2Page() {
           min-width: 0;
           min-height: 0;
           overflow: hidden;
+        }
+        .cutv2-section-header {
+          width: 100%;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          padding: 6px 8px;
+          border-radius: 5px;
+          border: 1px solid #27272a;
+          background: #171717;
+          color: #e4e4e7;
+          font-size: 11px;
+          font-weight: 600;
+          cursor: pointer;
         }
         .cutv2-icon-btn {
           display: inline-flex;
@@ -1203,17 +1553,30 @@ export function CutV2Page() {
           font-variant-numeric: tabular-nums;
         }
         @media (max-width: 1199px) {
+          .cutv2-header {
+            grid-template-columns: minmax(0, 1fr) auto;
+          }
+          .cutv2-header-center {
+            display: none !important;
+          }
           .cutv2-main {
             grid-template-columns: auto minmax(0, 1fr);
           }
-          .cutv2-rail-panel {
-            width: 196px;
-            min-width: 196px;
+          .cutv2-left-column {
+            width: 214px;
+            min-width: 214px;
+          }
+          .cutv2-sub-nav {
+            width: 78px;
+            min-width: 78px;
           }
           .cutv2-inspector {
             grid-column: 1 / -1;
             border-left: none;
             border-top: 1px solid #27272a;
+          }
+          .cutv2-mixer {
+            display: none !important;
           }
           .cutv2-transport {
             grid-template-columns: 1fr;
@@ -1225,19 +1588,29 @@ export function CutV2Page() {
           .cutv2-header {
             height: auto;
             padding: 8px 10px;
+            display: flex;
             flex-wrap: wrap;
           }
         }
       `}</style>
 
-      {/* Hidden media elements & file inputs */}
+      {/* Offscreen hardware-decoded video element & file inputs (kept rendered at 1px for reliable decoding) */}
       {mediaKind === 'video' && mediaUrl && (
         <video
           ref={videoRef}
           src={mediaUrl}
           muted={audioStrip.muted}
+          preload="auto"
           playsInline
-          style={{ display: 'none' }}
+          style={{
+            position: 'fixed',
+            left: -9999,
+            top: -9999,
+            width: 2,
+            height: 2,
+            opacity: 0.001,
+            pointerEvents: 'none',
+          }}
           onLoadedMetadata={(e) => {
             const vid = e.currentTarget;
             if (Number.isFinite(vid.duration) && vid.duration > 0) {
@@ -1245,14 +1618,36 @@ export function CutV2Page() {
               setDurationMs(dur);
               setInPointMs(0);
               setOutPointMs(dur);
+              setMediaPool((prev) =>
+                prev.map((m) => (m.id === activeMediaId ? { ...m, durationMs: dur } : m))
+              );
+              syncImportedClipToV1(mediaName, dur);
             }
           }}
+          onLoadedData={(e) => {
+            const vid = e.currentTarget;
+            const thumb = captureSourceThumbnail(vid) ?? undefined;
+            const dur =
+              Number.isFinite(vid.duration) && vid.duration > 0
+                ? Math.round(vid.duration * 1000)
+                : durationMs;
+            if (thumb) {
+              setMediaPool((prev) =>
+                prev.map((m) => (m.id === activeMediaId ? { ...m, thumbnailUrl: thumb, durationMs: dur } : m))
+              );
+              syncImportedClipToV1(mediaName, dur, thumb);
+            }
+            setVideoFrameTick((t) => t + 1);
+          }}
+          onCanPlay={() => setVideoFrameTick((t) => t + 1)}
+          onSeeked={() => setVideoFrameTick((t) => t + 1)}
         />
       )}
       <input
         ref={fileInputRef}
         type="file"
         accept="video/*,image/*"
+        data-testid="cutv2-file-input"
         style={{ display: 'none' }}
         onChange={(e) => {
           const f = e.target.files?.[0];
@@ -1272,7 +1667,7 @@ export function CutV2Page() {
         }}
       />
 
-      {/* Compact 44px Top Header Bar (matching /photo shell) */}
+      {/* Compact 44px Top Header Bar */}
       <header className="cutv2-header">
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
           <Link
@@ -1318,7 +1713,7 @@ export function CutV2Page() {
               whiteSpace: 'nowrap',
               overflow: 'hidden',
               textOverflow: 'ellipsis',
-              maxWidth: 160,
+              maxWidth: 140,
             }}
             title={mediaName}
           >
@@ -1360,7 +1755,18 @@ export function CutV2Page() {
           </span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+        {/* Centered Project Title */}
+        <div
+          className="cutv2-header-center"
+          style={{ display: 'flex', alignItems: 'center', gap: 6, justifyContent: 'center' }}
+        >
+          <span style={{ fontSize: 12.5, fontWeight: 600, color: '#e4e4e7', whiteSpace: 'nowrap' }}>
+            {projectTitle}
+          </span>
+          <span style={{ fontSize: 11, color: '#71717a' }}>· Edited</span>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 6, flexShrink: 0 }}>
           <button
             type="button"
             className="cutv2-icon-btn"
@@ -1441,55 +1847,37 @@ export function CutV2Page() {
         </div>
       </header>
 
-      {/* Main 3-Pane Workspace: Collapsible Left Rail | Center Preview + Timeline | Unified Right Inspector */}
+      {/* Main Pro NLE 3-Pane Workspace: Stacked Left Panels | Center Monitor + Timeline/Mixer | Right Inspector */}
       <main className="cutv2-main">
-        <LeftToolRail
-          activeTab={leftRailTab}
-          collapsed={leftRailCollapsed}
-          onSelectTab={(tab) => {
-            setLeftRailTab(tab);
-            setLeftRailCollapsed(false);
-          }}
-          onToggleCollapse={() => setLeftRailCollapsed((c) => !c)}
-          mediaName={mediaName}
-          timelineState={timelineState}
-          selectedClip={selectedClip}
-          onSelectClip={(trackId, clipId) => handleSelectClip({ trackId, clipId })}
+        <ProLeftPanels
+          collapsed={leftPanelsCollapsed}
+          onToggleCollapse={() => setLeftPanelsCollapsed((c) => !c)}
+          mediaPool={mediaPool}
+          activeMediaId={activeMediaId}
+          onSelectMediaItem={handleSelectMediaPoolItem}
           onLoadMedia={() => fileInputRef.current?.click()}
           onAddEffectLayer={(preset) => handleAddEffectLayer(preset)}
-          lutPresetId={lutPresetId}
-          onSelectLutPreset={(id) => setLutPresetId(id)}
-          builtinLuts={BUILTIN_LUTS}
-          onUploadLut={() => lutInputRef.current?.click()}
-          titlePreset={titlePreset}
-          onSelectTitlePreset={setTitlePreset}
-          titleText={titleText}
-          onChangeTitleText={setTitleText}
-          captionCueCount={captionCues.length}
-          autoCaptionRunning={autoCaptionRunning}
-          onRunAutoCaptions={() => void handleAutoCaptions()}
-          onOpenGraphicsInspector={() => setInspectorTab('graphics')}
-          loudnessLufs={loudness.integratedLufs}
-          audioMuted={audioStrip.muted}
-          onToggleAudioMute={() => {
-            ensureAudioStripNodes();
-            setAudioStrip((s) => ({ ...s, muted: !s.muted }));
+          onApplyTitlePreset={(preset) => {
+            setTitlePreset(preset);
+            setTitleEnabled(true);
+            if (!titleText) setTitleText('Title Card');
+            setInspectorTab('graphics');
           }}
-          onAutoNormalizeAudio={handleAutoNormalize}
-          onOpenAudioInspector={() => setInspectorTab('audio')}
-          settings={projectSettings}
-          onChangeSettings={(patch) => setProjectSettings((prev) => ({ ...prev, ...patch }))}
+          onSelectLutPreset={(id) => {
+            setLutPresetId(id);
+            setInspectorTab('color');
+          }}
         />
 
-        {/* Center: Hero Preview Monitor + Centered Transport + Interactive Resizable Timeline */}
+        {/* Center: Clean 16:9 Preview Monitor + Transport + Resizable Timeline & Audio Mixer */}
         <div className="cutv2-left">
           {/* Preview Monitor Section */}
           <section className="cutv2-preview-area">
-            {/* Subtle top monitor utility strip */}
+            {/* Monitor utility strip */}
             <div
               style={{
-                height: 32,
-                padding: '0 14px',
+                height: 30,
+                padding: '0 12px',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
@@ -1499,10 +1887,18 @@ export function CutV2Page() {
                 flexShrink: 0,
               }}
             >
-              <span className="cutv2-mono" style={{ fontSize: 11, color: '#71717a' }}>
+              <span
+                className="cutv2-mono"
+                data-testid="monitor-status-readout"
+                style={{ fontSize: 10.5, color: '#71717a' }}
+              >
                 {projectSettings.resolution} · {projectSettings.fps}fps · Scale{' '}
                 {evaluatedTransform.scaleX.toFixed(2)}x · Rot {evaluatedTransform.rotation.toFixed(1)}°
                 {evaluatedFx.hasActiveFx ? ' · FX Active' : ''}
+              </span>
+              <span className="cutv2-mono" style={{ fontSize: 11, color: '#a1a1aa' }}>
+                {formatTimecode(playheadMs, projectSettings.fps)} /{' '}
+                {formatTimecode(durationMs, projectSettings.fps)}
               </span>
               <button
                 type="button"
@@ -1514,16 +1910,16 @@ export function CutV2Page() {
               </button>
             </div>
 
-            {/* Hero 16:9 Canvas Stage */}
+            {/* Clean 16:9 Canvas Stage */}
             <div className="cutv2-stage-wrap">
               <div
                 style={{
                   position: 'relative',
                   width: '100%',
-                  maxWidth: 920,
+                  maxWidth: 880,
                   aspectRatio: '16 / 9',
                   background:
-                    chromaKey.enabled || maskEnabled
+                    effectiveChromaKey.enabled || maskEnabled
                       ? 'repeating-conic-gradient(#18181b 0% 25%, #09090b 0% 50%) 50% / 18px 18px'
                       : '#000000',
                   borderRadius: 4,
@@ -1533,6 +1929,7 @@ export function CutV2Page() {
               >
                 <canvas
                   ref={canvasRef}
+                  data-testid="preview-canvas"
                   width={PREVIEW_W}
                   height={PREVIEW_H}
                   style={{
@@ -1543,9 +1940,10 @@ export function CutV2Page() {
                   }}
                 />
 
-                {/* Title Overlay (titleTemplates.ts) */}
-                {titleAnim.visible && (
+                {/* Title Overlay (only rendered when explicitly enabled & non-empty) */}
+                {titleEnabled && titleText.trim().length > 0 && titleAnim.visible && (
                   <div
+                    data-testid="preview-title-overlay"
                     style={{
                       position: 'absolute',
                       left: `${titleOverlay.x * 100}%`,
@@ -1582,9 +1980,10 @@ export function CutV2Page() {
                   </div>
                 )}
 
-                {/* Active Caption Overlay (captions.ts) */}
-                {activeCue && (
+                {/* Active Caption Overlay (only rendered when explicitly enabled) */}
+                {captionsEnabled && activeCue && (
                   <div
+                    data-testid="preview-caption-overlay"
                     style={{
                       position: 'absolute',
                       left: '50%',
@@ -1754,7 +2153,7 @@ export function CutV2Page() {
             </div>
           </section>
 
-          {/* Interactive Multi-Track Resizable Timeline (FX1 / V2 / V1 / A1 / A2) */}
+          {/* Interactive Multi-Track Resizable Timeline (V3 FX / V2 / V1 / A1 / A2 / A3) + Right Audio Mixer */}
           <TimelineDock
             timelineState={timelineState}
             durationMs={durationMs}
@@ -1766,9 +2165,26 @@ export function CutV2Page() {
             timelineZoom={timelineZoom}
             timelineHeight={timelineHeight}
             waveform={waveform}
-            scaleKeyframes={scaleKeyframes}
+            scaleKeyframes={keyframesEnabled ? scaleKeyframes : []}
+            rightSlot={
+              <AudioMixerPanel
+                masterGainDb={audioStrip.gainDb}
+                masterMuted={audioStrip.muted}
+                isPlaying={isPlaying}
+                playheadMs={playheadMs}
+                onChangeMasterGain={(db) => {
+                  ensureAudioStripNodes();
+                  setAudioStrip((s) => ({ ...s, gainDb: db }));
+                }}
+                onToggleMasterMute={() => {
+                  ensureAudioStripNodes();
+                  setAudioStrip((s) => ({ ...s, muted: !s.muted }));
+                }}
+              />
+            }
             onChangeTimelineHeight={setTimelineHeight}
             onToggleSnap={() => setSnapEnabled((s) => !s)}
+            onToggleTrackLock={handleToggleTrackLock}
             onChangeZoom={setTimelineZoom}
             onSelectClip={handleSelectClip}
             onScrub={handleScrub}
@@ -1783,12 +2199,12 @@ export function CutV2Page() {
           />
         </div>
 
-        {/* Unified Right Inspector (Color | VFX | Audio | Graphics) */}
-        <aside className="cutv2-inspector">
+        {/* Unified Right Inspector (Video | Color | VFX | Audio | Graphics) */}
+        <aside className="cutv2-inspector" data-testid="right-inspector">
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(4, 1fr)',
+              gridTemplateColumns: 'repeat(5, 1fr)',
               borderBottom: '1px solid #27272a',
               background: '#111113',
               flexShrink: 0,
@@ -1796,6 +2212,7 @@ export function CutV2Page() {
           >
             {(
               [
+                ['video', 'Video', Video],
                 ['color', 'Color', Sliders],
                 ['vfx', 'VFX', Layers],
                 ['audio', 'Audio', Volume2],
@@ -1807,30 +2224,33 @@ export function CutV2Page() {
                 <button
                   key={id}
                   type="button"
+                  data-inspector-tab={id}
                   onClick={() => setInspectorTab(id)}
                   style={{
                     display: 'inline-flex',
+                    flexDirection: 'column',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    gap: 5,
-                    height: 36,
-                    padding: '0 6px',
+                    gap: 2,
+                    height: 40,
+                    padding: '0 2px',
                     background: 'transparent',
                     border: 'none',
                     borderBottom: active ? '2px solid #2563eb' : '2px solid transparent',
                     color: active ? '#fafafa' : '#71717a',
-                    fontSize: 11.5,
+                    fontSize: 10,
                     fontWeight: 600,
                     cursor: 'pointer',
                   }}
                 >
-                  <Icon size={12} /> {label}
+                  <Icon size={13} />
+                  <span>{label}</span>
                 </button>
               );
             })}
           </div>
 
-          <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 12, overflowY: 'auto' }}>
+          <div style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 10, overflowY: 'auto', flex: 1 }}>
             {/* Non-Destructive Effect Layer Controls (shown when an FX Layer clip is selected) */}
             {selectedFxClip && selectedFxClip.clip.effect && (
               <div
@@ -1842,7 +2262,7 @@ export function CutV2Page() {
                   background: 'rgba(147, 51, 234, 0.08)',
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: 9,
+                  gap: 8,
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
@@ -1875,7 +2295,7 @@ export function CutV2Page() {
                 </div>
 
                 <div style={{ fontSize: 10.5, color: '#a1a1aa' }}>
-                  Non-destructive over V2 & V1 ({(selectedFxClip.clip.startMs / 1000).toFixed(1)}s –{' '}
+                  Non-destructive over V2 &amp; V1 ({(selectedFxClip.clip.startMs / 1000).toFixed(1)}s –{' '}
                   {((selectedFxClip.clip.startMs + selectedFxClip.clip.durationMs) / 1000).toFixed(1)}s)
                 </div>
 
@@ -1922,73 +2342,97 @@ export function CutV2Page() {
                   </select>
                 </div>
 
-                {(
-                  [
-                    [
-                      'Exposure',
-                      selectedFxClip.clip.effect.exposure,
-                      -2,
-                      2,
-                      0.05,
-                      (v: number) =>
-                        handleUpdateEffectLayer(selectedFxClip.trackId, selectedFxClip.clip.id, {
-                          exposure: v,
-                        }),
-                    ],
-                    [
-                      'Vignette',
-                      selectedFxClip.clip.effect.vignette,
-                      0,
-                      1,
-                      0.05,
-                      (v: number) =>
-                        handleUpdateEffectLayer(selectedFxClip.trackId, selectedFxClip.clip.id, {
-                          vignette: v,
-                        }),
-                    ],
-                    [
-                      'Blur (px)',
-                      selectedFxClip.clip.effect.blurPx,
-                      0,
-                      20,
-                      0.5,
-                      (v: number) =>
-                        handleUpdateEffectLayer(selectedFxClip.trackId, selectedFxClip.clip.id, {
-                          blurPx: v,
-                        }),
-                    ],
-                    [
-                      'Saturation',
-                      selectedFxClip.clip.effect.saturation,
-                      0,
-                      2,
-                      0.05,
-                      (v: number) =>
-                        handleUpdateEffectLayer(selectedFxClip.trackId, selectedFxClip.clip.id, {
-                          saturation: v,
-                        }),
-                    ],
-                  ] as const
-                ).map(([label, val, min, max, step, onChange]) => (
-                  <div key={label} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11 }}>
-                      <span style={{ color: '#d4d4d8' }}>{label}</span>
-                      <span className="cutv2-mono" style={{ color: '#a1a1aa' }}>
-                        {val.toFixed(2)}
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      aria-label={`FX ${label}`}
-                      min={min}
-                      max={max}
-                      step={step}
-                      value={val}
-                      onChange={(e) => onChange(Number(e.target.value))}
-                      style={{ accentColor: '#a855f7' }}
-                    />
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11 }}>
+                    <span style={{ color: '#d4d4d8' }}>Exposure</span>
+                    <span className="cutv2-mono" style={{ color: '#a1a1aa' }}>
+                      {selectedFxClip.clip.effect.exposure.toFixed(2)}
+                    </span>
                   </div>
-                ))}
+                  <input
+                    type="range"
+                    aria-label="FX Exposure"
+                    min={-2}
+                    max={2}
+                    step={0.05}
+                    value={selectedFxClip.clip.effect.exposure}
+                    onChange={(e) =>
+                      handleUpdateEffectLayer(selectedFxClip.trackId, selectedFxClip.clip.id, {
+                        exposure: Number(e.target.value),
+                      })
+                    }
+                    style={{ accentColor: '#a855f7' }}
+                  />
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11 }}>
+                    <span style={{ color: '#d4d4d8' }}>Vignette</span>
+                    <span className="cutv2-mono" style={{ color: '#a1a1aa' }}>
+                      {selectedFxClip.clip.effect.vignette.toFixed(2)}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="FX Vignette"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={selectedFxClip.clip.effect.vignette}
+                    onChange={(e) =>
+                      handleUpdateEffectLayer(selectedFxClip.trackId, selectedFxClip.clip.id, {
+                        vignette: Number(e.target.value),
+                      })
+                    }
+                    style={{ accentColor: '#a855f7' }}
+                  />
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11 }}>
+                    <span style={{ color: '#d4d4d8' }}>Blur (px)</span>
+                    <span className="cutv2-mono" style={{ color: '#a1a1aa' }}>
+                      {selectedFxClip.clip.effect.blurPx.toFixed(1)}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="FX Blur (px)"
+                    min={0}
+                    max={20}
+                    step={0.5}
+                    value={selectedFxClip.clip.effect.blurPx}
+                    onChange={(e) =>
+                      handleUpdateEffectLayer(selectedFxClip.trackId, selectedFxClip.clip.id, {
+                        blurPx: Number(e.target.value),
+                      })
+                    }
+                    style={{ accentColor: '#a855f7' }}
+                  />
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11 }}>
+                    <span style={{ color: '#d4d4d8' }}>Saturation</span>
+                    <span className="cutv2-mono" style={{ color: '#a1a1aa' }}>
+                      {selectedFxClip.clip.effect.saturation.toFixed(2)}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="FX Saturation"
+                    min={0}
+                    max={2}
+                    step={0.05}
+                    value={selectedFxClip.clip.effect.saturation}
+                    onChange={(e) =>
+                      handleUpdateEffectLayer(selectedFxClip.trackId, selectedFxClip.clip.id, {
+                        saturation: Number(e.target.value),
+                      })
+                    }
+                    style={{ accentColor: '#a855f7' }}
+                  />
+                </div>
 
                 <button
                   type="button"
@@ -2016,6 +2460,295 @@ export function CutV2Page() {
                   <Trash2 size={12} /> Delete Effect Layer
                 </button>
               </div>
+            )}
+
+            {/* VIDEO TAB: Collapsible Composite, Transform, and Cropping sections */}
+            {inspectorTab === 'video' && (
+              <>
+                {/* Composite */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="cutv2-section-header"
+                    onClick={() => toggleSection('composite')}
+                  >
+                    <span>Composite</span>
+                    {openSections.composite ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                  </button>
+                  {openSections.composite && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '0 4px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11.5 }}>
+                        <span style={{ color: '#a1a1aa' }}>Blend Mode</span>
+                        <select
+                          aria-label="Blend Mode"
+                          value={baseTransform.blendMode}
+                          onChange={(e) =>
+                            setBaseTransform((t) => ({
+                              ...t,
+                              blendMode: e.target.value as 'normal' | 'multiply' | 'screen' | 'overlay',
+                            }))
+                          }
+                          style={{
+                            padding: '4px 8px',
+                            borderRadius: 5,
+                            border: '1px solid #27272a',
+                            background: '#09090b',
+                            color: '#f8fafc',
+                            fontSize: 11,
+                          }}
+                        >
+                          <option value="normal">Normal</option>
+                          <option value="multiply">Multiply</option>
+                          <option value="screen">Screen</option>
+                          <option value="overlay">Overlay</option>
+                        </select>
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5 }}>
+                          <span style={{ color: '#cbd5e1' }}>Opacity</span>
+                          <span className="cutv2-mono" style={{ color: '#94a3b8' }}>
+                            {Math.round(baseTransform.opacity * 100)}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          aria-label="Opacity"
+                          min={0}
+                          max={1}
+                          step={0.01}
+                          value={baseTransform.opacity}
+                          onChange={(e) =>
+                            setBaseTransform((t) => ({ ...t, opacity: Number(e.target.value) }))
+                          }
+                          style={{ accentColor: '#2563eb' }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Transform */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="cutv2-section-header"
+                    onClick={() => toggleSection('transform')}
+                  >
+                    <span>Transform</span>
+                    {openSections.transform ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                  </button>
+                  {openSections.transform && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '0 4px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: '#cbd5e1', cursor: 'pointer' }}>
+                          <input
+                            type="checkbox"
+                            checked={keyframesEnabled}
+                            onChange={(e) => setKeyframesEnabled(e.target.checked)}
+                          />
+                          Animate Keyframes
+                        </label>
+                        <button
+                          type="button"
+                          className="cutv2-icon-btn"
+                          onClick={() => {
+                            setKeyframesEnabled(false);
+                            setBaseTransform((t) => ({
+                              ...t,
+                              x: 0,
+                              y: 0,
+                              scale: 1,
+                              rotation: 0,
+                              opacity: 1,
+                            }));
+                          }}
+                          style={{ height: 22, gap: 4, fontSize: 10.5 }}
+                        >
+                          <RotateCcw size={10} /> Reset
+                        </button>
+                      </div>
+
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5 }}>
+                          <span style={{ color: '#cbd5e1' }}>Scale</span>
+                          <span className="cutv2-mono" style={{ color: '#94a3b8' }}>
+                            {baseTransform.scale.toFixed(2)}x
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          aria-label="Scale"
+                          min={0.25}
+                          max={2.5}
+                          step={0.01}
+                          value={baseTransform.scale}
+                          onChange={(e) =>
+                            setBaseTransform((t) => ({ ...t, scale: Number(e.target.value) }))
+                          }
+                          style={{ accentColor: '#2563eb' }}
+                        />
+                      </div>
+
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5 }}>
+                          <span style={{ color: '#cbd5e1' }}>Rotation Angle</span>
+                          <span className="cutv2-mono" style={{ color: '#94a3b8' }}>
+                            {baseTransform.rotation.toFixed(1)}°
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          aria-label="Rotation Angle"
+                          min={-45}
+                          max={45}
+                          step={0.5}
+                          value={baseTransform.rotation}
+                          onChange={(e) =>
+                            setBaseTransform((t) => ({ ...t, rotation: Number(e.target.value) }))
+                          }
+                          style={{ accentColor: '#2563eb' }}
+                        />
+                      </div>
+
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11 }}>
+                            <span style={{ color: '#cbd5e1' }}>Pos X</span>
+                            <span className="cutv2-mono" style={{ color: '#94a3b8' }}>{baseTransform.x}</span>
+                          </div>
+                          <input
+                            type="range"
+                            aria-label="Position X"
+                            min={-240}
+                            max={240}
+                            step={2}
+                            value={baseTransform.x}
+                            onChange={(e) =>
+                              setBaseTransform((t) => ({ ...t, x: Number(e.target.value) }))
+                            }
+                            style={{ accentColor: '#2563eb' }}
+                          />
+                        </div>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11 }}>
+                            <span style={{ color: '#cbd5e1' }}>Pos Y</span>
+                            <span className="cutv2-mono" style={{ color: '#94a3b8' }}>{baseTransform.y}</span>
+                          </div>
+                          <input
+                            type="range"
+                            aria-label="Position Y"
+                            min={-180}
+                            max={180}
+                            step={2}
+                            value={baseTransform.y}
+                            onChange={(e) =>
+                              setBaseTransform((t) => ({ ...t, y: Number(e.target.value) }))
+                            }
+                            style={{ accentColor: '#2563eb' }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Cropping */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="cutv2-section-header"
+                    onClick={() => toggleSection('cropping')}
+                  >
+                    <span>Cropping</span>
+                    {openSections.cropping ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                  </button>
+                  {openSections.cropping && (
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, padding: '0 4px' }}>
+                      {(
+                        [
+                          ['Top', 'cropTop'],
+                          ['Bottom', 'cropBottom'],
+                          ['Left', 'cropLeft'],
+                          ['Right', 'cropRight'],
+                        ] as const
+                      ).map(([lbl, key]) => (
+                        <div key={key} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11 }}>
+                            <span style={{ color: '#cbd5e1' }}>{lbl}</span>
+                            <span className="cutv2-mono" style={{ color: '#94a3b8' }}>
+                              {baseTransform[key]}%
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            aria-label={`Crop ${lbl}`}
+                            min={0}
+                            max={45}
+                            step={1}
+                            value={baseTransform[key]}
+                            onChange={(e) =>
+                              setBaseTransform((t) => ({ ...t, [key]: Number(e.target.value) }))
+                            }
+                            style={{ accentColor: '#2563eb' }}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Quick Vignette & Blur */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="cutv2-section-header"
+                    onClick={() => toggleSection('vignetteBlur')}
+                  >
+                    <span>Vignette &amp; Blur</span>
+                    {openSections.vignetteBlur ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                  </button>
+                  {openSections.vignetteBlur && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '0 4px' }}>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5 }}>
+                          <span style={{ color: '#cbd5e1' }}>Vignette</span>
+                          <span className="cutv2-mono" style={{ color: '#94a3b8' }}>
+                            {baseVignette.toFixed(2)}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          aria-label="Vignette"
+                          min={0}
+                          max={1}
+                          step={0.05}
+                          value={baseVignette}
+                          onChange={(e) => setBaseVignette(Number(e.target.value))}
+                          style={{ accentColor: '#2563eb' }}
+                        />
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5 }}>
+                          <span style={{ color: '#cbd5e1' }}>Blur (px)</span>
+                          <span className="cutv2-mono" style={{ color: '#94a3b8' }}>
+                            {baseBlurPx.toFixed(1)}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          aria-label="Blur (px)"
+                          min={0}
+                          max={20}
+                          step={0.5}
+                          value={baseBlurPx}
+                          onChange={(e) => setBaseBlurPx(Number(e.target.value))}
+                          style={{ accentColor: '#2563eb' }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </>
             )}
 
             {inspectorTab === 'vfx' && (
@@ -2500,16 +3233,29 @@ export function CutV2Page() {
 
             {inspectorTab === 'graphics' && (
               <>
-                <span style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                  Title Overlay
-                </span>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                    Title Overlay
+                  </span>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: '#cbd5e1', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={titleEnabled}
+                      onChange={(e) => setTitleEnabled(e.target.checked)}
+                    />
+                    Show
+                  </label>
+                </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
                   {(Object.keys(TITLE_PRESETS) as TitlePresetId[]).map((id) => (
                     <button
                       key={id}
                       type="button"
-                      onClick={() => setTitlePreset(id)}
+                      onClick={() => {
+                        setTitlePreset(id);
+                        setTitleEnabled(true);
+                      }}
                       style={{
                         padding: '7px 8px',
                         borderRadius: 7,
@@ -2530,6 +3276,7 @@ export function CutV2Page() {
                 <input
                   type="text"
                   aria-label="Title text"
+                  placeholder="Enter title headline..."
                   value={titleText}
                   onChange={(e) => setTitleText(e.target.value)}
                   style={{
@@ -2544,6 +3291,7 @@ export function CutV2Page() {
                 <input
                   type="text"
                   aria-label="Subtitle text"
+                  placeholder="Enter subtitle..."
                   value={titleSubtitle}
                   onChange={(e) => setTitleSubtitle(e.target.value)}
                   style={{
@@ -2558,13 +3306,21 @@ export function CutV2Page() {
 
                 <div style={{ borderTop: '1px solid #27272a', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                    <span style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={captionsEnabled}
+                        onChange={(e) => setCaptionsEnabled(e.target.checked)}
+                      />
                       Captions (SRT / VTT)
-                    </span>
+                    </label>
                     <button
                       type="button"
                       disabled={autoCaptionRunning}
-                      onClick={() => void handleAutoCaptions()}
+                      onClick={() => {
+                        setCaptionsEnabled(true);
+                        void handleAutoCaptions();
+                      }}
                       style={{
                         display: 'inline-flex',
                         alignItems: 'center',

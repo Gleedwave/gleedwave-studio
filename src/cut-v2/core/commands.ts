@@ -756,3 +756,31 @@ export function createDefaultTimelineState(durationMs = 10_000): TimelineState {
     ],
   };
 }
+
+/**
+ * Creates the full pro NLE timeline state with V2, V1, A1, A2, and A3 (Music).
+ * V3 Effect Layer (`kind: 'fx'`) is inserted above V2 when the user adds an FX layer.
+ */
+export function createProTimelineState(durationMs = 10_000): TimelineState {
+  const base = createDefaultTimelineState(durationMs);
+  return {
+    tracks: [
+      ...base.tracks,
+      {
+        id: 'A3',
+        label: 'A3',
+        subtitle: 'Music',
+        kind: 'audio',
+        clips: [
+          {
+            id: 'a3-music-1',
+            trackId: 'A3',
+            name: 'Ambient Score Bed',
+            startMs: 0,
+            durationMs,
+          },
+        ],
+      },
+    ],
+  };
+}

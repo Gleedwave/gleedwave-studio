@@ -226,11 +226,15 @@ void main() {
 
   // 5. Lift / Gamma / Gain
   rgb = max(vec3(0.0), rgb * uGain + uLift);
-  rgb = pow(rgb, uInvGamma);
+  if (any(greaterThan(abs(uInvGamma - vec3(1.0)), vec3(1e-4)))) {
+    rgb = pow(max(rgb, vec3(1e-6)), uInvGamma);
+  }
 
   // 6. Rec. 709 Saturation
-  float luma = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
-  rgb = mix(vec3(luma), rgb, uSaturation);
+  if (abs(uSaturation - 1.0) > 1e-4) {
+    float luma = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+    rgb = mix(vec3(luma), rgb, uSaturation);
+  }
 
   // 7. 3D .cube LUT blend (hardware trilinear filtering with half-texel inset)
   if (uLutEnabled == 1 && uLutIntensity > 0.0 && uLutSize >= 2.0) {
@@ -731,9 +735,12 @@ export function createWebGLRenderer(
       const h = canvas.height;
       if (w <= 0 || h <= 0) return;
 
-      // Upload active video frame to TEXTURE_2D (unit 0)
+      // Upload active video frame to TEXTURE_2D (unit 0) preserving full RGB color space
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, frameTex);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 0);
+      gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.BROWSER_DEFAULT_WEBGL);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
 
       const u = packRenderUniforms(w, h, params, activeLut);

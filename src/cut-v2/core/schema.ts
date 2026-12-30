@@ -30,7 +30,7 @@ export interface Transform {
   keyframes?: TransformKeyframes;
 }
 
-export type TrackId = 'V2' | 'V1' | 'A1' | 'A2' | `FX${number}`;
+export type TrackId = 'V3' | 'V2' | 'V1' | 'A1' | 'A2' | 'A3' | `FX${number}`;
 
 export type TrackKind = 'video' | 'audio' | 'fx';
 
@@ -64,6 +64,7 @@ export interface TimelineClip {
   durationMs: TimeMs;
   sourceOffsetMs?: TimeMs;
   effect?: EffectLayerConfig;
+  thumbnails?: string[];
 }
 
 export interface TimelineTrack {

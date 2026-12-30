@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import {
+  MousePointer2,
   Scissors,
   Trash2,
   Magnet,
+  Lock,
+  Unlock,
   Plus,
   ZoomIn,
   ZoomOut,
@@ -34,8 +38,10 @@ interface TimelineDockProps {
   timelineHeight: number;
   waveform: WaveformPeaks;
   scaleKeyframes: Keyframe<number>[];
+  rightSlot?: ReactNode;
   onChangeTimelineHeight: (height: number) => void;
   onToggleSnap: () => void;
+  onToggleTrackLock: (trackId: TrackId) => void;
   onChangeZoom: (next: number) => void;
   onSelectClip: (selection: { trackId: TrackId; clipId: string } | null) => void;
   onScrub: (ms: number) => void;
@@ -111,8 +117,10 @@ export function TimelineDock({
   timelineHeight,
   waveform,
   scaleKeyframes,
+  rightSlot,
   onChangeTimelineHeight,
   onToggleSnap,
+  onToggleTrackLock,
   onChangeZoom,
   onSelectClip,
   onScrub,
@@ -459,151 +467,186 @@ export function TimelineDock({
         <GripHorizontal size={12} style={{ color: '#52525b', pointerEvents: 'none' }} />
       </div>
 
-      {/* Slim Timeline Toolbar */}
-      <div
-        style={{
-          height: 36,
-          padding: '0 12px',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'nowrap',
-          overflowX: 'auto',
-          gap: 8,
-          borderTop: '1px solid #1f1f23',
-          borderBottom: '1px solid #27272a',
-          background: '#111113',
-          flexShrink: 0,
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'nowrap', flexShrink: 0 }}>
-          <span
+      {/* Bottom Split: Left Timeline Column + Optional Right Audio Mixer */}
+      <div style={{ flex: 1, minHeight: 0, display: 'flex', minWidth: 0 }}>
+        <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+          {/* Slim Timeline Toolbar */}
+          <div
             style={{
-              fontSize: 11,
-              fontWeight: 600,
-              color: '#a1a1aa',
-              textTransform: 'uppercase',
-              letterSpacing: '0.05em',
-              marginRight: 4,
-              whiteSpace: 'nowrap',
+              height: 36,
+              padding: '0 10px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'nowrap',
+              overflowX: 'auto',
+              gap: 8,
+              borderTop: '1px solid #1f1f23',
+              borderBottom: '1px solid #27272a',
+              background: '#111113',
+              flexShrink: 0,
             }}
           >
-            Timeline{selectedClip ? ` · ${selectedClip.trackId}` : ''}
-          </span>
-          <button
-            type="button"
-            className="cutv2-icon-btn"
-            onClick={onSplitSelected}
-            disabled={!selectedClip}
-            title="Split selected clip at playhead"
-            style={{ height: 24, gap: 4, fontSize: 11 }}
-          >
-            <Scissors size={11} /> Split
-          </button>
-          <button
-            type="button"
-            className="cutv2-icon-btn"
-            onClick={onDeleteSelected}
-            disabled={!selectedClip}
-            title="Delete selected clip (Delete / Backspace)"
-            style={{
-              height: 24,
-              gap: 4,
-              fontSize: 11,
-              borderColor: selectedClip ? 'rgba(239, 68, 68, 0.45)' : '#27272a',
-              color: selectedClip ? '#fca5a5' : '#71717a',
-            }}
-          >
-            <Trash2 size={11} /> Delete
-          </button>
-          <button
-            type="button"
-            className="cutv2-icon-btn"
-            aria-pressed={snapEnabled}
-            onClick={onToggleSnap}
-            title={snapEnabled ? 'Snap enabled' : 'Snap disabled'}
-            style={{
-              height: 24,
-              gap: 4,
-              fontSize: 11,
-              borderColor: snapEnabled ? '#2563eb' : '#27272a',
-              color: snapEnabled ? '#93c5fd' : '#a1a1aa',
-            }}
-          >
-            <Magnet size={11} /> Snap
-          </button>
-          <button
-            type="button"
-            className="cutv2-icon-btn"
-            onClick={onAddKeyframe}
-            title="Add scale keyframe at playhead"
-            style={{ height: 24, gap: 4, fontSize: 11 }}
-          >
-            <Plus size={11} /> Keyframe
-          </button>
-          <button
-            type="button"
-            className="cutv2-icon-btn"
-            data-testid="toolbar-add-fx-layer"
-            onClick={onAddEffectLayer}
-            title="Add a non-destructive Effect Layer above video tracks"
-            style={{
-              height: 24,
-              gap: 4,
-              fontSize: 11,
-              borderColor: 'rgba(168, 85, 247, 0.5)',
-              background: 'rgba(147, 51, 234, 0.16)',
-              color: '#e9d5ff',
-            }}
-          >
-            <Sparkles size={11} /> + Add Effect Layer
-          </button>
-        </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 3, flexWrap: 'nowrap', flexShrink: 0 }}>
+              <button
+                type="button"
+                className="cutv2-icon-btn"
+                title="Select / Move Tool"
+                style={{
+                  height: 23,
+                  padding: '0 6px',
+                  gap: 3,
+                  fontSize: 10.5,
+                  borderColor: '#2563eb',
+                  color: '#93c5fd',
+                }}
+              >
+                <MousePointer2 size={10} /> Select
+              </button>
+              <button
+                type="button"
+                className="cutv2-icon-btn"
+                onClick={onSplitSelected}
+                disabled={!selectedClip}
+                title="Split selected clip at playhead"
+                style={{ height: 23, padding: '0 6px', gap: 3, fontSize: 10.5 }}
+              >
+                <Scissors size={10} /> Split
+              </button>
+              <button
+                type="button"
+                className="cutv2-icon-btn"
+                onClick={onDeleteSelected}
+                disabled={!selectedClip}
+                title="Delete selected clip (Delete / Backspace)"
+                style={{
+                  height: 23,
+                  padding: '0 6px',
+                  gap: 3,
+                  fontSize: 10.5,
+                  borderColor: selectedClip ? 'rgba(239, 68, 68, 0.45)' : '#27272a',
+                  color: selectedClip ? '#fca5a5' : '#71717a',
+                }}
+              >
+                <Trash2 size={10} /> Delete
+              </button>
+              <button
+                type="button"
+                className="cutv2-icon-btn"
+                aria-pressed={snapEnabled}
+                onClick={onToggleSnap}
+                title={snapEnabled ? 'Snap enabled' : 'Snap disabled'}
+                style={{
+                  height: 23,
+                  padding: '0 6px',
+                  gap: 3,
+                  fontSize: 10.5,
+                  borderColor: snapEnabled ? '#2563eb' : '#27272a',
+                  color: snapEnabled ? '#93c5fd' : '#a1a1aa',
+                }}
+              >
+                <Magnet size={10} /> Snap
+              </button>
+              <button
+                type="button"
+                className="cutv2-icon-btn"
+                disabled={!selectedClip}
+                onClick={() => {
+                  if (selectedClip) onToggleTrackLock(selectedClip.trackId);
+                }}
+                title="Toggle Lock on selected track"
+                style={{ height: 23, padding: '0 6px', gap: 3, fontSize: 10.5 }}
+              >
+                {selectedClip && timelineState.tracks.find((t) => t.id === selectedClip.trackId)?.locked ? (
+                  <Lock size={10} />
+                ) : (
+                  <Unlock size={10} />
+                )}{' '}
+                Lock
+              </button>
+              <button
+                type="button"
+                className="cutv2-icon-btn"
+                data-testid="toolbar-add-fx-layer"
+                onClick={onAddEffectLayer}
+                title="Add a non-destructive Effect Layer above video tracks"
+                style={{
+                  height: 23,
+                  padding: '0 6px',
+                  gap: 3,
+                  fontSize: 10.5,
+                  borderColor: 'rgba(168, 85, 247, 0.5)',
+                  background: 'rgba(147, 51, 234, 0.16)',
+                  color: '#e9d5ff',
+                }}
+              >
+                <Sparkles size={10} /> + Add Effect Layer
+              </button>
+              <button
+                type="button"
+                className="cutv2-icon-btn"
+                onClick={onAddKeyframe}
+                title="Add scale keyframe at playhead"
+                style={{ height: 23, padding: '0 6px', gap: 3, fontSize: 10.5 }}
+              >
+                <Plus size={10} /> Keyframe
+              </button>
+            </div>
 
-        {/* Timeline Zoom Controls */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-          <button
-            type="button"
-            className="cutv2-icon-btn"
-            aria-label="Zoom out timeline"
-            title="Zoom out timeline"
-            disabled={timelineZoom <= 1}
-            onClick={() => onChangeZoom(Math.max(1, Number((timelineZoom - 0.5).toFixed(1))))}
-            style={{ height: 24, minWidth: 24, padding: 0 }}
-          >
-            <ZoomOut size={12} />
-          </button>
-          <span
-            className="cutv2-mono"
-            style={{ fontSize: 10.5, color: '#a1a1aa', minWidth: 36, textAlign: 'center' }}
-          >
-            {Math.round(timelineZoom * 100)}%
-          </span>
-          <button
-            type="button"
-            className="cutv2-icon-btn"
-            aria-label="Zoom in timeline"
-            title="Zoom in timeline"
-            disabled={timelineZoom >= 3}
-            onClick={() => onChangeZoom(Math.min(3, Number((timelineZoom + 0.5).toFixed(1))))}
-            style={{ height: 24, minWidth: 24, padding: 0 }}
-          >
-            <ZoomIn size={12} />
-          </button>
-        </div>
-      </div>
+            {/* Timeline Zoom Slider (100% - 300%) + Buttons */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 3, flexShrink: 0 }}>
+              <button
+                type="button"
+                className="cutv2-icon-btn"
+                aria-label="Zoom out timeline"
+                title="Zoom out timeline"
+                disabled={timelineZoom <= 1}
+                onClick={() => onChangeZoom(Math.max(1, Number((timelineZoom - 0.5).toFixed(1))))}
+                style={{ height: 23, minWidth: 22, padding: 0 }}
+              >
+                <ZoomOut size={11} />
+              </button>
+              <input
+                type="range"
+                aria-label="Timeline zoom"
+                min={1}
+                max={3}
+                step={0.1}
+                value={timelineZoom}
+                onChange={(e) => onChangeZoom(Number(e.target.value))}
+                style={{ width: 46, accentColor: '#2563eb', cursor: 'pointer' }}
+              />
+              <span
+                className="cutv2-mono"
+                style={{ fontSize: 10, color: '#a1a1aa', minWidth: 32, textAlign: 'center' }}
+              >
+                {Math.round(timelineZoom * 100)}%
+              </span>
+              <button
+                type="button"
+                className="cutv2-icon-btn"
+                aria-label="Zoom in timeline"
+                title="Zoom in timeline"
+                disabled={timelineZoom >= 3}
+                onClick={() => onChangeZoom(Math.min(3, Number((timelineZoom + 0.5).toFixed(1))))}
+                style={{ height: 23, minWidth: 22, padding: 0 }}
+              >
+                <ZoomIn size={11} />
+              </button>
+            </div>
+          </div>
 
-      {/* Scrollable Multi-Track Body (Headers flex-shrink: 0 + Ruler/Lanes) */}
-      <div
-        style={{
-          flex: 1,
-          minHeight: 0,
-          display: 'flex',
-          background: '#09090b',
-          overflowY: 'auto',
-          overflowX: 'hidden',
-        }}
-      >
+          {/* Scrollable Multi-Track Body (Headers flex-shrink: 0 + Ruler/Lanes) */}
+          <div
+            style={{
+              flex: 1,
+              minHeight: 0,
+              display: 'flex',
+              background: '#09090b',
+              overflowY: 'auto',
+              overflowX: 'hidden',
+            }}
+          >
         {/* Left Fixed Track Headers Column */}
         <div
           style={{
@@ -857,14 +900,14 @@ export function TimelineDock({
                     overflow: 'visible',
                   }}
                 >
-                  {/* Embedded A1 Waveform backdrop */}
-                  {track.id === 'A1' && track.clips.length > 0 && (
-                    <div style={{ position: 'absolute', inset: 0, opacity: 0.38, pointerEvents: 'none', overflow: 'hidden' }}>
+                  {/* Embedded green audio waveform backdrop on A1, A2, A3 */}
+                  {track.kind === 'audio' && track.clips.length > 0 && (
+                    <div style={{ position: 'absolute', inset: 0, opacity: track.id === 'A1' ? 0.42 : 0.28, pointerEvents: 'none', overflow: 'hidden' }}>
                       <WaveformCanvas
                         waveform={waveform}
                         playheadFraction={playheadFraction}
                         height={rowHeight}
-                        color="#34d399"
+                        color="#22c55e"
                       />
                     </div>
                   )}
@@ -936,8 +979,45 @@ export function TimelineDock({
                           userSelect: 'none',
                           boxSizing: 'border-box',
                           zIndex: isSelected ? 4 : 1,
+                          overflow: 'hidden',
                         }}
                       >
+                        {/* Filmstrip Thumbnails Strip for V1 Video Clips */}
+                        {track.id === 'V1' && clip.thumbnails && clip.thumbnails.length > 0 && (
+                          <div
+                            style={{
+                              position: 'absolute',
+                              inset: 0,
+                              display: 'flex',
+                              pointerEvents: 'none',
+                              opacity: 0.72,
+                            }}
+                          >
+                            {clip.thumbnails.map((src, tIdx) => (
+                              <img
+                                key={tIdx}
+                                src={src}
+                                alt=""
+                                style={{
+                                  flex: 1,
+                                  minWidth: 0,
+                                  height: '100%',
+                                  objectFit: 'cover',
+                                  borderRight: '1px solid rgba(9, 9, 11, 0.45)',
+                                }}
+                              />
+                            ))}
+                            <div
+                              style={{
+                                position: 'absolute',
+                                inset: 0,
+                                background:
+                                  'linear-gradient(180deg, rgba(9,9,11,0.12) 0%, rgba(9,9,11,0.68) 100%)',
+                              }}
+                            />
+                          </div>
+                        )}
+
                         {/* Left Edge Trim Handle */}
                         <div
                           data-trim-handle="left"
@@ -953,12 +1033,15 @@ export function TimelineDock({
                             borderTopLeftRadius: 5,
                             borderBottomLeftRadius: 5,
                             background: isSelected ? 'rgba(96, 165, 250, 0.35)' : 'transparent',
+                            zIndex: 6,
                           }}
                         />
 
                         {/* Clip Label + Grab Indicator */}
                         <div
                           style={{
+                            position: 'relative',
+                            zIndex: 2,
                             display: 'flex',
                             alignItems: 'center',
                             gap: 5,
@@ -982,13 +1065,17 @@ export function TimelineDock({
                               whiteSpace: 'nowrap',
                               overflow: 'hidden',
                               textOverflow: 'ellipsis',
+                              textShadow:
+                                track.id === 'V1' && clip.thumbnails?.length
+                                  ? '0 1px 3px rgba(0,0,0,0.9)'
+                                  : undefined,
                             }}
                           >
                             {track.id === 'V1' && clip.id === 'v1-main-1' ? mediaName : clip.name}
                           </span>
                         </div>
 
-                        {/* Direct Delete Effect Layer button on FX clips */}
+                        {/* Direct Delete FX Layer button on FX clips */}
                         {track.kind === 'fx' && (
                           <button
                             type="button"
@@ -998,16 +1085,17 @@ export function TimelineDock({
                               e.stopPropagation();
                               onDeleteEffectLayer(track.id, clip.id);
                             }}
-                            title="Delete Effect Layer (leaves V1 & V2 clips untouched)"
+                            title="Delete FX Layer (Non-Destructive — leaves V1 & V2 untouched)"
                             style={{
+                              position: 'relative',
                               display: 'inline-flex',
                               alignItems: 'center',
                               gap: 4,
                               height: 20,
                               padding: '0 6px',
                               borderRadius: 4,
-                              border: '1px solid rgba(239, 68, 68, 0.45)',
-                              background: 'rgba(9, 9, 11, 0.72)',
+                              border: '1px solid rgba(239, 68, 68, 0.5)',
+                              background: 'rgba(9, 9, 11, 0.78)',
                               color: '#fca5a5',
                               fontSize: 10,
                               fontWeight: 600,
@@ -1016,7 +1104,7 @@ export function TimelineDock({
                               zIndex: 5,
                             }}
                           >
-                            <Trash2 size={10} /> Delete Layer
+                            <Trash2 size={10} /> Delete FX Layer
                           </button>
                         )}
 
@@ -1025,6 +1113,7 @@ export function TimelineDock({
                           <div
                             onPointerDown={(e) => e.stopPropagation()}
                             style={{
+                              position: 'relative',
                               display: 'inline-flex',
                               alignItems: 'center',
                               gap: 2,
@@ -1153,6 +1242,7 @@ export function TimelineDock({
                             borderTopRightRadius: 5,
                             borderBottomRightRadius: 5,
                             background: isSelected ? 'rgba(96, 165, 250, 0.35)' : 'transparent',
+                            zIndex: 6,
                           }}
                         />
                       </div>
@@ -1290,6 +1380,9 @@ export function TimelineDock({
             </div>
           </div>
         </div>
+      </div>
+        </div>
+        {rightSlot}
       </div>
     </section>
   );
