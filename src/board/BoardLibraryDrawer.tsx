@@ -12,6 +12,13 @@ import {
   Loader2,
   Layers,
   AlertCircle,
+  LayoutGrid,
+  Network,
+  Boxes,
+  Code2,
+  TextCursorInput,
+  BarChart3,
+  Cloud,
 } from 'lucide-react';
 import type { BoardLibraryBlock } from './boardTypes';
 import {
@@ -245,7 +252,7 @@ export function BoardLibraryDrawer({
             )}
           </div>
 
-          {/* 6 Category Filter Pills with Count Badges */}
+          {/* Category Filter Pills with Icons and Count Badges */}
           <div
             id="board-library-category-pills"
             className="ex-library-pills"
@@ -254,6 +261,22 @@ export function BoardLibraryDrawer({
           >
             {categoryPills.map((pill) => {
               const active = selectedCategory === pill.id;
+              const Icon =
+                pill.id === 'All'
+                  ? LayoutGrid
+                  : pill.id === 'Software Architecture'
+                    ? Network
+                    : pill.id === 'Architecture Components'
+                      ? Boxes
+                      : pill.id === 'Software Logos'
+                        ? Code2
+                        : pill.id === 'Forms'
+                          ? TextCursorInput
+                          : pill.id === 'Data Viz'
+                            ? BarChart3
+                            : pill.id === 'Cloud'
+                              ? Cloud
+                              : Layers;
               return (
                 <button
                   key={pill.id}
@@ -264,6 +287,7 @@ export function BoardLibraryDrawer({
                   className={`ex-library-pill ${active ? 'active' : ''}`}
                   onClick={() => setSelectedCategory(pill.id)}
                 >
+                  <Icon size={13} className="ex-library-pill-icon" aria-hidden="true" />
                   <span className="ex-library-pill-label">{pill.label}</span>
                   <span className="ex-library-pill-count">({pill.count})</span>
                 </button>

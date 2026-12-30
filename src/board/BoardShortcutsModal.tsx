@@ -17,11 +17,12 @@ const TOOL_SHORTCUTS = [
   ['Text', '9 or T'],
   ['Insert Image', '0'],
   ['Eraser', 'E'],
-  ['Frame (Slide)', 'F'],
+  ['Frame (Slide)', 'Shift + F'],
   ['Lock active tool', 'Q'],
 ];
 
 const CANVAS_SHORTCUTS = [
+  ['Full Screen', 'F / Esc'],
   ['Zoom in / out', 'Ctrl + Wheel or +/-'],
   ['Reset zoom to 100%', 'Ctrl + 0'],
   ['Undo / Redo', 'Ctrl + Z / Ctrl + Shift + Z'],

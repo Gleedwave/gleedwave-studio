@@ -1,6 +1,7 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   Excalidraw,
+  CaptureUpdateAction,
   convertToExcalidrawElements,
   exportToBlob,
   exportToSvg,
@@ -50,6 +51,12 @@ import {
   Magnet,
   X,
   Link2,
+  Maximize2,
+  Minimize2,
+  Wand2,
+  Eye,
+  Copy,
+  Users,
 } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { updateStudioPrefs, useStudioPrefs } from '../utils/studioTheme';
@@ -101,6 +108,15 @@ import {
 import { BoardPropertiesPanel } from '../board/BoardPropertiesPanel';
 import { BoardLibraryDrawer } from '../board/BoardLibraryDrawer';
 import { BoardShortcutsModal } from '../board/BoardShortcutsModal';
+import {
+  BoardMermaidPanel,
+  type MermaidInsertPayload,
+} from '../board/BoardMermaidPanel';
+import {
+  buildBoardShareUrl,
+  parseSharedBoardFromHash,
+  type SharedBoardSnapshot,
+} from '../board/boardShare';
 import '../board/boardBrush.css';
 import '../board/boardExcalidraw.css';
 
@@ -202,6 +218,17 @@ export default function BoardPage() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [stockPickerOpen, setStockPickerOpen] = useState(false);
   const [textPanelOpen, setTextPanelOpen] = useState(false);
+  const [mermaidOpen, setMermaidOpen] = useState(false);
+  const [isFullScreen, setIsFullScreen] = useState(false);
+  const [shareReadOnly, setShareReadOnly] = useState(true);
+  const [generatedShareUrl, setGeneratedShareUrl] = useState<string>('');
+  const [shareCopied, setShareCopied] = useState(false);
+  const [isReadOnlyView, setIsReadOnlyView] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('mode') === 'view';
+  });
+  const sharedSnapshotRef = useRef<SharedBoardSnapshot | null | undefined>(undefined);
+  const sharedHydratedRef = useRef(false);
   const [handoffBusy, setHandoffBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -302,9 +329,92 @@ export default function BoardPage() {
     setProjectName(handoff.studioPrompt.trim().slice(0, 42));
   }, [boardLocation.state, setProjectName]);
 
-  // Hydrate project scene once per project switch
+  // Sync browser fullscreen exit with local state
   useEffect(() => {
-    if (!excalidrawAPI || !hydrated) return;
+    const onFsChange = () => {
+      if (!document.fullscreenElement) {
+        setIsFullScreen(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  const toggleFullScreen = useCallback(() => {
+    setIsFullScreen((prev) => {
+      const next = !prev;
+      if (typeof document !== 'undefined') {
+        if (next && document.documentElement.requestFullscreen && !document.fullscreenElement) {
+          document.documentElement.requestFullscreen().catch(() => {
+            // CSS fullscreen fallback remains active
+          });
+        } else if (!next && document.fullscreenElement && document.exitFullscreen) {
+          document.exitFullscreen().catch(() => {});
+        }
+      }
+      return next;
+    });
+  }, []);
+
+  const exitFullScreen = useCallback(() => {
+    setIsFullScreen(false);
+    if (typeof document !== 'undefined' && document.fullscreenElement && document.exitFullscreen) {
+      document.exitFullscreen().catch(() => {});
+    }
+  }, []);
+
+  const handleGoHome = useCallback(() => {
+    if (!isReadOnlyView && (saveStatus === 'saving' || saveTimerRef.current !== null)) {
+      const ok = window.confirm(
+        'You have unsaved board edits. Return to Gleedwave Studio Home?',
+      );
+      if (!ok) return;
+    }
+    if (typeof document !== 'undefined' && document.fullscreenElement && document.exitFullscreen) {
+      document.exitFullscreen().catch(() => {});
+    }
+    navigate('/');
+  }, [isReadOnlyView, navigate, saveStatus]);
+
+  // Parse shared snapshot from URL hash once
+  if (sharedSnapshotRef.current === undefined && typeof window !== 'undefined') {
+    sharedSnapshotRef.current = parseSharedBoardFromHash(window.location.hash);
+  }
+
+  // Hydrate shared snapshot (if opened via ?mode=view or #board=...) or local project scene
+  useEffect(() => {
+    if (!excalidrawAPI) return;
+    const shared = sharedSnapshotRef.current;
+    if (shared && !sharedHydratedRef.current) {
+      sharedHydratedRef.current = true;
+      loadedProjectIdRef.current = projectId;
+      setBackgroundMode(shared.backgroundMode);
+      lastCountRef.current = shared.elements.length;
+      setElementCount(shared.elements.length);
+      lastSceneSigRef.current = `${shared.elements.length}:shared`;
+      excalidrawAPI.updateScene({
+        elements: shared.elements as unknown as Parameters<
+          ExcalidrawImperativeAPI['updateScene']
+        >[0]['elements'],
+        appState: {
+          viewBackgroundColor: 'transparent',
+          objectsSnapModeEnabled: true,
+          gridModeEnabled: false,
+          viewModeEnabled: isReadOnlyView,
+        },
+      });
+      if (shared.elements.length > 0) {
+        window.setTimeout(() => {
+          excalidrawAPI.scrollToContent(shared.elements as never, {
+            fitToViewport: true,
+            animate: false,
+          });
+        }, 60);
+      }
+      return;
+    }
+
+    if (sharedHydratedRef.current || !hydrated) return;
     if (loadedProjectIdRef.current === projectId) return;
     loadedProjectIdRef.current = projectId;
     const safeElements = Array.isArray(data.elements) ? data.elements : [];
@@ -320,9 +430,10 @@ export default function BoardPage() {
         viewBackgroundColor: 'transparent',
         objectsSnapModeEnabled: true,
         gridModeEnabled: false,
+        viewModeEnabled: isReadOnlyView,
       },
     });
-  }, [excalidrawAPI, hydrated, projectId, data]);
+  }, [excalidrawAPI, hydrated, projectId, data, isReadOnlyView]);
 
   // Sync theme toggle with Excalidraw & Studio prefs
   const handleToggleTheme = useCallback(() => {
@@ -1382,15 +1493,169 @@ export default function BoardPage() {
     [buildPngBlob, closeAllMenus, navigate, projectName, showToast],
   );
 
+  const buildCurrentShareUrl = useCallback(
+    (readOnly: boolean) => {
+      const elements = (excalidrawAPI?.getSceneElements() ?? []) as unknown as readonly Record<
+        string,
+        unknown
+      >[];
+      return buildBoardShareUrl(
+        {
+          title: projectName || 'Untitled Board',
+          backgroundMode,
+          elements,
+        },
+        { readOnly },
+      );
+    },
+    [backgroundMode, excalidrawAPI, projectName],
+  );
+
+  // Refresh preview share URL whenever Share menu opens or read-only toggle changes
+  useEffect(() => {
+    if (!shareMenuOpen) return;
+    const { url } = buildCurrentShareUrl(shareReadOnly);
+    setGeneratedShareUrl(url);
+    setShareCopied(false);
+  }, [shareMenuOpen, shareReadOnly, buildCurrentShareUrl]);
+
   const handleCopyShareLink = useCallback(async () => {
-    closeAllMenus();
+    const { url, tooLarge } = buildCurrentShareUrl(shareReadOnly);
+    setGeneratedShareUrl(url);
     try {
-      await navigator.clipboard.writeText(window.location.href);
-      showToast('Copied board link to clipboard.');
+      await navigator.clipboard.writeText(url);
+      setShareCopied(true);
+      window.setTimeout(() => setShareCopied(false), 2000);
+      showToast(
+        tooLarge
+          ? 'Board is large — copied base link (export .excalidraw for full snapshot).'
+          : shareReadOnly
+            ? 'Copied read-only view link to clipboard.'
+            : 'Copied board link to clipboard.',
+      );
     } catch {
-      showToast('Board URL ready to share.');
+      setShareCopied(true);
+      window.setTimeout(() => setShareCopied(false), 2000);
+      showToast(
+        shareReadOnly
+          ? 'Read-only share link ready.'
+          : 'Board link ready to share.',
+      );
     }
-  }, [closeAllMenus, showToast]);
+  }, [buildCurrentShareUrl, shareReadOnly, showToast]);
+
+  const handleInsertMermaid = useCallback(
+    (payload: MermaidInsertPayload) => {
+      if (!excalidrawAPI) return;
+      const converted = convertToExcalidrawElements(
+        payload.elements as Parameters<typeof convertToExcalidrawElements>[0],
+      ) as unknown as Record<string, unknown>[];
+
+      if (converted.length === 0) return;
+
+      if (payload.files && Object.keys(payload.files).length > 0) {
+        try {
+          excalidrawAPI.addFiles(Object.values(payload.files) as never);
+        } catch {
+          // Ignore file registration errors for pure vector diagrams
+        }
+      }
+
+      const appState = excalidrawAPI.getAppState();
+      const zoom = appState.zoom?.value || 1;
+      const cx = -(appState.scrollX ?? 0) + (appState.width || window.innerWidth) / (2 * zoom);
+      const cy = -(appState.scrollY ?? 0) + (appState.height || window.innerHeight) / (2 * zoom);
+
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const el of converted) {
+        const x = Number(el.x ?? 0);
+        const y = Number(el.y ?? 0);
+        const w = Math.abs(Number(el.width ?? 100));
+        const h = Math.abs(Number(el.height ?? 60));
+        minX = Math.min(minX, x);
+        minY = Math.min(minY, y);
+        maxX = Math.max(maxX, x + w);
+        maxY = Math.max(maxY, y + h);
+      }
+      const dx = Number.isFinite(minX) ? Math.round(cx - (minX + maxX) / 2) : 0;
+      const dy = Number.isFinite(minY) ? Math.round(cy - (minY + maxY) / 2) : 0;
+      const targetRoughness = payload.sketchStyle ? 1 : 0;
+
+      const styled: Record<string, unknown>[] = converted.map((el) => ({
+        ...el,
+        x: Number(el.x ?? 0) + dx,
+        y: Number(el.y ?? 0) + dy,
+        roughness: targetRoughness,
+      }));
+
+      const existing = excalidrawAPI.getSceneElements();
+      const nextSel: Record<string, true> = {};
+      for (const el of styled) {
+        if (typeof el.id === 'string') nextSel[el.id] = true;
+      }
+
+      excalidrawAPI.updateScene({
+        elements: [...existing, ...styled] as never,
+        appState: { selectedElementIds: nextSel },
+        captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+      });
+
+      window.setTimeout(() => {
+        excalidrawAPI.scrollToContent(styled as never, {
+          fitToViewport: true,
+          animate: true,
+        });
+      }, 40);
+
+      setPaintModeActive(false);
+      setActiveTool('selection');
+      showToast(
+        `Inserted Mermaid ${payload.templateLabel ?? 'diagram'} (${styled.length} elements).`,
+      );
+    },
+    [excalidrawAPI, showToast],
+  );
+
+  const handleDuplicateReadOnlyBoard = useCallback(() => {
+    if (!excalidrawAPI) return;
+    const currentVisible = (
+      excalidrawAPI.getSceneElements() as unknown as readonly Record<string, unknown>[]
+    ).filter((el) => !el.isDeleted);
+    const baseTitle = sharedSnapshotRef.current?.title || projectName || 'Shared Board';
+    const nextTitle = baseTitle.endsWith('(Copy)') ? baseTitle : `${baseTitle} (Copy)`;
+
+    sharedSnapshotRef.current = null;
+    sharedHydratedRef.current = false;
+    loadedProjectIdRef.current = null;
+    lastSceneSigRef.current = '';
+
+    setIsReadOnlyView(false);
+    if (typeof window !== 'undefined') {
+      window.history.replaceState(null, '', '/board');
+    }
+
+    createNewProject(
+      {
+        elements: currentVisible,
+        viewBackgroundColor: 'transparent',
+        backgroundMode,
+      },
+      nextTitle,
+    );
+
+    excalidrawAPI.updateScene({
+      elements: currentVisible as never,
+      appState: {
+        viewModeEnabled: false,
+        viewBackgroundColor: 'transparent',
+        objectsSnapModeEnabled: smartGuides,
+      },
+    });
+    showToast(`Duplicated "${nextTitle}" to your workspace.`);
+  }, [backgroundMode, createNewProject, excalidrawAPI, projectName, showToast, smartGuides]);
 
   const handleClearCanvas = useCallback(() => {
     closeAllMenus();
@@ -1505,6 +1770,7 @@ export default function BoardPage() {
         setElementCount(visible.length);
       }
 
+      if (isReadOnlyView) return;
       if (loadedProjectIdRef.current !== projectId) return;
       const sig = visible
         .map((e) => `${String(e.id)}:${String(e.version)}:${String(e.versionNonce)}`)
@@ -1515,6 +1781,7 @@ export default function BoardPage() {
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
       const snapshot = visible.slice();
       saveTimerRef.current = window.setTimeout(() => {
+        saveTimerRef.current = null;
         setData((prev) => ({
           ...prev,
           elements: snapshot,
@@ -1522,15 +1789,22 @@ export default function BoardPage() {
         }));
       }, 300);
     },
-    [paintModeActive, projectId, setData],
+    [isReadOnlyView, paintModeActive, projectId, setData],
   );
 
   // Keyboard shortcuts (capture phase so Excalidraw+ exact 1..0 & E shortcuts always match)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (isFullScreen) {
+          e.preventDefault();
+          e.stopPropagation();
+          exitFullScreen();
+          return;
+        }
         if (brushLibraryOpen) setBrushLibraryOpen(false);
         if (shortcutsOpen) setShortcutsOpen(false);
+        if (mermaidOpen) setMermaidOpen(false);
         closeAllMenus();
         return;
       }
@@ -1570,12 +1844,27 @@ export default function BoardPage() {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
       const k = e.key.toLowerCase();
+      // Full Screen toggle: F (Shift+F selects Frame tool)
+      if (k === 'f' && !e.shiftKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleFullScreen();
+        return;
+      }
+      if (k === 'f' && e.shiftKey && !isReadOnlyView) {
+        e.preventDefault();
+        e.stopPropagation();
+        selectBoardTool('frame');
+        return;
+      }
       if (k === '?') {
         e.preventDefault();
         e.stopPropagation();
         setShortcutsOpen((v) => !v);
         return;
       }
+      if (isReadOnlyView) return;
+
       if (k === 'q') {
         e.preventDefault();
         e.stopPropagation();
@@ -1603,7 +1892,6 @@ export default function BoardPage() {
         t: 'text',
         '0': 'image',
         e: 'eraser',
-        f: 'frame',
       };
 
       const targetTool = keyMap[k];
@@ -1621,15 +1909,22 @@ export default function BoardPage() {
     backgroundMode,
     brushLibraryOpen,
     closeAllMenus,
+    exitFullScreen,
     handleChangeBackgroundMode,
     handleToggleLock,
+    isFullScreen,
+    isReadOnlyView,
+    mermaidOpen,
     paintModeActive,
     selectBoardTool,
     shortcutsOpen,
+    toggleFullScreen,
   ]);
 
   // Contextual Properties Panel visibility: hidden when idle, visible only when a drawing tool or element is selected
   const showPropertiesPanel =
+    !isReadOnlyView &&
+    !mermaidOpen &&
     !paintModeActive &&
     (selectedIds.length > 0 || DRAWING_TOOLS.has(activeTool));
 
@@ -1659,13 +1954,45 @@ export default function BoardPage() {
 
   return (
     <div
-      className={`ex-board-shell ${isBoardDark ? 'ex-dark' : 'ex-light'}`}
+      id="board-workspace"
+      className={`ex-board-shell ${isBoardDark ? 'ex-dark' : 'ex-light'} ${isFullScreen ? 'ex-fullscreen' : ''} ${isReadOnlyView ? 'ex-readonly' : ''}`}
+      data-view-mode={isReadOnlyView ? 'view' : 'edit'}
       onPointerDown={() => {
         if (mainMenuOpen || shareMenuOpen || moreToolsOpen || imageMenuOpen) {
           closeAllMenus();
         }
       }}
     >
+      {/* Floating Top-Left Pill in Full Screen (Matches /photo, /cut, /design) */}
+      {isFullScreen && (
+        <div
+          id="board-fullscreen-pill"
+          className="ex-fs-pill"
+          role="toolbar"
+          aria-label="Full screen controls"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <button
+            id="board-exit-fullscreen-btn"
+            type="button"
+            className="ex-fs-pill-btn"
+            onClick={exitFullScreen}
+          >
+            <Minimize2 size={12} />
+            <span>Exit Full Screen</span>
+          </button>
+          <button
+            id="board-fs-home-btn"
+            type="button"
+            className="ex-fs-pill-btn"
+            onClick={handleGoHome}
+          >
+            <Home size={12} />
+            <span>Home</span>
+          </button>
+        </div>
+      )}
+
       {/* Hidden file inputs */}
       <input
         ref={imageUploadInputRef}
@@ -1700,12 +2027,14 @@ export default function BoardPage() {
         <Excalidraw
           excalidrawAPI={setExcalidrawAPI}
           theme={isBoardDark ? 'dark' : 'light'}
+          viewModeEnabled={isReadOnlyView}
           onChange={handleExcalidrawChange as never}
           UIOptions={BOARD_UI_OPTIONS}
           initialData={{
             appState: {
               viewBackgroundColor: 'transparent',
               objectsSnapModeEnabled: true,
+              viewModeEnabled: isReadOnlyView,
               currentItemStrokeColor: DEFAULT_STYLE_STATE.strokeColor,
               currentItemBackgroundColor: DEFAULT_STYLE_STATE.backgroundColor,
               currentItemFillStyle: DEFAULT_STYLE_STATE.fillStyle,
@@ -1720,7 +2049,7 @@ export default function BoardPage() {
         {/* Procreate-Style Brush Paint Canvas Overlay */}
         <BoardBrushCanvas
           ref={brushCanvasRef}
-          active={paintModeActive}
+          active={paintModeActive && !isReadOnlyView}
           toolMode={paintToolMode}
           brush={activeBrush}
           color={brushColor}
@@ -1739,28 +2068,41 @@ export default function BoardPage() {
       </div>
 
       {/* ====================================================================
-          TOP-LEFT: Hamburger Menu
+          TOP-LEFT: Studio Home + Hamburger Menu + Full Screen Toggle
           ==================================================================== */}
       <div className="ex-corner-top-left" onPointerDown={(e) => e.stopPropagation()}>
         <button
-          id="board-hamburger-btn"
+          id="board-home-btn"
           type="button"
-          className={`ex-surface-btn ${mainMenuOpen ? 'active' : ''}`}
-          onClick={() => {
-            setMainMenuOpen((v) => !v);
-            setShareMenuOpen(false);
-            setMoreToolsOpen(false);
-            setImageMenuOpen(false);
-          }}
-          aria-label="Board menu"
-          aria-expanded={mainMenuOpen}
-          title="Menu"
+          className="ex-home-btn"
+          onClick={handleGoHome}
+          title="Studio Home — Return to Gleedwave Studio (/)"
+          aria-label="Studio Home"
         >
-          <Menu size={17} />
+          <Home size={15} />
+          <span className="ex-home-btn-label">Studio Home</span>
         </button>
 
-        {mainMenuOpen && (
-          <div id="board-main-menu" className="ex-dropdown-card ex-menu-left" role="menu">
+        <div className="ex-anchor">
+          <button
+            id="board-hamburger-btn"
+            type="button"
+            className={`ex-surface-btn ${mainMenuOpen ? 'active' : ''}`}
+            onClick={() => {
+              setMainMenuOpen((v) => !v);
+              setShareMenuOpen(false);
+              setMoreToolsOpen(false);
+              setImageMenuOpen(false);
+            }}
+            aria-label="Board menu"
+            aria-expanded={mainMenuOpen}
+            title="Menu"
+          >
+            <Menu size={17} />
+          </button>
+
+          {mainMenuOpen && (
+            <div id="board-main-menu" className="ex-dropdown-card ex-menu-left" role="menu">
             <div className="ex-menu-title-block">
               <input
                 type="text"
@@ -1922,18 +2264,54 @@ export default function BoardPage() {
             <button
               type="button"
               className="ex-menu-item"
-              onClick={() => navigate('/')}
+              onClick={handleGoHome}
             >
               <Home size={15} />
               <span>Back to Studio Home</span>
             </button>
           </div>
-        )}
+          )}
+        </div>
+
+        <button
+          id="board-fullscreen-toggle-btn"
+          type="button"
+          className={`ex-surface-btn ${isFullScreen ? 'active' : ''}`}
+          onClick={toggleFullScreen}
+          title={isFullScreen ? 'Exit Full Screen (Esc)' : 'Full Screen (F)'}
+          aria-label={isFullScreen ? 'Exit Full Screen' : 'Enter Full Screen'}
+          aria-pressed={isFullScreen}
+        >
+          {isFullScreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+        </button>
       </div>
 
       {/* ====================================================================
-          TOP-CENTER: Floating Rounded Tool Pill
+          TOP-CENTER: Read-Only View Pill OR Floating Rounded Tool Pill
           ==================================================================== */}
+      {isReadOnlyView ? (
+        <div
+          id="board-readonly-pill"
+          className="ex-readonly-pill"
+          role="status"
+          aria-label="Read-Only View"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <span className="ex-readonly-badge">
+            <Eye size={14} />
+            <span>Read-Only View</span>
+          </span>
+          <button
+            id="board-duplicate-readonly-btn"
+            type="button"
+            className="ex-readonly-dup-btn"
+            onClick={handleDuplicateReadOnlyBoard}
+          >
+            <Copy size={13} />
+            <span>Duplicate to My Board</span>
+          </button>
+        </div>
+      ) : (
       <nav
         id="board-top-tool-pill"
         className="ex-top-toolbar"
@@ -2049,7 +2427,7 @@ export default function BoardPage() {
               >
                 <Frame size={14} />
                 <span>Frame (Slide)</span>
-                <kbd className="ex-menu-kbd">F</kbd>
+                <kbd className="ex-menu-kbd">Shift+F</kbd>
               </button>
               <button
                 id="board-tool-sticky"
@@ -2085,10 +2463,31 @@ export default function BoardPage() {
             </div>
           )}
         </div>
+
+        <div className="ex-tool-sep" />
+
+        {/* Mermaid to Board trigger */}
+        <button
+          id="board-mermaid-btn"
+          type="button"
+          className={`ex-tool-btn ex-mermaid-trigger-btn ${mermaidOpen ? 'active' : ''}`}
+          onClick={() => {
+            setMermaidOpen((v) => !v);
+            setPaintModeActive(false);
+            setBrushLibraryOpen(false);
+            closeAllMenus();
+          }}
+          title="Mermaid to Board — Convert Mermaid syntax to editable diagram"
+          aria-label="Mermaid to Board"
+          aria-pressed={mermaidOpen}
+        >
+          <Wand2 size={15} />
+        </button>
       </nav>
+      )}
 
       {/* Compact Floating Brush Bar (shown ONLY when Draw/Brush mode is active) */}
-      {paintModeActive && (
+      {paintModeActive && !isReadOnlyView && (
         <div
           id="board-active-brush-bar"
           className="ex-brush-subbar"
@@ -2164,16 +2563,68 @@ export default function BoardPage() {
           </button>
 
           {shareMenuOpen && (
-            <div id="board-share-menu" className="ex-dropdown-card ex-menu-right" role="menu">
-              <div className="ex-menu-section-label">Share &amp; Export</div>
-              <button
-                type="button"
-                className="ex-menu-item"
-                onClick={() => void handleCopyShareLink()}
-              >
-                <Link2 size={14} />
-                <span>Copy board link</span>
-              </button>
+            <div
+              id="board-share-menu"
+              className="ex-dropdown-card ex-menu-right ex-share-popover"
+              role="dialog"
+              aria-label="Share Board"
+            >
+              <div className="ex-share-popover-head">
+                <span className="ex-share-popover-title">Share Board</span>
+                <span className="ex-share-link-tag">Client-Side Snapshot</span>
+              </div>
+
+              {/* Read-only link (View only) toggle */}
+              <label className="ex-share-toggle-row" htmlFor="board-share-readonly-toggle">
+                <div className="ex-share-toggle-copy">
+                  <span className="ex-share-toggle-title">Read-only link (View only)</span>
+                  <span className="ex-share-toggle-sub">
+                    Opens locked in zoom/pan mode with Duplicate option
+                  </span>
+                </div>
+                <input
+                  id="board-share-readonly-toggle"
+                  type="checkbox"
+                  className="ex-share-toggle-input"
+                  checked={shareReadOnly}
+                  onChange={(e) => setShareReadOnly(e.target.checked)}
+                />
+              </label>
+
+              {/* Generated Link Preview + Copy Link button */}
+              <div className="ex-share-link-box">
+                <input
+                  id="board-share-link-input"
+                  type="text"
+                  readOnly
+                  value={generatedShareUrl}
+                  aria-label="Shareable board link"
+                  className="ex-share-link-input"
+                  onFocus={(e) => e.currentTarget.select()}
+                />
+                <button
+                  id="board-share-copy-link-btn"
+                  type="button"
+                  className={`ex-share-copy-btn ${shareCopied ? 'copied' : ''}`}
+                  data-share-url={generatedShareUrl}
+                  onClick={() => void handleCopyShareLink()}
+                >
+                  {shareCopied ? <Check size={13} /> : <Link2 size={13} />}
+                  <span>{shareCopied ? 'Copied' : 'Copy Link'}</span>
+                </button>
+              </div>
+
+              {/* Live Multiplayer Cursors Coming Soon placeholder */}
+              <div id="board-share-live-badge" className="ex-share-live-note">
+                <Users size={13} className="ex-share-live-icon" />
+                <div className="ex-share-live-copy">
+                  <span className="ex-share-live-title">Live Multiplayer Cursors</span>
+                  <span className="ex-share-live-pill">Coming Soon · Live Sessions</span>
+                </div>
+              </div>
+
+              <div className="ex-menu-sep" />
+              <div className="ex-menu-section-label">Export</div>
               <button
                 id="board-share-export-png"
                 type="button"
@@ -2238,26 +2689,36 @@ export default function BoardPage() {
           )}
         </div>
 
-        <button
-          id="board-library-toggle-btn"
-          type="button"
-          className={`ex-library-toggle-btn ${libraryOpen ? 'active' : ''}`}
-          onClick={() => {
-            setLibraryOpen((v) => !v);
-            closeAllMenus();
-          }}
-          aria-expanded={libraryOpen}
-          title="Toggle shape & diagram library"
-        >
-          <BookOpen size={15} />
-          <span>Library</span>
-        </button>
+        {!isReadOnlyView && (
+          <button
+            id="board-library-toggle-btn"
+            type="button"
+            className={`ex-library-toggle-btn ${libraryOpen ? 'active' : ''}`}
+            onClick={() => {
+              setLibraryOpen((v) => !v);
+              closeAllMenus();
+            }}
+            aria-expanded={libraryOpen}
+            title="Toggle shape & diagram library"
+          >
+            <BookOpen size={15} />
+            <span>Library</span>
+          </button>
+        )}
       </div>
 
       {/* ====================================================================
-          LEFT CONTEXTUAL PANEL (Hidden when idle; Brush Sliders when Drawing)
+          LEFT CONTEXTUAL PANEL (Mermaid Panel / Brush Sliders / Properties)
           ==================================================================== */}
-      {paintModeActive ? (
+      {!isReadOnlyView && (
+        <BoardMermaidPanel
+          open={mermaidOpen}
+          onInsert={handleInsertMermaid}
+          onClose={() => setMermaidOpen(false)}
+        />
+      )}
+
+      {!isReadOnlyView && (paintModeActive ? (
         <BoardSideSliders
           brushSize={brushSize}
           brushOpacity={brushOpacity}
@@ -2293,7 +2754,7 @@ export default function BoardPage() {
           onGroup={handleGroupSelected}
           onUngroup={handleUngroupSelected}
         />
-      )}
+      ))}
 
       {/* Procreate-Style Brush Library Popover */}
       <BrushLibraryPopover
