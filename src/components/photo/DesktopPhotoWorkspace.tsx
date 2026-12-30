@@ -2224,14 +2224,14 @@ export function DesktopPhotoWorkspace({
                           className={`dp-pill-btn ${activeTool === 'spot-heal' ? 'active' : ''}`}
                           onClick={() => onSelectTool('spot-heal')}
                         >
-                          <Sparkles size={11} /> Remove
+                          <Sparkles size={12} /> Remove
                         </button>
                         <button
                           type="button"
                           className={`dp-pill-btn ${activeTool === 'clone-stamp' ? 'active' : ''}`}
                           onClick={() => onSelectTool('clone-stamp')}
                         >
-                          <Eraser size={11} /> Clone Stamp
+                          <Eraser size={12} /> Clone Stamp
                         </button>
                       </div>
                       {activeTool !== 'clone-stamp' && onChangeObjectRemovalMode && (
@@ -2244,7 +2244,7 @@ export function DesktopPhotoWorkspace({
                               onChangeObjectRemovalMode('brush');
                             }}
                           >
-                            <Brush size={11} /> Brush
+                            <Brush size={12} /> Brush
                           </button>
                           <button
                             type="button"
@@ -2254,12 +2254,12 @@ export function DesktopPhotoWorkspace({
                               onChangeObjectRemovalMode('click');
                             }}
                           >
-                            <MousePointerClick size={11} /> Click
+                            <MousePointerClick size={12} /> Click
                           </button>
                         </div>
                       )}
                       {activeTool === 'spot-heal' && objectRemovalMode === 'click' ? (
-                        <>
+                        <div className="dp-action-slot">
                           {hasSmartSelectMask ? (
                             <div className="dp-pill-group full">
                               <button
@@ -2268,7 +2268,7 @@ export function DesktopPhotoWorkspace({
                                 disabled={smartSelectBusy}
                                 onClick={onClearSmartSelect}
                               >
-                                <X size={11} /> Clear
+                                <X size={12} /> Clear
                               </button>
                               <button
                                 type="button"
@@ -2276,17 +2276,15 @@ export function DesktopPhotoWorkspace({
                                 disabled={smartSelectBusy}
                                 onClick={onConfirmSmartSelectRemoval}
                               >
-                                <Check size={11} /> Remove
+                                <Check size={12} /> Remove
                               </button>
                             </div>
                           ) : (
-                            <div className="dp-slider-head">
-                              <span className="dp-slider-label">
-                                Click an object to select · Enter to remove
-                              </span>
-                            </div>
+                            <span className="dp-slider-label">
+                              Click object to select · Alt+Click to exclude
+                            </span>
                           )}
-                        </>
+                        </div>
                       ) : (
                         <div className="dp-slider-row">
                           <div className="dp-slider-head">
@@ -2310,16 +2308,14 @@ export function DesktopPhotoWorkspace({
                           />
                         </div>
                       )}
-                      {objectRemovalStatus && (
-                        <div
-                          className="dp-slider-head"
-                          role="status"
-                          aria-live="polite"
-                          style={{ marginTop: 2 }}
-                        >
-                          <span className="dp-slider-label">{objectRemovalStatus}</span>
-                        </div>
-                      )}
+                      <div
+                        className="dp-ai-status-slot"
+                        role="status"
+                        aria-live="polite"
+                        data-testid="object-removal-status"
+                      >
+                        {objectRemovalStatus ?? ''}
+                      </div>
                     </div>
                   </div>
 
@@ -2340,16 +2336,6 @@ export function DesktopPhotoWorkspace({
                       </div>
                       {(lensBlur.enabled || lensBlurStatus) && (
                         <div className="dp-card-body">
-                          {lensBlurStatus && (
-                            <div
-                              className="dp-slider-head"
-                              role="status"
-                              aria-live="polite"
-                              style={{ marginBottom: 4 }}
-                            >
-                              <span className="dp-slider-label">{lensBlurStatus}</span>
-                            </div>
-                          )}
                           <div className="dp-slider-row">
                             <div className="dp-slider-head">
                               <span className="dp-slider-label">Blur</span>
@@ -2436,7 +2422,7 @@ export function DesktopPhotoWorkspace({
                               }
                               title="Click subject on canvas to set focus plane"
                             >
-                              <MousePointerClick size={11} /> Pick Focus
+                              <MousePointerClick size={12} /> Focus
                             </button>
                             <button
                               type="button"
@@ -2444,7 +2430,7 @@ export function DesktopPhotoWorkspace({
                               disabled={lensBlurBusy}
                               onClick={onResetLensBlur}
                             >
-                              <RotateCcw size={11} /> Reset
+                              <RotateCcw size={12} /> Reset
                             </button>
                             <button
                               type="button"
@@ -2452,8 +2438,16 @@ export function DesktopPhotoWorkspace({
                               disabled={lensBlurBusy}
                               onClick={onApplyLensBlur}
                             >
-                              <Check size={11} /> Apply
+                              <Check size={12} /> Apply
                             </button>
+                          </div>
+                          <div
+                            className="dp-ai-status-slot"
+                            role="status"
+                            aria-live="polite"
+                            data-testid="lens-blur-status"
+                          >
+                            {lensBlurStatus ?? ''}
                           </div>
                         </div>
                       )}
@@ -2491,7 +2485,7 @@ export function DesktopPhotoWorkspace({
                               className="dp-pill-btn"
                               onClick={onCancelUpscale}
                             >
-                              <X size={11} /> Cancel
+                              <X size={12} /> Cancel
                             </button>
                           ) : (
                             <button
@@ -2500,20 +2494,18 @@ export function DesktopPhotoWorkspace({
                               disabled={!targetImageLayer}
                               onClick={() => onRunUpscale(aiUpscaleScale)}
                             >
-                              <Sparkles size={11} /> Run
+                              <Sparkles size={12} /> Run
                             </button>
                           )}
                         </div>
-                        {upscaleStatus && (
-                          <div
-                            className="dp-slider-head"
-                            role="status"
-                            aria-live="polite"
-                            style={{ marginTop: 4 }}
-                          >
-                            <span className="dp-slider-label">{upscaleStatus}</span>
-                          </div>
-                        )}
+                        <div
+                          className="dp-ai-status-slot"
+                          role="status"
+                          aria-live="polite"
+                          data-testid="upscale-status"
+                        >
+                          {upscaleStatus ?? ''}
+                        </div>
                       </div>
                     </div>
                   )}

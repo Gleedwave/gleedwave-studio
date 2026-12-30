@@ -1014,29 +1014,37 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
             data-category="effects"
             aria-label="AI Lens Blur"
           >
-            {lensBlurStatus ? (
-              <div
-                className="lr-m-slider-row"
-                role="status"
-                aria-live="polite"
-                style={{ justifyContent: 'center', fontSize: 12, opacity: 0.9 }}
-              >
-                {lensBlurStatus}
-              </div>
-            ) : (
-              <MobilePhotoSlider
-                id={`photo-mobile-slider-lens-${lensBlurParam}`}
-                label={paramLabel}
-                value={paramValue}
-                min={0}
-                max={100}
-                step={1}
-                defaultValue={paramDefault}
-                disabled={!targetImageLayer || lensBlurBusy || !lensBlur.enabled}
-                formatValue={(v) => `${Math.round(v)}`}
-                onChange={(v) => onUpdateLensBlur?.({ [lensBlurParam]: v })}
-              />
-            )}
+            <div
+              className="lr-m-status-row"
+              role="status"
+              aria-live="polite"
+              style={{
+                minHeight: 18,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: '0 14px',
+                fontSize: 11,
+                color: '#93c5fd',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
+              {lensBlurStatus ?? ''}
+            </div>
+            <MobilePhotoSlider
+              id={`photo-mobile-slider-lens-${lensBlurParam}`}
+              label={paramLabel}
+              value={paramValue}
+              min={0}
+              max={100}
+              step={1}
+              defaultValue={paramDefault}
+              disabled={!targetImageLayer || lensBlurBusy || !lensBlur.enabled}
+              formatValue={(v) => `${Math.round(v)}`}
+              onChange={(v) => onUpdateLensBlur?.({ [lensBlurParam]: v })}
+            />
             <div className="lr-m-chip-scroll">
               <button
                 type="button"
@@ -1084,7 +1092,8 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
                   )
                 }
               >
-                Pick Focus
+                <MousePointerClick size={12} />
+                <span>Focus</span>
               </button>
               {lensBlur.enabled && (
                 <>
@@ -1094,7 +1103,8 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
                     disabled={lensBlurBusy}
                     onClick={onResetLensBlur}
                   >
-                    Reset
+                    <RotateCcw size={12} />
+                    <span>Reset</span>
                   </button>
                   <button
                     type="button"
@@ -1102,7 +1112,8 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
                     disabled={lensBlurBusy}
                     onClick={onApplyLensBlur}
                   >
-                    Apply
+                    <Check size={12} />
+                    <span>Apply</span>
                   </button>
                 </>
               )}
@@ -1134,6 +1145,7 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
                   }
                 }}
               >
+                <Sparkles size={12} />
                 <span>Lens Blur</span>
                 {lensBlur.enabled && <i className="lr-m-chip-dot" aria-hidden="true" />}
               </button>
@@ -1178,18 +1190,26 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
           data-category="detail"
           aria-label="Detail Adjustments"
         >
-          {upscaleStatus ? (
-            <div
-              className="lr-m-slider-row"
-              role="status"
-              aria-live="polite"
-              style={{ justifyContent: 'center', fontSize: 12, opacity: 0.9 }}
-            >
-              {upscaleStatus}
-            </div>
-          ) : (
-            renderAdjustmentSlider(DETAIL_PARAMS, detailSub)
-          )}
+          <div
+            className="lr-m-status-row"
+            role="status"
+            aria-live="polite"
+            style={{
+              minHeight: 18,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '0 14px',
+              fontSize: 11,
+              color: '#93c5fd',
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+            }}
+          >
+            {upscaleStatus ?? ''}
+          </div>
+          {renderAdjustmentSlider(DETAIL_PARAMS, detailSub)}
           <div className="lr-m-chip-scroll">
             {onRunUpscale && (
               <>
@@ -1215,7 +1235,8 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
                     className="lr-m-sub-chip"
                     onClick={onCancelUpscale}
                   >
-                    Cancel
+                    <X size={12} />
+                    <span>Cancel</span>
                   </button>
                 ) : (
                   <button
@@ -1225,7 +1246,8 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
                     disabled={!targetImageLayer}
                     onClick={() => onRunUpscale(upscaleScale)}
                   >
-                    Upscale {upscaleScale}×
+                    <Sparkles size={12} />
+                    <span>Upscale {upscaleScale}×</span>
                   </button>
                 )}
               </>
@@ -1401,13 +1423,16 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
               role="status"
               aria-live="polite"
               style={{
+                minHeight: 24,
                 display: 'flex',
                 alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 8,
-                padding: '4px 12px 2px',
+                justifyContent: 'center',
+                padding: '2px 14px',
                 fontSize: 11,
-                opacity: 0.9,
+                color: objectRemovalStatus ? '#93c5fd' : '#cbd5e1',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
               }}
             >
               <span>
@@ -1430,13 +1455,24 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
                 formatValue={(v) => `${Math.round(v)}px`}
                 onChange={(v) => onUpdateBrushSettings({ size: v })}
               />
-              {objectRemovalStatus && retouchSub === 'heal' && (
+              {retouchSub === 'heal' && (
                 <div
                   role="status"
                   aria-live="polite"
-                  style={{ padding: '0 12px 2px', fontSize: 11, opacity: 0.85 }}
+                  style={{
+                    minHeight: 18,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    padding: '0 14px',
+                    fontSize: 11,
+                    color: '#93c5fd',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                  }}
                 >
-                  {objectRemovalStatus}
+                  {objectRemovalStatus ?? ''}
                 </div>
               )}
             </>
@@ -1521,7 +1557,7 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
                     onChangeObjectRemovalMode('brush');
                   }}
                 >
-                  <Brush size={11} />
+                  <Brush size={12} />
                   <span>Brush</span>
                 </button>
                 <button
@@ -1532,10 +1568,10 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
                     onChangeObjectRemovalMode('click');
                   }}
                 >
-                  <MousePointerClick size={11} />
+                  <MousePointerClick size={12} />
                   <span>Click</span>
                 </button>
-                {objectRemovalMode === 'click' && hasSmartSelectMask && (
+                {hasSmartSelectMask && (
                   <>
                     <button
                       type="button"

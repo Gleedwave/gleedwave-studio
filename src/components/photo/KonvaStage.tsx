@@ -2265,18 +2265,21 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
           style={{
             position: 'absolute',
             left: '50%',
-            bottom: mobileMode ? 14 : 20,
+            bottom: mobileMode ? 'max(16px, calc(env(safe-area-inset-bottom, 0px) + 12px))' : 22,
             transform: 'translateX(-50%)',
             zIndex: 35,
             display: 'inline-flex',
             alignItems: 'center',
             gap: 6,
-            padding: '5px 8px',
+            maxWidth: 'calc(100% - 24px)',
+            padding: '5px 7px',
             borderRadius: 999,
-            background: 'rgba(18, 20, 26, 0.9)',
-            border: '1px solid rgba(255, 255, 255, 0.14)',
-            backdropFilter: 'blur(10px)',
-            boxShadow: '0 8px 24px rgba(0, 0, 0, 0.4)',
+            background: 'rgba(15, 18, 25, 0.86)',
+            border: '1px solid rgba(255, 255, 255, 0.16)',
+            backdropFilter: 'blur(14px) saturate(140%)',
+            WebkitBackdropFilter: 'blur(14px) saturate(140%)',
+            boxShadow:
+              '0 10px 28px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.08)',
           }}
         >
           <button
@@ -2286,14 +2289,17 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: 4,
-              padding: '4px 10px',
+              gap: 5,
+              minHeight: mobileMode ? 30 : 26,
+              padding: mobileMode ? '0 12px' : '0 10px',
               borderRadius: 999,
-              border: '1px solid rgba(255, 255, 255, 0.16)',
-              background: 'rgba(255, 255, 255, 0.08)',
-              color: '#f4f4f5',
+              border: '1px solid rgba(255, 255, 255, 0.14)',
+              background: 'rgba(255, 255, 255, 0.07)',
+              color: '#e5e7eb',
               fontSize: 12,
               fontWeight: 500,
+              whiteSpace: 'nowrap',
+              opacity: smartSelectBusy ? 0.5 : 1,
               cursor: smartSelectBusy ? 'not-allowed' : 'pointer',
             }}
             title="Clear selection (Esc)"
@@ -2308,15 +2314,19 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: 4,
-              padding: '4px 12px',
+              gap: 5,
+              minHeight: mobileMode ? 30 : 26,
+              padding: mobileMode ? '0 14px' : '0 12px',
               borderRadius: 999,
-              border: 'none',
-              background: '#f43f5e',
+              border: '1px solid rgba(255, 255, 255, 0.18)',
+              background: '#2563eb',
               color: '#ffffff',
               fontSize: 12,
               fontWeight: 600,
+              whiteSpace: 'nowrap',
+              opacity: smartSelectBusy ? 0.5 : 1,
               cursor: smartSelectBusy ? 'not-allowed' : 'pointer',
+              boxShadow: '0 2px 10px rgba(37, 99, 235, 0.45)',
             }}
             title="Remove selected object (Enter)"
           >
