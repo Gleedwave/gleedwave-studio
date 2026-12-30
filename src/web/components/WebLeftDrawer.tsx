@@ -2,18 +2,26 @@ import { useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  BarChart3,
+  BookOpen,
+  Briefcase,
   ChevronDown,
   ChevronRight,
+  Clock,
   Copy,
   Eye,
   EyeOff,
   FilePlus2,
   GripVertical,
   Layers,
+  LayoutGrid,
   Lock,
+  Moon,
   Plus,
   Search,
+  ShoppingBag,
   Sparkles,
+  Sun,
   Trash2,
   Unlock,
   Upload,
@@ -34,6 +42,25 @@ import {
   type WebTemplateCatalogEntry,
   type WebTemplateCategory,
 } from '../types';
+
+function TemplateCategoryIcon({ cat }: { cat: 'All' | WebTemplateCategory }) {
+  switch (cat) {
+    case 'SaaS':
+      return <Sparkles size={12} />;
+    case 'Dashboard':
+      return <BarChart3 size={12} />;
+    case 'Portfolio':
+      return <Briefcase size={12} />;
+    case 'E-Commerce':
+      return <ShoppingBag size={12} />;
+    case 'Docs':
+      return <BookOpen size={12} />;
+    case 'Waitlist':
+      return <Clock size={12} />;
+    default:
+      return <LayoutGrid size={12} />;
+  }
+}
 
 interface WebLeftDrawerProps {
   open: boolean;
@@ -106,6 +133,7 @@ export function WebLeftDrawer({
 }: WebLeftDrawerProps) {
   const [templateQuery, setTemplateQuery] = useState('');
   const [templateCat, setTemplateCat] = useState<'All' | WebTemplateCategory>('All');
+  const [templateTheme, setTemplateTheme] = useState<'all' | 'dark' | 'light'>('all');
   const [layersOpen, setLayersOpen] = useState(true);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [assetQuery, setAssetQuery] = useState('');
@@ -118,6 +146,7 @@ export function WebLeftDrawer({
     const q = templateQuery.trim().toLowerCase();
     return WEB_TEMPLATES_CATALOG.filter((tpl) => {
       if (templateCat !== 'All' && tpl.category !== templateCat) return false;
+      if (templateTheme !== 'all' && tpl.theme !== templateTheme) return false;
       if (!q) return true;
       return (
         tpl.name.toLowerCase().includes(q) ||
@@ -125,7 +154,7 @@ export function WebLeftDrawer({
         tpl.tagline.toLowerCase().includes(q)
       );
     });
-  }, [templateQuery, templateCat]);
+  }, [templateQuery, templateCat, templateTheme]);
 
   const filteredPhotos = useMemo(() => {
     const q = assetQuery.trim().toLowerCase();
@@ -174,15 +203,53 @@ export function WebLeftDrawer({
               </button>
             </div>
 
-            <div className="web-search-box">
-              <Search size={13} />
-              <input
-                id="web-template-search"
-                type="search"
-                placeholder="Search 24 templates..."
-                value={templateQuery}
-                onChange={(e) => setTemplateQuery(e.target.value)}
-              />
+            <div className="web-tpl-controls">
+              <div className="web-search-box">
+                <Search size={13} />
+                <input
+                  id="web-template-search"
+                  type="search"
+                  placeholder="Search 24 templates..."
+                  value={templateQuery}
+                  onChange={(e) => setTemplateQuery(e.target.value)}
+                />
+              </div>
+
+              <div
+                className="web-theme-filter"
+                role="group"
+                aria-label="Filter templates by theme"
+              >
+                <button
+                  id="web-tpl-theme-all"
+                  type="button"
+                  className={`web-theme-filter-btn ${templateTheme === 'all' ? 'active' : ''}`}
+                  aria-pressed={templateTheme === 'all'}
+                  onClick={() => setTemplateTheme('all')}
+                >
+                  All
+                </button>
+                <button
+                  id="web-tpl-theme-dark"
+                  type="button"
+                  className={`web-theme-filter-btn ${templateTheme === 'dark' ? 'active' : ''}`}
+                  aria-pressed={templateTheme === 'dark'}
+                  onClick={() => setTemplateTheme('dark')}
+                >
+                  <Moon size={11} />
+                  <span>Dark</span>
+                </button>
+                <button
+                  id="web-tpl-theme-light"
+                  type="button"
+                  className={`web-theme-filter-btn ${templateTheme === 'light' ? 'active' : ''}`}
+                  aria-pressed={templateTheme === 'light'}
+                  onClick={() => setTemplateTheme('light')}
+                >
+                  <Sun size={11} />
+                  <span>Light</span>
+                </button>
+              </div>
             </div>
 
             <div className="web-cat-pills" role="tablist" aria-label="Template categories">
@@ -196,7 +263,8 @@ export function WebLeftDrawer({
                   className={`web-cat-pill ${templateCat === cat ? 'active' : ''}`}
                   onClick={() => setTemplateCat(cat)}
                 >
-                  {cat}
+                  <TemplateCategoryIcon cat={cat} />
+                  <span>{cat}</span>
                 </button>
               ))}
             </div>
@@ -210,6 +278,8 @@ export function WebLeftDrawer({
                     key={tpl.id}
                     id={`web-tpl-card-${tpl.id}`}
                     type="button"
+                    data-theme-variant={tpl.theme}
+                    data-category={tpl.category}
                     className={`web-tpl-card ${isActive ? 'active' : ''}`}
                     title={`${tpl.name} — ${tpl.tagline}`}
                     onClick={() => onSelectTemplate(tpl)}
@@ -221,6 +291,9 @@ export function WebLeftDrawer({
                         loading="lazy"
                         crossOrigin="anonymous"
                       />
+                      <span className={`web-tpl-theme-pill ${tpl.theme}`}>
+                        {tpl.theme === 'dark' ? 'Dark' : 'Light'}
+                      </span>
                       {isLoading && <span className="web-tpl-loading">Loading…</span>}
                     </div>
                     <div className="web-tpl-meta">

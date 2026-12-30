@@ -18,6 +18,7 @@ import {
 } from '../utils/projectStore';
 
 import { getProjectRoute } from '../utils/studioRouter';
+import { WEB_TEMPLATES_CATALOG } from '../web/templateClient';
 
 interface CommandPaletteProps {
   open: boolean;
@@ -26,7 +27,7 @@ interface CommandPaletteProps {
 
 interface PaletteItem {
   id: string;
-  group: 'Workspace' | 'Recent Projects' | 'Gleedwave Ecosystem';
+  group: 'Workspace' | 'Recent Projects' | 'R2 Templates' | 'Gleedwave Ecosystem';
   label: string;
   subtitle: string;
   keywords: string;
@@ -69,6 +70,14 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
         internalPath: '/',
       },
       {
+        id: 'route-brand-kit',
+        group: 'Workspace',
+        label: 'Brand Kit',
+        subtitle: 'Shared brand colors, typography & assets',
+        keywords: 'brand kit palette fonts colors logo',
+        internalPath: '/brand-kit',
+      },
+      {
         id: 'route-brain',
         group: 'Workspace',
         label: 'Brain',
@@ -100,6 +109,16 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
       };
     });
 
+    const templateItems: PaletteItem[] = WEB_TEMPLATES_CATALOG.map((tpl) => ({
+      id: `web-tpl-${tpl.id}`,
+      group: 'R2 Templates',
+      label: tpl.name,
+      subtitle: `${tpl.category} · ${tpl.theme === 'dark' ? 'Dark' : 'Light'} · ${tpl.tagline}`,
+      keywords: `${tpl.name} ${tpl.category} ${tpl.theme} ${tpl.tagline} template web r2`,
+      toolId: 'web',
+      internalPath: `/web?template=${encodeURIComponent(tpl.id)}`,
+    }));
+
     const ecoItems: PaletteItem[] = ECOSYSTEM_LINKS.map((link) => ({
       id: `eco-${link.domain}`,
       group: 'Gleedwave Ecosystem',
@@ -109,7 +128,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
       externalHref: link.href,
     }));
 
-    return [...toolItems, ...projectItems, ...ecoItems];
+    return [...toolItems, ...projectItems, ...templateItems, ...ecoItems];
   }, [recentProjects]);
 
   const filtered = useMemo(() => {

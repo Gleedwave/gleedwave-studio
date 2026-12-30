@@ -16,6 +16,7 @@ interface WebCanvasStageProps {
   page: WebPage;
   breakpoint: WebBreakpoint;
   zoom: WebZoomOption;
+  fullScreen?: boolean;
   selectedSectionId: string | null;
   onSelectSection: (sectionId: string, element?: WebTextTarget) => void;
   onUpdateSectionContent: (sectionId: string, patch: Partial<WebSection['content']>) => void;
@@ -39,6 +40,7 @@ export function WebCanvasStage({
   page,
   breakpoint,
   zoom,
+  fullScreen = false,
   selectedSectionId,
   onSelectSection,
   onUpdateSectionContent,
@@ -148,7 +150,7 @@ export function WebCanvasStage({
 
     const primaryBtnStyle: CSSProperties = {
       fontFamily: btnFont,
-      background: `linear-gradient(135deg, ${sec.typography.accentColor}, ${sec.fill.gradientEnd || sec.typography.accentColor})`,
+      background: sec.typography.accentColor,
       color: '#ffffff',
     };
 
@@ -163,9 +165,9 @@ export function WebCanvasStage({
             {renderEditableText(
               sec,
               'brandName',
-              c.brandName || 'NexusAI',
+              c.brandName || 'LinearFlow',
               'span',
-              { fontFamily: hFont, fontWeight: 700, fontSize: 16, color: sec.typography.headingColor },
+              { fontFamily: hFont, fontWeight: 700, fontSize: 15, letterSpacing: '-0.02em', color: sec.typography.headingColor },
               'wb-brand-text',
               'navbar',
             )}
@@ -201,8 +203,8 @@ export function WebCanvasStage({
     }
 
     if (sec.kind === 'hero') {
-      const showMockup = c.heroStyle === 'dashboard' || (!c.imageUrl && c.heroStyle !== 'centered');
-      const isCentered = sec.layout.alignH === 'center' || c.heroStyle === 'centered';
+      const isCentered = sec.layout.alignH === 'center' || c.heroStyle === 'centered' || c.heroStyle === 'waitlist';
+      const showMockup = !isCentered && !c.imageUrl;
 
       return (
         <div
@@ -248,37 +250,79 @@ export function WebCanvasStage({
                 </span>
               )}
             </div>
+            {c.heroStyle === 'waitlist' && (
+              <div className={`wb-waitlist-inline ${isDarkSite ? 'dark' : 'light'}`}>
+                <span className="wb-waitlist-input">you@company.com</span>
+                <span className="wb-btn-primary wb-btn-sm" style={primaryBtnStyle}>
+                  {c.ctaPrimary || 'Join waitlist'}
+                </span>
+              </div>
+            )}
           </div>
 
           {!isCentered && c.imageUrl ? (
             <div className="wb-hero-photo">
               <img src={c.imageUrl} alt={c.heading || 'Hero'} crossOrigin="anonymous" />
             </div>
-          ) : !isCentered && showMockup ? (
-            <div className="wb-hero-mockup" aria-hidden="true">
+          ) : showMockup && c.heroStyle === 'docs' ? (
+            <div className="wb-hero-mockup wb-code-mock" aria-hidden="true">
               <div className="wb-mock-bar">
                 <span />
                 <span />
                 <span />
-                <small>Live Workspace · 99.98%</small>
+                <small>quickstart.ts · TypeScript</small>
+              </div>
+              <pre className="wb-code-pre">
+                <code>{`import { createClient } from '@sdk/edge'\n\nconst app = createClient({\n  region: 'global-edge',\n  zeroColdStart: true,\n})\n\nawait app.deploy({ instant: true })`}</code>
+              </pre>
+            </div>
+          ) : showMockup && c.heroStyle === 'commerce' ? (
+            <div className={`wb-hero-mockup wb-commerce-mock ${isDarkSite ? 'dark' : 'light'}`} aria-hidden="true">
+              <div className="wb-mock-bar">
+                <span />
+                <span />
+                <span />
+                <small>Product Showcase · Bag (1)</small>
+              </div>
+              <div className="wb-commerce-body">
+                <div className="wb-commerce-swatch" style={{ borderColor: sec.typography.accentColor }}>
+                  <span style={{ background: sec.typography.accentColor }} />
+                </div>
+                <div className="wb-commerce-lines">
+                  <strong style={{ color: sec.typography.headingColor }}>{c.ctaPrimary || 'Flagship Edition'}</strong>
+                  <span style={{ color: sec.typography.bodyColor }}>In stock · Ships in 24h</span>
+                  <div className="wb-commerce-tags">
+                    <span>2-Year Warranty</span>
+                    <span>Free Shipping</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : showMockup ? (
+            <div className={`wb-hero-mockup ${isDarkSite ? 'dark' : 'light'}`} aria-hidden="true">
+              <div className="wb-mock-bar">
+                <span />
+                <span />
+                <span />
+                <small>Live Workspace · 99.99%</small>
               </div>
               <div className="wb-mock-grid">
                 <div className="wb-mock-chart">
                   <div className="wb-mock-chip" style={{ color: sec.typography.accentColor }}>
-                    Inference Throughput
+                    Real-Time Telemetry
                   </div>
                   <svg viewBox="0 0 220 74" className="wb-mock-svg">
                     <path
                       d="M4 62 Q42 54 68 38 T136 28 T216 10"
                       fill="none"
                       stroke={sec.typography.accentColor}
-                      strokeWidth="3"
+                      strokeWidth="2.5"
                       strokeLinecap="round"
                     />
                     <path
                       d="M4 62 Q42 54 68 38 T136 28 T216 10 L216 72 L4 72 Z"
                       fill={sec.typography.accentColor}
-                      fillOpacity="0.18"
+                      fillOpacity="0.14"
                     />
                   </svg>
                 </div>
@@ -551,11 +595,13 @@ export function WebCanvasStage({
                   data-section-id={sec.id}
                   data-section-kind={sec.kind}
                   data-heading-font={extractFontDisplayName(sec.typography.headingFont)}
-                  className={`wb-section-wrap ${isSelected ? 'selected' : ''} ${sec.locked ? 'locked' : ''}`}
+                  className={`wb-section-wrap ${!fullScreen && isSelected ? 'selected' : ''} ${sec.locked ? 'locked' : ''}`}
                   style={secStyle}
-                  onClick={() => onSelectSection(sec.id)}
+                  onClick={() => {
+                    if (!fullScreen) onSelectSection(sec.id);
+                  }}
                 >
-                  {isSelected && (
+                  {!fullScreen && isSelected && (
                     <>
                       <div className="wb-active-badge">
                         {sec.name} [Active]
@@ -575,57 +621,59 @@ export function WebCanvasStage({
       </div>
 
       {/* Lovable-style Floating Bottom AI Prompt Bar */}
-      <div className="web-ai-dock" role="region" aria-label="AI Section Builder">
-        {aiToast && <div className="web-ai-toast">{aiToast}</div>}
-        <form
-          className="web-ai-bar"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (aiPrompt.trim()) onRunAi('generate');
-          }}
-        >
-          <Sparkles size={15} className="web-ai-sparkle" />
-          <input
-            id="web-ai-prompt-input"
-            type="text"
-            className="web-ai-input"
-            placeholder="Describe a section to add or edit..."
-            value={aiPrompt}
-            onChange={(e) => onChangeAiPrompt(e.target.value)}
-          />
-          {aiPrompt && (
-            <button
-              type="button"
-              className="web-ai-clear"
-              aria-label="Clear prompt"
-              onClick={() => onChangeAiPrompt('')}
-            >
-              <X size={13} />
-            </button>
-          )}
-          <div className="web-ai-actions">
-            <button
-              id="web-ai-generate-btn"
-              type="submit"
-              className="web-ai-gen-btn"
-              disabled={aiBusy || !aiPrompt.trim()}
-            >
-              <Sparkles size={13} />
-              <span>{aiBusy ? 'Building…' : 'Generate'}</span>
-            </button>
-            <button
-              id="web-ai-edit-btn"
-              type="button"
-              className="web-ai-edit-btn"
-              disabled={aiBusy || !aiPrompt.trim() || !selectedSectionId}
-              onClick={() => onRunAi('edit')}
-            >
-              <Wand2 size={13} />
-              <span>Edit Section</span>
-            </button>
-          </div>
-        </form>
-      </div>
+      {!fullScreen && (
+        <div className="web-ai-dock" role="region" aria-label="AI Section Builder">
+          {aiToast && <div className="web-ai-toast">{aiToast}</div>}
+          <form
+            className="web-ai-bar"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (aiPrompt.trim()) onRunAi('generate');
+            }}
+          >
+            <Sparkles size={15} className="web-ai-sparkle" />
+            <input
+              id="web-ai-prompt-input"
+              type="text"
+              className="web-ai-input"
+              placeholder="Describe a section to add or edit..."
+              value={aiPrompt}
+              onChange={(e) => onChangeAiPrompt(e.target.value)}
+            />
+            {aiPrompt && (
+              <button
+                type="button"
+                className="web-ai-clear"
+                aria-label="Clear prompt"
+                onClick={() => onChangeAiPrompt('')}
+              >
+                <X size={13} />
+              </button>
+            )}
+            <div className="web-ai-actions">
+              <button
+                id="web-ai-generate-btn"
+                type="submit"
+                className="web-ai-gen-btn"
+                disabled={aiBusy || !aiPrompt.trim()}
+              >
+                <Sparkles size={13} />
+                <span>{aiBusy ? 'Building…' : 'Generate'}</span>
+              </button>
+              <button
+                id="web-ai-edit-btn"
+                type="button"
+                className="web-ai-edit-btn"
+                disabled={aiBusy || !aiPrompt.trim() || !selectedSectionId}
+                onClick={() => onRunAi('edit')}
+              >
+                <Wand2 size={13} />
+                <span>Edit Section</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </main>
   );
 }

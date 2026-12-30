@@ -1,12 +1,18 @@
 #!/usr/bin/env node
 /**
- * Generates 24 polished, responsive, ready-to-edit website templates as
- * structured JSON schemas + crisp SVG thumbnail previews, uploads them to
- * `r2://gleedwave-studio/web/starter-templates/` (served via
+ * Generates 24 modern, Figma/Linear/Lovable-grade responsive website templates
+ * as structured JSON schemas + crisp 16:9 (640x360) SVG thumbnail previews,
+ * uploads them to `r2://gleedwave-studio/web/starter-templates/` (served via
  * `https://templates.gleedwave.ai/web/starter-templates/`), and writes the
  * lightweight catalog index `src/web/templateCatalog.json`.
  *
- * Zero template JSON payloads are bundled in `dist/`.
+ * Mix (24 total, 12 Dark + 12 Light):
+ *  - 6 SaaS / AI Landing Pages
+ *  - 4 Dashboards & Web Apps
+ *  - 4 Portfolios & Agencies
+ *  - 4 E-Commerce & Product Launches
+ *  - 3 Docs / Changelog / Blog
+ *  - 3 Link-in-Bio / Event / Waitlist
  *
  * Usage:
  *   node scripts/upload-web-templates-r2.mjs --upload
@@ -26,20 +32,16 @@ const BUCKET = process.env.R2_BUCKET || 'gleedwave-studio';
 const R2_PREFIX = 'web/starter-templates';
 const PUBLIC_BASE = `https://templates.gleedwave.ai/${R2_PREFIX}`;
 
-// Reuse existing R2 photo library URLs for crisp COEP-safe imagery
-const PHOTO_BASE = 'https://templates.gleedwave.ai/photo/starter-library';
-const photoUrl = (slug) => `${PHOTO_BASE}/${slug}.jpg`;
-
 function makeTypography(t, overrides = {}) {
   return {
     headingFont: t.headingFont,
     bodyFont: t.bodyFont,
     buttonFont: t.headingFont,
     headingWeight: 700,
-    headingSize: 52,
-    bodySize: 16,
-    lineHeight: 1.2,
-    letterSpacing: -0.02,
+    headingSize: 50,
+    bodySize: 15,
+    lineHeight: 1.12,
+    letterSpacing: -0.03,
     textAlign: 'left',
     headingColor: t.text,
     bodyColor: t.muted,
@@ -51,13 +53,13 @@ function makeTypography(t, overrides = {}) {
 function makeLayout(overrides = {}) {
   return {
     mode: 'auto',
-    gap: 24,
-    paddingTop: 72,
+    gap: 20,
+    paddingTop: 64,
     paddingRight: 48,
-    paddingBottom: 72,
+    paddingBottom: 64,
     paddingLeft: 48,
     paddingLinked: false,
-    maxWidth: '1200px',
+    maxWidth: '1160px',
     minHeight: 'auto',
     alignH: 'left',
     alignV: 'middle',
@@ -71,7 +73,7 @@ function makeFill(t, overrides = {}) {
     mode: 'solid',
     solidColor: t.bg,
     gradientStart: t.accent,
-    gradientEnd: t.accent2,
+    gradientEnd: t.accent,
     gradientAngle: 135,
     opacity: 100,
     ...overrides,
@@ -100,869 +102,857 @@ function makeSpacing(overrides = {}) {
   };
 }
 
+const DARK = {
+  bg: '#09090b',
+  surface: '#111115',
+  text: '#fafafa',
+  muted: '#a1a1aa',
+  border: '#1f2430',
+};
+
+const LIGHT = {
+  bg: '#fafafa',
+  surface: '#ffffff',
+  text: '#09090b',
+  muted: '#52525b',
+  border: '#e4e4e7',
+};
+
 const TEMPLATE_SPECS = [
-  // ===================== SaaS & AI (5) =====================
+  // ===================== 1. SaaS / AI Landing Pages (6) =====================
   {
-    id: 'nexus-ai',
-    name: 'NexusAI',
+    id: 'linear-flow',
+    name: 'LinearFlow',
     category: 'SaaS',
-    tagline: 'Dark SaaS Hero + Interactive Demo + Pricing',
-    domain: 'NexusAI — Scale your workflow',
+    tagline: 'Linear-style dark SaaS hero, bento features, pricing & FAQ',
+    domain: 'linearflow.app — Issue & Sprint Workspace',
     theme: 'dark',
     headingFont: 'Inter',
     bodyFont: 'Inter',
-    bg: '#090b12',
-    surface: '#111522',
-    text: '#f8fafc',
-    muted: '#94a3b8',
-    accent: '#7C3AED',
-    accent2: '#3B82F6',
-    border: '#232734',
-    navLinks: ['Home', 'Products', 'Enterprise', 'Pricing'],
-    eyebrow: 'AI WORKFLOW ENGINE v4.2',
-    heading: 'Deploy Intelligence. Automate Anything.',
-    subheading: 'Build autonomous multi-agent pipelines, monitor real-time inference telemetry, and ship production AI workflows in minutes.',
-    ctaPrimary: 'Start Free Trial',
-    ctaSecondary: 'Watch Demo',
+    ...DARK,
+    accent: '#2563eb',
+    accent2: '#3b82f6',
+    navLinks: ['Features', 'Method', 'Customers', 'Pricing'],
+    eyebrow: 'RELEASE 4.2 · NOW AVAILABLE',
+    heading: 'Plan and ship software at the speed of thought.',
+    subheading: 'Streamline issues, sprints, and AI-assisted roadmaps in a keyboard-first workspace built for high-velocity product teams.',
+    ctaPrimary: 'Start building',
+    ctaSecondary: 'Watch 2m demo',
     heroStyle: 'dashboard',
     features: [
-      { title: 'Zero-Latency Routing', description: 'Automatically balance prompts across 40+ foundation models with instant failover.', badge: '99.99% SLA' },
-      { title: 'Visual Node Canvas', description: 'Compose retrieval, tool calls, and human-in-the-loop approvals without glue code.', badge: 'Drag & Drop' },
-      { title: 'SOC 2 Guardrails', description: 'Built-in PII redaction, prompt-injection shields, and audit trails out of the box.', badge: 'Enterprise' },
+      { title: 'Sub-50ms interactions', description: 'Local-first sync engine keeps every cycle, view, and filter instant across 100k+ issues.', badge: 'Sync Engine' },
+      { title: 'Automated triage', description: 'AI classifies incoming bug reports, suggests owners, and links duplicate PRs automatically.', badge: 'AI Triage' },
+      { title: 'Cycles & roadmaps', description: 'Track velocity with real-time burnup curves and zero-friction GitHub & Linear webhooks.', badge: 'Workflows' },
     ],
-    demoTitle: 'Interactive Demo',
-    demoSub: 'Inspect live agent traces, latency percentiles, and token throughput in one unified command center.',
-    testimonials: [
-      { title: 'Elena Rostova', subtitle: 'VP Engineering, Vektor', description: 'NexusAI cut our agent orchestration latency by 64% and eliminated three custom microservices.' },
-      { title: 'Marcus Chen', subtitle: 'CTO, Lumina Labs', description: 'We went from prototype to 2M daily automated workflows in under two weeks.' },
-      { title: 'Priya Nair', subtitle: 'Head of AI, Kinetix', description: 'The built-in evaluation suite and live trace replay saved our ML team hundreds of hours.' },
+    stats: [
+      { value: '14ms', label: 'Median sync latency' },
+      { value: '99.99%', label: 'Uptime SLA' },
+      { value: '42k+', label: 'Engineering teams' },
     ],
     pricing: [
-      { title: 'Starter', price: '$29/mo', badge: 'Solo Builders', description: 'Everything to prototype and ship your first AI workflows.', features: ['50k agent runs/mo', '12 model providers', 'Live trace debugger', 'Community support'] },
-      { title: 'Pro', price: '$99/mo', badge: 'Most Popular', description: 'Built for growing product teams running production workloads.', features: ['500k agent runs/mo', 'Custom fine-tuned models', 'SOC 2 audit logs', 'Priority Slack channel'] },
-      { title: 'Enterprise', price: 'Custom', badge: 'Scale', description: 'Dedicated VPC deployment, custom SLAs, and forward-deployed engineers.', features: ['Unlimited runs', 'BYO Cloud / VPC', 'SSO & SAML 2.0', '24/7 dedicated SRE'] },
+      { title: 'Starter', price: '$0', description: 'For solo builders and small prototypes.', badge: 'Free', features: ['Unlimited issues', '2 active teams', 'GitHub sync'] },
+      { title: 'Pro', price: '$12/mo', description: 'For fast-moving product engineering teams.', badge: 'Popular', features: ['Unlimited teams', 'AI Triage & Roadmaps', 'Priority SLA'] },
+      { title: 'Enterprise', price: '$29/mo', description: 'Advanced security, SAML SSO, and audit logs.', badge: 'Scale', features: ['SAML SSO & SCIM', 'Dedicated region', '24/7 support'] },
     ],
     faq: [
-      { title: 'Can I bring my own API keys?', description: 'Yes. Connect OpenAI, Anthropic, Gemini, or self-hosted vLLM endpoints with zero markup.' },
-      { title: 'How is data privacy handled?', description: 'Zero data retention by default, encrypted at rest with AES-256 and SOC 2 Type II certified.' },
-      { title: 'Can I export workflows as code?', description: 'Every visual workflow compiles cleanly to TypeScript or Python SDKs with one click.' },
+      { title: 'How fast is the migration from Jira or GitHub Issues?', description: 'Our one-click importer migrates issues, labels, assignees, and attachments in under 3 minutes.' },
+      { title: 'Does LinearFlow work offline?', description: 'Yes. Every edit is queued locally in IndexedDB and synced automatically when you reconnect.' },
     ],
-    logos: ['VEKTOR', 'LUMINA', 'KINETIX', 'SYNTHESIS', 'ORBITAL'],
   },
   {
-    id: 'cloudpulse',
-    name: 'CloudPulse',
+    id: 'lovable-craft',
+    name: 'LovableCraft',
     category: 'SaaS',
-    tagline: 'DevOps / Analytics Dashboard Landing',
-    domain: 'CloudPulse — Full-Stack Observability',
+    tagline: 'Clean light AI app builder landing with bento & pricing',
+    domain: 'lovablecraft.dev — Prompt to Production',
+    theme: 'light',
+    headingFont: 'Inter',
+    bodyFont: 'Inter',
+    ...LIGHT,
+    accent: '#2563eb',
+    accent2: '#1d4ed8',
+    navLinks: ['Product', 'Templates', 'Changelog', 'Pricing'],
+    eyebrow: 'AI FULL-STACK BUILDER',
+    heading: 'Idea to production web app in a single prompt.',
+    subheading: 'Generate clean React, Tailwind, and edge APIs with live visual editing, instant previews, and one-click custom domains.',
+    ctaPrimary: 'Start free',
+    ctaSecondary: 'Explore gallery',
+    heroStyle: 'dashboard',
+    features: [
+      { title: 'Visual + Code Sync', description: 'Click any heading, card, or token to edit directly while keeping clean Git-ready TypeScript.', badge: 'Bi-Directional' },
+      { title: 'Component Bento', description: 'Drop in accessible navbars, pricing tables, and dashboards built on hairline borders.', badge: 'Design System' },
+      { title: 'Edge Deployments', description: 'Publish globally in 4 seconds with automatic SSL, preview URLs, and instant rollbacks.', badge: 'Edge CDN' },
+    ],
+    stats: [
+      { value: '4.2s', label: 'Average deploy time' },
+      { value: '180k', label: 'Apps shipped' },
+      { value: '100%', label: 'Owned React code' },
+    ],
+    pricing: [
+      { title: 'Hobby', price: '$0', description: 'Build and preview unlimited public projects.', badge: 'Free', features: ['50 AI generations/mo', 'Community templates', 'Static export'] },
+      { title: 'Pro', price: '$20/mo', description: 'Custom domains, private repos, and team seats.', badge: 'Recommended', features: ['Unlimited generations', 'GitHub two-way sync', 'Custom domains'] },
+      { title: 'Team', price: '$49/mo', description: 'Shared design systems and role-based access.', badge: 'Org', features: ['Shared component kit', 'SSO authentication', 'Dedicated builds'] },
+    ],
+    faq: [
+      { title: 'Can I export the code and host it anywhere?', description: 'Yes. Every project exports standard Vite + React + CSS with zero vendor lock-in.' },
+      { title: 'Does it support dark and light themes?', description: 'Every starter ships with balanced CSS variables and accessible contrast out of the box.' },
+    ],
+  },
+  {
+    id: 'verve-ai',
+    name: 'Verve AI',
+    category: 'SaaS',
+    tagline: 'Dark emerald AI agent runtime, evals & telemetry',
+    domain: 'verve.ai — Autonomous Agent Runtime',
     theme: 'dark',
     headingFont: 'Space Grotesk',
     bodyFont: 'Inter',
-    bg: '#070b14',
-    surface: '#0f172a',
-    text: '#f1f5f9',
-    muted: '#94a3b8',
-    accent: '#06B6D4',
-    accent2: '#2563EB',
-    border: '#1e293b',
-    navLinks: ['Platform', 'Metrics', 'Traces', 'Pricing'],
-    eyebrow: 'REAL-TIME TELEMETRY',
-    heading: 'See Every Millisecond Across Your Cloud.',
-    subheading: 'Unified logs, OpenTelemetry traces, and eBPF kernel profiling with sub-second query speed at petabyte scale.',
-    ctaPrimary: 'Deploy Agent',
-    ctaSecondary: 'Live Sandbox',
+    ...DARK,
+    accent: '#10b981',
+    accent2: '#059669',
+    navLinks: ['Runtime', 'Evaluations', 'Docs', 'Pricing'],
+    eyebrow: 'AGENT TELEMETRY v3',
+    heading: 'Deterministic infrastructure for AI agents.',
+    subheading: 'Run multi-step tool pipelines with sandboxed execution, live trace replay, and automated regression evals before every deploy.',
+    ctaPrimary: 'Deploy an agent',
+    ctaSecondary: 'Read architecture',
     heroStyle: 'dashboard',
     features: [
-      { title: 'eBPF Auto-Instrumentation', description: 'Zero code changes required. Capture HTTP, gRPC, and Postgres spans at the kernel level.', badge: 'Zero Config' },
-      { title: 'Sub-Second Log Search', description: 'Columnar compression lets you grep 100 TB of JSON logs in under 400ms.', badge: '10x Faster' },
-      { title: 'Smart Anomaly Alerts', description: 'Correlate deploys, p99 spikes, and error budgets before customers notice.', badge: 'AI Triage' },
+      { title: 'Live Trace Replay', description: 'Inspect every prompt, tool payload, and token latency percentile in real time.', badge: 'Observability' },
+      { title: 'Automated Evals', description: 'Block regressions in CI with deterministic graders and golden dataset replays.', badge: 'CI/CD' },
+      { title: 'Multi-Model Router', description: 'Route tasks across frontier and open-weights models with sub-second failover.', badge: 'Routing' },
     ],
-    demoTitle: 'Live Telemetry Explorer',
-    demoSub: 'Stream cluster health, p99 latency histograms, and distributed flamegraphs in real time.',
-    testimonials: [
-      { title: 'Devon Brooks', subtitle: 'Principal SRE, Hyperion', description: 'CloudPulse replaced four legacy monitoring tools and halved our observability bill.' },
-      { title: 'Sora Takahashi', subtitle: 'Staff Infra, MeshGrid', description: 'Finding a memory leak in our Go worker fleet took 90 seconds with eBPF flamegraphs.' },
+    stats: [
+      { value: '12ms', label: 'Router overhead' },
+      { value: '8.4B', label: 'Monthly traces' },
+      { value: 'SOC 2', label: 'Type II certified' },
     ],
     pricing: [
-      { title: 'Developer', price: '$0/mo', badge: 'Free Forever', description: 'For side projects and early staging clusters.', features: ['50 GB ingestion/mo', '7-day retention', '3 team seats', 'Slack alerts'] },
-      { title: 'Scale', price: '$149/mo', badge: 'Best Value', description: 'High-cardinality metrics and distributed tracing.', features: ['1 TB ingestion/mo', '30-day retention', 'Unlimited seats', 'PagerDuty & Opsgenie'] },
-      { title: 'Enterprise', price: 'Custom', badge: 'Dedicated', description: 'Multi-region clusters and 365-day compliance retention.', features: ['Custom volume', 'HIPAA / FedRAMP', 'PrivateLink', 'Dedicated TAM'] },
+      { title: 'Developer', price: '$0', description: '100k traces/month and full local SDK.', badge: 'Free', features: ['100k monthly traces', '7-day retention', 'TypeScript & Python SDK'] },
+      { title: 'Growth', price: '$79/mo', description: 'Production evals and multi-region routing.', badge: 'Popular', features: ['5M monthly traces', '90-day retention', 'CI eval gates'] },
+      { title: 'Enterprise', price: 'Custom', description: 'VPC deployment, HIPAA BAA, and dedicated SLA.', badge: 'VPC', features: ['Private VPC runner', 'Unlimited retention', 'Dedicated Slack'] },
     ],
-    logos: ['HYPERION', 'MESHGRID', 'KUBERNET', 'DATALINK', 'COREOPS'],
+    faq: [
+      { title: 'Which model providers are supported?', description: 'Verve works natively with Gemini, OpenAI, Anthropic, and any OpenAI-compatible self-hosted endpoint.' },
+      { title: 'How is sensitive prompt data handled?', description: 'Automatic PII redaction strips emails, keys, and tokens before logs leave your boundary.' },
+    ],
   },
   {
-    id: 'flowsync',
-    name: 'FlowSync',
+    id: 'calmsync',
+    name: 'CalmSync',
     category: 'SaaS',
-    tagline: 'Minimal Light SaaS Automation',
-    domain: 'FlowSync — Calm Team Automation',
+    tagline: 'Minimal light SaaS for async specs & team alignment',
+    domain: 'calmsync.io — Calm Team Alignment',
     theme: 'light',
     headingFont: 'Plus Jakarta Sans',
     bodyFont: 'Inter',
-    bg: '#ffffff',
-    surface: '#f8fafc',
-    text: '#0f172a',
-    muted: '#475569',
-    accent: '#4F46E5',
-    accent2: '#0EA5E9',
-    border: '#e2e8f0',
-    navLinks: ['Features', 'Integrations', 'Templates', 'Pricing'],
-    eyebrow: 'WORKFLOW AUTOMATION',
-    heading: 'Connect Your Tools. Reclaim 12 Hours a Week.',
-    subheading: 'Design crisp, reliable automations between Slack, Linear, Notion, and HubSpot with zero brittle webhooks.',
-    ctaPrimary: 'Get Started Free',
-    ctaSecondary: 'Explore Templates',
-    heroStyle: 'split',
+    ...LIGHT,
+    accent: '#4f46e5',
+    accent2: '#4338ca',
+    navLinks: ['Workspace', 'Templates', 'Security', 'Pricing'],
+    eyebrow: 'ASYNC PRODUCT OPS',
+    heading: 'Fewer meetings. Clearer product decisions.',
+    subheading: 'Write crisp product specs, capture structured feedback, and ship weekly updates everyone actually reads.',
+    ctaPrimary: 'Create workspace',
+    ctaSecondary: 'See examples',
+    heroStyle: 'centered',
     features: [
-      { title: '300+ Native Connectors', description: 'OAuth-managed integrations with automatic token refresh and rate-limit retries.', badge: 'Plug & Play' },
-      { title: 'Branching & Delays', description: 'Add conditional logic, schedules, and approval steps in a clean visual builder.', badge: 'Logic' },
-      { title: 'Versioned Rollbacks', description: 'Every workflow edit is snapshot-versioned so you can diff and revert safely.', badge: 'Safe' },
+      { title: 'Structured RFCs', description: 'Standardize decision docs with clear owners, deadlines, and inline sign-off pills.', badge: 'Specs' },
+      { title: 'Weekly Digests', description: 'Roll up shipped PRs, Figma links, and milestones into one clean Friday brief.', badge: 'Updates' },
+      { title: 'Instant Search', description: 'Find any past decision, metric, or architecture note in milliseconds with ⌘K.', badge: 'Knowledge' },
     ],
-    testimonials: [
-      { title: 'Hannah Lind', subtitle: 'COO, Northbound', description: 'FlowSync automated our entire client onboarding pipeline in one afternoon.' },
-      { title: 'Lucas Meyer', subtitle: 'Ops Lead, Canary', description: 'Finally an automation platform that feels as calm and fast as Linear.' },
+    stats: [
+      { value: '6.5h', label: 'Meetings saved weekly' },
+      { value: '94%', label: 'Team read rate' },
+      { value: '12k', label: 'Distributed teams' },
     ],
     pricing: [
-      { title: 'Starter', price: '$19/mo', badge: 'Teams', description: 'Automate core team workflows effortlessly.', features: ['10,000 tasks/mo', 'Unlimited flows', '5-min sync', 'Email support'] },
-      { title: 'Business', price: '$69/mo', badge: 'Popular', description: 'Instant webhooks, SSO, and custom JS steps.', features: ['100,000 tasks/mo', 'Instant triggers', 'Custom code steps', 'Audit history'] },
+      { title: 'Free', price: '$0', description: 'Up to 10 members with unlimited docs.', badge: 'Free', features: ['Unlimited specs', 'Slack notifications', '30-day history'] },
+      { title: 'Standard', price: '$10/mo', description: 'Unlimited members, digests, and guest links.', badge: 'Popular', features: ['Unlimited history', 'Custom templates', 'Guest permissions'] },
+      { title: 'Plus', price: '$18/mo', description: 'SSO, analytics, and workspace governance.', badge: 'Teams', features: ['SAML SSO', 'Audit exports', 'Priority support'] },
     ],
-    logos: ['NORTHBOUND', 'CANARY', 'LINEAR', 'NOTION', 'STRIPE'],
+    faq: [
+      { title: 'Can we import Markdown or Notion pages?', description: 'Yes, drag and drop Markdown folders or connect Notion for a clean one-time import.' },
+      { title: 'Is guest sharing free?', description: 'Share read-only or comment-only links with external clients and advisors at no extra cost.' },
+    ],
   },
   {
-    id: 'promptlab',
-    name: 'PromptLab',
+    id: 'vector-ops',
+    name: 'VectorOps',
     category: 'SaaS',
-    tagline: 'AI Tool Waitlist + Demo Grid',
-    domain: 'PromptLab — Prompt Engineering IDE',
+    tagline: 'Dark edge compute & developer platform landing',
+    domain: 'vectorops.cloud — Global Edge Compute',
     theme: 'dark',
-    headingFont: 'Syne',
-    bodyFont: 'DM Sans',
-    bg: '#0b0914',
-    surface: '#161226',
-    text: '#faf5ff',
-    muted: '#c4b5fd',
-    accent: '#A855F7',
-    accent2: '#EC4899',
-    border: '#2e244d',
-    navLinks: ['Playground', 'Evals', 'Benchmarks', 'Early Access'],
-    eyebrow: 'PROMPT IDE · PRIVATE BETA',
-    heading: 'Test Prompts Across 30 Models Side-by-Side.',
-    subheading: 'Version-control system prompts, run regression evals on real datasets, and ship deterministic AI features with confidence.',
-    ctaPrimary: 'Join Waitlist',
-    ctaSecondary: 'Try Live Grid',
-    heroStyle: 'dashboard',
+    headingFont: 'Inter',
+    bodyFont: 'Inter',
+    ...DARK,
+    accent: '#0ea5e9',
+    accent2: '#0284c7',
+    navLinks: ['Edge', 'Storage', 'Benchmarks', 'Pricing'],
+    eyebrow: '310 GLOBAL EDGE LOCATIONS',
+    heading: 'Zero cold starts. Infinite horizontal scale.',
+    subheading: 'Run TypeScript, Rust, and WebAssembly workloads within 25ms of every user on Earth with built-in KV and object storage.',
+    ctaPrimary: 'Deploy in 10s',
+    ctaSecondary: 'View benchmarks',
+    heroStyle: 'docs',
     features: [
-      { title: 'Matrix Playground', description: 'Compare GPT, Claude, Gemini, and Llama outputs in a single synchronized grid.', badge: '30+ Models' },
-      { title: 'Dataset Regression', description: 'Score hallucinations, JSON validity, and latency on every PR automatically.', badge: 'CI/CD' },
-      { title: 'Cost Optimizer', description: 'Discover smaller models that hit 99% quality at 1/10th the token spend.', badge: 'Save 80%' },
+      { title: 'V8 Isolate Runtime', description: 'Sub-millisecond startup times with automatic memory isolation and zero container bloat.', badge: '< 1ms Boot' },
+      { title: 'Global R2 Storage', description: 'Zero-egress object storage co-located with your compute workers worldwide.', badge: 'Zero Egress' },
+      { title: 'Instant Rollbacks', description: 'Immutable deployments let you revert any production release in under 500ms.', badge: 'Atomic' },
     ],
-    demoTitle: 'Multi-Model Eval Grid',
-    demoSub: 'Run 500 golden test cases across 6 models and inspect diff scores instantaneously.',
-    logos: ['ANTHROPIC', 'COHERE', 'MISTRAL', 'PERPLEXITY', 'MODAL'],
+    stats: [
+      { value: '0.4ms', label: 'Cold start p50' },
+      { value: '310+', label: 'Edge PoPs' },
+      { value: '$0', label: 'Egress fees' },
+    ],
+    pricing: [
+      { title: 'Free', price: '$0', description: '100,000 requests/day across all edge regions.', badge: 'Free', features: ['100k req/day', '10 GB storage', 'Preview URLs'] },
+      { title: 'Pro', price: '$15/mo', description: '10M requests included with metered burst.', badge: 'Popular', features: ['10M req/mo', 'Real-time logs', 'Custom domains'] },
+      { title: 'Scale', price: '$99/mo', description: 'Dedicated routing and custom compliance.', badge: 'Enterprise', features: ['100M req/mo', '99.99% SLA', '24/7 engineering'] },
+    ],
+    faq: [
+      { title: 'Do I need Dockerfiles or Kubernetes YAML?', description: 'No. Push your repo or run a single CLI command and VectorOps compiles and distributes globally.' },
+      { title: 'How does billing scale on traffic spikes?', description: 'You only pay for active CPU milliseconds—idle traffic costs nothing.' },
+    ],
   },
   {
-    id: 'dataforge',
-    name: 'DataForge',
+    id: 'clearledger',
+    name: 'ClearLedger',
     category: 'SaaS',
-    tagline: 'Enterprise B2B SaaS',
-    domain: 'DataForge — Modern Lakehouse SQL',
+    tagline: 'Crisp light B2B treasury & usage billing SaaS',
+    domain: 'clearledger.co — Modern Revenue & Treasury',
     theme: 'light',
     headingFont: 'Manrope',
     bodyFont: 'Inter',
-    bg: '#f8fafc',
-    surface: '#ffffff',
-    text: '#0f172a',
-    muted: '#475569',
-    accent: '#0F766E',
-    accent2: '#0284C7',
-    border: '#cbd5e1',
-    navLinks: ['Lakehouse', 'Governance', 'Customers', 'Enterprise'],
-    eyebrow: 'ENTERPRISE DATA PLATFORM',
-    heading: 'Unify Warehouse Speed With Lakehouse Scale.',
-    subheading: 'Query Apache Iceberg tables directly on object storage with zero ETL duplication, fine-grained RBAC, and predictable compute.',
-    ctaPrimary: 'Request Demo',
-    ctaSecondary: 'Read Benchmarks',
-    heroStyle: 'split',
-    features: [
-      { title: 'Open Iceberg Native', description: 'Zero vendor lock-in. Keep data in your own R2 or S3 buckets with ACID transactions.', badge: 'Open Format' },
-      { title: 'Elastic SQL Compute', description: 'Spin up isolated BI and ML warehouses in 200ms and scale to zero when idle.', badge: 'Serverless' },
-      { title: 'Row-Level Governance', description: 'Enforce column masking and lineage policies across every BI tool automatically.', badge: 'ISO 27001' },
-    ],
-    pricing: [
-      { title: 'Growth', price: '$490/mo', badge: 'Mid-Market', description: 'Predictable compute credits with zero egress fees.', features: ['Up to 50 TB Iceberg', '10 concurrent warehouses', 'dbt & Looker native', '99.9% SLA'] },
-      { title: 'Enterprise', price: 'Custom', badge: 'Global', description: 'Multi-cloud replication, BYOK encryption, and 24/7 support.', features: ['Unlimited storage', 'PrivateLink & VPC', 'HIPAA / SOC 2', 'Dedicated architect'] },
-    ],
-    logos: ['ACME CORP', 'STRATOS', 'VERIDIAN', 'APEX GLOBAL', 'HELIOS'],
-  },
-
-  // ===================== Agency & Studio (4) =====================
-  {
-    id: 'obsidian-studio',
-    name: 'Obsidian Studio',
-    category: 'Agency',
-    tagline: 'Bold Dark Creative Agency',
-    domain: 'Obsidian Studio — Brand & Digital',
-    theme: 'dark',
-    headingFont: 'Syne',
-    bodyFont: 'DM Sans',
-    bg: '#08080a',
-    surface: '#121216',
-    text: '#fafafa',
-    muted: '#a1a1aa',
-    accent: '#F43F5E',
-    accent2: '#FB923C',
-    border: '#27272a',
-    navLinks: ['Work', 'Capabilities', 'Studio', 'Contact'],
-    eyebrow: 'CREATIVE DIRECTION · NYC / TOKYO',
-    heading: 'We Craft Unforgettable Digital Flagships.',
-    subheading: 'Obsidian is an independent design and engineering partner shaping category-defining brands, interactive launches, and spatial web experiences.',
-    ctaPrimary: 'Start a Project',
-    ctaSecondary: 'View Selected Work',
-    heroStyle: 'editorial',
-    features: [
-      { title: 'Brand Identity Systems', description: 'Visual languages, custom typography, and motion guidelines built to scale.', badge: '01' },
-      { title: 'Flagship Web Experiences', description: 'Award-winning WebGL, editorial layouts, and sub-second commerce builds.', badge: '02' },
-      { title: 'Product Design Sprints', description: 'Zero-to-one interfaces and design systems for ambitious technology founders.', badge: '03' },
-    ],
-    testimonials: [
-      { title: 'Claire Vance', subtitle: 'CMO, Solis Audio', description: 'Obsidian transformed our product launch into a 4.2x conversion breakthrough.' },
-      { title: 'Kenji Sato', subtitle: 'Founder, Kumo AI', description: 'Rare combination of razor-sharp art direction and rock-solid frontend engineering.' },
-    ],
-    logos: ['SOLIS', 'KUMO AI', 'POLESTAR', 'AETHER', 'MONOLITH'],
-  },
-  {
-    id: 'northstar-digital',
-    name: 'Northstar Digital',
-    category: 'Agency',
-    tagline: 'Clean Editorial Branding Agency',
-    domain: 'Northstar Digital — Strategy & Brand',
-    theme: 'light',
-    headingFont: 'Playfair Display',
-    bodyFont: 'DM Sans',
-    bg: '#faf8f5',
-    surface: '#ffffff',
-    text: '#1c1917',
-    muted: '#57534e',
-    accent: '#B45309',
-    accent2: '#0F766E',
-    border: '#e7e5e4',
-    navLinks: ['Case Studies', 'Approach', 'Journal', 'Inquire'],
-    eyebrow: 'BRAND STRATEGY & EDITORIAL DESIGN',
-    heading: 'Clarity That Turns Ambition Into Iconography.',
-    subheading: 'We partner with founders and cultural institutions to articulate sharp narratives, timeless visual identities, and calm digital flagships.',
-    ctaPrimary: 'Book Discovery Call',
-    ctaSecondary: 'Explore Archive',
-    heroStyle: 'editorial',
-    features: [
-      { title: 'Narrative Positioning', description: 'Category strategy, messaging architecture, and executive voice workshops.', badge: 'Strategy' },
-      { title: 'Editorial Identity', description: 'Bespoke wordmarks, print collateral, and typographic systems with longevity.', badge: 'Identity' },
-      { title: 'Digital Flagships', description: 'Accessible, fast, and story-driven websites engineered for editorial grace.', badge: 'Digital' },
-    ],
-    testimonials: [
-      { title: 'Isabelle Moreau', subtitle: 'Director, Atelier Nord', description: 'Every detail felt considered. Our rebrand elevated every press and investor conversation.' },
-    ],
-    logos: ['ATELIER NORD', 'KINSHIP', 'VERDANT', 'MONOGRAPH', 'CEREAL'],
-  },
-  {
-    id: 'motioncraft',
-    name: 'MotionCraft',
-    category: 'Agency',
-    tagline: 'Video & 3D Production House',
-    domain: 'MotionCraft — 3D & Film Studio',
-    theme: 'dark',
-    headingFont: 'Space Grotesk',
-    bodyFont: 'Inter',
-    bg: '#09090f',
-    surface: '#131320',
-    text: '#f8fafc',
-    muted: '#94a3b8',
-    accent: '#38BDF8',
-    accent2: '#818CF8',
-    border: '#1e293b',
-    navLinks: ['Showreel', '3D Films', 'Pipeline', 'Book Shoot'],
-    eyebrow: '3D CINEMA & LAUNCH FILMS',
-    heading: 'Cinematic 3D Films That Stop The Scroll.',
-    subheading: 'From hardware reveal trailers to real-time Unreal and Houdini simulations, we direct high-impact launch visuals for tech leaders.',
-    ctaPrimary: 'Play 2027 Reel',
-    ctaSecondary: 'Request Treatment',
-    heroStyle: 'media',
-    heroImage: photoUrl('abstract-01'),
-    features: [
-      { title: 'Hardware Reveal Trailers', description: 'Photorealistic CAD-to-cinema lighting, macro lens choreography, and sound design.', badge: '4K 60fps' },
-      { title: 'Interactive WebGL Assets', description: 'Optimized GLB/USDZ scenes ready for product configurators and hero canvases.', badge: 'Real-Time' },
-      { title: 'Motion Systems', description: 'Reusable After Effects and Rive kinetic libraries for your entire product suite.', badge: 'Scalable' },
-    ],
-    logos: ['ARCADE', 'VOLTA', 'SONOS', 'NOTHING', 'RIVIAN'],
-  },
-  {
-    id: 'pixelgrid',
-    name: 'PixelGrid',
-    category: 'Agency',
-    tagline: 'Product Design Studio',
-    domain: 'PixelGrid — Product & Design Systems',
-    theme: 'light',
-    headingFont: 'Plus Jakarta Sans',
-    bodyFont: 'Inter',
-    bg: '#ffffff',
-    surface: '#f4f4f5',
-    text: '#09090b',
-    muted: '#52525b',
-    accent: '#2563EB',
-    accent2: '#7C3AED',
-    border: '#e4e4e7',
-    navLinks: ['Work', 'Design Systems', 'Retainers', 'Contact'],
-    eyebrow: 'PRODUCT DESIGN STUDIO',
-    heading: 'Interfaces Engineered Down To The Sub-Pixel.',
-    subheading: 'Senior product designers and design engineers embedded directly with your team to ship world-class apps and tokenized design systems.',
-    ctaPrimary: 'See Retainer Plans',
-    ctaSecondary: 'Browse Case Studies',
-    heroStyle: 'split',
-    features: [
-      { title: '0 → 1 Product UI', description: 'High-craft web, desktop, and mobile interfaces prototyped in real code.', badge: 'Craft' },
-      { title: 'Tokenized Design Systems', description: 'Figma libraries paired 1:1 with accessible React & Tailwind components.', badge: 'Tokens' },
-      { title: 'Conversion Audits', description: 'Data-backed UX teardowns that lift onboarding activation within 30 days.', badge: 'Growth' },
-    ],
-    pricing: [
-      { title: 'Sprint', price: '$8,500', badge: '2 Weeks', description: 'Rapid redesign of your core landing page or onboarding flow.', features: ['Dedicated Staff Designer', 'Interactive prototype', 'Production CSS/React handoff'] },
-      { title: 'Embedded Partner', price: '$14k/mo', badge: 'Ongoing', description: 'Continuous product design & design-system engineering.', features: ['Async Slack + weekly syncs', 'Unlimited design requests', 'React component PRs'] },
-    ],
-    logos: ['RAYCAST', 'VERCEL', 'FIGMA', 'STRIPE', 'LOOM'],
-  },
-
-  // ===================== Portfolio & Personal (4) =====================
-  {
-    id: 'minimal-dev',
-    name: 'Minimal Dev',
-    category: 'Portfolio',
-    tagline: 'Dark Software Engineer Portfolio',
-    domain: 'Alex Rivera — Staff Systems Engineer',
-    theme: 'dark',
-    headingFont: 'JetBrains Mono',
-    bodyFont: 'Inter',
-    bg: '#0a0c10',
-    surface: '#12161f',
-    text: '#e2e8f0',
-    muted: '#94a3b8',
-    accent: '#10B981',
-    accent2: '#06B6D4',
-    border: '#1e293b',
-    navLinks: ['Projects', 'Writing', 'Open Source', 'Resume'],
-    eyebrow: '$ whoami — distributed systems & compilers',
-    heading: 'Building Fast, Local-First Developer Tools.',
-    subheading: 'Staff engineer obsessed with WebAssembly, Rust storage engines, and sub-16ms browser interfaces. Previously at Cloudflare & Linear.',
-    ctaPrimary: 'Explore Projects',
-    ctaSecondary: 'Read Technical Blog',
-    heroStyle: 'editorial',
-    features: [
-      { title: 'TinyDB WASM', description: 'Zero-dependency SQLite-compatible embedded engine running inside SharedArrayBuffer workers.', badge: '4.8k ★' },
-      { title: 'FluxDiff CLI', description: 'Syntax-aware structural code diff viewer written in Rust with tree-sitter grammars.', badge: '2.1k ★' },
-      { title: 'EdgeTrace', description: 'Distributed OpenTelemetry collector compiled to 180 KB Cloudflare Workers.', badge: '1.4k ★' },
-    ],
-    logos: ['RUST', 'TYPESCRIPT', 'WEBASSEMBLY', 'CLOUDFLARE', 'POSTGRES'],
-  },
-  {
-    id: 'lens-and-light',
-    name: 'Lens & Light',
-    category: 'Portfolio',
-    tagline: 'Photography Gallery Portfolio',
-    domain: 'Maya Lin — Editorial & Fine Art Photography',
-    theme: 'dark',
-    headingFont: 'Playfair Display',
-    bodyFont: 'DM Sans',
-    bg: '#0c0b0a',
-    surface: '#161412',
-    text: '#f5f5f4',
-    muted: '#a8a29e',
-    accent: '#D97706',
-    accent2: '#F59E0B',
-    border: '#292524',
-    navLinks: ['Series', 'Editorial', 'Prints', 'Contact'],
-    eyebrow: 'FINE ART & EDITORIAL PHOTOGRAPHY',
-    heading: 'Quiet Moments Framed In Natural Light.',
-    subheading: 'Documentary portraits, architectural studies, and limited-edition archival pigment prints shot on medium format across Kyoto, Lisbon, and Reykjavik.',
-    ctaPrimary: 'View Exhibitions',
-    ctaSecondary: 'Order Archival Prints',
-    heroStyle: 'media',
-    heroImage: photoUrl('landscape-01'),
-    features: [
-      { title: 'Nordic Silence (2026)', description: '18 medium-format plates exploring winter twilight along the Icelandic coast.', badge: 'Series 01' },
-      { title: 'Kyoto Monoliths', description: 'Brutalist concrete and cedar shadow studies photographed at dawn.', badge: 'Series 02' },
-      { title: 'Human Portraits', description: 'Intimate natural-light commissions for Monocle, Kinfolk, and Aperture.', badge: 'Editorial' },
-    ],
-    logos: ['APERTURE', 'KINFOLK', 'MONOCLE', 'LEICA', 'MAGNUM'],
-  },
-  {
-    id: 'architect-co',
-    name: 'Architect Co.',
-    category: 'Portfolio',
-    tagline: 'Clean Architectural Showcase',
-    domain: 'Kengo & Partners — Architecture',
-    theme: 'light',
-    headingFont: 'Space Grotesk',
-    bodyFont: 'DM Sans',
-    bg: '#f7f6f3',
-    surface: '#ffffff',
-    text: '#18181b',
-    muted: '#52525b',
-    accent: '#18181b',
-    accent2: '#52525b',
-    border: '#d4d4d8',
-    navLinks: ['Projects', 'Practice', 'Monographs', 'Studio'],
-    eyebrow: 'ARCHITECTURE · ZURICH / COPENHAGEN',
-    heading: 'Timeless Timber, Stone & Daylight Spaces.',
-    subheading: 'An architectural practice dedicated to passive-solar civic buildings, serene timber pavilions, and adaptive cultural reuse.',
-    ctaPrimary: 'Selected Works',
-    ctaSecondary: 'Studio Profile',
-    heroStyle: 'media',
-    heroImage: photoUrl('architecture-01'),
-    features: [
-      { title: 'Fjord Timber Pavilion', description: 'Cross-laminated Nordic spruce cultural hall cantilevered over Oslo harbor.', badge: '2026 · Built' },
-      { title: 'Courtyard Residence 09', description: 'Monolithic rammed-earth residence sculpted around a central moss garden.', badge: '2025 · Built' },
-      { title: 'Civic Library Annex', description: 'Daylight-harvesting glass atrium restoring a 1920s brick textile mill.', badge: '2027 · Active' },
-    ],
-    logos: ['ARCHDAILY', 'DEZEEN', 'RIBA', 'PRITZKER', 'DOMUS'],
-  },
-  {
-    id: 'creator-bio',
-    name: 'Creator Bio',
-    category: 'Portfolio',
-    tagline: 'Link-in-Bio + Newsletter Hub',
-    domain: 'Nora Vale — Designer & Writer',
-    theme: 'dark',
-    headingFont: 'Plus Jakarta Sans',
-    bodyFont: 'Inter',
-    bg: '#0c0a14',
-    surface: '#171326',
-    text: '#f8fafc',
-    muted: '#a5b4fc',
-    accent: '#8B5CF6',
-    accent2: '#EC4899',
-    border: '#2e254d',
-    navLinks: ['Newsletter', 'Courses', 'Tools', 'Sponsor'],
-    eyebrow: '48,000+ WEEKLY READERS',
-    heading: 'Design Craft, Indie Products & Creative Systems.',
-    subheading: 'Hey, I’m Nora. Every Sunday I share actionable teardowns on UI craft, solo-founder revenue, and the tools I use to ship faster.',
-    ctaPrimary: 'Subscribe Free',
-    ctaSecondary: 'Browse Starter Kits',
-    heroStyle: 'centered',
-    features: [
-      { title: 'Weekly Design Teardowns', description: '5-minute visual essays dissecting the best interfaces on the web.', badge: 'Free' },
-      { title: 'UI Mastery Course', description: '6 hours of hands-on lessons covering typography, grids, and micro-interactions.', badge: '$129' },
-      { title: 'Creator Resource Vault', description: 'My curated Notion OS, Figma token kits, and camera gear list.', badge: 'Updated' },
-    ],
-    logos: ['SUBSTACK', 'YOUTUBE', 'FIGMA', 'NOTION', 'X / SOCIAL'],
-  },
-
-  // ===================== E-Commerce & Product (4) =====================
-  {
-    id: 'kicks-store',
-    name: 'Kicks Store',
-    category: 'E-Commerce',
-    tagline: 'Streetwear / Sneaker Drop Storefront',
-    domain: 'KICKS LAB — Limited Footwear Drops',
-    theme: 'dark',
-    headingFont: 'Syne',
-    bodyFont: 'Inter',
-    bg: '#09090b',
-    surface: '#18181b',
-    text: '#fafafa',
-    muted: '#a1a1aa',
-    accent: '#EF4444',
-    accent2: '#F97316',
-    border: '#27272a',
-    navLinks: ['Drops', 'Archive', 'Lookbook', 'Bag (2)'],
-    eyebrow: 'DROP 014 · LIMITED 500 PAIRS',
-    heading: 'AERO-X CARBON RUNNER. BUILT FOR THE STREETS.',
-    subheading: 'Engineered knit upper, dual-density supercritical foam, and full-length carbon plate. Numbered edition shipping worldwide.',
-    ctaPrimary: 'Shop Drop — $220',
-    ctaSecondary: 'Explore Lookbook',
-    heroStyle: 'media',
-    heroImage: photoUrl('product-01'),
-    features: [
-      { title: 'Aero-X Obsidian', description: 'Triple-black ballistic mesh with reflective 3M heel cage.', badge: '$220' },
-      { title: 'Aero-X Solar Flare', description: 'Infrared gradient midsole with translucent outsole traction.', badge: '$240' },
-      { title: 'Stride Low Chalk', description: 'Full-grain Italian nubuck everyday court silhouette.', badge: '$185' },
-    ],
-    testimonials: [
-      { title: 'Jordan K.', subtitle: 'Verified Buyer', description: 'Lightest daily runner in my rotation. Packaging and build quality are insane.' },
-      { title: 'Talia M.', subtitle: 'Sneaker Collector', description: 'True to size, crazy bounce, and the reflective hits look unreal at night.' },
-    ],
-    logos: ['HYPEBEAST', 'HIGHXTAR', 'COMPLEX', 'HIGHSNOBIETY', 'GQ'],
-  },
-  {
-    id: 'audiogear',
-    name: 'AudioGear',
-    category: 'E-Commerce',
-    tagline: 'Hardware Product Launch Page',
-    domain: 'SONIC ONE — Reference Planar Headphones',
-    theme: 'dark',
-    headingFont: 'Space Grotesk',
-    bodyFont: 'Inter',
-    bg: '#0a0b0e',
-    surface: '#14161c',
-    text: '#f8fafc',
-    muted: '#94a3b8',
-    accent: '#F59E0B',
-    accent2: '#EA580C',
-    border: '#272933',
-    navLinks: ['Overview', 'Acoustics', 'Specs', 'Pre-Order'],
-    eyebrow: 'INTRODUCING SONIC ONE',
-    heading: 'Studio Reference Sound. Zero Wires.',
-    subheading: 'Custom 50mm planar magnetic drivers, CNC-machined aerospace aluminum yokes, and 60-hour lossless spatial playback.',
-    ctaPrimary: 'Pre-Order — $499',
-    ctaSecondary: 'Explore Acoustics',
-    heroStyle: 'media',
-    heroImage: photoUrl('product-02'),
-    features: [
-      { title: '50mm Planar Drivers', description: 'Ultra-thin 2-micron diaphragm delivers 5Hz–45kHz clarity with <0.05% distortion.', badge: 'Hi-Res' },
-      { title: 'Adaptive Hybrid ANC', description: '8 beamforming microphones cancel up to 46dB of cabin and studio noise.', badge: '-46 dB' },
-      { title: '60-Hour Battery', description: 'USB-C lossless DAC mode plus 10-minute rapid charge for 8 hours of listening.', badge: '60h' },
-    ],
-    logos: ['WHAT HI-FI', 'THE VERGE', 'SOUND ON SOUND', 'WIRED', 'TAPE OP'],
-  },
-  {
-    id: 'botanica',
-    name: 'Botanica',
-    category: 'E-Commerce',
-    tagline: 'Minimal Organic Skincare Shop',
-    domain: 'Botanica — Botanical Skincare Rituals',
-    theme: 'light',
-    headingFont: 'Playfair Display',
-    bodyFont: 'DM Sans',
-    bg: '#f7f5f0',
-    surface: '#ffffff',
-    text: '#1c241e',
-    muted: '#526056',
-    accent: '#2F6F4E',
-    accent2: '#65A30D',
-    border: '#e2ded5',
-    navLinks: ['Shop All', 'Rituals', 'Ingredients', 'Journal'],
-    eyebrow: 'CERTIFIED ORGANIC · SMALL BATCH',
-    heading: 'Cold-Pressed Botanicals For Radiant Skin.',
-    subheading: 'Clinically tested plant actives formulated without silicones or synthetic fragrance. Refillable violet glass made in Provence.',
-    ctaPrimary: 'Shop Best Sellers',
-    ctaSecondary: 'Take Skin Quiz',
-    heroStyle: 'media',
-    heroImage: photoUrl('nature-01'),
-    features: [
-      { title: 'Dew Barrier Serum', description: 'Squalane, sea buckthorn, and 5% niacinamide for glass-skin hydration.', badge: '$64' },
-      { title: 'Cedar Cleansing Balm', description: 'Melts SPF and makeup effortlessly while calming sensitive skin.', badge: '$48' },
-      { title: 'Cloud Matcha Cream', description: 'Whipped ceramide moisturizer infused with antioxidant green tea.', badge: '$58' },
-    ],
-    testimonials: [
-      { title: 'Camille D.', subtitle: 'Verified Customer', description: 'My redness vanished in ten days and the glass bottle looks gorgeous on my vanity.' },
-    ],
-    logos: ['VOGUE', 'ALLURE', 'GOOP', 'BYRDIE', 'WALLPAPER*'],
-  },
-  {
-    id: 'brew-roasters',
-    name: 'Brew Roasters',
-    category: 'E-Commerce',
-    tagline: 'Specialty Coffee Subscription',
-    domain: 'Brew Roasters — Single-Origin Coffee',
-    theme: 'light',
-    headingFont: 'Fraunces',
-    bodyFont: 'DM Sans',
-    bg: '#fbf7f2',
-    surface: '#ffffff',
-    text: '#231710',
-    muted: '#6b4f3e',
-    accent: '#B45309',
-    accent2: '#9A3412',
-    border: '#e7d9c9',
-    navLinks: ['Roasts', 'Subscribe', 'Brew Guides', 'Cafes'],
-    eyebrow: 'ROASTED TO ORDER IN PORTLAND',
-    heading: 'Direct-Trade Micro-Lots Delivered Peak Fresh.',
-    subheading: 'Traceable single-origin coffees roasted every Tuesday on a vintage Probat and shipped within 24 hours of peak degas.',
-    ctaPrimary: 'Start Subscription',
-    ctaSecondary: 'Shop Single Origins',
-    heroStyle: 'media',
-    heroImage: photoUrl('food-01'),
-    features: [
-      { title: 'Ethiopia Yirgacheffe', description: 'Washed heirloom · Tasting notes of jasmine, bergamot, and white peach.', badge: '$21' },
-      { title: 'Colombia Huila Pink Bourbon', description: 'Honey process · Notes of blood orange, panela, and silky cocoa.', badge: '$23' },
-      { title: 'House Espresso Blend', description: 'Balanced dark chocolate, toasted hazelnut, and syrupy crema.', badge: '$19' },
-    ],
-    pricing: [
-      { title: '1 Bag / Bi-Weekly', price: '$18/bag', badge: 'Save 15%', description: 'Rotating single-origin filter roasts with tasting cards.', features: ['Free US shipping', 'Pause or skip anytime', 'Whole bean or ground'] },
-      { title: '2 Bags / Bi-Weekly', price: '$34/ship', badge: 'Best Value', description: 'For households and studio espresso bars.', features: ['Priority micro-lot access', 'Free shipping', 'Complimentary tote'] },
-    ],
-    logos: ['SPRUDGE', 'PERFECT DAILY GRIND', 'BON APPETIT', 'GEAR PATROL', 'KIN'],
-  },
-
-  // ===================== Fintech & Startup (3) =====================
-  {
-    id: 'fintech-dark',
-    name: 'Fintech Dark',
-    category: 'Fintech',
-    tagline: 'Crypto/Banking Card Launch',
-    domain: 'AURA CARD — Global Metal Treasury',
-    theme: 'dark',
-    headingFont: 'Space Grotesk',
-    bodyFont: 'Inter',
-    bg: '#07090f',
-    surface: '#111524',
-    text: '#f8fafc',
-    muted: '#94a3b8',
-    accent: '#6366F1',
-    accent2: '#22D3EE',
-    border: '#1f2937',
-    navLinks: ['Metal Card', 'Treasury', 'Yield', 'Security'],
-    eyebrow: 'GLOBAL MULTI-CURRENCY TREASURY',
-    heading: 'One Metal Card. 150 Currencies. Zero FX Fees.',
-    subheading: 'Issue instant virtual and tungsten corporate cards, earn 4.9% APY on idle USD & USDC treasury, and close books in real time.',
-    ctaPrimary: 'Claim Metal Card',
-    ctaSecondary: 'Explore Treasury',
+    ...LIGHT,
+    accent: '#0f766e',
+    accent2: '#0d9488',
+    navLinks: ['Billing', 'Treasury', 'Compliance', 'Pricing'],
+    eyebrow: 'AUTOMATED FINOPS',
+    heading: 'Real-time billing and treasury for modern SaaS.',
+    subheading: 'Meter API usage, automate enterprise invoicing, and reconcile multi-currency payouts in one auditable ledger.',
+    ctaPrimary: 'Request access',
+    ctaSecondary: 'Explore sandbox',
     heroStyle: 'dashboard',
     features: [
-      { title: 'Instant Virtual Cards', description: 'Spin up merchant-locked cards with per-transaction limits in two seconds.', badge: 'Unlimited' },
-      { title: '4.90% Treasury Yield', description: 'Backed 100% by short-duration US Treasury Bills with same-day liquidity.', badge: '4.90% APY' },
-      { title: 'Hardware-Grade Security', description: 'MPC custody, biometric approvals, and real-time fraud anomaly scoring.', badge: 'SOC 2' },
+      { title: 'Usage-Based Metering', description: 'Ingest millions of billing events per second with idempotent deduplication.', badge: 'Real-Time' },
+      { title: 'Automated RevRec', description: 'ASC 606 compliant revenue recognition schedules generated on every invoice.', badge: 'Accounting' },
+      { title: 'Global Tax & VAT', description: 'Automatic tax calculation and filing across 135+ jurisdictions out of the box.', badge: 'Compliance' },
+    ],
+    stats: [
+      { value: '$14B+', label: 'Annualized volume' },
+      { value: '135', label: 'Currencies' },
+      { value: '99.999%', label: 'Ledger accuracy' },
+    ],
+    pricing: [
+      { title: 'Launch', price: '$0', description: 'Free up to $25k monthly billed volume.', badge: 'Free', features: ['Subscriptions & seats', 'Hosted checkout', 'Stripe sync'] },
+      { title: 'Scale', price: '$149/mo', description: 'Usage metering, custom contracts, and NetSuite.', badge: 'Popular', features: ['Usage metering', 'RevRec exports', 'Multi-entity'] },
+      { title: 'Enterprise', price: 'Custom', description: 'Dedicated financial solutions architect.', badge: 'Custom', features: ['Custom SLA', 'Audit trails', 'Dedicated support'] },
+    ],
+    faq: [
+      { title: 'Does ClearLedger replace Stripe?', description: 'ClearLedger sits on top of Stripe, Adyen, or ACH rails to power complex metering and accounting.' },
+      { title: 'How long does integration take?', description: 'Most teams ship metered billing in an afternoon using our typed SDK and webhook simulator.' },
+    ],
+  },
+
+  // ===================== 2. Dashboards & Web Apps (4) =====================
+  {
+    id: 'pulse-metrics',
+    name: 'PulseMetrics',
+    category: 'Dashboard',
+    tagline: 'Dark SaaS analytics shell with sidebar, KPIs & cohort table',
+    domain: 'app.pulsemetrics.io — Revenue & Product Analytics',
+    theme: 'dark',
+    headingFont: 'Inter',
+    bodyFont: 'Inter',
+    ...DARK,
+    accent: '#2563eb',
+    accent2: '#3b82f6',
+    navLinks: ['Overview', 'Cohorts', 'Funnels', 'Settings'],
+    eyebrow: 'LIVE WORKSPACE · Q4 TELEMETRY',
+    heading: 'Revenue & Retention Command Center',
+    subheading: 'Monitor MRR expansion, net dollar retention, and real-time active seats with sub-second SQL rollups.',
+    ctaPrimary: 'Export CSV',
+    ctaSecondary: 'New report',
+    heroStyle: 'dashboard',
+    features: [
+      { title: '$148,920 MRR', description: '+18.4% vs last 30 days · 98.2% gross retention across Pro & Enterprise.', badge: '+18.4%' },
+      { title: '12,480 Active Seats', description: '4,120 daily active builders · 68% weekly feature adoption.', badge: '+9.2%' },
+      { title: '1.8% Net Churn', description: 'Down 0.6 pts after automated onboarding checklists rolled out.', badge: '-0.6 pts' },
+    ],
+    stats: [
+      { value: '$1.78M', label: 'Annual Run Rate' },
+      { value: '124%', label: 'Net Dollar Retention' },
+      { value: '19ms', label: 'Query p95' },
     ],
     testimonials: [
-      { title: 'Liam O’Connor', subtitle: 'CFO, Stride Robotics', description: 'Aura saved us $42,000 in wire and FX fees in our first quarter alone.' },
+      { title: 'Acme Cloud · Enterprise', subtitle: '420 seats · Renewed Dec 2026', description: '$18,400/mo · Active · Health score 96/100' },
+      { title: 'Vektor AI · Pro Annual', subtitle: '115 seats · Expanded +30 seats', description: '$4,850/mo · Active · Health score 92/100' },
+      { title: 'Northstar Ops · Scale', subtitle: '84 seats · Trial converting', description: '$2,940/mo · Active · Health score 88/100' },
     ],
-    logos: ['VISA INFINITE', 'FDIC INSURED', 'SOC 2 TYPE II', 'STRIPE', 'NETSUITE'],
   },
   {
-    id: 'payflow',
-    name: 'PayFlow',
-    category: 'Fintech',
-    tagline: 'Clean Light Payment Infrastructure',
-    domain: 'PayFlow — Global Checkout APIs',
+    id: 'finops-desk',
+    name: 'FinOps Desk',
+    category: 'Dashboard',
+    tagline: 'Light cloud spend & infrastructure cost dashboard',
+    domain: 'finops.desk.app — Cloud Cost Intelligence',
+    theme: 'light',
+    headingFont: 'Inter',
+    bodyFont: 'Inter',
+    ...LIGHT,
+    accent: '#0f766e',
+    accent2: '#0d9488',
+    navLinks: ['Summary', 'Clusters', 'Budgets', 'Alerts'],
+    eyebrow: 'CLOUD SPEND MONITOR',
+    heading: 'Infrastructure Cost & Budget Control',
+    subheading: 'Track GPU, compute, and R2 storage spend across AWS, GCP, and Cloudflare with anomaly alerts before invoices spike.',
+    ctaPrimary: 'Set budget alert',
+    ctaSecondary: 'Download PDF',
+    heroStyle: 'dashboard',
+    features: [
+      { title: '$24,310 Monthly Spend', description: 'Under $28,000 budget by 13.1% after spot-instance rightsizing.', badge: 'On Track' },
+      { title: '$6,420 Potential Savings', description: '14 idle preview environments and 3 unattached volumes detected.', badge: 'Actionable' },
+      { title: '99.4% Tag Coverage', description: 'All production workloads attributed by service, team, and environment.', badge: 'Healthy' },
+    ],
+    stats: [
+      { value: '13.1%', label: 'Under budget' },
+      { value: '42', label: 'Active clusters' },
+      { value: '0', label: 'Critical anomalies' },
+    ],
+    testimonials: [
+      { title: 'prod-inference-us-east', subtitle: 'GPU Pool · 8x H100', description: '$11,240/mo · 84% utilization · Optimal' },
+      { title: 'edge-workers-global', subtitle: 'Cloudflare Workers + R2', description: '$1,890/mo · 410M req · Zero egress' },
+      { title: 'staging-preview-k8s', subtitle: 'GKE Autopilot · 12 nodes', description: '$2,150/mo · Scale-to-zero recommended' },
+    ],
+  },
+  {
+    id: 'deploy-hub',
+    name: 'DeployHub',
+    category: 'Dashboard',
+    tagline: 'Dark CI/CD deployments, build logs & edge status app',
+    domain: 'deployhub.dev — Edge Releases Console',
+    theme: 'dark',
+    headingFont: 'Space Grotesk',
+    bodyFont: 'Inter',
+    ...DARK,
+    accent: '#0ea5e9',
+    accent2: '#0284c7',
+    navLinks: ['Deployments', 'Logs', 'Domains', 'Env Vars'],
+    eyebrow: 'PRODUCTION · MAIN BRANCH',
+    heading: 'Edge Deployments & Build Telemetry',
+    subheading: 'Inspect live commit builds, edge cache hit ratios, and instant zero-downtime rollbacks from one clean console.',
+    ctaPrimary: 'Trigger deploy',
+    ctaSecondary: 'Tail live logs',
+    heroStyle: 'dashboard',
+    features: [
+      { title: 'dpl_9f4a2c · Ready', description: 'feat: studio home redesign · Deployed to 310 PoPs in 18s.', badge: 'Live' },
+      { title: '98.7% Cache Hit Rate', description: 'Static assets and R2 templates served directly from edge cache.', badge: 'Optimal' },
+      { title: '0.01% Error Rate', description: '14.2M requests served in the last 24h with 0 5xx incidents.', badge: 'Healthy' },
+    ],
+    stats: [
+      { value: '18s', label: 'Median build time' },
+      { value: '310', label: 'Active edge regions' },
+      { value: '100%', label: 'SSL & COEP valid' },
+    ],
+    testimonials: [
+      { title: 'studio.gleedwave.ai', subtitle: 'Production · v2.14.0', description: 'SHA 8c91d4a · 18.2s build · Passed all Playwright checks' },
+      { title: 'preview-pr-412.gleedwave.dev', subtitle: 'Preview · feature/web-v2', description: 'SHA 3a11b0e · 16.9s build · Ready for review' },
+      { title: 'templates.gleedwave.ai', subtitle: 'R2 CDN · 24 templates', description: 'Cache-Control 300s · CORS + CORP verified' },
+    ],
+  },
+  {
+    id: 'pipeline-crm',
+    name: 'Pipeline CRM',
+    category: 'Dashboard',
+    tagline: 'Light B2B sales pipeline, accounts & deal table UI',
+    domain: 'app.pipelinecrm.co — Deal Workspace',
     theme: 'light',
     headingFont: 'Plus Jakarta Sans',
     bodyFont: 'Inter',
-    bg: '#ffffff',
-    surface: '#f8fafc',
-    text: '#0f172a',
-    muted: '#475569',
-    accent: '#0284C7',
-    accent2: '#10B981',
-    border: '#e2e8f0',
-    navLinks: ['Payments', 'Billing', 'Developers', 'Pricing'],
-    eyebrow: 'PAYMENTS INFRASTRUCTURE',
-    heading: 'Accept Global Payments With 7 Lines of Code.',
-    subheading: 'Boost authorization rates by 3.8% with smart network tokens, local payment methods in 90+ countries, and instant payouts.',
-    ctaPrimary: 'Start Integrating',
-    ctaSecondary: 'Read API Docs',
-    heroStyle: 'split',
+    ...LIGHT,
+    accent: '#4f46e5',
+    accent2: '#4338ca',
+    navLinks: ['Pipeline', 'Accounts', 'Tasks', 'Forecast'],
+    eyebrow: 'Q1 REVENUE PIPELINE',
+    heading: 'Modern Deal & Customer Workspace',
+    subheading: 'Keep every enterprise opportunity, renewal date, and stakeholder note organized in a fast, spreadsheet-free CRM.',
+    ctaPrimary: '+ New deal',
+    ctaSecondary: 'Import contacts',
+    heroStyle: 'dashboard',
     features: [
-      { title: 'One-Click Checkout', description: 'Apple Pay, Google Pay, SEPA, Pix, and cards in a drop-in UI element.', badge: '+3.8% Auth' },
-      { title: 'Usage-Based Billing', description: 'Metered subscriptions, proration, and automated dunning built natively.', badge: 'SaaS Ready' },
-      { title: 'Radar Fraud Shield', description: 'Machine-learning risk scoring trained on 1B+ global transactions.', badge: '0.02% Chargeback' },
+      { title: '$842,000 Weighted', description: '28 active opportunities across Proposal and Security Review.', badge: 'Q1 Target 112%' },
+      { title: '21 Days Avg Cycle', description: 'Down 6 days with shared buyer rooms and live security packs.', badge: 'Faster Close' },
+      { title: '34% Win Rate', description: 'Highest conversion in Developer Tools and Design Systems.', badge: '+4.1% QoQ' },
     ],
-    pricing: [
-      { title: 'Standard', price: '2.6% + 20¢', badge: 'Pay As You Go', description: 'Transparent pricing with zero monthly platform fees.', features: ['All global cards & wallets', 'Fraud protection included', 'Next-day payouts'] },
-      { title: 'Enterprise', price: 'IC++ Custom', badge: 'High Volume', description: 'Interchange-plus pricing for $1M+ monthly volume.', features: ['Dedicated solutions engineer', 'Custom payout schedules', '99.999% uptime SLA'] },
-    ],
-    logos: ['SHOPIFY', 'LINEAR', 'FIGMA', 'NOTION', 'VERCEL'],
-  },
-  {
-    id: 'vault-capital',
-    name: 'Vault Capital',
-    category: 'Fintech',
-    tagline: 'Modern Venture Fund Site',
-    domain: 'Vault Capital — Seed to Series B',
-    theme: 'dark',
-    headingFont: 'Playfair Display',
-    bodyFont: 'Inter',
-    bg: '#0b0e11',
-    surface: '#13181e',
-    text: '#f1f5f9',
-    muted: '#94a3b8',
-    accent: '#10B981',
-    accent2: '#34D399',
-    border: '#1f2937',
-    navLinks: ['Thesis', 'Portfolio', 'Team', 'Pitch Us'],
-    eyebrow: 'FUND IV · $420M AUM',
-    heading: 'Backing Technical Founders Building Enduring Infrastructure.',
-    subheading: 'We lead Seed and Series A rounds in AI systems, developer infrastructure, robotics, and climate hardware across San Francisco and London.',
-    ctaPrimary: 'Explore Portfolio',
-    ctaSecondary: 'Read Investment Thesis',
-    heroStyle: 'editorial',
-    features: [
-      { title: '$1M – $12M Initial Checks', description: 'High-conviction lead partner from the first prototype to global scale.', badge: 'Seed / A' },
-      { title: 'Operator Network', description: 'Direct access to 200+ Fortune 500 CISOs, CTOs, and founding recruiters.', badge: 'Network' },
-      { title: 'Long-Term Alignment', description: '15-year fund structure designed to support generational deep-tech outcomes.', badge: 'Patient' },
-    ],
-    logos: ['HYPERION', 'NEXUS AI', 'QUANTUM', 'VORTEX', 'TERRA'],
-  },
-
-  // ===================== Local, Event & Editorial (4) =====================
-  {
-    id: 'table-and-ember',
-    name: 'Table & Ember',
-    category: 'Restaurant',
-    tagline: 'Restaurant Menu + Reservations',
-    domain: 'Table & Ember — Wood-Fired Kitchen',
-    theme: 'dark',
-    headingFont: 'Playfair Display',
-    bodyFont: 'DM Sans',
-    bg: '#120f0d',
-    surface: '#1c1714',
-    text: '#faf6f0',
-    muted: '#b8a99a',
-    accent: '#D97706',
-    accent2: '#B45309',
-    border: '#2e2620',
-    navLinks: ['Menu', 'Tasting', 'Wine Cellar', 'Reserve'],
-    eyebrow: 'WOOD-FIRED HEARTH · SAN FRANCISCO',
-    heading: 'Seasonal California Produce Kissed By White Oak.',
-    subheading: 'An intimate 42-seat dining room celebrating live-fire cooking, biodynamic coastal wines, and hand-milled heritage grains.',
-    ctaPrimary: 'Reserve a Table',
-    ctaSecondary: 'View Tonight’s Menu',
-    heroStyle: 'media',
-    heroImage: photoUrl('food-02'),
-    features: [
-      { title: 'Hearth-Roasted Hokkaido Scallop', description: 'Brown butter dashi, charred Meyer lemon, and crispy sea lettuce.', badge: '$28' },
-      { title: 'Dry-Aged Duck Breast', description: 'Black mission fig glaze, smoked parsnip purée, and wild thyme jus.', badge: '$46' },
-      { title: 'Smoked Honey Basque Cheesecake', description: 'Caramelized top, roasted apricot compote, and flaky sea salt.', badge: '$16' },
+    stats: [
+      { value: '$1.42M', label: 'Open pipeline' },
+      { value: '28', label: 'Active deals' },
+      { value: '96%', label: 'Renewal rate' },
     ],
     testimonials: [
-      { title: 'SF Chronicle', subtitle: 'Top 100 Restaurants', description: 'Every dish carries the unmistakable restraint and warmth of a master hearth kitchen.' },
+      { title: 'Kinetix Robotics', subtitle: 'Security Review · Est. Close Jan 14', description: '$120,000 ARR · Owner: Maya Lin · 85% probability' },
+      { title: 'Lumina Health', subtitle: 'Proposal Sent · Est. Close Jan 22', description: '$64,000 ARR · Owner: Alex Park · 70% probability' },
+      { title: 'Solstice FinTech', subtitle: 'Discovery · Est. Close Feb 04', description: '$48,000 ARR · Owner: Elena Cruz · 45% probability' },
     ],
-    logos: ['MICHELIN GUIDE', 'EATER SF', 'BON APPETIT', 'RESY', 'JAMES BEARD'],
+  },
+
+  // ===================== 3. Portfolios & Agencies (4) =====================
+  {
+    id: 'mono-atelier',
+    name: 'Mono Atelier',
+    category: 'Portfolio',
+    tagline: 'Minimal Swiss editorial design studio & case studies',
+    domain: 'monoatelier.studio — Design & Identity',
+    theme: 'light',
+    headingFont: 'Inter',
+    bodyFont: 'Inter',
+    ...LIGHT,
+    accent: '#18181b',
+    accent2: '#3f3f46',
+    navLinks: ['Work', 'Practice', 'Journal', 'Contact'],
+    eyebrow: 'ZURICH · NEW YORK',
+    heading: 'Quietly iconic digital products and brand systems.',
+    subheading: 'We partner with founders from seed to IPO to craft typographic identities, design systems, and flagship web experiences.',
+    ctaPrimary: 'Start a project',
+    ctaSecondary: 'Selected work',
+    heroStyle: 'editorial',
+    features: [
+      { title: 'Aether OS — Brand & UI', description: 'Complete visual language, icon system, and launch site for a spatial computing startup.', badge: '2026 · Identity' },
+      { title: 'Kanso Audio — Flagship', description: 'Minimalist hardware storytelling and bespoke e-commerce experience.', badge: '2026 · Web' },
+      { title: 'Veridian Bank — System', description: 'Multi-platform Figma and React token library powering 40+ product surfaces.', badge: '2025 · Systems' },
+    ],
+    testimonials: [
+      { title: 'Claire Moreau', subtitle: 'Co-Founder, Aether OS', description: 'Mono Atelier distilled three years of technical research into a brand that felt inevitable on day one.' },
+      { title: 'David Park', subtitle: 'VP Design, Veridian', description: 'Their component architecture cut our frontend handoff time in half across six squads.' },
+      { title: 'Hanna Lind', subtitle: 'Founder, Kanso', description: 'Conversion jumped 38% the week our new flagship launch page went live.' },
+    ],
+    contactTitle: 'Accepting two new partners for Q1.',
+    contactSub: 'Share your timeline, goals, and product link—we reply within 24 hours.',
+  },
+  {
+    id: 'kuro-studio',
+    name: 'Kuro Studio',
+    category: 'Portfolio',
+    tagline: 'Sleek dark product design agency with hairline bento',
+    domain: 'kuro.studio — Product & Web Agency',
+    theme: 'dark',
+    headingFont: 'Space Grotesk',
+    bodyFont: 'Inter',
+    ...DARK,
+    accent: '#2563eb',
+    accent2: '#3b82f6',
+    navLinks: ['Case Studies', 'Capabilities', 'About', 'Inquire'],
+    eyebrow: 'PRODUCT DESIGN AGENCY',
+    heading: 'We design interfaces people remember.',
+    subheading: 'Senior product designers and frontend engineers embedded with ambitious AI, developer tool, and fintech teams.',
+    ctaPrimary: 'Book intro call',
+    ctaSecondary: 'View reel',
+    heroStyle: 'editorial',
+    features: [
+      { title: 'LinearFlow — Web App', description: 'Re-architected the core workspace navigation, command palette, and dark mode tokens.', badge: 'Product UI' },
+      { title: 'Verve AI — Launch Site', description: 'Interactive telemetry visualizers and conversion-focused developer landing pages.', badge: 'Marketing' },
+      { title: 'PulseMetrics — Charts', description: 'Custom low-latency canvas visualizations and tabular data tables.', badge: 'Data Viz' },
+    ],
+    testimonials: [
+      { title: 'Marcus Vance', subtitle: 'CEO, LinearFlow', description: 'Kuro operates like a founding design team—zero fluff, shipping Figma and production PRs every week.' },
+      { title: 'Priya Nair', subtitle: 'CTO, Verve AI', description: 'Our developer signups doubled within 30 days of launching the new docs and homepage.' },
+      { title: 'Tomás Rivera', subtitle: 'Founder, PulseMetrics', description: 'Best craft-to-velocity ratio of any studio we have ever worked with.' },
+    ],
+    contactTitle: 'Let’s build your next release.',
+    contactSub: 'Fixed-scope sprints or embedded design engineering retainers.',
+  },
+  {
+    id: 'soren-lind',
+    name: 'Soren Lind',
+    category: 'Portfolio',
+    tagline: 'Clean light personal portfolio for staff product designer',
+    domain: 'sorenlind.design — Staff Product Designer',
+    theme: 'light',
+    headingFont: 'Playfair Display',
+    bodyFont: 'Inter',
+    ...LIGHT,
+    accent: '#b45309',
+    accent2: '#92400e',
+    navLinks: ['Index', 'Selected Work', 'Writing', 'Email'],
+    eyebrow: 'STAFF DESIGNER · COPENHAGEN',
+    heading: 'Designing calm, tactile tools for creative work.',
+    subheading: 'Previously leading design systems at Figma & Linear. Focused on canvas editors, typography, and local-first creative software.',
+    ctaPrimary: 'Get in touch',
+    ctaSecondary: 'Read CV',
+    heroStyle: 'centered',
+    features: [
+      { title: 'Canvas Inspector v3', description: 'Redesigned property controls for 2M+ daily designers with 40% fewer clicks.', badge: 'Case Study' },
+      { title: 'Variable Font Engine', description: 'Interactive optical-size and weight axes directly inside browser design tools.', badge: 'Typography' },
+      { title: 'Spatial Audio Timeline', description: 'Multi-track waveform scrubber with keyboard-first precision editing.', badge: 'Interaction' },
+    ],
+    contactTitle: 'Available for select advisory roles.',
+    contactSub: 'Helping design-led startups with product critiques, hiring, and v1 architecture.',
+  },
+  {
+    id: 'forma-lab',
+    name: 'Forma Lab',
+    category: 'Portfolio',
+    tagline: 'Dark design-engineering lab & interactive systems',
+    domain: 'formalab.dev — Design Engineering',
+    theme: 'dark',
+    headingFont: 'Inter',
+    bodyFont: 'Inter',
+    ...DARK,
+    accent: '#10b981',
+    accent2: '#059669',
+    navLinks: ['Experiments', 'Systems', 'Open Source', 'Contact'],
+    eyebrow: 'DESIGN ENGINEERING LAB',
+    heading: 'Where interface craft meets 120fps code.',
+    subheading: 'We prototype WebGPU shaders, micro-interactions, and production React component libraries for technical brands.',
+    ctaPrimary: 'Collaborate',
+    ctaSecondary: 'GitHub',
+    heroStyle: 'editorial',
+    features: [
+      { title: 'Hairline UI Kit', description: 'Zero-runtime CSS primitives with accessible keyboard focus and tabular figures.', badge: 'Open Source' },
+      { title: 'WebGPU Motion Engine', description: 'Spring-physics canvas transitions running smoothly at 120Hz on mobile & desktop.', badge: 'WebGPU' },
+      { title: 'Interactive Docs', description: 'Live sandboxes and copy-ready code previews embedded in developer portals.', badge: 'DX' },
+    ],
+    contactTitle: 'Have an ambitious interface challenge?',
+    contactSub: 'Tell us what you are building and we will send a tailored sprint plan.',
+  },
+
+  // ===================== 4. E-Commerce & Product Launches (4) =====================
+  {
+    id: 'kanso-audio',
+    name: 'Kanso Audio',
+    category: 'E-Commerce',
+    tagline: 'Minimal light hardware launch with specs & cart preview',
+    domain: 'kansoaudio.com — Reference Studio Headphones',
+    theme: 'light',
+    headingFont: 'Inter',
+    bodyFont: 'Inter',
+    ...LIGHT,
+    accent: '#18181b',
+    accent2: '#27272a',
+    navLinks: ['Studio One', 'Acoustics', 'Specs', 'Bag (1)'],
+    eyebrow: 'NEW RELEASE · STUDIO ONE',
+    heading: 'Pure acoustic clarity. Machined for life.',
+    subheading: '45mm beryllium-coated planar drivers, anodized aluminum yokes, and 60-hour lossless USB-C audio—engineered in Tokyo.',
+    ctaPrimary: 'Pre-order — $449',
+    ctaSecondary: 'Compare specs',
+    heroStyle: 'commerce',
+    features: [
+      { title: 'Planar Magnetic 45mm', description: 'Ultra-low 0.08% THD across 5Hz–50kHz for studio mastering accuracy.', badge: 'Acoustics' },
+      { title: 'Replaceable Everything', description: 'Magnetic lambskin earpads, modular headband, and user-serviceable battery.', badge: 'Modular' },
+      { title: '60h Lossless Battery', description: 'USB-C 24-bit/192kHz DAC built right in, plus low-latency Bluetooth 5.4.', badge: '60 Hours' },
+    ],
+    pricing: [
+      { title: 'Studio One · Silver', price: '$449', description: 'Bead-blasted natural aluminum with charcoal cushions.', badge: 'In Stock', features: ['Headphones + hard case', 'Braided USB-C & 3.5mm cable', '3-year warranty'] },
+      { title: 'Studio One · Obsidian', price: '$449', description: 'Matte anodized black finish with stealth hardware.', badge: 'Popular', features: ['Headphones + hard case', 'Braided USB-C & 3.5mm cable', '3-year warranty'] },
+      { title: 'Reference Bundle', price: '$529', description: 'Includes balanced 4.4mm cable & desktop aluminum stand.', badge: 'Save $40', features: ['Balanced 4.4mm cable', 'CNC desktop stand', 'Priority shipping'] },
+    ],
+  },
+  {
+    id: 'aether-key',
+    name: 'Aether Key',
+    category: 'E-Commerce',
+    tagline: 'Dark machined keyboard product launch & minimal cart',
+    domain: 'aetherkey.co — 75% CNC Mechanical Keyboard',
+    theme: 'dark',
+    headingFont: 'Space Grotesk',
+    bodyFont: 'Inter',
+    ...DARK,
+    accent: '#2563eb',
+    accent2: '#3b82f6',
+    navLinks: ['Aether 75', 'Switches', 'Keycaps', 'Cart (1)'],
+    eyebrow: 'BATCH 04 · SHIPPING JAN',
+    heading: 'CNC 6063 aluminum. Tuned for deep focus.',
+    subheading: 'Gasket-mounted 75% mechanical keyboard with hot-swap Hall-effect switches, rotary encoder, and QMK/VIA firmware.',
+    ctaPrimary: 'Configure — $289',
+    ctaSecondary: 'Sound test',
+    heroStyle: 'commerce',
+    features: [
+      { title: 'Gasket Leaf-Spring', description: 'Poron acoustic foam stack delivers a clean, muted marbly typing profile.', badge: 'Acoustics' },
+      { title: '8000Hz Polling', description: 'Zero-latency wired USB-C or tri-mode wireless with 4000mAh battery.', badge: '8K Hz' },
+      { title: 'Open QMK / VIA', description: 'Remap layers, macros, and rotary knob actions directly from your browser.', badge: 'Programmable' },
+    ],
+    pricing: [
+      { title: 'Barebones Kit', price: '$219', description: 'CNC aluminum case, PCB, plate, and stabilizers.', badge: 'Custom', features: ['6063 CNC enclosure', 'Hot-swap PCB', 'Coiled USB-C cable'] },
+      { title: 'Fully Assembled', price: '$289', description: 'Factory-lubed tactile or linear switches + PBT keycaps.', badge: 'Best Seller', features: ['Ready out of box', 'Double-shot PBT caps', '2-year warranty'] },
+      { title: 'Founders Edition', price: '$349', description: 'Brass weight, extra switch pack, and travel case.', badge: 'Limited', features: ['PVD brass weight', 'Custom artisan cap', 'Hard shell case'] },
+    ],
+  },
+  {
+    id: 'solis-roast',
+    name: 'Solis Coffee',
+    category: 'E-Commerce',
+    tagline: 'Light editorial specialty coffee store & subscriptions',
+    domain: 'solisroast.com — Small-Batch Single Origin',
+    theme: 'light',
+    headingFont: 'Playfair Display',
+    bodyFont: 'Inter',
+    ...LIGHT,
+    accent: '#b45309',
+    accent2: '#92400e',
+    navLinks: ['Single Origin', 'Subscriptions', 'Brew Guide', 'Bag'],
+    eyebrow: 'ROASTED WEEKLY IN PORTLAND',
+    heading: 'Traceable harvests, roasted for clarity.',
+    subheading: 'Direct-trade washed and natural micro-lots roasted every Tuesday and shipped within 24 hours of peak rest.',
+    ctaPrimary: 'Shop coffees',
+    ctaSecondary: 'Start subscription',
+    heroStyle: 'commerce',
+    features: [
+      { title: 'Ethiopia Guji · $22', description: 'Washed heirloom · Bergamot, white peach, and jasmine tea finish.', badge: 'Light Roast' },
+      { title: 'Colombia Huila · $24', description: 'Pink Bourbon · Blood orange, panela sweetness, silky body.', badge: 'Filter' },
+      { title: 'Solis Espresso · $20', description: 'Seasonal blend · Dark cocoa, toasted hazelnut, syrupy crema.', badge: 'Espresso' },
+    ],
+    pricing: [
+      { title: 'Single Bag', price: '$21/mo', description: 'One 340g seasonal roast delivered monthly.', badge: 'Flexible', features: ['Free shipping', 'Roaster tasting notes', 'Skip anytime'] },
+      { title: 'Bi-Weekly Duo', price: '$38/mo', description: 'Two rotating single-origin bags every two weeks.', badge: 'Popular', features: ['15% subscriber savings', 'Early micro-lot access', 'Brew recipe cards'] },
+      { title: 'Studio Office', price: '$96/mo', description: 'Five 340g bags for creative teams and studios.', badge: 'Team', features: ['Custom grind options', 'Priority roast slot', 'Dedicated support'] },
+    ],
+  },
+  {
+    id: 'nord-desk',
+    name: 'Nord Desk',
+    category: 'E-Commerce',
+    tagline: 'Dark architectural desk lighting & workspace hardware',
+    domain: 'norddesk.co — Architectural Desk Objects',
+    theme: 'dark',
+    headingFont: 'Inter',
+    bodyFont: 'Inter',
+    ...DARK,
+    accent: '#0ea5e9',
+    accent2: '#0284c7',
+    navLinks: ['Lighting', 'Stands', 'Bundles', 'Cart'],
+    eyebrow: 'ARCHITECTURAL WORKSPACE',
+    heading: 'Precision objects for calm, clutter-free desks.',
+    subheading: 'CRI 98+ asymmetric task lighting, solid walnut shelves, and magnetic cable management built to last decades.',
+    ctaPrimary: 'Explore collection',
+    ctaSecondary: 'Desk setups',
+    heroStyle: 'commerce',
+    features: [
+      { title: 'Halo Bar Pro · $189', description: 'Zero screen glare asymmetric optics with wireless puck dimmer.', badge: 'CRI 98+' },
+      { title: 'Monolith Shelf · $249', description: 'Solid American walnut with powder-coated steel legs and hidden tray.', badge: 'Handcrafted' },
+      { title: 'MagDock 3-in-1 · $129', description: 'Weighted matte steel Qi2 charger for phone, watch, and earbuds.', badge: 'Qi2 15W' },
+    ],
+    stats: [
+      { value: 'CRI 98', label: 'Color accuracy' },
+      { value: '10 yr', label: 'Hardware warranty' },
+      { value: '4.9/5', label: '3,400+ reviews' },
+    ],
+  },
+
+  // ===================== 5. Docs / Changelog / Blog (3) =====================
+  {
+    id: 'axiom-docs',
+    name: 'Axiom Docs',
+    category: 'Docs',
+    tagline: 'Dark two-column developer documentation & crisp code cards',
+    domain: 'docs.axiom.dev — SDK & API Reference',
+    theme: 'dark',
+    headingFont: 'Inter',
+    bodyFont: 'Inter',
+    ...DARK,
+    accent: '#2563eb',
+    accent2: '#3b82f6',
+    navLinks: ['Quickstart', 'SDK Reference', 'Webhooks', 'Changelog'],
+    eyebrow: 'DOCUMENTATION · v3.4',
+    heading: 'Ship your first edge integration in 5 minutes.',
+    subheading: 'Type-safe TypeScript, Python, and Go SDKs with zero-config local emulators, deterministic retries, and instant API keys.',
+    ctaPrimary: 'Quickstart guide',
+    ctaSecondary: 'API Reference',
+    heroStyle: 'docs',
+    features: [
+      { title: '1. Install the SDK', description: 'npm install @axiom/sdk — Zero peer dependencies, full ESM & edge runtime support.', badge: 'Step 01' },
+      { title: '2. Initialize Client', description: 'Pass your scoped API token via environment variables with automatic retry backoff.', badge: 'Step 02' },
+      { title: '3. Stream Responses', description: 'Built-in Server-Sent Events and WebSocket helpers with end-to-end TypeScript inference.', badge: 'Step 03' },
+    ],
+    faq: [
+      { title: 'Does Axiom work in Cloudflare Workers and Deno?', description: 'Yes. The SDK uses standard Fetch and Web Streams APIs with zero Node-only polyfills.' },
+      { title: 'How are webhook signatures verified?', description: 'Use axiom.webhooks.verify(payload, header, secret) for constant-time HMAC-SHA256 verification.' },
+    ],
+  },
+  {
+    id: 'ship-log',
+    name: 'ShipLog',
+    category: 'Docs',
+    tagline: 'Light product changelog & engineering release timeline',
+    domain: 'changelog.shiplog.app — Product Releases',
+    theme: 'light',
+    headingFont: 'Inter',
+    bodyFont: 'Inter',
+    ...LIGHT,
+    accent: '#4f46e5',
+    accent2: '#4338ca',
+    navLinks: ['Changelog', 'Roadmap', 'RSS', 'Subscribe'],
+    eyebrow: 'RELEASE TIMELINE · DEC 2026',
+    heading: 'Every improvement, shipped weekly.',
+    subheading: 'Follow our latest engine upgrades, design system refinements, and developer API additions.',
+    ctaPrimary: 'Subscribe to updates',
+    ctaSecondary: 'View roadmap',
+    heroStyle: 'docs',
+    features: [
+      { title: 'v2.14 — WebGPU Pipeline', description: 'Hardware-accelerated canvas filters and 4x faster real-time timeline scrubbing across desktop browsers.', badge: 'Dec 28, 2026' },
+      { title: 'v2.13 — Global ⌘K Search', description: 'Instant fuzzy search across recent projects, apps, and R2 starter templates with keyboard navigation.', badge: 'Dec 14, 2026' },
+      { title: 'v2.12 — Clean Code Export', description: 'One-click React + Tailwind and semantic HTML/ZIP export with self-hosted font loading.', badge: 'Dec 01, 2026' },
+    ],
+    stats: [
+      { value: '52', label: 'Weekly releases' },
+      { value: '340+', label: 'Features shipped' },
+      { value: '0', label: 'Breaking changes' },
+    ],
+  },
+  {
+    id: 'craft-journal',
+    name: 'Craft Journal',
+    category: 'Docs',
+    tagline: 'Light editorial engineering blog & essays',
+    domain: 'journal.craft.dev — Essays on Interfaces',
+    theme: 'light',
+    headingFont: 'Playfair Display',
+    bodyFont: 'Inter',
+    ...LIGHT,
+    accent: '#0f766e',
+    accent2: '#0d9488',
+    navLinks: ['Essays', 'Design', 'Engineering', 'Newsletter'],
+    eyebrow: 'CRAFT JOURNAL · ISSUE 48',
+    heading: 'Notes on speed, typography, and humane software.',
+    subheading: 'Long-form essays and interactive breakdowns written by designers and systems engineers.',
+    ctaPrimary: 'Read latest issue',
+    ctaSecondary: 'Browse archive',
+    heroStyle: 'editorial',
+    features: [
+      { title: 'Why 1px Hairlines Matter', description: 'How subtle border contrast replaces heavy shadows to create calm, legible dark interfaces.', badge: '6 min read' },
+      { title: 'Local-First Media Engines', description: 'Running FFmpeg, WebGPU, and Canvas 2D under COOP/COEP without touching a server.', badge: '9 min read' },
+      { title: 'Tabular Numbers in UI', description: 'Preventing layout jitter in live dashboards, pricing tables, and video timecodes.', badge: '4 min read' },
+    ],
+    contactTitle: 'One thoughtful essay every Sunday.',
+    contactSub: 'Join 28,000+ designers and engineers. No spam, unsubscribe in one click.',
+  },
+
+  // ===================== 6. Link-in-Bio / Event / Waitlist (3) =====================
+  {
+    id: 'orbit-waitlist',
+    name: 'Orbit Early Access',
+    category: 'Waitlist',
+    tagline: 'Dark centered mobile-first AI waitlist & countdown',
+    domain: 'orbit.ai — Private Beta Waitlist',
+    theme: 'dark',
+    headingFont: 'Inter',
+    bodyFont: 'Inter',
+    ...DARK,
+    accent: '#2563eb',
+    accent2: '#3b82f6',
+    navLinks: ['Manifesto', 'Preview', 'FAQ'],
+    eyebrow: 'PRIVATE BETA · WAVE 03',
+    heading: 'The calmest workspace for your entire life.',
+    subheading: 'Join 18,400+ builders waiting for Orbit—a local-first calendar, notes, and focus companion launching in Q1.',
+    ctaPrimary: 'Join waitlist',
+    ctaSecondary: 'Read manifesto',
+    heroStyle: 'waitlist',
+    stats: [
+      { value: '14d', label: 'Until Wave 03' },
+      { value: '18,420', label: 'Builders in queue' },
+      { value: '100%', label: 'Local-first privacy' },
+    ],
+    features: [
+      { title: 'Zero Cloud Lock-In', description: 'Your notes and schedule stay encrypted on your device with optional peer sync.', badge: 'Private' },
+      { title: 'Instant ⌘K Capture', description: 'Log tasks, links, and meeting notes in 200ms from anywhere.', badge: 'Fast' },
+      { title: 'Founding Member Perk', description: 'Wave 03 invites lock in 50% off Pro forever.', badge: 'Early Access' },
+    ],
+    contactTitle: 'Reserve your handle.',
+    contactSub: 'Enter your email to get your Wave 03 invite link.',
   },
   {
     id: 'summit-2027',
-    name: 'Summit 2027',
-    category: 'Event',
-    tagline: 'Tech Conference + Speakers + Tickets',
-    domain: 'SUMMIT 2027 — AI & Design Systems Conf',
-    theme: 'dark',
+    name: 'Craft Summit 2027',
+    category: 'Waitlist',
+    tagline: 'Light design & engineering conference event & tickets',
+    domain: 'craftsummit.co — San Francisco · May 14',
+    theme: 'light',
     headingFont: 'Space Grotesk',
     bodyFont: 'Inter',
-    bg: '#080914',
-    surface: '#111428',
-    text: '#f8fafc',
-    muted: '#94a3b8',
-    accent: '#6366F1',
-    accent2: '#EC4899',
-    border: '#23284d',
-    navLinks: ['Speakers', 'Schedule', 'Workshops', 'Get Tickets'],
-    eyebrow: 'OCTOBER 14–16, 2027 · SAN FRANCISCO',
-    heading: 'Where Frontier AI Meets Craft & Design.',
-    subheading: 'Three days of live keynotes, hands-on engineering workshops, and 2,500+ builders shaping the next decade of software.',
-    ctaPrimary: 'Reserve Early Pass',
-    ctaSecondary: 'View 40+ Speakers',
-    heroStyle: 'centered',
-    features: [
-      { title: 'Dr. Maya Patel', description: 'Chief Scientist, Orbital AI — Keynote: Reasoning Models at the Edge.', badge: 'Day 1 · 10am' },
-      { title: 'Jonas Lindholm', description: 'VP Design, Linear — Talk: Sub-16ms Interfaces & Calm Software.', badge: 'Day 2 · 11am' },
-      { title: 'Amara Okafor', description: 'Principal Engineer, Cloudflare — Workshop: Zero-Latency WASM.', badge: 'Day 3 · 2pm' },
+    ...LIGHT,
+    accent: '#e11d48',
+    accent2: '#be123c',
+    navLinks: ['Speakers', 'Schedule', 'Venue', 'Tickets'],
+    eyebrow: 'MAY 14–15, 2027 · SAN FRANCISCO',
+    heading: 'Where design systems and frontend craft collide.',
+    subheading: 'Two days of live workshops, deep-dive talks, and hallway conversations with 600 builders shipping the next web.',
+    ctaPrimary: 'Reserve ticket',
+    ctaSecondary: 'View speakers',
+    heroStyle: 'waitlist',
+    stats: [
+      { value: '24', label: 'Speakers' },
+      { value: '600', label: 'Attendees' },
+      { value: '2 Days', label: 'Workshops & Talks' },
     ],
     pricing: [
-      { title: 'Builder Pass', price: '$349', badge: 'Early Bird', description: 'Full access to all mainstage talks and expo floor.', features: ['All 3 days of keynotes', 'After-party access', 'HD talk recordings'] },
-      { title: 'Workshop + VIP', price: '$699', badge: 'Limited', description: 'Hands-on labs, speaker dinner, and front-row seating.', features: ['2 hands-on workshops', 'Speaker lounge & dinner', 'Priority check-in'] },
+      { title: 'Livestream', price: '$0', description: 'HD stream of all main-stage talks + Discord Q&A.', badge: 'Free', features: ['All main-stage keynotes', 'Live Q&A channels', 'Instant VOD access'] },
+      { title: 'In-Person', price: '$349', description: 'Full 2-day pass at Fort Mason, lunch & afterparty.', badge: 'Early Bird', features: ['Main stage + tracks', 'Catered lunch & coffee', 'Evening social'] },
+      { title: 'Workshop + Pass', price: '$549', description: 'Includes hands-on WebGPU & Design Systems workshop.', badge: 'Limited', features: ['Everything in Pass', 'Small-group workshop', 'Speaker dinner'] },
     ],
-    logos: ['CLOUDFLARE', 'VERCEL', 'FIGMA', 'LINEAR', 'RAYCAST'],
   },
   {
-    id: 'journal-press',
-    name: 'Journal Press',
-    category: 'Blog',
-    tagline: 'Modern Magazine / Blog Layout',
-    domain: 'THE JOURNAL — Essays on Tech & Culture',
-    theme: 'light',
-    headingFont: 'Playfair Display',
-    bodyFont: 'Inter',
-    bg: '#ffffff',
-    surface: '#f8fafc',
-    text: '#0f172a',
-    muted: '#475569',
-    accent: '#E11D48',
-    accent2: '#7C3AED',
-    border: '#e2e8f0',
-    navLinks: ['Essays', 'Design', 'Engineering', 'Subscribe'],
-    eyebrow: 'ISSUE 42 · WINTER EDITION',
-    heading: 'Long-Form Essays On Software Craft & Visual Culture.',
-    subheading: 'Independent reporting, deep technical retrospectives, and interviews with the designers and engineers building tomorrow’s tools.',
-    ctaPrimary: 'Read Cover Story',
-    ctaSecondary: 'Subscribe Weekly',
-    heroStyle: 'editorial',
-    features: [
-      { title: 'Why Local-First Apps Feel Magical', description: 'Inside the architecture of CRDTs, IndexedDB, and zero-spinner creative suites.', badge: '12 min read' },
-      { title: 'The Renaissance of Variable Typography', description: 'How optical sizing and fluid axes are transforming editorial web layouts.', badge: '8 min read' },
-      { title: 'Inside WebGPU Compute Shaders', description: 'Bringing real-time color grading and 3D lighting directly into the browser.', badge: '15 min read' },
-    ],
-    logos: ['LONGREADS', 'HACKER NEWS', 'DENSE DISCOVERY', 'SUBSTACK', 'ARENA'],
-  },
-  {
-    id: 'launchpad',
-    name: 'LaunchPad',
-    category: 'Event',
-    tagline: 'Coming Soon / Product Hunt Teaser',
-    domain: 'LaunchPad — Private Beta Countdown',
+    id: 'maya-links',
+    name: 'Maya Lin · Links',
+    category: 'Waitlist',
+    tagline: 'Dark centered mobile-first creator & founder link hub',
+    domain: 'mayalin.co — Designer, Founder & Writer',
     theme: 'dark',
-    headingFont: 'Plus Jakarta Sans',
+    headingFont: 'Inter',
     bodyFont: 'Inter',
-    bg: '#090a11',
-    surface: '#121524',
-    text: '#f8fafc',
-    muted: '#94a3b8',
-    accent: '#8B5CF6',
-    accent2: '#06B6D4',
-    border: '#232842',
-    navLinks: ['Preview', 'Roadmap', 'Changelog', 'Join Beta'],
-    eyebrow: 'LAUNCHING ON PRODUCT HUNT · 14 DAYS',
-    heading: 'Something Ridiculously Fast Is About To Ship.',
-    subheading: 'Join 18,400+ makers on the early-access list. Lock in founding member perks, lifetime 40% discount, and Day-1 invite codes.',
-    ctaPrimary: 'Claim Early Invite',
-    ctaSecondary: 'View Live Roadmap',
-    heroStyle: 'centered',
+    ...DARK,
+    accent: '#10b981',
+    accent2: '#059669',
+    navLinks: ['Links', 'Newsletter', 'Work'],
+    eyebrow: '@MAYALIN · SAN FRANCISCO',
+    heading: 'Maya Lin',
+    subheading: 'Design engineer building local-first creative tools. Writing weekly notes on interfaces, typography, and indie software.',
+    ctaPrimary: 'Subscribe to newsletter',
+    ctaSecondary: 'Book 1:1 critique',
+    heroStyle: 'waitlist',
     features: [
-      { title: 'Instant Multiplayer', description: 'Real-time cursor presence and conflict-free editing out of the box.', badge: 'Q1 2027' },
-      { title: 'One-Click Publish', description: 'Deploy static bundles globally to 300+ edge locations in under 2 seconds.', badge: 'Q1 2027' },
-      { title: 'Founding Member Perks', description: 'First 1,000 signups unlock Pro tier free for 6 months + custom badge.', badge: 'Limited' },
+      { title: 'Gleedwave Studio', description: 'Local-first creative suite for design, video, audio, and web.', badge: 'Featured' },
+      { title: 'Interface Craft Course', description: '12 hands-on modules on dark mode, hairlines, and micro-interactions.', badge: 'New' },
+      { title: 'Sunday Design Notes', description: 'Weekly 3-minute breakdown of one great UI detail. 24k readers.', badge: 'Newsletter' },
     ],
-    logos: ['PRODUCT HUNT', 'Y COMBINATOR', 'INDIE HACKERS', 'BETALIST', 'GITHUB'],
+    contactTitle: 'Stay in the loop.',
+    contactSub: 'Get new essays and open-source Figma kits straight to your inbox.',
   },
 ];
 
 function buildSectionsForTemplate(t) {
   const sections = [];
+  const isDark = t.theme === 'dark';
+  const navBg = isDark ? 'rgba(9, 9, 11, 0.82)' : 'rgba(250, 250, 250, 0.84)';
 
-  // 1. Navbar
+  // 1. Frosted Sticky Navbar
   sections.push({
     id: `${t.id}-navbar`,
     name: 'Navbar',
     kind: 'navbar',
     visible: true,
     locked: false,
-    layout: makeLayout({ paddingTop: 18, paddingBottom: 18, paddingLeft: 40, paddingRight: 40, gap: 20 }),
-    typography: makeTypography(t, { headingSize: 18, bodySize: 14, headingWeight: 700 }),
-    fill: makeFill(t, { mode: 'solid', solidColor: t.bg, opacity: 96 }),
+    layout: makeLayout({
+      paddingTop: 14,
+      paddingRight: 40,
+      paddingBottom: 14,
+      paddingLeft: 40,
+      gap: 16,
+      distribute: 'between',
+    }),
+    typography: makeTypography(t, { headingSize: 16, bodySize: 13 }),
+    fill: makeFill(t, { mode: 'solid', solidColor: navBg }),
     effects: makeEffects(t, { backdropBlur: 12, borderWidth: 1, borderColor: t.border }),
     spacing: makeSpacing(),
     content: {
       brandName: t.name,
       navLinks: t.navLinks,
+      ctaSecondary: 'Sign in',
       ctaPrimary: t.ctaPrimary,
-      ctaSecondary: 'Log in',
     },
   });
 
   // 2. Hero Section
-  const heroFill =
-    t.theme === 'dark'
-      ? makeFill(t, {
-          mode: 'linear',
-          solidColor: t.bg,
-          gradientStart: t.accent,
-          gradientEnd: t.accent2,
-          gradientAngle: 135,
-          opacity: 100,
-        })
-      : makeFill(t, {
-          mode: 'solid',
-          solidColor: t.bg,
-          gradientStart: t.accent,
-          gradientEnd: t.accent2,
-          gradientAngle: 135,
-          opacity: 100,
-        });
-
+  const isCentered = t.heroStyle === 'centered' || t.heroStyle === 'waitlist';
   sections.push({
     id: `${t.id}-hero`,
     name: 'Hero Section',
@@ -970,21 +960,18 @@ function buildSectionsForTemplate(t) {
     visible: true,
     locked: false,
     layout: makeLayout({
-      paddingTop: 80,
-      paddingBottom: 80,
-      paddingLeft: 48,
-      paddingRight: 48,
-      gap: 24,
-      alignH: t.heroStyle === 'centered' ? 'center' : 'left',
+      paddingTop: isCentered ? 88 : 72,
+      paddingBottom: isCentered ? 76 : 68,
+      gap: 32,
+      alignH: isCentered ? 'center' : 'left',
     }),
     typography: makeTypography(t, {
-      headingSize: 56,
-      bodySize: 17,
-      lineHeight: 1.12,
-      textAlign: t.heroStyle === 'centered' ? 'center' : 'left',
+      headingSize: isCentered ? 54 : 48,
+      bodySize: 16,
+      textAlign: isCentered ? 'center' : 'left',
     }),
-    fill: heroFill,
-    effects: makeEffects(t, { backdropBlur: 16, borderWidth: 0, borderColor: t.border }),
+    fill: makeFill(t, { mode: 'solid', solidColor: t.bg }),
+    effects: makeEffects(t, { borderWidth: 1, borderColor: t.border }),
     spacing: makeSpacing(),
     content: {
       eyebrow: t.eyebrow,
@@ -992,82 +979,89 @@ function buildSectionsForTemplate(t) {
       subheading: t.subheading,
       ctaPrimary: t.ctaPrimary,
       ctaSecondary: t.ctaSecondary,
-      imageUrl: t.heroImage || '',
       heroStyle: t.heroStyle,
-      logos: t.logos || [],
     },
   });
 
-  // 3. Feature Grid
-  sections.push({
-    id: `${t.id}-features`,
-    name: 'Feature Grid',
-    kind: 'features',
-    visible: true,
-    locked: false,
-    layout: makeLayout({ mode: 'grid', paddingTop: 72, paddingBottom: 72, gap: 24 }),
-    typography: makeTypography(t, { headingSize: 34, bodySize: 15, textAlign: 'center' }),
-    fill: makeFill(t, { mode: 'solid', solidColor: t.bg }),
-    effects: makeEffects(t, { borderWidth: 1, borderColor: t.border }),
-    spacing: makeSpacing(),
-    content: {
-      eyebrow: 'CAPABILITIES',
-      heading: t.category === 'E-Commerce' || t.category === 'Restaurant' ? 'Featured Collection' : `Built for ${t.category} Excellence`,
-      subheading: t.tagline,
-      items: t.features.map((f, idx) => ({
-        id: `${t.id}-feat-${idx + 1}`,
-        title: f.title,
-        description: f.description,
-        badge: f.badge,
-      })),
-    },
-  });
+  // 3. Bento Features / KPIs / Case Studies / Products
+  if (t.features && t.features.length > 0) {
+    const featHeading =
+      t.category === 'Dashboard'
+        ? 'Live Workspace KPIs'
+        : t.category === 'Portfolio'
+          ? 'Selected Case Studies'
+          : t.category === 'E-Commerce'
+            ? 'Engineered in Every Detail'
+            : t.category === 'Docs'
+              ? 'Built for Developer Velocity'
+              : t.category === 'Waitlist'
+                ? 'What You Get'
+                : 'Built for Modern Teams';
 
-  // 4. Interactive Demo (for SaaS/Fintech or Showcase)
-  if (t.demoTitle) {
     sections.push({
-      id: `${t.id}-demo`,
-      name: 'Interactive Demo',
-      kind: 'demo',
+      id: `${t.id}-features`,
+      name: t.category === 'Dashboard' ? 'KPI Grid' : 'Bento Features',
+      kind: 'features',
       visible: true,
       locked: false,
-      layout: makeLayout({ paddingTop: 68, paddingBottom: 68, gap: 24, alignH: 'center' }),
-      typography: makeTypography(t, { headingSize: 36, bodySize: 16, textAlign: 'center' }),
+      layout: makeLayout({ paddingTop: 64, paddingBottom: 64, gap: 20 }),
+      typography: makeTypography(t, { headingSize: 32, bodySize: 15 }),
       fill: makeFill(t, { mode: 'solid', solidColor: t.surface }),
-      effects: makeEffects(t, { borderWidth: 1, borderColor: t.border, borderRadius: 0 }),
+      effects: makeEffects(t, { borderWidth: 1, borderColor: t.border }),
       spacing: makeSpacing(),
       content: {
-        eyebrow: 'LIVE PREVIEW',
-        heading: t.demoTitle,
-        subheading: t.demoSub,
-        stats: [
-          { value: '99.98%', label: 'Uptime SLA' },
-          { value: '14ms', label: 'Global p95' },
-          { value: '2.4M+', label: 'Daily Events' },
-          { value: 'SOC 2', label: 'Type II Ready' },
-        ],
+        eyebrow: t.category.toUpperCase(),
+        heading: featHeading,
+        subheading: t.tagline,
+        items: t.features.map((f, idx) => ({
+          id: `${t.id}-feat-${idx + 1}`,
+          title: f.title,
+          description: f.description,
+          badge: f.badge,
+        })),
       },
     });
   }
 
-  // 5. Testimonials
-  if (t.testimonials && t.testimonials.length > 0) {
+  // 4. Stats / Demo Strip
+  if (t.stats && t.stats.length > 0) {
     sections.push({
-      id: `${t.id}-testimonials`,
-      name: 'Testimonials',
-      kind: 'testimonials',
+      id: `${t.id}-stats`,
+      name: 'Metrics Strip',
+      kind: 'demo',
       visible: true,
       locked: false,
-      layout: makeLayout({ mode: 'grid', paddingTop: 68, paddingBottom: 68, gap: 24 }),
-      typography: makeTypography(t, { headingSize: 32, bodySize: 15, textAlign: 'center' }),
+      layout: makeLayout({ paddingTop: 56, paddingBottom: 56, gap: 20, alignH: 'center' }),
+      typography: makeTypography(t, { headingSize: 30, bodySize: 15, textAlign: 'center' }),
       fill: makeFill(t, { mode: 'solid', solidColor: t.bg }),
       effects: makeEffects(t, { borderWidth: 1, borderColor: t.border }),
       spacing: makeSpacing(),
       content: {
-        eyebrow: 'TRUSTED BY LEADERS',
-        heading: 'Loved by Modern Teams',
-        subheading: 'Real stories from customers shipping faster every day.',
-        logos: t.logos || [],
+        eyebrow: 'BY THE NUMBERS',
+        heading: `${t.name} in Production`,
+        subheading: 'Verified performance metrics updated continuously.',
+        stats: t.stats,
+      },
+    });
+  }
+
+  // 5. Testimonials / Active Rows
+  if (t.testimonials && t.testimonials.length > 0) {
+    sections.push({
+      id: `${t.id}-testimonials`,
+      name: t.category === 'Dashboard' ? 'Active Records' : 'Testimonials',
+      kind: 'testimonials',
+      visible: true,
+      locked: false,
+      layout: makeLayout({ paddingTop: 64, paddingBottom: 64, gap: 20 }),
+      typography: makeTypography(t, { headingSize: 30, bodySize: 14 }),
+      fill: makeFill(t, { mode: 'solid', solidColor: t.surface }),
+      effects: makeEffects(t, { borderWidth: 1, borderColor: t.border }),
+      spacing: makeSpacing(),
+      content: {
+        eyebrow: t.category === 'Dashboard' ? 'RECENT ACTIVITY' : 'CUSTOMERS',
+        heading: t.category === 'Dashboard' ? 'Active Accounts & Deployments' : 'Trusted by Craft-Obsessed Teams',
+        logos: t.category === 'Dashboard' ? undefined : ['Linear', 'Vercel', 'Raycast', 'Stripe', 'Figma'],
         items: t.testimonials.map((tm, idx) => ({
           id: `${t.id}-tm-${idx + 1}`,
           title: tm.title,
@@ -1086,28 +1080,28 @@ function buildSectionsForTemplate(t) {
       kind: 'pricing',
       visible: true,
       locked: false,
-      layout: makeLayout({ mode: 'grid', paddingTop: 72, paddingBottom: 72, gap: 24 }),
-      typography: makeTypography(t, { headingSize: 36, bodySize: 15, textAlign: 'center' }),
-      fill: makeFill(t, { mode: 'solid', solidColor: t.surface }),
+      layout: makeLayout({ paddingTop: 64, paddingBottom: 64, gap: 20 }),
+      typography: makeTypography(t, { headingSize: 32, bodySize: 14 }),
+      fill: makeFill(t, { mode: 'solid', solidColor: t.bg }),
       effects: makeEffects(t, { borderWidth: 1, borderColor: t.border }),
       spacing: makeSpacing(),
       content: {
-        eyebrow: 'SIMPLE PRICING',
-        heading: 'Transparent Plans That Scale With You',
-        subheading: 'Start free, upgrade when you need dedicated scale.',
+        eyebrow: 'TRANSPARENT PRICING',
+        heading: 'Simple plans that scale with you',
+        subheading: 'Start free, upgrade when your team is ready. Cancel anytime.',
         items: t.pricing.map((p, idx) => ({
           id: `${t.id}-price-${idx + 1}`,
           title: p.title,
           price: p.price,
-          badge: p.badge,
           description: p.description,
+          badge: p.badge,
           features: p.features,
         })),
       },
     });
   }
 
-  // 7. FAQ or CTA
+  // 7. FAQ
   if (t.faq && t.faq.length > 0) {
     sections.push({
       id: `${t.id}-faq`,
@@ -1115,15 +1109,14 @@ function buildSectionsForTemplate(t) {
       kind: 'faq',
       visible: true,
       locked: false,
-      layout: makeLayout({ paddingTop: 64, paddingBottom: 64, gap: 16 }),
-      typography: makeTypography(t, { headingSize: 32, bodySize: 15, textAlign: 'left' }),
-      fill: makeFill(t, { mode: 'solid', solidColor: t.bg }),
+      layout: makeLayout({ paddingTop: 56, paddingBottom: 56, gap: 16 }),
+      typography: makeTypography(t, { headingSize: 28, bodySize: 14 }),
+      fill: makeFill(t, { mode: 'solid', solidColor: t.surface }),
       effects: makeEffects(t, { borderWidth: 1, borderColor: t.border }),
       spacing: makeSpacing(),
       content: {
-        eyebrow: 'QUESTIONS',
         heading: 'Frequently Asked Questions',
-        subheading: 'Everything you need to know before getting started.',
+        subheading: 'Quick answers about setup, billing, and security.',
         items: t.faq.map((q, idx) => ({
           id: `${t.id}-faq-${idx + 1}`,
           title: q.title,
@@ -1131,27 +1124,43 @@ function buildSectionsForTemplate(t) {
         })),
       },
     });
+  }
+
+  // 8. Contact or Final CTA
+  if (t.contactTitle) {
+    sections.push({
+      id: `${t.id}-contact`,
+      name: 'Contact / Capture',
+      kind: 'contact',
+      visible: true,
+      locked: false,
+      layout: makeLayout({ paddingTop: 64, paddingBottom: 64, gap: 24 }),
+      typography: makeTypography(t, { headingSize: 30, bodySize: 15 }),
+      fill: makeFill(t, { mode: 'solid', solidColor: t.bg }),
+      effects: makeEffects(t, { borderWidth: 1, borderColor: t.border }),
+      spacing: makeSpacing(),
+      content: {
+        eyebrow: 'GET IN TOUCH',
+        heading: t.contactTitle,
+        subheading: t.contactSub || t.tagline,
+        ctaPrimary: t.ctaPrimary,
+      },
+    });
   } else {
     sections.push({
       id: `${t.id}-cta`,
-      name: 'CTA Banner',
+      name: 'Final CTA',
       kind: 'cta',
       visible: true,
       locked: false,
-      layout: makeLayout({ paddingTop: 72, paddingBottom: 72, gap: 20, alignH: 'center' }),
-      typography: makeTypography(t, { headingSize: 38, bodySize: 16, textAlign: 'center' }),
-      fill: makeFill(t, {
-        mode: 'linear',
-        solidColor: t.surface,
-        gradientStart: t.accent,
-        gradientEnd: t.accent2,
-        gradientAngle: 120,
-      }),
+      layout: makeLayout({ paddingTop: 64, paddingBottom: 64, gap: 16, alignH: 'center' }),
+      typography: makeTypography(t, { headingSize: 34, bodySize: 15, textAlign: 'center' }),
+      fill: makeFill(t, { mode: 'solid', solidColor: t.surface }),
       effects: makeEffects(t, { borderWidth: 1, borderColor: t.border }),
       spacing: makeSpacing(),
       content: {
         eyebrow: 'GET STARTED',
-        heading: `Ready to Experience ${t.name}?`,
+        heading: `Start with ${t.name} today.`,
         subheading: t.tagline,
         ctaPrimary: t.ctaPrimary,
         ctaSecondary: t.ctaSecondary,
@@ -1159,22 +1168,22 @@ function buildSectionsForTemplate(t) {
     });
   }
 
-  // 8. Footer
+  // 9. Footer
   sections.push({
     id: `${t.id}-footer`,
     name: 'Footer',
     kind: 'footer',
     visible: true,
     locked: false,
-    layout: makeLayout({ paddingTop: 44, paddingBottom: 44, gap: 16 }),
-    typography: makeTypography(t, { headingSize: 16, bodySize: 13 }),
+    layout: makeLayout({ paddingTop: 36, paddingBottom: 36, gap: 16 }),
+    typography: makeTypography(t, { headingSize: 15, bodySize: 13 }),
     fill: makeFill(t, { mode: 'solid', solidColor: t.bg }),
     effects: makeEffects(t, { borderWidth: 1, borderColor: t.border }),
     spacing: makeSpacing(),
     content: {
       brandName: t.name,
       navLinks: [...t.navLinks, 'Privacy', 'Terms'],
-      copyright: `© 2027 ${t.name}. All rights reserved. Built with Gleedwave Web.`,
+      copyright: `© 2027 ${t.name}. Built with Gleedwave Studio.`,
     },
   });
 
@@ -1189,65 +1198,239 @@ function escapeXml(str) {
     .replace(/"/g, '&quot;');
 }
 
+/**
+ * Generates crisp 16:9 (640x360) aspect-video SVG thumbnails tailored to each
+ * template's category, palette (dark/light), hairline borders, and UI mockup.
+ */
 function renderThumbnailSvg(t) {
   const isDark = t.theme === 'dark';
-  const cardBg = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.04)';
-  const lineCol = isDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.12)';
-  const shortHeading = t.heading.length > 30 ? `${t.heading.slice(0, 29)}…` : t.heading;
-  const shortTag = t.tagline.length > 36 ? `${t.tagline.slice(0, 35)}…` : t.tagline;
+  const cardBg = isDark ? '#111115' : '#ffffff';
+  const subtleBg = isDark ? '#16161c' : '#f4f4f5';
+  const lineStrong = isDark ? 'rgba(250,250,250,0.78)' : 'rgba(9,9,11,0.82)';
+  const lineMuted = isDark ? 'rgba(161,161,170,0.34)' : 'rgba(82,82,91,0.24)';
+  const shortHeading = t.heading.length > 34 ? `${t.heading.slice(0, 33)}…` : t.heading;
+  const shortTag = t.tagline.length > 48 ? `${t.tagline.slice(0, 47)}…` : t.tagline;
+
+  // Common 16:9 frame + frosted top navbar (unless Dashboard uses sidebar layout)
+  const topNav = `
+    <rect x="0" y="0" width="640" height="40" fill="${cardBg}" fill-opacity="0.92"/>
+    <line x1="0" y1="40" x2="640" y2="40" stroke="${t.border}" stroke-width="1"/>
+    <rect x="20" y="14" width="12" height="12" rx="3.5" fill="${t.accent}"/>
+    <text x="40" y="24" font-family="Inter, system-ui, sans-serif" font-size="11.5" font-weight="700" letter-spacing="-0.02em" fill="${t.text}">${escapeXml(t.name)}</text>
+    <rect x="250" y="17" width="36" height="6" rx="3" fill="${lineMuted}"/>
+    <rect x="298" y="17" width="36" height="6" rx="3" fill="${lineMuted}"/>
+    <rect x="346" y="17" width="36" height="6" rx="3" fill="${lineMuted}"/>
+    <rect x="556" y="11" width="64" height="18" rx="6" fill="${t.accent}"/>
+    <rect x="570" y="18" width="36" height="4" rx="2" fill="#ffffff" fill-opacity="0.9"/>
+  `;
+
+  let body = '';
+
+  if (t.category === 'Dashboard') {
+    body = `
+      <!-- Left Sidebar Shell -->
+      <rect x="0" y="0" width="132" height="360" fill="${cardBg}"/>
+      <line x1="132" y1="0" x2="132" y2="360" stroke="${t.border}" stroke-width="1"/>
+      <rect x="18" y="18" width="12" height="12" rx="3.5" fill="${t.accent}"/>
+      <text x="36" y="28" font-family="Inter, system-ui, sans-serif" font-size="11" font-weight="700" fill="${t.text}">${escapeXml(t.name)}</text>
+      <rect x="14" y="50" width="104" height="24" rx="6" fill="${t.accent}" fill-opacity="0.16" stroke="${t.accent}" stroke-opacity="0.4"/>
+      <rect x="24" y="59" width="54" height="5" rx="2.5" fill="${t.accent}"/>
+      <rect x="24" y="88" width="64" height="5" rx="2.5" fill="${lineMuted}"/>
+      <rect x="24" y="112" width="50" height="5" rx="2.5" fill="${lineMuted}"/>
+      <rect x="24" y="136" width="70" height="5" rx="2.5" fill="${lineMuted}"/>
+      <rect x="24" y="160" width="56" height="5" rx="2.5" fill="${lineMuted}"/>
+      <!-- Top Bar -->
+      <line x1="132" y1="44" x2="640" y2="44" stroke="${t.border}" stroke-width="1"/>
+      <text x="152" y="27" font-family="Inter, system-ui, sans-serif" font-size="11" font-weight="600" fill="${t.text}">${escapeXml(t.heading.slice(0, 32))}</text>
+      <rect x="556" y="13" width="64" height="18" rx="6" fill="${t.accent}"/>
+      <!-- 3 KPI Cards -->
+      <rect x="152" y="60" width="146" height="68" rx="10" fill="${cardBg}" stroke="${t.border}"/>
+      <rect x="164" y="74" width="54" height="5" rx="2.5" fill="${lineMuted}"/>
+      <text x="164" y="102" font-family="Inter, system-ui, sans-serif" font-size="17" font-weight="700" fill="${t.text}">${escapeXml((t.stats?.[0]?.value) || '$148k')}</text>
+      <rect x="252" y="72" width="34" height="14" rx="7" fill="${t.accent}" fill-opacity="0.16"/>
+      <rect x="312" y="60" width="146" height="68" rx="10" fill="${cardBg}" stroke="${t.border}"/>
+      <rect x="324" y="74" width="58" height="5" rx="2.5" fill="${lineMuted}"/>
+      <text x="324" y="102" font-family="Inter, system-ui, sans-serif" font-size="17" font-weight="700" fill="${t.text}">${escapeXml((t.stats?.[1]?.value) || '124%')}</text>
+      <rect x="472" y="60" width="148" height="68" rx="10" fill="${cardBg}" stroke="${t.border}"/>
+      <rect x="484" y="74" width="52" height="5" rx="2.5" fill="${lineMuted}"/>
+      <text x="484" y="102" font-family="Inter, system-ui, sans-serif" font-size="17" font-weight="700" fill="${t.text}">${escapeXml((t.stats?.[2]?.value) || '19ms')}</text>
+      <!-- Chart + Clean Table -->
+      <rect x="152" y="142" width="468" height="106" rx="10" fill="${cardBg}" stroke="${t.border}"/>
+      <path d="M172 226 Q230 212 280 192 T396 178 T510 164 T600 154" fill="none" stroke="${t.accent}" stroke-width="2.5" stroke-linecap="round"/>
+      <path d="M172 226 Q230 212 280 192 T396 178 T510 164 T600 154 L600 236 L172 236 Z" fill="${t.accent}" fill-opacity="0.12"/>
+      <!-- Table Rows -->
+      <rect x="152" y="262" width="468" height="82" rx="10" fill="${cardBg}" stroke="${t.border}"/>
+      <line x1="152" y1="290" x2="620" y2="290" stroke="${t.border}"/>
+      <line x1="152" y1="317" x2="620" y2="317" stroke="${t.border}"/>
+      <rect x="168" y="273" width="90" height="5" rx="2.5" fill="${lineStrong}"/>
+      <rect x="546" y="272" width="56" height="8" rx="4" fill="${t.accent}" fill-opacity="0.22"/>
+      <rect x="168" y="301" width="110" height="5" rx="2.5" fill="${lineMuted}"/>
+      <rect x="546" y="299" width="56" height="8" rx="4" fill="${subtleBg}"/>
+      <rect x="168" y="328" width="84" height="5" rx="2.5" fill="${lineMuted}"/>
+      <rect x="546" y="326" width="56" height="8" rx="4" fill="${subtleBg}"/>
+    `;
+  } else if (t.category === 'Portfolio') {
+    body = `
+      ${topNav}
+      <!-- Minimal Editorial Hero -->
+      <text x="36" y="84" font-family="Inter, system-ui, sans-serif" font-size="9" font-weight="600" letter-spacing="0.08em" fill="${t.accent}">${escapeXml(t.eyebrow)}</text>
+      <text x="36" y="114" font-family="Inter, system-ui, sans-serif" font-size="22" font-weight="700" letter-spacing="-0.03em" fill="${t.text}">${escapeXml(shortHeading)}</text>
+      <text x="36" y="136" font-family="Inter, system-ui, sans-serif" font-size="10.5" fill="${t.muted}">${escapeXml(shortTag)}</text>
+      <!-- 2x1 Editorial Case Study Grid -->
+      <rect x="36" y="158" width="276" height="176" rx="12" fill="${cardBg}" stroke="${t.border}"/>
+      <rect x="50" y="172" width="248" height="106" rx="8" fill="${subtleBg}" stroke="${t.border}"/>
+      <circle cx="174" cy="225" r="28" fill="${t.accent}" fill-opacity="0.16" stroke="${t.accent}" stroke-opacity="0.45"/>
+      <rect x="50" y="292" width="132" height="7" rx="3.5" fill="${lineStrong}"/>
+      <rect x="50" y="307" width="184" height="5" rx="2.5" fill="${lineMuted}"/>
+      <rect x="328" y="158" width="276" height="176" rx="12" fill="${cardBg}" stroke="${t.border}"/>
+      <rect x="342" y="172" width="248" height="106" rx="8" fill="${subtleBg}" stroke="${t.border}"/>
+      <rect x="376" y="196" width="180" height="58" rx="6" fill="${cardBg}" stroke="${t.border}"/>
+      <rect x="392" y="214" width="76" height="6" rx="3" fill="${t.accent}"/>
+      <rect x="392" y="228" width="120" height="5" rx="2.5" fill="${lineMuted}"/>
+      <rect x="342" y="292" width="120" height="7" rx="3.5" fill="${lineStrong}"/>
+      <rect x="342" y="307" width="168" height="5" rx="2.5" fill="${lineMuted}"/>
+    `;
+  } else if (t.category === 'E-Commerce') {
+    body = `
+      ${topNav}
+      <!-- Product Showcase + Minimal Cart Drawer -->
+      <rect x="28" y="58" width="388" height="178" rx="12" fill="${cardBg}" stroke="${t.border}"/>
+      <text x="48" y="88" font-family="Inter, system-ui, sans-serif" font-size="8.5" font-weight="600" letter-spacing="0.08em" fill="${t.accent}">${escapeXml(t.eyebrow)}</text>
+      <text x="48" y="114" font-family="Inter, system-ui, sans-serif" font-size="18" font-weight="700" letter-spacing="-0.03em" fill="${t.text}">${escapeXml(t.name)}</text>
+      <text x="48" y="134" font-family="Inter, system-ui, sans-serif" font-size="10" fill="${t.muted}">${escapeXml(shortTag.slice(0, 38))}</text>
+      <rect x="48" y="156" width="108" height="28" rx="7" fill="${t.accent}"/>
+      <rect x="66" y="168" width="72" height="5" rx="2.5" fill="#ffffff"/>
+      <rect x="256" y="76" width="140" height="142" rx="10" fill="${subtleBg}" stroke="${t.border}"/>
+      <circle cx="326" cy="147" r="40" fill="${t.accent}" fill-opacity="0.16" stroke="${t.accent}" stroke-opacity="0.45"/>
+      <!-- Minimal Cart Preview on Right -->
+      <rect x="432" y="58" width="180" height="278" rx="12" fill="${cardBg}" stroke="${t.border}"/>
+      <text x="448" y="84" font-family="Inter, system-ui, sans-serif" font-size="10.5" font-weight="700" fill="${t.text}">Your Bag (1)</text>
+      <line x1="432" y1="98" x2="612" y2="98" stroke="${t.border}"/>
+      <rect x="448" y="114" width="44" height="44" rx="8" fill="${subtleBg}" stroke="${t.border}"/>
+      <rect x="502" y="122" width="84" height="6" rx="3" fill="${lineStrong}"/>
+      <rect x="502" y="136" width="54" height="5" rx="2.5" fill="${lineMuted}"/>
+      <line x1="448" y1="264" x2="596" y2="264" stroke="${t.border}"/>
+      <rect x="448" y="280" width="148" height="32" rx="8" fill="${t.accent}"/>
+      <rect x="492" y="294" width="60" height="5" rx="2.5" fill="#ffffff"/>
+      <!-- Bottom 3 Product Cards -->
+      <rect x="28" y="250" width="122" height="86" rx="10" fill="${cardBg}" stroke="${t.border}"/>
+      <rect x="40" y="264" width="98" height="38" rx="6" fill="${subtleBg}"/>
+      <rect x="40" y="312" width="68" height="5" rx="2.5" fill="${lineStrong}"/>
+      <rect x="161" y="250" width="122" height="86" rx="10" fill="${cardBg}" stroke="${t.border}"/>
+      <rect x="173" y="264" width="98" height="38" rx="6" fill="${subtleBg}"/>
+      <rect x="173" y="312" width="64" height="5" rx="2.5" fill="${lineStrong}"/>
+      <rect x="294" y="250" width="122" height="86" rx="10" fill="${cardBg}" stroke="${t.border}"/>
+      <rect x="306" y="264" width="98" height="38" rx="6" fill="${subtleBg}"/>
+      <rect x="306" y="312" width="72" height="5" rx="2.5" fill="${lineStrong}"/>
+    `;
+  } else if (t.category === 'Docs') {
+    body = `
+      ${topNav}
+      <!-- Two-Column Docs Sidebar + Prose + Crisp Code Card -->
+      <rect x="0" y="40" width="152" height="320" fill="${cardBg}"/>
+      <line x1="152" y1="40" x2="152" y2="360" stroke="${t.border}"/>
+      <rect x="20" y="64" width="68" height="6" rx="3" fill="${t.accent}"/>
+      <rect x="20" y="86" width="94" height="5" rx="2.5" fill="${lineMuted}"/>
+      <rect x="20" y="106" width="82" height="5" rx="2.5" fill="${lineMuted}"/>
+      <rect x="20" y="126" width="102" height="5" rx="2.5" fill="${lineMuted}"/>
+      <rect x="20" y="160" width="60" height="5" rx="2.5" fill="${lineStrong}"/>
+      <rect x="20" y="180" width="88" height="5" rx="2.5" fill="${lineMuted}"/>
+      <rect x="20" y="200" width="74" height="5" rx="2.5" fill="${lineMuted}"/>
+      <!-- Main Prose -->
+      <text x="180" y="76" font-family="Inter, system-ui, sans-serif" font-size="9" font-weight="600" letter-spacing="0.06em" fill="${t.accent}">${escapeXml(t.eyebrow)}</text>
+      <text x="180" y="104" font-family="Inter, system-ui, sans-serif" font-size="19" font-weight="700" letter-spacing="-0.03em" fill="${t.text}">${escapeXml(shortHeading)}</text>
+      <rect x="180" y="120" width="400" height="6" rx="3" fill="${lineMuted}"/>
+      <rect x="180" y="134" width="340" height="6" rx="3" fill="${lineMuted}"/>
+      <!-- Crisp Code Block Card -->
+      <rect x="180" y="160" width="428" height="122" rx="10" fill="${isDark ? '#0c0c10' : '#18181b'}" stroke="${t.border}"/>
+      <circle cx="198" cy="178" r="3.5" fill="#52525b"/>
+      <circle cx="210" cy="178" r="3.5" fill="#52525b"/>
+      <circle cx="222" cy="178" r="3.5" fill="#52525b"/>
+      <line x1="180" y1="192" x2="608" y2="192" stroke="#27272a"/>
+      <text x="196" y="216" font-family="monospace" font-size="10.5" fill="#93c5fd">import { createClient } from '@axiom/sdk'</text>
+      <text x="196" y="238" font-family="monospace" font-size="10.5" fill="#e4e4e7">const client = createClient({ region: 'edge' })</text>
+      <text x="196" y="260" font-family="monospace" font-size="10.5" fill="#34d399">await client.deploy({ instant: true })</text>
+      <!-- Release Timeline Badges -->
+      <rect x="180" y="298" width="206" height="44" rx="8" fill="${cardBg}" stroke="${t.border}"/>
+      <rect x="194" y="313" width="60" height="5" rx="2.5" fill="${t.accent}"/>
+      <rect x="194" y="325" width="132" height="4" rx="2" fill="${lineMuted}"/>
+      <rect x="402" y="298" width="206" height="44" rx="8" fill="${cardBg}" stroke="${t.border}"/>
+      <rect x="416" y="313" width="64" height="5" rx="2.5" fill="${lineStrong}"/>
+      <rect x="416" y="325" width="128" height="4" rx="2" fill="${lineMuted}"/>
+    `;
+  } else if (t.category === 'Waitlist') {
+    body = `
+      ${topNav}
+      <!-- Centered Mobile-First Card with Countdown & Email Capture -->
+      <circle cx="320" cy="150" r="140" fill="${t.accent}" fill-opacity="${isDark ? '0.12' : '0.07'}"/>
+      <rect x="148" y="64" width="344" height="266" rx="16" fill="${cardBg}" stroke="${t.border}"/>
+      <rect x="260" y="88" width="120" height="20" rx="10" fill="${t.accent}" fill-opacity="0.14"/>
+      <text x="320" y="101.5" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="8.5" font-weight="700" fill="${t.accent}">${escapeXml(t.category.toUpperCase())}</text>
+      <text x="320" y="138" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="19" font-weight="700" letter-spacing="-0.03em" fill="${t.text}">${escapeXml(t.name)}</text>
+      <text x="320" y="160" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="10" fill="${t.muted}">${escapeXml(shortTag.slice(0, 44))}</text>
+      <!-- Countdown / Stat Pills -->
+      <rect x="176" y="182" width="88" height="46" rx="8" fill="${subtleBg}" stroke="${t.border}"/>
+      <text x="220" y="206" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="14" font-weight="700" fill="${t.text}">${escapeXml(t.stats?.[0]?.value || '14d')}</text>
+      <rect x="276" y="182" width="88" height="46" rx="8" fill="${subtleBg}" stroke="${t.border}"/>
+      <text x="320" y="206" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="14" font-weight="700" fill="${t.text}">${escapeXml(t.stats?.[1]?.value || '18k')}</text>
+      <rect x="376" y="182" width="88" height="46" rx="8" fill="${subtleBg}" stroke="${t.border}"/>
+      <text x="420" y="206" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="14" font-weight="700" fill="${t.text}">${escapeXml(t.stats?.[2]?.value || 'Q1')}</text>
+      <!-- Email Capture Row -->
+      <rect x="176" y="248" width="194" height="34" rx="8" fill="${subtleBg}" stroke="${t.border}"/>
+      <rect x="190" y="263" width="96" height="5" rx="2.5" fill="${lineMuted}"/>
+      <rect x="378" y="248" width="86" height="34" rx="8" fill="${t.accent}"/>
+      <rect x="398" y="263" width="46" height="5" rx="2.5" fill="#ffffff"/>
+    `;
+  } else {
+    // SaaS / AI Landing Page: Linear/Lovable Hero + Mini Dashboard + 3-Col Bento
+    body = `
+      ${topNav}
+      <!-- Subtle radial accent glow -->
+      <ellipse cx="480" cy="128" rx="150" ry="74" fill="${t.accent}" fill-opacity="${isDark ? '0.14' : '0.07'}"/>
+      <!-- Left Hero Copy -->
+      <rect x="28" y="64" width="112" height="18" rx="9" fill="${t.accent}" fill-opacity="0.14"/>
+      <text x="38" y="76" font-family="Inter, system-ui, sans-serif" font-size="8" font-weight="700" fill="${t.accent}">${escapeXml(t.eyebrow.slice(0, 20))}</text>
+      <text x="28" y="108" font-family="Inter, system-ui, sans-serif" font-size="19" font-weight="700" letter-spacing="-0.03em" fill="${t.text}">${escapeXml(shortHeading.slice(0, 26))}</text>
+      <text x="28" y="128" font-family="Inter, system-ui, sans-serif" font-size="10" fill="${t.muted}">${escapeXml(shortTag.slice(0, 42))}</text>
+      <rect x="28" y="148" width="94" height="28" rx="7" fill="${t.accent}"/>
+      <rect x="46" y="160" width="58" height="4.5" rx="2.25" fill="#ffffff"/>
+      <rect x="132" y="148" width="84" height="28" rx="7" fill="${cardBg}" stroke="${t.border}"/>
+      <rect x="150" y="160" width="48" height="4.5" rx="2.25" fill="${lineMuted}"/>
+      <!-- Right Mini UI Window Mockup -->
+      <rect x="356" y="58" width="256" height="142" rx="10" fill="${cardBg}" stroke="${t.border}"/>
+      <circle cx="372" cy="72" r="3" fill="${lineMuted}"/>
+      <circle cx="383" cy="72" r="3" fill="${lineMuted}"/>
+      <circle cx="394" cy="72" r="3" fill="${lineMuted}"/>
+      <line x1="356" y1="84" x2="612" y2="84" stroke="${t.border}"/>
+      <rect x="372" y="96" width="64" height="5" rx="2.5" fill="${t.accent}"/>
+      <path d="M372 174 Q420 160 458 140 T532 126 T596 106" fill="none" stroke="${t.accent}" stroke-width="2.2" stroke-linecap="round"/>
+      <path d="M372 174 Q420 160 458 140 T532 126 T596 106 L596 184 L372 184 Z" fill="${t.accent}" fill-opacity="0.14"/>
+      <!-- 3-Column Bento Grid -->
+      <rect x="28" y="218" width="186" height="120" rx="10" fill="${cardBg}" stroke="${t.border}"/>
+      <rect x="42" y="234" width="24" height="24" rx="6" fill="${t.accent}" fill-opacity="0.16"/>
+      <rect x="42" y="272" width="104" height="6.5" rx="3" fill="${lineStrong}"/>
+      <rect x="42" y="288" width="146" height="5" rx="2.5" fill="${lineMuted}"/>
+      <rect x="42" y="300" width="122" height="5" rx="2.5" fill="${lineMuted}"/>
+
+      <rect x="227" y="218" width="186" height="120" rx="10" fill="${cardBg}" stroke="${t.border}"/>
+      <rect x="241" y="234" width="24" height="24" rx="6" fill="${t.accent}" fill-opacity="0.16"/>
+      <rect x="241" y="272" width="96" height="6.5" rx="3" fill="${lineStrong}"/>
+      <rect x="241" y="288" width="148" height="5" rx="2.5" fill="${lineMuted}"/>
+      <rect x="241" y="300" width="118" height="5" rx="2.5" fill="${lineMuted}"/>
+
+      <rect x="426" y="218" width="186" height="120" rx="10" fill="${cardBg}" stroke="${t.border}"/>
+      <rect x="440" y="234" width="24" height="24" rx="6" fill="${t.accent}" fill-opacity="0.16"/>
+      <rect x="440" y="272" width="110" height="6.5" rx="3" fill="${lineStrong}"/>
+      <rect x="440" y="288" width="140" height="5" rx="2.5" fill="${lineMuted}"/>
+      <rect x="440" y="300" width="126" height="5" rx="2.5" fill="${lineMuted}"/>
+    `;
+  }
 
   return `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200" viewBox="0 0 320 200" fill="none">
-  <defs>
-    <linearGradient id="g-${t.id}" x1="0" y1="0" x2="320" y2="140" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="${t.accent}" stop-opacity="${isDark ? '0.45' : '0.16'}"/>
-      <stop offset="100%" stop-color="${t.accent2}" stop-opacity="${isDark ? '0.28' : '0.06'}"/>
-    </linearGradient>
-    <linearGradient id="btn-${t.id}" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="${t.accent}"/>
-      <stop offset="100%" stop-color="${t.accent2}"/>
-    </linearGradient>
-  </defs>
-  <rect width="320" height="200" rx="8" fill="${t.bg}"/>
-  <rect x="0.5" y="0.5" width="319" height="199" rx="7.5" stroke="${t.border}"/>
-  <!-- Mini Navbar -->
-  <rect x="0" y="0" width="320" height="24" fill="${t.surface}"/>
-  <circle cx="14" cy="12" r="4" fill="url(#btn-${t.id})"/>
-  <text x="24" y="15" font-family="system-ui, -apple-system, sans-serif" font-size="8.5" font-weight="700" fill="${t.text}">${escapeXml(t.name)}</text>
-  <rect x="160" y="10" width="22" height="4" rx="2" fill="${lineCol}"/>
-  <rect x="190" y="10" width="22" height="4" rx="2" fill="${lineCol}"/>
-  <rect x="220" y="10" width="22" height="4" rx="2" fill="${lineCol}"/>
-  <rect x="266" y="7" width="40" height="10" rx="4" fill="url(#btn-${t.id})"/>
-  <!-- Hero Area -->
-  <rect x="12" y="32" width="296" height="94" rx="8" fill="url(#g-${t.id})" stroke="${t.border}" stroke-width="0.75"/>
-  <rect x="24" y="44" width="66" height="10" rx="5" fill="${t.accent}" fill-opacity="0.22"/>
-  <text x="30" y="51.5" font-family="system-ui, sans-serif" font-size="6" font-weight="700" fill="${t.accent}">${escapeXml(t.category.toUpperCase())}</text>
-  <text x="24" y="70" font-family="system-ui, -apple-system, sans-serif" font-size="11.5" font-weight="800" fill="${t.text}">${escapeXml(shortHeading)}</text>
-  <text x="24" y="84" font-family="system-ui, sans-serif" font-size="7.5" fill="${t.muted}">${escapeXml(shortTag)}</text>
-  <rect x="24" y="96" width="62" height="16" rx="4" fill="url(#btn-${t.id})"/>
-  <rect x="94" y="96" width="52" height="16" rx="4" fill="${cardBg}" stroke="${t.border}" stroke-width="0.75"/>
-  <!-- Mini Mockup Card on Right -->
-  <rect x="206" y="44" width="90" height="70" rx="6" fill="${t.surface}" stroke="${t.border}" stroke-width="0.75"/>
-  <rect x="214" y="53" width="38" height="5" rx="2.5" fill="${t.accent}" fill-opacity="0.8"/>
-  <rect x="214" y="64" width="72" height="4" rx="2" fill="${lineCol}"/>
-  <rect x="214" y="73" width="58" height="4" rx="2" fill="${lineCol}"/>
-  <rect x="214" y="86" width="32" height="20" rx="4" fill="${t.accent}" fill-opacity="0.2"/>
-  <rect x="252" y="86" width="34" height="20" rx="4" fill="${t.accent2}" fill-opacity="0.22"/>
-  <!-- Feature Cards Row -->
-  <rect x="12" y="136" width="93" height="52" rx="6" fill="${t.surface}" stroke="${t.border}" stroke-width="0.75"/>
-  <rect x="20" y="145" width="14" height="14" rx="4" fill="${t.accent}" fill-opacity="0.25"/>
-  <rect x="20" y="165" width="58" height="5" rx="2" fill="${t.text}" fill-opacity="0.75"/>
-  <rect x="20" y="175" width="74" height="4" rx="2" fill="${lineCol}"/>
-
-  <rect x="113.5" y="136" width="93" height="52" rx="6" fill="${t.surface}" stroke="${t.border}" stroke-width="0.75"/>
-  <rect x="121.5" y="145" width="14" height="14" rx="4" fill="${t.accent2}" fill-opacity="0.25"/>
-  <rect x="121.5" y="165" width="54" height="5" rx="2" fill="${t.text}" fill-opacity="0.75"/>
-  <rect x="121.5" y="175" width="72" height="4" rx="2" fill="${lineCol}"/>
-
-  <rect x="215" y="136" width="93" height="52" rx="6" fill="${t.surface}" stroke="${t.border}" stroke-width="0.75"/>
-  <rect x="223" y="145" width="14" height="14" rx="4" fill="${t.accent}" fill-opacity="0.25"/>
-  <rect x="223" y="165" width="60" height="5" rx="2" fill="${t.text}" fill-opacity="0.75"/>
-  <rect x="223" y="175" width="70" height="4" rx="2" fill="${lineCol}"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360" fill="none">
+  <rect width="640" height="360" fill="${t.bg}"/>
+  ${body}
+  <rect x="0.5" y="0.5" width="639" height="359" stroke="${t.border}"/>
 </svg>
 `;
 }
@@ -1326,8 +1509,8 @@ async function main() {
               content: {
                 ...sections[1].content,
                 eyebrow: `ABOUT ${t.name.toUpperCase()}`,
-                heading: `The Team Behind ${t.name}.`,
-                subheading: `We started ${t.name} to set a new standard in ${t.category} with relentless attention to craft, speed, and clarity.`,
+                heading: `Built with craft at ${t.name}.`,
+                subheading: `Setting a new standard in ${t.category} with speed, clarity, and hairline precision.`,
               },
             },
             sections[sections.length - 1],
@@ -1352,7 +1535,7 @@ async function main() {
     if (UPLOAD) {
       uploadToR2(jsonKey, jsonPath, 'application/json; charset=utf-8', 'public, max-age=300');
       uploadToR2(thumbKey, svgPath, 'image/svg+xml; charset=utf-8', 'public, max-age=86400');
-      process.stdout.write(`  [${i + 1}/24] Uploaded ${t.id} (json + svg)\n`);
+      process.stdout.write(`  [${i + 1}/24] Uploaded ${t.id} (${t.category}, ${t.theme})\n`);
     }
 
     catalog.push({

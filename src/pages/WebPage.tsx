@@ -63,6 +63,7 @@ export default function WebPage() {
 
   const [codeViewOpen, setCodeViewOpen] = useState(false);
   const [publishModal, setPublishModal] = useState<'publish' | 'share' | null>(null);
+  const [fullScreen, setFullScreen] = useState(false);
   const [loadingTemplateId, setLoadingTemplateId] = useState<string | null>(null);
   const [saveStatus, setSaveStatus] = useState('Saved');
 
@@ -179,13 +180,21 @@ export default function WebPage() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && fullScreen) {
+        e.preventDefault();
+        setFullScreen(false);
+        return;
+      }
       const target = e.target as HTMLElement | null;
       const isField =
         target?.tagName === 'INPUT' ||
         target?.tagName === 'TEXTAREA' ||
         target?.isContentEditable;
       if (isField) return;
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+      if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setFullScreen((v) => !v);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         if (e.shiftKey) handleRedo();
         else handleUndo();
@@ -196,7 +205,7 @@ export default function WebPage() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleUndo, handleRedo]);
+  }, [handleUndo, handleRedo, fullScreen]);
 
   const activePage: WebPage = useMemo(
     () =>
@@ -389,48 +398,68 @@ export default function WebPage() {
   return (
     <div
       id="gleedwave-web-workspace"
-      className={`web-ws ${theme}`}
+      className={`web-ws ${theme} ${fullScreen ? 'is-fullscreen' : ''}`}
       data-theme={theme}
     >
-      <WebTopBar
-        projectTitle={project.projectTitle}
-        onChangeTitle={(title) =>
-          commitProject((p) => ({ ...p, projectTitle: title }), false)
-        }
-        breakpoint={breakpoint}
-        onChangeBreakpoint={setBreakpoint}
-        zoom={zoom}
-        onChangeZoom={setZoom}
-        canUndo={past.length > 0}
-        canRedo={future.length > 0}
-        onUndo={handleUndo}
-        onRedo={handleRedo}
-        codeViewOpen={codeViewOpen}
-        onToggleCodeView={() => setCodeViewOpen((v) => !v)}
-        onOpenShare={() => setPublishModal('share')}
-        onOpenPublish={() => setPublishModal('publish')}
-        onOpenProjectFile={handleOpenProjectFile}
-        theme={theme}
-        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-        saveStatus={saveStatus}
-        onToggleMobileInspector={() => {
-          setMobileInspectorOpen((v) => !v);
-          setDrawerOpen(false);
-        }}
-      />
+      {!fullScreen && (
+        <WebTopBar
+          projectTitle={project.projectTitle}
+          onChangeTitle={(title) =>
+            commitProject((p) => ({ ...p, projectTitle: title }), false)
+          }
+          breakpoint={breakpoint}
+          onChangeBreakpoint={setBreakpoint}
+          zoom={zoom}
+          onChangeZoom={setZoom}
+          canUndo={past.length > 0}
+          canRedo={future.length > 0}
+          onUndo={handleUndo}
+          onRedo={handleRedo}
+          codeViewOpen={codeViewOpen}
+          onToggleCodeView={() => setCodeViewOpen((v) => !v)}
+          fullScreen={fullScreen}
+          onToggleFullScreen={() => setFullScreen((v) => !v)}
+          onOpenShare={() => setPublishModal('share')}
+          onOpenPublish={() => setPublishModal('publish')}
+          onOpenProjectFile={handleOpenProjectFile}
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+          saveStatus={saveStatus}
+          onToggleMobileInspector={() => {
+            setMobileInspectorOpen((v) => !v);
+            setDrawerOpen(false);
+          }}
+        />
+      )}
+
+      {fullScreen && (
+        <button
+          id="web-exit-fullscreen-pill"
+          type="button"
+          className="web-exit-fullscreen-pill"
+          onClick={() => setFullScreen(false)}
+          aria-label="Exit full screen preview"
+        >
+          <span>Exit Full Screen</span>
+          <kbd>Esc</kbd>
+        </button>
+      )}
 
       <div className="web-main-shell">
-        <WebLeftRail
-          activeTab={railTab}
-          drawerOpen={drawerOpen}
-          onSelectTab={handleSelectRailTab}
-          onOpenShortcuts={() =>
-            showToast('Shortcuts: Double-click canvas text to edit · Ctrl+Z Undo · Ctrl+Y Redo')
-          }
-          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-        />
+        {!fullScreen && (
+          <WebLeftRail
+            activeTab={railTab}
+            drawerOpen={drawerOpen}
+            onSelectTab={handleSelectRailTab}
+            onOpenShortcuts={() =>
+              showToast('Shortcuts: F Full Screen · Double-click text to edit · Ctrl+Z Undo')
+            }
+            onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+          />
+        )}
 
-        <WebLeftDrawer
+        {!fullScreen && (
+          <WebLeftDrawer
           open={drawerOpen}
           activeTab={railTab}
           onClose={() => setDrawerOpen(false)}
@@ -576,13 +605,15 @@ export default function WebPage() {
             void handleRunAi('generate', prompt);
           }}
         />
+        )}
 
         <WebCanvasStage
           siteDomain={project.siteDomain}
           siteTheme={project.siteTheme}
           page={activePage}
           breakpoint={breakpoint}
-          zoom={zoom}
+          zoom={fullScreen ? '100' : zoom}
+          fullScreen={fullScreen}
           selectedSectionId={selectedSection?.id ?? null}
           onSelectSection={(id, el?: WebTextTarget) =>
             commitProject(
@@ -611,21 +642,23 @@ export default function WebPage() {
           customCss={project.customCss}
         />
 
-        <WebInspectorPanel
-          section={selectedSection}
-          selectedElement={project.selectedElement}
-          onSelectElement={(el) =>
-            commitProject((p) => ({ ...p, selectedElement: el }), false)
-          }
-          onUpdateSection={(updater) => {
-            if (!selectedSection) return;
-            updateActivePageSections((secs) =>
-              secs.map((s) => (s.id === selectedSection.id ? updater(s) : s)),
-            );
-          }}
-          mobileOpen={mobileInspectorOpen}
-          onCloseMobile={() => setMobileInspectorOpen(false)}
-        />
+        {!fullScreen && (
+          <WebInspectorPanel
+            section={selectedSection}
+            selectedElement={project.selectedElement}
+            onSelectElement={(el) =>
+              commitProject((p) => ({ ...p, selectedElement: el }), false)
+            }
+            onUpdateSection={(updater) => {
+              if (!selectedSection) return;
+              updateActivePageSections((secs) =>
+                secs.map((s) => (s.id === selectedSection.id ? updater(s) : s)),
+              );
+            }}
+            mobileOpen={mobileInspectorOpen}
+            onCloseMobile={() => setMobileInspectorOpen(false)}
+          />
+        )}
       </div>
 
       <WebCodeViewModal

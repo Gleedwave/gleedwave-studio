@@ -74,8 +74,8 @@ export function App() {
             </Suspense>
           }
         />
+        <Route index element={<StudioHome />} />
         <Route element={<StudioLayout />}>
-          <Route index element={<StudioHome />} />
           <Route
             path="brain"
             element={

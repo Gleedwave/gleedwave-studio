@@ -6,6 +6,8 @@ import {
   FolderOpen,
   Home,
   LayoutGrid,
+  Maximize2,
+  Minimize2,
   Monitor,
   Moon,
   Redo2,
@@ -36,6 +38,8 @@ interface WebTopBarProps {
   onRedo: () => void;
   codeViewOpen: boolean;
   onToggleCodeView: () => void;
+  fullScreen: boolean;
+  onToggleFullScreen: () => void;
   onOpenShare: () => void;
   onOpenPublish: () => void;
   onOpenProjectFile: (file: File) => void;
@@ -58,6 +62,8 @@ export function WebTopBar({
   onRedo,
   codeViewOpen,
   onToggleCodeView,
+  fullScreen,
+  onToggleFullScreen,
   onOpenShare,
   onOpenPublish,
   onOpenProjectFile,
@@ -126,12 +132,13 @@ export function WebTopBar({
           <button
             id="web-home-btn"
             type="button"
-            className="web-icon-btn"
-            aria-label="Back to Studio Home"
+            className="web-top-btn web-home-pill"
+            aria-label="Studio Home"
             title="Studio Home (/)"
             onClick={() => navigate('/')}
           >
             <Home size={14} />
+            <span className="web-hide-sm">Studio Home</span>
           </button>
 
           {suiteOpen && (
@@ -271,6 +278,19 @@ export function WebTopBar({
           <option value="100">100%</option>
           <option value="fit">Fit</option>
         </select>
+
+        <button
+          id="web-fullscreen-btn"
+          type="button"
+          className={`web-top-btn ${fullScreen ? 'active' : ''}`}
+          title="Full Screen Preview (F)"
+          aria-label="Full Screen Preview"
+          aria-pressed={fullScreen}
+          onClick={onToggleFullScreen}
+        >
+          {fullScreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+          <span className="web-hide-sm">Full Screen</span>
+        </button>
       </div>
 
       {/* Right: Undo/Redo, Code View, Share, Publish, Theme */}

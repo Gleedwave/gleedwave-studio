@@ -1,23 +1,19 @@
 export type WebTemplateCategory =
   | 'SaaS'
-  | 'Agency'
+  | 'Dashboard'
   | 'Portfolio'
   | 'E-Commerce'
-  | 'Fintech'
-  | 'Restaurant'
-  | 'Blog'
-  | 'Event';
+  | 'Docs'
+  | 'Waitlist';
 
 export const WEB_TEMPLATE_CATEGORIES: readonly ('All' | WebTemplateCategory)[] = [
   'All',
   'SaaS',
-  'Agency',
+  'Dashboard',
   'Portfolio',
   'E-Commerce',
-  'Fintech',
-  'Restaurant',
-  'Blog',
-  'Event',
+  'Docs',
+  'Waitlist',
 ] as const;
 
 export type WebSectionKind =
@@ -117,7 +113,7 @@ export interface WebSectionContent {
   ctaPrimary?: string;
   ctaSecondary?: string;
   imageUrl?: string;
-  heroStyle?: 'dashboard' | 'split' | 'editorial' | 'media' | 'centered';
+  heroStyle?: 'dashboard' | 'split' | 'editorial' | 'media' | 'centered' | 'docs' | 'commerce' | 'waitlist';
   items?: WebSectionItem[];
   stats?: Array<{ value: string; label: string }>;
   logos?: string[];
