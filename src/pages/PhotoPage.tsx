@@ -67,6 +67,7 @@ import {
   type LibraryViewMode,
   type LocalMaskAdjustments,
   type LocalMaskKind,
+  type ObjectRemovalMode,
   type PhotoAlbum,
   type PhotoDocumentSnapshot,
   type PhotoFlag,
@@ -82,6 +83,7 @@ import {
   type ShapeLayer,
   type SkinSmoothConfig,
   type SkyLayerConfig,
+  type SmartSelectPoint,
   type TextLayer,
 } from '../components/photo/types';
 import { PHOTO_TEMPLATES, createDefaultPhotoLayers } from '../components/photo/templates';
@@ -114,6 +116,8 @@ import {
 } from '../components/photo/colorEngine';
 import { loadHtmlImage } from '../components/photo/renderPipeline';
 import {
+  applyMaskObjectRemoval,
+  buildSmartSelectOverlayCanvas,
   deleteMagicWandSelection,
   ensureDocumentFontsLoaded,
   selectionToMaskDataUrl,
@@ -513,6 +517,68 @@ export default function PhotoPage() {
   const [bgRemovalStatus, setBgRemovalStatus] = useState<string | null>(null);
   const [skyReplaceStatus, setSkyReplaceStatus] = useState<string | null>(null);
   const [activeAiBackend, setActiveAiBackend] = useState<string | null>(null);
+  const [objectRemovalMode, setObjectRemovalMode] = useState<ObjectRemovalMode>('brush');
+  const [objectRemovalStatus, setObjectRemovalStatus] = useState<string | null>(null);
+  const [smartSelectMaskCanvas, setSmartSelectMaskCanvas] = useState<HTMLCanvasElement | null>(null);
+  const [smartSelectOverlayCanvas, setSmartSelectOverlayCanvas] = useState<HTMLCanvasElement | null>(null);
+  const [smartSelectPoints, setSmartSelectPoints] = useState<SmartSelectPoint[]>([]);
+  const [smartSelectLayerId, setSmartSelectLayerId] = useState<string | null>(null);
+  const [smartSelectBusy, setSmartSelectBusy] = useState(false);
+
+  const [samSessionState] = useState(() => ({
+    loaded: false,
+    mod: null as typeof import('../photo/samWebClient') | null,
+    loadPromise: null as Promise<typeof import('../photo/samWebClient')> | null,
+  }));
+  const [lamaSessionState] = useState(() => ({
+    loaded: false,
+    mod: null as typeof import('../features/photo/lamaWebClient') | null,
+    loadPromise: null as Promise<typeof import('../features/photo/lamaWebClient')> | null,
+  }));
+  const samAbortRef = useRef<AbortController | null>(null);
+  const lamaAbortRef = useRef<AbortController | null>(null);
+  const smartSelectSourceCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const loadSamClient = useCallback(async () => {
+    if (samSessionState.mod) return samSessionState.mod;
+    if (!samSessionState.loadPromise) {
+      samSessionState.loaded = true;
+      samSessionState.loadPromise = import('../photo/samWebClient').then((mod) => {
+        samSessionState.mod = mod;
+        return mod;
+      });
+    }
+    return samSessionState.loadPromise;
+  }, [samSessionState]);
+
+  const loadLamaClient = useCallback(async () => {
+    if (lamaSessionState.mod) return lamaSessionState.mod;
+    if (!lamaSessionState.loadPromise) {
+      lamaSessionState.loaded = true;
+      lamaSessionState.loadPromise = import('../features/photo/lamaWebClient').then((mod) => {
+        lamaSessionState.mod = mod;
+        return mod;
+      });
+    }
+    return lamaSessionState.loadPromise;
+  }, [lamaSessionState]);
+
+  useEffect(() => {
+    return () => {
+      samAbortRef.current?.abort();
+      lamaAbortRef.current?.abort();
+      if (samSessionState.mod) {
+        samSessionState.mod.disposeSamWorker();
+      } else if (samSessionState.loaded && samSessionState.loadPromise) {
+        void samSessionState.loadPromise.then((mod) => mod.disposeSamWorker());
+      }
+      if (lamaSessionState.mod) {
+        lamaSessionState.mod.disposeLamaWorker();
+      } else if (lamaSessionState.loaded && lamaSessionState.loadPromise) {
+        void lamaSessionState.loadPromise.then((mod) => mod.disposeLamaWorker());
+      }
+    };
+  }, [samSessionState, lamaSessionState]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -1028,6 +1094,247 @@ export default function PhotoPage() {
     },
     [magicSelection, targetImageLayer, handleUpdateLayer, showToast],
   );
+
+  const handleClearSmartSelect = useCallback(() => {
+    samAbortRef.current?.abort();
+    samAbortRef.current = null;
+    samSessionState.mod?.cancelPendingSamRequests();
+    smartSelectSourceCanvasRef.current = null;
+    setSmartSelectMaskCanvas(null);
+    setSmartSelectOverlayCanvas(null);
+    setSmartSelectPoints([]);
+    setSmartSelectLayerId(null);
+    setSmartSelectBusy(false);
+    setObjectRemovalStatus(null);
+  }, [samSessionState]);
+
+  // Cancel pending SAM work & clear worker image embedding cache when switching photos/layers
+  useEffect(() => {
+    if (!samSessionState.loaded) return;
+    samAbortRef.current?.abort();
+    samAbortRef.current = null;
+    smartSelectSourceCanvasRef.current = null;
+    samSessionState.mod?.cancelPendingSamRequests();
+    void samSessionState.mod?.clearSamImageCache();
+  }, [activePhotoId, targetImageLayer?.id, targetImageLayer?.src, samSessionState]);
+
+  const handleChangeObjectRemovalMode = useCallback(
+    (mode: ObjectRemovalMode) => {
+      setObjectRemovalMode(mode);
+      if (mode !== 'click') {
+        handleClearSmartSelect();
+        return;
+      }
+      // Lazily warm up SlimSAM only when user explicitly selects Click mode
+      const controller = new AbortController();
+      samAbortRef.current?.abort();
+      samAbortRef.current = controller;
+      setObjectRemovalStatus('Preparing smart select (one-time)...');
+      void loadSamClient()
+        .then((sam) =>
+          sam.warmupSam(
+            (p) => {
+              if (!controller.signal.aborted) {
+                setObjectRemovalStatus(p.message);
+              }
+            },
+            controller.signal,
+          ),
+        )
+        .then((res) => {
+          if (!controller.signal.aborted) {
+            setActiveAiBackend(`SlimSAM · ${res.backend.toUpperCase()}`);
+            setObjectRemovalStatus(null);
+          }
+        })
+        .catch((err) => {
+          if (err instanceof Error && err.name === 'AbortError') return;
+          setObjectRemovalStatus(null);
+        });
+    },
+    [handleClearSmartSelect, loadSamClient],
+  );
+
+  const handleRunObjectRemoval = useCallback(
+    async (
+      layerId: string,
+      sourceCanvas: HTMLCanvasElement,
+      maskCanvas: HTMLCanvasElement,
+    ) => {
+      lamaAbortRef.current?.abort();
+      const controller = new AbortController();
+      lamaAbortRef.current = controller;
+
+      try {
+        setSmartSelectBusy(true);
+        setObjectRemovalStatus(
+          lamaSessionState.loaded
+            ? 'Removing object...'
+            : 'Preparing AI Remove (one-time)...',
+        );
+
+        let resultCanvas: HTMLCanvasElement;
+        try {
+          const lama = await loadLamaClient();
+          if (controller.signal.aborted) return;
+
+          const lamaResult = await lama.inpaintWithLama(
+            sourceCanvas,
+            maskCanvas,
+            (p) => {
+              if (controller.signal.aborted) return;
+              setObjectRemovalStatus(p.message);
+              if (p.backend) {
+                setActiveAiBackend(`LaMa · ${p.backend.toUpperCase()}`);
+              }
+            },
+            { signal: controller.signal },
+          );
+          if (controller.signal.aborted) return;
+
+          resultCanvas = lamaResult.canvas;
+          setActiveAiBackend(`LaMa · ${lamaResult.backend.toUpperCase()}`);
+        } catch (lamaErr) {
+          if (lamaErr instanceof Error && lamaErr.name === 'AbortError') return;
+          console.warn('LaMa ONNX inpaint failed, falling back to local patch removal:', lamaErr);
+          setObjectRemovalStatus('Removing object...');
+          resultCanvas = applyMaskObjectRemoval(sourceCanvas, maskCanvas);
+        }
+
+        const dataUrl = resultCanvas.toDataURL('image/png');
+        handleUpdateLayer(layerId, { src: dataUrl }, true);
+        smartSelectSourceCanvasRef.current = null;
+        setSmartSelectMaskCanvas(null);
+        setSmartSelectOverlayCanvas(null);
+        setSmartSelectPoints([]);
+        setSmartSelectLayerId(null);
+        void samSessionState.mod?.clearSamImageCache();
+        showToast('Object removed.');
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+        console.error('Object removal failed:', err);
+        showToast(err instanceof Error ? err.message : 'Object removal failed.');
+      } finally {
+        if (!controller.signal.aborted) {
+          setSmartSelectBusy(false);
+          setObjectRemovalStatus(null);
+        }
+      }
+    },
+    [handleUpdateLayer, lamaSessionState, loadLamaClient, samSessionState, showToast],
+  );
+
+  const handleSmartSelectClick = useCallback(
+    async (
+      layerId: string,
+      sourceCanvas: HTMLCanvasElement,
+      normalizedX: number,
+      normalizedY: number,
+      isNegative: boolean,
+    ) => {
+      samAbortRef.current?.abort();
+      const controller = new AbortController();
+      samAbortRef.current = controller;
+
+      const nextPoint: SmartSelectPoint = {
+        x: normalizedX,
+        y: normalizedY,
+        label: isNegative ? 0 : 1,
+      };
+      const nextPoints =
+        smartSelectLayerId === layerId ? [...smartSelectPoints, nextPoint] : [nextPoint];
+
+      smartSelectSourceCanvasRef.current = sourceCanvas;
+      setSmartSelectLayerId(layerId);
+      setSmartSelectPoints(nextPoints);
+      setSmartSelectBusy(true);
+      setObjectRemovalStatus(
+        samSessionState.loaded
+          ? 'Detecting object...'
+          : 'Preparing smart select (one-time)...',
+      );
+
+      try {
+        const sam = await loadSamClient();
+        if (controller.signal.aborted) return;
+
+        const layer = state.layers.find(
+          (l): l is ImageLayer => l.id === layerId && l.kind === 'image',
+        );
+        const srcSig = layer?.src
+          ? `${layer.src.length}:${layer.src.slice(0, 48)}:${layer.src.slice(-48)}`
+          : 'canvas';
+        const imageKey = `${layerId}:${srcSig}`;
+
+        const onProgress = (p: { message: string; backend?: 'webgpu' | 'wasm' }) => {
+          if (controller.signal.aborted) return;
+          setObjectRemovalStatus(p.message);
+          if (p.backend) {
+            setActiveAiBackend(`SlimSAM · ${p.backend.toUpperCase()}`);
+          }
+        };
+
+        await sam.encodeImage(sourceCanvas, imageKey, onProgress, {
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+
+        const maskCanvas = await sam.segmentAtPoints(nextPoints, onProgress, {
+          imageKey,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+
+        const overlayCanvas = buildSmartSelectOverlayCanvas(maskCanvas);
+        setSmartSelectMaskCanvas(maskCanvas);
+        setSmartSelectOverlayCanvas(overlayCanvas);
+        setObjectRemovalStatus(null);
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+        console.error('Smart select failed:', err);
+        setObjectRemovalStatus(null);
+        showToast(err instanceof Error ? err.message : 'Smart select failed.');
+      } finally {
+        if (!controller.signal.aborted) {
+          setSmartSelectBusy(false);
+        }
+      }
+    },
+    [
+      loadSamClient,
+      samSessionState,
+      showToast,
+      smartSelectLayerId,
+      smartSelectPoints,
+      state.layers,
+    ],
+  );
+
+  const handleConfirmSmartSelectRemoval = useCallback(async () => {
+    if (!smartSelectLayerId || !smartSelectMaskCanvas || smartSelectBusy) return;
+    let sourceCanvas = smartSelectSourceCanvasRef.current;
+    if (!sourceCanvas) {
+      const layer = state.layers.find(
+        (l): l is ImageLayer => l.id === smartSelectLayerId && l.kind === 'image',
+      );
+      if (!layer) return;
+      const img = await loadHtmlImage(layer.src);
+      const c = document.createElement('canvas');
+      c.width = img.naturalWidth || img.width || layer.naturalWidth || 1;
+      c.height = img.naturalHeight || img.height || layer.naturalHeight || 1;
+      const ctx = c.getContext('2d');
+      if (!ctx) return;
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+      sourceCanvas = c;
+    }
+    await handleRunObjectRemoval(smartSelectLayerId, sourceCanvas, smartSelectMaskCanvas);
+  }, [
+    handleRunObjectRemoval,
+    smartSelectBusy,
+    smartSelectLayerId,
+    smartSelectMaskCanvas,
+    state.layers,
+  ]);
 
   const handleRemoveBackground = useCallback(async () => {
     if (!targetImageLayer) return;
@@ -3086,6 +3393,16 @@ export default function PhotoPage() {
       snapEnabled={state.snapEnabled}
       showGrid={state.showGrid}
       activeTool={activeTool}
+      objectRemovalMode={objectRemovalMode}
+      smartSelectOverlayCanvas={smartSelectOverlayCanvas}
+      smartSelectPoints={smartSelectPoints}
+      smartSelectLayerId={smartSelectLayerId}
+      smartSelectBusy={smartSelectBusy}
+      onSmartSelectClick={(layerId, sourceCanvas, nx, ny, isNeg) =>
+        void handleSmartSelectClick(layerId, sourceCanvas, nx, ny, isNeg)
+      }
+      onClearSmartSelect={handleClearSmartSelect}
+      onConfirmSmartSelectRemoval={() => void handleConfirmSmartSelectRemoval()}
       brushSettings={brushSettings}
       cloneSourcePickMode={cloneSourcePickMode}
       onCloneSourcePicked={() => {
@@ -3209,6 +3526,15 @@ export default function PhotoPage() {
           cropAspect={cropAspect}
           straightenDeg={straightenDeg}
           activeTool={activeTool}
+          objectRemovalMode={objectRemovalMode}
+          onChangeObjectRemovalMode={handleChangeObjectRemovalMode}
+          objectRemovalStatus={objectRemovalStatus}
+          hasSmartSelectMask={Boolean(
+            smartSelectMaskCanvas && smartSelectLayerId === targetImageLayer?.id,
+          )}
+          smartSelectBusy={smartSelectBusy}
+          onClearSmartSelect={handleClearSmartSelect}
+          onConfirmSmartSelectRemoval={() => void handleConfirmSmartSelectRemoval()}
           brushSettings={brushSettings}
           cloneSourcePickMode={cloneSourcePickMode}
           bgRemovalStatus={bgRemovalStatus}
@@ -3354,7 +3680,17 @@ export default function PhotoPage() {
           onSelectTool={(tool) => {
             setActiveTool(tool);
             if (tool !== 'magic-wand') setMagicSelection(null);
+            if (tool !== 'spot-heal') handleClearSmartSelect();
           }}
+          objectRemovalMode={objectRemovalMode}
+          onChangeObjectRemovalMode={handleChangeObjectRemovalMode}
+          objectRemovalStatus={objectRemovalStatus}
+          hasSmartSelectMask={Boolean(
+            smartSelectMaskCanvas && smartSelectLayerId === targetImageLayer?.id,
+          )}
+          smartSelectBusy={smartSelectBusy}
+          onClearSmartSelect={handleClearSmartSelect}
+          onConfirmSmartSelectRemoval={() => void handleConfirmSmartSelectRemoval()}
           brushSettings={brushSettings}
           onUpdateBrushSettings={(patch) =>
             setBrushSettings((prev) => ({ ...prev, ...patch }))

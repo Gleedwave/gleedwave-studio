@@ -49,11 +49,13 @@ import {
   type DocumentBorderConfig,
   type ExportMime,
   type ImageLayer,
+  type ObjectRemovalMode,
   type PhotoLayer,
   type PhotoLocalMask,
   type RetouchBrushSettings,
   type RetouchTool,
   type ShapeLayer,
+  type SmartSelectPoint,
   type SnapGuide,
   type TextLayer,
 } from './types';
@@ -110,6 +112,20 @@ interface KonvaStageProps {
   snapEnabled: boolean;
   showGrid: boolean;
   activeTool: RetouchTool;
+  objectRemovalMode?: ObjectRemovalMode;
+  smartSelectOverlayCanvas?: HTMLCanvasElement | null;
+  smartSelectPoints?: readonly SmartSelectPoint[];
+  smartSelectLayerId?: string | null;
+  smartSelectBusy?: boolean;
+  onSmartSelectClick?: (
+    layerId: string,
+    sourceCanvas: HTMLCanvasElement,
+    normalizedX: number,
+    normalizedY: number,
+    isNegative: boolean,
+  ) => void;
+  onClearSmartSelect?: () => void;
+  onConfirmSmartSelectRemoval?: () => void;
   brushSettings: RetouchBrushSettings;
   cloneSourcePickMode: boolean;
   onCloneSourcePicked: () => void;
@@ -639,6 +655,14 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
     snapEnabled,
     showGrid,
     activeTool,
+    objectRemovalMode = 'brush',
+    smartSelectOverlayCanvas = null,
+    smartSelectPoints = [],
+    smartSelectLayerId = null,
+    smartSelectBusy = false,
+    onSmartSelectClick,
+    onClearSmartSelect,
+    onConfirmSmartSelectRemoval,
     brushSettings,
     cloneSourcePickMode,
     onCloneSourcePicked,
@@ -1280,6 +1304,13 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
         return;
       }
 
+      if (activeTool === 'spot-heal' && objectRemovalMode === 'click') {
+        const nx = Math.max(0, Math.min(1, pt.x / Math.max(1, workCanvas.width)));
+        const ny = Math.max(0, Math.min(1, pt.y / Math.max(1, workCanvas.height)));
+        onSmartSelectClick?.(targetImageLayer.id, workCanvas, nx, ny, altKey);
+        return;
+      }
+
       retouchCanvasRef.current = workCanvas;
       retouchLayerIdRef.current = targetImageLayer.id;
       retouchLastPtRef.current = pt;
@@ -1317,6 +1348,8 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
       targetImageLayer,
       clientToLayerPixel,
       activeTool,
+      objectRemovalMode,
+      onSmartSelectClick,
       cloneSourcePickMode,
       onCloneSourcePicked,
       brushSettings,
@@ -1780,6 +1813,47 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
   const hasBorder = Boolean(border && border.style !== 'none' && border.width > 0);
   const borderPad = border?.padding ?? 0;
 
+  // Smart Select keyboard shortcuts: Enter to run Remove, Escape to clear mask
+  const showSmartSelectActions = Boolean(
+    activeTool === 'spot-heal' &&
+      objectRemovalMode === 'click' &&
+      smartSelectOverlayCanvas &&
+      targetImageLayer &&
+      smartSelectLayerId === targetImageLayer.id &&
+      !cropRect,
+  );
+
+  useEffect(() => {
+    if (!showSmartSelectActions) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === 'Enter' && !smartSelectBusy) {
+        e.preventDefault();
+        e.stopPropagation();
+        onConfirmSmartSelectRemoval?.();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClearSmartSelect?.();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [
+    showSmartSelectActions,
+    smartSelectBusy,
+    onConfirmSmartSelectRemoval,
+    onClearSmartSelect,
+  ]);
+
   return (
     <div
       ref={containerRef}
@@ -2018,6 +2092,37 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
             />
           )}
 
+          {/* Smart Select (SlimSAM) Translucent Mask Preview & Click Prompt Markers */}
+          {smartSelectOverlayCanvas &&
+            targetImageLayer &&
+            smartSelectLayerId === targetImageLayer.id && (
+              <>
+                <KonvaImage
+                  image={smartSelectOverlayCanvas}
+                  x={targetImageLayer.x}
+                  y={targetImageLayer.y}
+                  width={targetImageLayer.width}
+                  height={targetImageLayer.height}
+                />
+                {smartSelectPoints.map((pt, idx) => {
+                  const px = targetImageLayer.x + pt.x * targetImageLayer.width;
+                  const py = targetImageLayer.y + pt.y * targetImageLayer.height;
+                  const r = 5 / zoom;
+                  return (
+                    <KonvaCircle
+                      key={`sam-pt-${idx}`}
+                      x={px}
+                      y={py}
+                      radius={r}
+                      fill={pt.label === 0 ? '#f43f5e' : '#10b981'}
+                      stroke="#ffffff"
+                      strokeWidth={1.75 / zoom}
+                    />
+                  );
+                })}
+              </>
+            )}
+
           {/* Clone Stamp Source Crosshair */}
           {activeTool === 'clone-stamp' && cloneSource && targetImageLayer && (() => {
             const sx =
@@ -2059,6 +2164,76 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
           })}
         </KonvaLayer>
       </Stage>
+
+      {/* Compact Smart Select quick Clear / Remove bar */}
+      {showSmartSelectActions && (
+        <div
+          role="toolbar"
+          aria-label="Smart Select Actions"
+          onPointerDown={(e) => e.stopPropagation()}
+          style={{
+            position: 'absolute',
+            left: '50%',
+            bottom: mobileMode ? 14 : 20,
+            transform: 'translateX(-50%)',
+            zIndex: 35,
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 6,
+            padding: '5px 8px',
+            borderRadius: 999,
+            background: 'rgba(18, 20, 26, 0.9)',
+            border: '1px solid rgba(255, 255, 255, 0.14)',
+            backdropFilter: 'blur(10px)',
+            boxShadow: '0 8px 24px rgba(0, 0, 0, 0.4)',
+          }}
+        >
+          <button
+            type="button"
+            disabled={smartSelectBusy}
+            onClick={onClearSmartSelect}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+              padding: '4px 10px',
+              borderRadius: 999,
+              border: '1px solid rgba(255, 255, 255, 0.16)',
+              background: 'rgba(255, 255, 255, 0.08)',
+              color: '#f4f4f5',
+              fontSize: 12,
+              fontWeight: 500,
+              cursor: smartSelectBusy ? 'not-allowed' : 'pointer',
+            }}
+            title="Clear selection (Esc)"
+          >
+            <X size={13} />
+            <span>Clear</span>
+          </button>
+          <button
+            type="button"
+            disabled={smartSelectBusy}
+            onClick={onConfirmSmartSelectRemoval}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+              padding: '4px 12px',
+              borderRadius: 999,
+              border: 'none',
+              background: '#f43f5e',
+              color: '#ffffff',
+              fontSize: 12,
+              fontWeight: 600,
+              cursor: smartSelectBusy ? 'not-allowed' : 'pointer',
+            }}
+            title="Remove selected object (Enter)"
+          >
+            <Check size={13} />
+            <span>Remove</span>
+          </button>
+        </div>
+      )}
 
       {/* Interactive On-Canvas Local Mask Overlay (Red Rubylith + Draggable Pins) */}
       {activeLocalMask && showMaskOverlay && targetImageLayer && onUpdateLocalMask && !cropRect && (

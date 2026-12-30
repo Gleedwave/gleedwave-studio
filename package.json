@@ -27,6 +27,7 @@
     "@fontsource/jetbrains-mono": "^6.0.0",
     "@fontsource/playfair-display": "^6.0.0",
     "@fontsource/space-grotesk": "^6.0.0",
+    "@huggingface/transformers": "^4.4.0",
     "@imgly/background-removal": "^1.7.0",
     "fflate": "^0.8.4",
     "konva": "^10.14.0",

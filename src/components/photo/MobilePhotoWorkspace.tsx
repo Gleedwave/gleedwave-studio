@@ -30,6 +30,7 @@ import {
   Layers,
   Moon,
   MoreHorizontal,
+  MousePointerClick,
   Palette,
   RotateCcw,
   RotateCw,
@@ -66,6 +67,7 @@ import {
   type LayerMaskData,
   type LocalMaskAdjustments,
   type LocalMaskKind,
+  type ObjectRemovalMode,
   type PhotoLayer,
   type PhotoLocalMask,
   type RetouchBrushSettings,
@@ -247,6 +249,13 @@ export interface MobilePhotoWorkspaceProps {
   onApplyStraighten: () => void;
   onUpdateSkew: (skewX: number, skewY: number) => void;
   onSelectTool: (tool: RetouchTool) => void;
+  objectRemovalMode?: ObjectRemovalMode;
+  onChangeObjectRemovalMode?: (mode: ObjectRemovalMode) => void;
+  objectRemovalStatus?: string | null;
+  hasSmartSelectMask?: boolean;
+  smartSelectBusy?: boolean;
+  onClearSmartSelect?: () => void;
+  onConfirmSmartSelectRemoval?: () => void;
   onUpdateBrushSettings: (patch: Partial<RetouchBrushSettings>) => void;
   onRequestCloneSourcePick: () => void;
   onUpdateSkinSmooth: (patch: Partial<SkinSmoothConfig>, recordHistory?: boolean) => void;
@@ -336,6 +345,13 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
     onApplyStraighten,
     onUpdateSkew,
     onSelectTool,
+    objectRemovalMode = 'brush',
+    onChangeObjectRemovalMode,
+    objectRemovalStatus = null,
+    hasSmartSelectMask = false,
+    smartSelectBusy = false,
+    onClearSmartSelect,
+    onConfirmSmartSelectRemoval,
     onUpdateBrushSettings,
     onRequestCloneSourcePick,
     onUpdateSkinSmooth,
@@ -1158,18 +1174,51 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
               }
               onCommitEdit={onCommitEdit}
             />
+          ) : retouchSub === 'heal' && objectRemovalMode === 'click' ? (
+            <div
+              className="lr-m-status-row"
+              role="status"
+              aria-live="polite"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                padding: '4px 12px 2px',
+                fontSize: 11,
+                opacity: 0.9,
+              }}
+            >
+              <span>
+                {objectRemovalStatus ||
+                  (hasSmartSelectMask
+                    ? 'Tap again to refine or tap Remove'
+                    : 'Tap an object or person to select')}
+              </span>
+            </div>
           ) : (
-            <MobilePhotoSlider
-              id="photo-mobile-slider-brush-size"
-              label="Brush Size"
-              value={brushSettings.size}
-              min={4}
-              max={160}
-              step={1}
-              defaultValue={28}
-              formatValue={(v) => `${Math.round(v)}px`}
-              onChange={(v) => onUpdateBrushSettings({ size: v })}
-            />
+            <>
+              <MobilePhotoSlider
+                id="photo-mobile-slider-brush-size"
+                label="Brush Size"
+                value={brushSettings.size}
+                min={4}
+                max={160}
+                step={1}
+                defaultValue={28}
+                formatValue={(v) => `${Math.round(v)}px`}
+                onChange={(v) => onUpdateBrushSettings({ size: v })}
+              />
+              {objectRemovalStatus && retouchSub === 'heal' && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  style={{ padding: '0 12px 2px', fontSize: 11, opacity: 0.85 }}
+                >
+                  {objectRemovalStatus}
+                </div>
+              )}
+            </>
           )}
 
           <div className="lr-m-chip-scroll">
@@ -1241,6 +1290,54 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
               <Wand2 size={12} />
               <span>Heal</span>
             </button>
+            {retouchSub === 'heal' && onChangeObjectRemovalMode && (
+              <>
+                <button
+                  type="button"
+                  className={`lr-m-sub-chip is-toggle ${objectRemovalMode === 'brush' ? 'active' : ''}`}
+                  onClick={() => {
+                    onSelectTool('spot-heal');
+                    onChangeObjectRemovalMode('brush');
+                  }}
+                >
+                  <Brush size={11} />
+                  <span>Brush</span>
+                </button>
+                <button
+                  type="button"
+                  className={`lr-m-sub-chip is-toggle ${objectRemovalMode === 'click' ? 'active' : ''}`}
+                  onClick={() => {
+                    onSelectTool('spot-heal');
+                    onChangeObjectRemovalMode('click');
+                  }}
+                >
+                  <MousePointerClick size={11} />
+                  <span>Click</span>
+                </button>
+                {objectRemovalMode === 'click' && hasSmartSelectMask && (
+                  <>
+                    <button
+                      type="button"
+                      className="lr-m-sub-chip active"
+                      disabled={smartSelectBusy}
+                      onClick={onConfirmSmartSelectRemoval}
+                    >
+                      <Check size={11} />
+                      <span>Remove</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="lr-m-sub-chip"
+                      disabled={smartSelectBusy}
+                      onClick={onClearSmartSelect}
+                    >
+                      <X size={11} />
+                      <span>Clear</span>
+                    </button>
+                  </>
+                )}
+              </>
+            )}
             <button
               id="photo-mobile-retouch-clone"
               type="button"

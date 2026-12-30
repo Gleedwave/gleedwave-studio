@@ -22,6 +22,7 @@ wasm-engines/*/dist
 .env
 .env.*
 !.env.example
+!.env.production
 
 # Editor directories and files
 .vscode/*

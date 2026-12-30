@@ -29,6 +29,14 @@ export type RetouchTool =
   | 'layer-mask-eraser'
   | 'skin-smooth-brush';
 
+export type ObjectRemovalMode = 'brush' | 'click';
+
+export interface SmartSelectPoint {
+  x: number;
+  y: number;
+  label: 1 | 0;
+}
+
 export interface RetouchBrushSettings {
   size: number; // 2..200 px
   hardness: number; // 0..100 %

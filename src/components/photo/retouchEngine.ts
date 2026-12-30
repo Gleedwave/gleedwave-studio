@@ -719,3 +719,231 @@ export function applySkinSmoothing(
   return out;
 }
 
+/**
+ * Converts a white-alpha segmentation mask canvas into a crisp translucent
+ * red/rose overlay with an edge contour for visual confirmation on the stage.
+ */
+export function buildSmartSelectOverlayCanvas(
+  maskCanvas: HTMLCanvasElement,
+): HTMLCanvasElement {
+  const width = Math.max(1, maskCanvas.width);
+  const height = Math.max(1, maskCanvas.height);
+  const out = document.createElement('canvas');
+  out.width = width;
+  out.height = height;
+  const srcCtx = maskCanvas.getContext('2d', { willReadFrequently: true });
+  const outCtx = out.getContext('2d');
+  if (!srcCtx || !outCtx) return out;
+
+  const srcData = srcCtx.getImageData(0, 0, width, height).data;
+  const dstImg = outCtx.createImageData(width, height);
+  const dst = dstImg.data;
+
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const p = y * width + x;
+      const a = srcData[p * 4 + 3];
+      if (a <= 16) continue;
+
+      const isEdge =
+        x === 0 ||
+        y === 0 ||
+        x === width - 1 ||
+        y === height - 1 ||
+        srcData[(p - 1) * 4 + 3] <= 16 ||
+        srcData[(p + 1) * 4 + 3] <= 16 ||
+        srcData[(p - width) * 4 + 3] <= 16 ||
+        srcData[(p + width) * 4 + 3] <= 16;
+
+      const idx = p * 4;
+      if (isEdge) {
+        dst[idx] = 255;
+        dst[idx + 1] = 255;
+        dst[idx + 2] = 255;
+        dst[idx + 3] = 235;
+      } else {
+        dst[idx] = 244;
+        dst[idx + 1] = 63;
+        dst[idx + 2] = 94;
+        dst[idx + 3] = Math.round((a / 255) * 115);
+      }
+    }
+  }
+
+  outCtx.putImageData(dstImg, 0, 0);
+  return out;
+}
+
+/**
+ * Mask-driven object removal (inward boundary diffusion with feathered seam blend)
+ * over the masked region of `sourceCanvas`.
+ */
+export function applyMaskObjectRemoval(
+  sourceCanvas: HTMLCanvasElement,
+  maskCanvas: HTMLCanvasElement,
+): HTMLCanvasElement {
+  const width = Math.max(1, sourceCanvas.width);
+  const height = Math.max(1, sourceCanvas.height);
+
+  const out = document.createElement('canvas');
+  out.width = width;
+  out.height = height;
+  const outCtx = out.getContext('2d', { willReadFrequently: true });
+  if (!outCtx) return out;
+  outCtx.drawImage(sourceCanvas, 0, 0, width, height);
+
+  // Align mask to sourceCanvas dimensions
+  const alignedMask = document.createElement('canvas');
+  alignedMask.width = width;
+  alignedMask.height = height;
+  const maskCtx = alignedMask.getContext('2d', { willReadFrequently: true });
+  if (!maskCtx) return out;
+  maskCtx.drawImage(maskCanvas, 0, 0, width, height);
+
+  const maskData = maskCtx.getImageData(0, 0, width, height).data;
+
+  // Compute tight bounding box of masked pixels
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      if (maskData[(y * width + x) * 4 + 3] > 24) {
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX < minX || maxY < minY) return out;
+
+  const pad = Math.min(24, Math.max(8, Math.round(Math.max(maxX - minX, maxY - minY) * 0.1)));
+  const x0 = Math.max(0, minX - pad);
+  const y0 = Math.max(0, minY - pad);
+  const x1 = Math.min(width - 1, maxX + pad);
+  const y1 = Math.min(height - 1, maxY + pad);
+  const bw = x1 - x0 + 1;
+  const bh = y1 - y0 + 1;
+
+  const imgData = outCtx.getImageData(x0, y0, bw, bh);
+  const pixels = imgData.data;
+  const origCopy = new Uint8ClampedArray(pixels);
+  const total = bw * bh;
+
+  const maskWeight = new Float32Array(total);
+  const known = new Uint8Array(total);
+  const workR = new Float32Array(total);
+  const workG = new Float32Array(total);
+  const workB = new Float32Array(total);
+
+  let remaining = 0;
+  for (let py = 0; py < bh; py += 1) {
+    for (let px = 0; px < bw; px += 1) {
+      const p = py * bw + px;
+      const mAlpha = maskData[((y0 + py) * width + (x0 + px)) * 4 + 3];
+      const i = p * 4;
+      workR[p] = pixels[i];
+      workG[p] = pixels[i + 1];
+      workB[p] = pixels[i + 2];
+      if (mAlpha > 24) {
+        maskWeight[p] = mAlpha / 255;
+        known[p] = 0;
+        remaining += 1;
+      } else {
+        maskWeight[p] = 0;
+        known[p] = 1;
+      }
+    }
+  }
+
+  // Fast inward onion-peel fill from known boundary pixels
+  const nextKnown = new Uint8Array(known);
+  const maxPasses = Math.max(bw, bh);
+  for (let pass = 0; pass < maxPasses && remaining > 0; pass += 1) {
+    let filledThisPass = 0;
+    for (let py = 0; py < bh; py += 1) {
+      for (let px = 0; px < bw; px += 1) {
+        const p = py * bw + px;
+        if (known[p]) continue;
+
+        let sumR = 0;
+        let sumG = 0;
+        let sumB = 0;
+        let weightSum = 0;
+
+        for (let dy = -1; dy <= 1; dy += 1) {
+          const ny = py + dy;
+          if (ny < 0 || ny >= bh) continue;
+          for (let dx = -1; dx <= 1; dx += 1) {
+            if (dx === 0 && dy === 0) continue;
+            const nx = px + dx;
+            if (nx < 0 || nx >= bw) continue;
+            const np = ny * bw + nx;
+            if (!known[np]) continue;
+            const w = dx === 0 || dy === 0 ? 1.0 : 0.7;
+            sumR += workR[np] * w;
+            sumG += workG[np] * w;
+            sumB += workB[np] * w;
+            weightSum += w;
+          }
+        }
+
+        if (weightSum > 0) {
+          workR[p] = sumR / weightSum;
+          workG[p] = sumG / weightSum;
+          workB[p] = sumB / weightSum;
+          nextKnown[p] = 1;
+          filledThisPass += 1;
+          remaining -= 1;
+        }
+      }
+    }
+    if (filledThisPass === 0) break;
+    known.set(nextKnown);
+  }
+
+  // Smooth diffusion relaxation inside the masked region for natural gradients
+  const smoothR = new Float32Array(workR);
+  const smoothG = new Float32Array(workG);
+  const smoothB = new Float32Array(workB);
+  const relaxPasses = 6;
+  for (let iter = 0; iter < relaxPasses; iter += 1) {
+    for (let py = 1; py < bh - 1; py += 1) {
+      for (let px = 1; px < bw - 1; px += 1) {
+        const p = py * bw + px;
+        if (maskWeight[p] <= 0) continue;
+        smoothR[p] =
+          (workR[p] * 2 + workR[p - 1] + workR[p + 1] + workR[p - bw] + workR[p + bw]) / 6;
+        smoothG[p] =
+          (workG[p] * 2 + workG[p - 1] + workG[p + 1] + workG[p - bw] + workG[p + bw]) / 6;
+        smoothB[p] =
+          (workB[p] * 2 + workB[p - 1] + workB[p + 1] + workB[p - bw] + workB[p + bw]) / 6;
+      }
+    }
+    workR.set(smoothR);
+    workG.set(smoothG);
+    workB.set(smoothB);
+  }
+
+  for (let p = 0; p < total; p += 1) {
+    const w = maskWeight[p];
+    if (w <= 0) continue;
+    const i = p * 4;
+    pixels[i] = Math.max(0, Math.min(255, Math.round(origCopy[i] + (workR[p] - origCopy[i]) * w)));
+    pixels[i + 1] = Math.max(
+      0,
+      Math.min(255, Math.round(origCopy[i + 1] + (workG[p] - origCopy[i + 1]) * w)),
+    );
+    pixels[i + 2] = Math.max(
+      0,
+      Math.min(255, Math.round(origCopy[i + 2] + (workB[p] - origCopy[i + 2]) * w)),
+    );
+  }
+
+  outCtx.putImageData(imgData, x0, y0);
+  return out;
+}
+
+

@@ -14,6 +14,7 @@ import {
   ArrowDown,
   ArrowUp,
   Brush,
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -36,6 +37,7 @@ import {
   Maximize2,
   Minimize2,
   MousePointer2,
+  MousePointerClick,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
@@ -99,6 +101,7 @@ import {
   type LibraryViewMode,
   type LocalMaskAdjustments,
   type LocalMaskKind,
+  type ObjectRemovalMode,
   type PhotoLayer,
   type PhotoLocalMask,
   type PhotoMeta,
@@ -173,6 +176,13 @@ export interface DesktopPhotoWorkspaceProps {
   // Retouch / Skin Smooth / Crop
   activeTool: RetouchTool;
   onSelectTool: (tool: RetouchTool) => void;
+  objectRemovalMode?: ObjectRemovalMode;
+  onChangeObjectRemovalMode?: (mode: ObjectRemovalMode) => void;
+  objectRemovalStatus?: string | null;
+  hasSmartSelectMask?: boolean;
+  smartSelectBusy?: boolean;
+  onClearSmartSelect?: () => void;
+  onConfirmSmartSelectRemoval?: () => void;
   brushSettings: RetouchBrushSettings;
   onUpdateBrushSettings: (patch: Partial<RetouchBrushSettings>) => void;
   cropRect: CropRect | null;
@@ -402,6 +412,13 @@ export function DesktopPhotoWorkspace({
   onDeleteCustomPreset,
   activeTool,
   onSelectTool,
+  objectRemovalMode = 'brush',
+  onChangeObjectRemovalMode,
+  objectRemovalStatus = null,
+  hasSmartSelectMask = false,
+  smartSelectBusy = false,
+  onClearSmartSelect,
+  onConfirmSmartSelectRemoval,
   brushSettings,
   onUpdateBrushSettings,
   cropRect,
@@ -2179,7 +2196,7 @@ export function DesktopPhotoWorkspace({
                           className={`dp-pill-btn ${activeTool === 'spot-heal' ? 'active' : ''}`}
                           onClick={() => onSelectTool('spot-heal')}
                         >
-                          <Sparkles size={11} /> Spot Heal
+                          <Sparkles size={11} /> Remove
                         </button>
                         <button
                           type="button"
@@ -2189,27 +2206,92 @@ export function DesktopPhotoWorkspace({
                           <Eraser size={11} /> Clone Stamp
                         </button>
                       </div>
-                      <div className="dp-slider-row">
-                        <div className="dp-slider-head">
-                          <span className="dp-slider-label">Brush Size</span>
-                          <span className="dp-slider-val mono">{brushSettings.size} px</span>
+                      {activeTool !== 'clone-stamp' && onChangeObjectRemovalMode && (
+                        <div className="dp-pill-group full" role="group" aria-label="Object Removal Mode">
+                          <button
+                            type="button"
+                            className={`dp-pill-btn ${objectRemovalMode === 'brush' ? 'active' : ''}`}
+                            onClick={() => {
+                              if (activeTool !== 'spot-heal') onSelectTool('spot-heal');
+                              onChangeObjectRemovalMode('brush');
+                            }}
+                          >
+                            <Brush size={11} /> Brush
+                          </button>
+                          <button
+                            type="button"
+                            className={`dp-pill-btn ${objectRemovalMode === 'click' ? 'active' : ''}`}
+                            onClick={() => {
+                              if (activeTool !== 'spot-heal') onSelectTool('spot-heal');
+                              onChangeObjectRemovalMode('click');
+                            }}
+                          >
+                            <MousePointerClick size={11} /> Click
+                          </button>
                         </div>
-                        <input
-                          type="range"
-                          min={4}
-                          max={160}
-                          value={brushSettings.size}
-                          onChange={(e) =>
-                            onUpdateBrushSettings({ size: Number(e.target.value) })
-                          }
-                          className="dp-range"
-                          style={
-                            {
-                              '--dp-pct': `${((brushSettings.size - 4) / 156) * 100}%`,
-                            } as React.CSSProperties
-                          }
-                        />
-                      </div>
+                      )}
+                      {activeTool === 'spot-heal' && objectRemovalMode === 'click' ? (
+                        <>
+                          {hasSmartSelectMask ? (
+                            <div className="dp-pill-group full">
+                              <button
+                                type="button"
+                                className="dp-pill-btn"
+                                disabled={smartSelectBusy}
+                                onClick={onClearSmartSelect}
+                              >
+                                <X size={11} /> Clear
+                              </button>
+                              <button
+                                type="button"
+                                className="dp-pill-btn active"
+                                disabled={smartSelectBusy}
+                                onClick={onConfirmSmartSelectRemoval}
+                              >
+                                <Check size={11} /> Remove
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="dp-slider-head">
+                              <span className="dp-slider-label">
+                                Click an object to select · Enter to remove
+                              </span>
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <div className="dp-slider-row">
+                          <div className="dp-slider-head">
+                            <span className="dp-slider-label">Brush Size</span>
+                            <span className="dp-slider-val mono">{brushSettings.size} px</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={4}
+                            max={160}
+                            value={brushSettings.size}
+                            onChange={(e) =>
+                              onUpdateBrushSettings({ size: Number(e.target.value) })
+                            }
+                            className="dp-range"
+                            style={
+                              {
+                                '--dp-pct': `${((brushSettings.size - 4) / 156) * 100}%`,
+                              } as React.CSSProperties
+                            }
+                          />
+                        </div>
+                      )}
+                      {objectRemovalStatus && (
+                        <div
+                          className="dp-slider-head"
+                          role="status"
+                          aria-live="polite"
+                          style={{ marginTop: 2 }}
+                        >
+                          <span className="dp-slider-label">{objectRemovalStatus}</span>
+                        </div>
+                      )}
                     </div>
                   </div>
 
