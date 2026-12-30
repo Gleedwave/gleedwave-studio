@@ -365,10 +365,12 @@ function configureTransformersEnv(): void {
       typeof self.navigator?.hardwareConcurrency === 'number'
         ? self.navigator.hardwareConcurrency
         : 2;
+    const isMobile = /iPhone|iPad|iPod|Android|Mobile/i.test(self.navigator?.userAgent || '');
+    const maxThreads = isMobile ? 2 : 4;
     env.backends.onnx.wasm.proxy = false;
     // Respect COOP/COEP cross-origin isolation for multi-threaded WASM SIMD.
     env.backends.onnx.wasm.numThreads = self.crossOriginIsolated
-      ? Math.min(4, Math.max(1, hw))
+      ? Math.min(maxThreads, Math.max(1, hw))
       : 1;
   }
 }

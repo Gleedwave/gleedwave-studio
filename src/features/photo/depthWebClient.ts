@@ -149,7 +149,10 @@ export async function estimateDepthMap(
     throw createAbortError();
   }
 
-  const maxDim = options?.maxDimension ?? 518;
+  const isMobile =
+    typeof navigator !== 'undefined' &&
+    /iPhone|iPad|iPod|Android|Mobile/i.test(navigator.userAgent || '');
+  const maxDim = options?.maxDimension ?? (isMobile ? 384 : 518);
   const srcW = Math.max(1, Math.round(sourceCanvas.width));
   const srcH = Math.max(1, Math.round(sourceCanvas.height));
   const scale = Math.min(1, maxDim / Math.max(srcW, srcH));

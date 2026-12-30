@@ -332,7 +332,9 @@ async function ensureOrtConfigured(reqId: number): Promise<typeof OrtModule> {
 
   ort.env.wasm.proxy = false;
   ort.env.wasm.simd = true;
-  ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, Math.max(1, hw)) : 1;
+  const isMobile = /iPhone|iPad|iPod|Android|Mobile/i.test(self.navigator?.userAgent || '');
+  const maxThreads = isMobile ? 2 : 4;
+  ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(maxThreads, Math.max(1, hw)) : 1;
 
   const { buffer: wasmBuf } = await fetchCachedBinary(reqId, ORT_WASM_URL, (loaded, total) => {
     const pct = total > 0 ? 4 + (loaded / total) * 8 : 8;
@@ -512,8 +514,10 @@ async function runSingleTiledPass(
   progressStart: number,
   progressSpan: number,
 ): Promise<{ rgba: Uint8ClampedArray; width: number; height: number; modelScale: number }> {
-  const tileW = Math.min(TILE_SIZE, srcW);
-  const tileH = Math.min(TILE_SIZE, srcH);
+  const isMobile = /iPhone|iPad|iPod|Android|Mobile/i.test(self.navigator?.userAgent || '');
+  const effectiveTileSize = isMobile ? 192 : TILE_SIZE;
+  const tileW = Math.min(effectiveTileSize, srcW);
+  const tileH = Math.min(effectiveTileSize, srcH);
   const xs = buildTileCoords(srcW, tileW, TILE_OVERLAP);
   const ys = buildTileCoords(srcH, tileH, TILE_OVERLAP);
   const totalTiles = xs.length * ys.length;
@@ -542,76 +546,94 @@ async function runSingleTiledPass(
 
       const tileInput = extractTileNchw(rgba, srcW, srcH, x0, y0, tileW, tileH);
       const inputTensor = new ort.Tensor('float32', tileInput, [1, 3, tileH, tileW]);
-      const outputs = await session.run({ [inputName]: inputTensor });
-      const outName = session.outputNames[0] ?? Object.keys(outputs)[0];
-      const outTensor = outputs[outName];
-      if (!outTensor) {
-        throw new Error('SPAN ONNX model returned empty output tensor.');
-      }
-
-      const outDims = outTensor.dims;
-      const outTileH = Number(outDims[outDims.length - 2] || tileH * 2);
-      const outTileW = Number(outDims[outDims.length - 1] || tileW * 2);
-
-      if (modelScale === 0) {
-        modelScale = Math.max(1, Math.round(outTileW / tileW));
-        dstW = srcW * modelScale;
-        dstH = srcH * modelScale;
-        const totalOut = dstW * dstH;
-        accR = new Float32Array(totalOut);
-        accG = new Float32Array(totalOut);
-        accB = new Float32Array(totalOut);
-        accW = new Float32Array(totalOut);
-      }
-
-      const outData = outTensor.data as Float32Array;
-      const outPlane = outTileW * outTileH;
-      // Auto-detect [0..1] vs [0..255] output range
-      let maxSample = 0;
-      const step = Math.max(1, Math.floor(outData.length / 512));
-      for (let k = 0; k < outData.length; k += step) {
-        if (outData[k] > maxSample) maxSample = outData[k];
-      }
-      const valScale = maxSample <= 2.5 ? 255 : 1;
-
-      const feather = Math.max(2, TILE_OVERLAP * modelScale);
-      const dstX0 = x0 * modelScale;
-      const dstY0 = y0 * modelScale;
-
-      for (let ty = 0; ty < outTileH; ty += 1) {
-        const dy = dstY0 + ty;
-        if (dy >= dstH) break;
-
-        let wy = 1;
-        if (!isTopEdge && ty < feather) {
-          wy = Math.min(wy, (ty + 1) / (feather + 1));
-        }
-        if (!isBotEdge && outTileH - 1 - ty < feather) {
-          wy = Math.min(wy, (outTileH - ty) / (feather + 1));
+      let outputs: OrtModule.InferenceSession.OnnxValueMapType | null = null;
+      try {
+        outputs = await session.run({ [inputName]: inputTensor });
+        const outName = session.outputNames[0] ?? Object.keys(outputs)[0];
+        const outTensor = outputs[outName];
+        if (!outTensor) {
+          throw new Error('SPAN ONNX model returned empty output tensor.');
         }
 
-        const dstRow = dy * dstW;
-        const tRow = ty * outTileW;
+        const outDims = outTensor.dims;
+        const outTileH = Number(outDims[outDims.length - 2] || tileH * 2);
+        const outTileW = Number(outDims[outDims.length - 1] || tileW * 2);
 
-        for (let tx = 0; tx < outTileW; tx += 1) {
-          const dx = dstX0 + tx;
-          if (dx >= dstW) break;
+        if (modelScale === 0) {
+          modelScale = Math.max(1, Math.round(outTileW / tileW));
+          dstW = srcW * modelScale;
+          dstH = srcH * modelScale;
+          const totalOut = dstW * dstH;
+          accR = new Float32Array(totalOut);
+          accG = new Float32Array(totalOut);
+          accB = new Float32Array(totalOut);
+          accW = new Float32Array(totalOut);
+        }
 
-          let wx = 1;
-          if (!isLeftEdge && tx < feather) {
-            wx = Math.min(wx, (tx + 1) / (feather + 1));
+        const outData = outTensor.data as Float32Array;
+        const outPlane = outTileW * outTileH;
+        // Auto-detect [0..1] vs [0..255] output range
+        let maxSample = 0;
+        const step = Math.max(1, Math.floor(outData.length / 512));
+        for (let k = 0; k < outData.length; k += step) {
+          if (outData[k] > maxSample) maxSample = outData[k];
+        }
+        const valScale = maxSample <= 2.5 ? 255 : 1;
+
+        const feather = Math.max(2, TILE_OVERLAP * modelScale);
+        const dstX0 = x0 * modelScale;
+        const dstY0 = y0 * modelScale;
+
+        for (let ty = 0; ty < outTileH; ty += 1) {
+          const dy = dstY0 + ty;
+          if (dy >= dstH) break;
+
+          let wy = 1;
+          if (!isTopEdge && ty < feather) {
+            wy = Math.min(wy, (ty + 1) / (feather + 1));
           }
-          if (!isRightEdge && outTileW - 1 - tx < feather) {
-            wx = Math.min(wx, (outTileW - tx) / (feather + 1));
+          if (!isBotEdge && outTileH - 1 - ty < feather) {
+            wy = Math.min(wy, (outTileH - ty) / (feather + 1));
           }
 
-          const wgt = wx * wy;
-          const p = tRow + tx;
-          const dp = dstRow + dx;
-          accR![dp] += Math.max(0, Math.min(255, outData[p] * valScale)) * wgt;
-          accG![dp] += Math.max(0, Math.min(255, outData[outPlane + p] * valScale)) * wgt;
-          accB![dp] += Math.max(0, Math.min(255, outData[2 * outPlane + p] * valScale)) * wgt;
-          accW![dp] += wgt;
+          const dstRow = dy * dstW;
+          const tRow = ty * outTileW;
+
+          for (let tx = 0; tx < outTileW; tx += 1) {
+            const dx = dstX0 + tx;
+            if (dx >= dstW) break;
+
+            let wx = 1;
+            if (!isLeftEdge && tx < feather) {
+              wx = Math.min(wx, (tx + 1) / (feather + 1));
+            }
+            if (!isRightEdge && outTileW - 1 - tx < feather) {
+              wx = Math.min(wx, (outTileW - tx) / (feather + 1));
+            }
+
+            const wgt = wx * wy;
+            const p = tRow + tx;
+            const dp = dstRow + dx;
+            accR![dp] += Math.max(0, Math.min(255, outData[p] * valScale)) * wgt;
+            accG![dp] += Math.max(0, Math.min(255, outData[outPlane + p] * valScale)) * wgt;
+            accB![dp] += Math.max(0, Math.min(255, outData[2 * outPlane + p] * valScale)) * wgt;
+            accW![dp] += wgt;
+          }
+        }
+      } finally {
+        try {
+          inputTensor.dispose();
+        } catch {
+          // Ignore
+        }
+        if (outputs) {
+          for (const tensor of Object.values(outputs)) {
+            try {
+              tensor?.dispose();
+            } catch {
+              // Ignore
+            }
+          }
         }
       }
 
@@ -651,41 +673,74 @@ async function handleUpscale(
   req: Extract<UpscaleWorkerRequest, { type: 'upscale' }>,
 ): Promise<void> {
   const t0 = performance.now();
-  const { session, backend, cached } = await getOrCreateSession(req.id, req.modelUrl);
+  let { session, backend, cached } = await getOrCreateSession(req.id, req.modelUrl);
   const ort = await loadOrtModule();
   throwIfCancelled(req.id);
 
   postProgress(req.id, 'upscaling', 55, 'Upscaling image...', backend);
 
   const srcRgba = new Uint8ClampedArray(req.rgba);
-  let pass1 = await runSingleTiledPass(
-    req.id,
-    ort,
-    session,
-    backend,
-    srcRgba,
-    req.width,
-    req.height,
-    55,
-    req.scale === 4 ? 22 : 43,
-  );
+  let pass1: { rgba: Uint8ClampedArray; width: number; height: number; modelScale: number };
 
-  // If user requested 4x with a 2x model, run a second tiled pass
-  if (req.scale === 4 && pass1.modelScale === 2) {
-    pass1 = await runSingleTiledPass(
+  const runPasses = async (
+    activeSession: OrtModule.InferenceSession,
+    activeBackend: UpscaleBackend,
+  ) => {
+    let result = await runSingleTiledPass(
       req.id,
       ort,
-      session,
-      backend,
-      pass1.rgba,
-      pass1.width,
-      pass1.height,
-      77,
-      21,
+      activeSession,
+      activeBackend,
+      srcRgba,
+      req.width,
+      req.height,
+      55,
+      req.scale === 4 ? 22 : 43,
     );
-  } else if (req.scale === 2 && pass1.modelScale === 4) {
-    const down = downsampleRgbaBy2(pass1.rgba, pass1.width, pass1.height);
-    pass1 = { ...down, modelScale: 2 };
+
+    if (req.scale === 4 && result.modelScale === 2) {
+      result = await runSingleTiledPass(
+        req.id,
+        ort,
+        activeSession,
+        activeBackend,
+        result.rgba,
+        result.width,
+        result.height,
+        77,
+        21,
+      );
+    } else if (req.scale === 2 && result.modelScale === 4) {
+      const down = downsampleRgbaBy2(result.rgba, result.width, result.height);
+      result = { ...down, modelScale: 2 };
+    }
+    return result;
+  };
+
+  try {
+    pass1 = await runPasses(session, backend);
+  } catch (err) {
+    if (backend === 'webgpu' && !(err instanceof Error && err.name === 'AbortError')) {
+      // Release WebGPU session on runtime OOM / GPU failure and retry cleanly on WASM
+      try {
+        await session.release();
+      } catch {
+        // Ignore release errors
+      }
+      cachedSession = null;
+      webGpuSupported = false;
+      const { buffer } = await fetchCachedBinary(req.id, req.modelUrl);
+      session = await ort.InferenceSession.create(new Uint8Array(buffer), {
+        executionProviders: ['wasm'],
+        graphOptimizationLevel: 'all',
+      });
+      backend = 'wasm';
+      cachedSession = { modelUrl: req.modelUrl, session, backend: 'wasm' };
+      postProgress(req.id, 'upscaling', 56, 'Upscaling image...', 'wasm');
+      pass1 = await runPasses(session, 'wasm');
+    } else {
+      throw err;
+    }
   }
 
   console.info(`[Photo Upscale] backend=span:${backend}`, {

@@ -132,9 +132,33 @@ export async function upscaleCanvasWithSpan(
     throw createAbortError();
   }
 
-  const width = Math.max(1, Math.round(sourceCanvas.width));
-  const height = Math.max(1, Math.round(sourceCanvas.height));
-  const ctx = sourceCanvas.getContext('2d', { willReadFrequently: true });
+  const isMobile =
+    typeof navigator !== 'undefined' &&
+    /iPhone|iPad|iPod|Android|Mobile/i.test(navigator.userAgent || '');
+  const maxOutDim = isMobile ? 2560 : 4096;
+  const maxInDim = Math.max(256, Math.floor(maxOutDim / scale));
+
+  const rawW = Math.max(1, Math.round(sourceCanvas.width));
+  const rawH = Math.max(1, Math.round(sourceCanvas.height));
+  const inScale = Math.min(1, maxInDim / Math.max(rawW, rawH));
+  const width = Math.max(1, Math.round(rawW * inScale));
+  const height = Math.max(1, Math.round(rawH * inScale));
+
+  let workCanvas = sourceCanvas;
+  if (width !== rawW || height !== rawH) {
+    workCanvas = document.createElement('canvas');
+    workCanvas.width = width;
+    workCanvas.height = height;
+    const wctx = workCanvas.getContext('2d', { willReadFrequently: true });
+    if (!wctx) {
+      throw new Error('Unable to acquire 2D canvas context for AI Upscale.');
+    }
+    wctx.imageSmoothingEnabled = true;
+    wctx.imageSmoothingQuality = 'high';
+    wctx.drawImage(sourceCanvas, 0, 0, width, height);
+  }
+
+  const ctx = workCanvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) {
     throw new Error('Unable to acquire 2D canvas context for AI Upscale.');
   }

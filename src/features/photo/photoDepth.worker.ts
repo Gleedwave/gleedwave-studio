@@ -278,8 +278,10 @@ function configureTransformersEnv(): void {
         ? self.navigator.hardwareConcurrency
         : 2;
     env.backends.onnx.wasm.proxy = false;
+    const isMobile = /iPhone|iPad|iPod|Android|Mobile/i.test(self.navigator?.userAgent || '');
+    const maxThreads = isMobile ? 2 : 4;
     env.backends.onnx.wasm.numThreads = self.crossOriginIsolated
-      ? Math.min(4, Math.max(1, hw))
+      ? Math.min(maxThreads, Math.max(1, hw))
       : 1;
   }
 }
@@ -531,10 +533,16 @@ async function handleEstimate(
     output = await model({ pixel_values: processed.pixel_values });
   } catch (err) {
     if (backend === 'webgpu') {
+      const prevModel = loadedModel as (DepthModelInstance & { dispose?: () => Promise<void> }) | null;
       loadedModel = null;
       loadedProcessor = null;
       activeBackend = null;
       modelLoadPromise = null;
+      try {
+        await prevModel?.dispose?.();
+      } catch {
+        // Ignore disposal error
+      }
       const wasmRes = await loadModelWithBackend(req.id, 'wasm');
       model = wasmRes.model;
       processor = wasmRes.processor;
@@ -557,10 +565,13 @@ async function handleEstimate(
   const depth = normalizeAndResizeDepth(output.predicted_depth, req.width, req.height);
   disposeTensor(output.predicted_depth);
 
-  // Keep bounded cache of recent depth maps
-  if (depthCache.size >= 4) {
+  // Keep bounded cache of recent depth maps (tighter on mobile/iOS Safari)
+  const isMobile = /iPhone|iPad|iPod|Android|Mobile/i.test(self.navigator?.userAgent || '');
+  const maxCacheEntries = isMobile ? 2 : 4;
+  while (depthCache.size >= maxCacheEntries) {
     const oldestKey = depthCache.keys().next().value;
     if (oldestKey) depthCache.delete(oldestKey);
+    else break;
   }
   depthCache.set(cacheKey, { width: req.width, height: req.height, depth, backend });
 

@@ -340,7 +340,9 @@ async function ensureOrtConfigured(reqId: number): Promise<typeof OrtModule> {
 
   ort.env.wasm.proxy = false;
   ort.env.wasm.simd = true;
-  ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, Math.max(1, hw)) : 1;
+  const isMobile = /iPhone|iPad|iPod|Android|Mobile/i.test(self.navigator?.userAgent || '');
+  const maxThreads = isMobile ? 2 : 4;
+  ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(maxThreads, Math.max(1, hw)) : 1;
 
   const { buffer: wasmBuf } = await fetchCachedBinary(
     ORT_WASM_URL,
@@ -718,56 +720,87 @@ async function handleInpaint(
     session.inputNames[1] ??
     'mask';
 
+  const imageTensor = new ort.Tensor('float32', imageData, [1, 3, LAMA_SIZE, LAMA_SIZE]);
+  const maskTensor = new ort.Tensor('float32', maskData, [1, 1, LAMA_SIZE, LAMA_SIZE]);
   const feeds: Record<string, OrtModule.Tensor> = {
-    [imageInputName]: new ort.Tensor('float32', imageData, [1, 3, LAMA_SIZE, LAMA_SIZE]),
-    [maskInputName]: new ort.Tensor('float32', maskData, [1, 1, LAMA_SIZE, LAMA_SIZE]),
+    [imageInputName]: imageTensor,
+    [maskInputName]: maskTensor,
   };
 
-  let outputs: OrtModule.InferenceSession.OnnxValueMapType;
+  let outputs: OrtModule.InferenceSession.OnnxValueMapType | null = null;
   try {
-    outputs = await session.run(feeds);
-  } catch (err) {
-    if (backend === 'webgpu') {
-      // Retry cleanly on WASM if WebGPU execution fails at runtime
-      const { buffer } = await fetchCachedBinary(req.modelUrl, req.id);
-      session = await createSessionForBackend(ort, new Uint8Array(buffer), 'wasm');
-      backend = 'wasm';
-      cachedSession = { modelUrl: req.modelUrl, session, backend: 'wasm' };
-      postProgress(req.id, 'inpainting', 90, 'Removing object...', 'wasm');
+    try {
       outputs = await session.run(feeds);
-    } else {
-      throw err;
+    } catch (err) {
+      if (backend === 'webgpu') {
+        // Release failed WebGPU session before retrying cleanly on WASM
+        try {
+          await session.release();
+        } catch {
+          // Ignore release errors
+        }
+        cachedSession = null;
+        webGpuSupported = false;
+        const { buffer } = await fetchCachedBinary(req.modelUrl, req.id);
+        session = await createSessionForBackend(ort, new Uint8Array(buffer), 'wasm');
+        backend = 'wasm';
+        cachedSession = { modelUrl: req.modelUrl, session, backend: 'wasm' };
+        postProgress(req.id, 'inpainting', 90, 'Removing object...', 'wasm');
+        outputs = await session.run(feeds);
+      } else {
+        throw err;
+      }
+    }
+
+    throwIfCancelled(req.id);
+
+    const outputName = session.outputNames[0];
+    const outputTensor = outputs[outputName];
+    if (!outputTensor) {
+      throw new Error('LaMa ONNX session returned an empty output tensor.');
+    }
+
+    const outputData = outputTensor.data as Float32Array;
+    const resultRgba = compositeLamaOutput(
+      sourceRgba,
+      maskRgba,
+      req.width,
+      box,
+      outputData,
+    );
+
+    const res: LamaWorkerResultEvent = {
+      type: 'result',
+      id: req.id,
+      width: req.width,
+      height: req.height,
+      resultRgba: resultRgba.buffer,
+      backend,
+      cached,
+      elapsedMs: Math.round(performance.now() - t0),
+    };
+    self.postMessage(res, [resultRgba.buffer]);
+  } finally {
+    try {
+      imageTensor.dispose();
+    } catch {
+      // Ignore
+    }
+    try {
+      maskTensor.dispose();
+    } catch {
+      // Ignore
+    }
+    if (outputs) {
+      for (const tensor of Object.values(outputs)) {
+        try {
+          tensor?.dispose();
+        } catch {
+          // Ignore
+        }
+      }
     }
   }
-
-  throwIfCancelled(req.id);
-
-  const outputName = session.outputNames[0];
-  const outputTensor = outputs[outputName];
-  if (!outputTensor) {
-    throw new Error('LaMa ONNX session returned an empty output tensor.');
-  }
-
-  const outputData = outputTensor.data as Float32Array;
-  const resultRgba = compositeLamaOutput(
-    sourceRgba,
-    maskRgba,
-    req.width,
-    box,
-    outputData,
-  );
-
-  const res: LamaWorkerResultEvent = {
-    type: 'result',
-    id: req.id,
-    width: req.width,
-    height: req.height,
-    resultRgba: resultRgba.buffer,
-    backend,
-    cached,
-    elapsedMs: Math.round(performance.now() - t0),
-  };
-  self.postMessage(res, [resultRgba.buffer]);
 }
 
 // ============================================================
