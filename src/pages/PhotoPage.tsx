@@ -45,6 +45,12 @@ import type {
 } from '../features/photo/canvasExpand';
 import type { AutopilotReport } from '../features/photo/photoAutopilot';
 import {
+  createSmallThumbnailUrl,
+  readImageDimensions,
+  revokeManagedBlobUrl,
+  titleFromFilename,
+} from '../features/photo/batchPhotoMemory';
+import {
   DEFAULT_ADJUSTMENTS,
   DEFAULT_BACKGROUND_GRADIENT,
   DEFAULT_DOCUMENT_BORDER,
@@ -2874,6 +2880,12 @@ export default function PhotoPage() {
 
       if (added.length === 0) return;
 
+      const uploadedTitle = titleFromFilename(list[0].name);
+      setProjectName(uploadedTitle);
+      setProjectPhotos((prev) =>
+        prev.map((p) => (p.id === activePhotoId ? { ...p, title: uploadedTitle } : p)),
+      );
+
       commitDocChange((prev) => ({
         ...prev,
         docWidth: nextW,
@@ -2884,9 +2896,9 @@ export default function PhotoPage() {
       if (replaceDoc) {
         window.requestAnimationFrame(() => stageRef.current?.fitToScreen(nextW, nextH));
       }
-      showToast(`Imported ${added.length} image layer${added.length === 1 ? '' : 's'}.`);
+      showToast(`Imported "${uploadedTitle}".`);
     },
-    [state.docWidth, state.docHeight, commitDocChange, showToast],
+    [activePhotoId, state.docWidth, state.docHeight, commitDocChange, setProjectName, showToast],
   );
 
   const handleImageFileChange = (e: ChangeEvent<HTMLInputElement>) => {
@@ -3018,25 +3030,86 @@ export default function PhotoPage() {
   const projectPhotosRef = useRef(projectPhotos);
   projectPhotosRef.current = projectPhotos;
 
+  const activeFullBlobUrlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      revokeManagedBlobUrl(activeFullBlobUrlRef.current);
+      activeFullBlobUrlRef.current = null;
+    };
+  }, []);
+
+  const buildSnapshotFromFile = useCallback(
+    async (file: File, title: string): Promise<{ snap: PhotoDocumentSnapshot; objectUrl: string; width: number; height: number }> => {
+      const objectUrl = URL.createObjectURL(file);
+      try {
+        const { width, height } = await readImageDimensions(objectUrl);
+        const fullLayer: ImageLayer = {
+          id: createLayerId('img'),
+          kind: 'image',
+          name: title,
+          x: 0,
+          y: 0,
+          width,
+          height,
+          naturalWidth: width,
+          naturalHeight: height,
+          rotation: 0,
+          opacity: 1,
+          blendMode: 'normal',
+          visible: true,
+          locked: false,
+          flipX: false,
+          flipY: false,
+          src: objectUrl,
+        };
+        const snap: PhotoDocumentSnapshot = {
+          docWidth: width,
+          docHeight: height,
+          backgroundColor: '#09090b',
+          transparentBackground: false,
+          border: { ...DEFAULT_DOCUMENT_BORDER },
+          layers: [fullLayer],
+          selectedLayerId: fullLayer.id,
+          adjustments: { ...DEFAULT_ADJUSTMENTS },
+          activePresetId: null,
+        };
+        return { snap, objectUrl, width, height };
+      } catch (err) {
+        revokeManagedBlobUrl(objectUrl);
+        throw err;
+      }
+    },
+    [],
+  );
+
   const handleSelectProjectPhoto = useCallback(
     (targetId: string) => {
       if (targetId === activePhotoId) return;
       const currentSnap = extractSnapshot(stateRef.current);
       const currentEdited = isSnapshotEdited(currentSnap);
 
+      const prevItem = projectPhotosRef.current.find((item) => item.id === activePhotoId);
       const found = projectPhotosRef.current.find((item) => item.id === targetId);
       const targetSnapshot = found?.snapshot ?? null;
       const targetTitle = found?.title;
+
+      // Release full-res object URL of an unedited lazy-imported photo when switching away
+      const shouldReleasePrev = Boolean(prevItem?.sourceFile && !currentEdited);
+      if (shouldReleasePrev && activeFullBlobUrlRef.current) {
+        revokeManagedBlobUrl(activeFullBlobUrlRef.current);
+        activeFullBlobUrlRef.current = null;
+      }
 
       setProjectPhotos((prev) =>
         prev.map((item) =>
           item.id === activePhotoId
             ? {
                 ...item,
-                snapshot: currentSnap,
+                snapshot: shouldReleasePrev ? undefined : currentSnap,
                 edited: currentEdited,
-                width: currentSnap.docWidth,
-                height: currentSnap.docHeight,
+                width: currentSnap.docWidth || item.width,
+                height: currentSnap.docHeight || item.height,
               }
             : item,
         ),
@@ -3044,9 +3117,26 @@ export default function PhotoPage() {
 
       if (targetSnapshot) {
         activateSnapshot(targetSnapshot, targetId, targetTitle);
+        return;
+      }
+
+      if (found?.sourceFile) {
+        void buildSnapshotFromFile(found.sourceFile, found.title)
+          .then(({ snap, objectUrl, width, height }) => {
+            activeFullBlobUrlRef.current = objectUrl;
+            setProjectPhotos((prev) =>
+              prev.map((item) =>
+                item.id === targetId ? { ...item, width, height, fullUrl: objectUrl } : item,
+              ),
+            );
+            activateSnapshot(snap, targetId, found.title);
+          })
+          .catch(() => {
+            showToast(`Could not load "${found.title}".`);
+          });
       }
     },
-    [activePhotoId, activateSnapshot],
+    [activePhotoId, activateSnapshot, buildSnapshotFromFile, showToast],
   );
 
   const handleOpenStockAsBase = useCallback(
@@ -3166,67 +3256,55 @@ export default function PhotoPage() {
 
       const currentSnap = extractSnapshot(stateRef.current);
       const currentEdited = isSnapshotEdited(currentSnap);
-      const created: FilmstripPhotoItem[] = [];
 
-      for (const file of list) {
-        try {
-          const { layer, naturalWidth, naturalHeight } = await readImageFileToLayer(
-            file,
-            stateRef.current.docWidth,
-            stateRef.current.docHeight,
-          );
-          const fullLayer: ImageLayer = {
-            ...layer,
-            x: 0,
-            y: 0,
-            width: naturalWidth,
-            height: naturalHeight,
-          };
-          const snap: PhotoDocumentSnapshot = {
-            docWidth: naturalWidth,
-            docHeight: naturalHeight,
-            backgroundColor: '#0f172a',
-            transparentBackground: false,
-            border: { ...DEFAULT_DOCUMENT_BORDER },
-            layers: [fullLayer],
-            selectedLayerId: fullLayer.id,
-            adjustments: { ...DEFAULT_ADJUSTMENTS },
-            activePresetId: null,
-          };
-          created.push({
-            id: createLayerId('photo'),
-            title: file.name.replace(/\.[^.]+$/, '') || 'Imported Photo',
-            source: 'imported',
-            thumbUrl: fullLayer.src,
-            fullUrl: fullLayer.src,
-            width: naturalWidth,
-            height: naturalHeight,
-            snapshot: snap,
-            edited: false,
-          });
-        } catch {
-          // skip unreadable file
-        }
-      }
+      // Store lightweight File handles immediately so 100–1,000+ photo imports never spike RAM.
+      const created: FilmstripPhotoItem[] = list.map((file) => ({
+        id: createLayerId('photo'),
+        title: titleFromFilename(file.name, 'Imported Photo'),
+        source: 'imported',
+        thumbUrl: '',
+        fullUrl: '',
+        width: 0,
+        height: 0,
+        sourceFile: file,
+        edited: false,
+      }));
 
-      if (created.length === 0) return;
-
-      setProjectPhotos((prev) => [
-        ...prev.map((p) =>
-          p.id === activePhotoId
-            ? { ...p, snapshot: currentSnap, edited: currentEdited }
-            : p,
-        ),
-        ...created,
-      ]);
-
+      // Decode ONLY the first photo at editing resolution + a <=240px thumbnail for it.
       const first = created[0];
-      if (first.snapshot) {
-        activateSnapshot(first.snapshot, first.id, first.title);
+      try {
+        const [{ snap, objectUrl, width, height }, thumb] = await Promise.all([
+          buildSnapshotFromFile(list[0], first.title),
+          createSmallThumbnailUrl(list[0], 240).catch(() => null),
+        ]);
+        if (activeFullBlobUrlRef.current) {
+          revokeManagedBlobUrl(activeFullBlobUrlRef.current);
+        }
+        activeFullBlobUrlRef.current = objectUrl;
+        first.width = width;
+        first.height = height;
+        first.fullUrl = objectUrl;
+        first.thumbUrl = thumb?.thumbUrl ?? objectUrl;
+        first.snapshot = snap;
+
+        setProjectPhotos((prev) => [
+          ...prev.map((p) =>
+            p.id === activePhotoId
+              ? { ...p, snapshot: currentSnap, edited: currentEdited }
+              : p,
+          ),
+          ...created,
+        ]);
+
+        activateSnapshot(snap, first.id, first.title);
+        showToast(
+          `Imported ${created.length} photo${created.length === 1 ? '' : 's'} to filmstrip.`,
+        );
+      } catch {
+        showToast('Could not import selected image.');
       }
-      showToast(`Imported ${created.length} photo${created.length === 1 ? '' : 's'} to filmstrip.`);
     },
-    [activePhotoId, activateSnapshot, showToast],
+    [activePhotoId, activateSnapshot, buildSnapshotFromFile, showToast],
   );
 
   const handleFilmstripFileChange = (e: ChangeEvent<HTMLInputElement>) => {

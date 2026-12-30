@@ -895,6 +895,8 @@ export interface FilmstripPhotoItem {
   stockId?: string;
   snapshot?: PhotoDocumentSnapshot;
   edited?: boolean;
+  /** Lightweight file reference for lazy decoding & on-demand <=240px thumbnails */
+  sourceFile?: File;
 }
 
 export interface CopiedPhotoEdits {

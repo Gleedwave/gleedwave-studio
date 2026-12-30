@@ -69,6 +69,10 @@ import type {
 } from '../../features/photo/canvasExpand';
 import type { AutopilotReport } from '../../features/photo/photoAutopilot';
 import {
+  createSmallThumbnailUrl,
+  revokeManagedBlobUrl,
+} from '../../features/photo/batchPhotoMemory';
+import {
   scalePhotoAdjustments,
   type SharedColorPreset,
 } from '../../lib/colorPresets';
@@ -125,6 +129,95 @@ export type DesktopLeftFlyout =
   | 'clone'
   | null;
 export type DesktopCompareMode = 'single' | 'split' | 'side-by-side';
+
+function LazyFilmstripThumb({
+  thumbUrl,
+  sourceFile,
+  alt,
+}: {
+  thumbUrl: string;
+  sourceFile?: File;
+  alt: string;
+}) {
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const [resolvedUrl, setResolvedUrl] = useState<string>(thumbUrl);
+  const ownedBlobRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (thumbUrl) {
+      setResolvedUrl(thumbUrl);
+      return;
+    }
+    if (!sourceFile) return;
+
+    let cancelled = false;
+    const node = wrapRef.current;
+
+    const generate = () => {
+      void createSmallThumbnailUrl(sourceFile, 240)
+        .then(({ thumbUrl: nextUrl }) => {
+          if (cancelled) {
+            revokeManagedBlobUrl(nextUrl);
+            return;
+          }
+          if (ownedBlobRef.current) revokeManagedBlobUrl(ownedBlobRef.current);
+          ownedBlobRef.current = nextUrl;
+          setResolvedUrl(nextUrl);
+        })
+        .catch(() => {
+          // Ignore unreadable thumbnail
+        });
+    };
+
+    if (typeof IntersectionObserver !== 'undefined' && node) {
+      const obs = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) {
+            obs.disconnect();
+            generate();
+          }
+        },
+        { rootMargin: '240px' },
+      );
+      obs.observe(node);
+      return () => {
+        cancelled = true;
+        obs.disconnect();
+      };
+    }
+
+    generate();
+    return () => {
+      cancelled = true;
+    };
+  }, [thumbUrl, sourceFile]);
+
+  useEffect(() => {
+    return () => {
+      if (ownedBlobRef.current) {
+        revokeManagedBlobUrl(ownedBlobRef.current);
+        ownedBlobRef.current = null;
+      }
+    };
+  }, []);
+
+  return (
+    <div ref={wrapRef} className="dp-film-thumb-inner" style={{ width: '100%', height: '100%' }}>
+      {resolvedUrl ? (
+        <img
+          src={resolvedUrl}
+          alt={alt}
+          loading="lazy"
+          decoding="async"
+          className="dp-film-thumb"
+          draggable={false}
+        />
+      ) : (
+        <div className="dp-film-thumb" style={{ background: '#17171c' }} />
+      )}
+    </div>
+  );
+}
 
 export interface DesktopPhotoWorkspaceProps {
   projectName: string;
@@ -536,11 +629,10 @@ export function DesktopPhotoWorkspace({
   const [leftFlyout, setLeftFlyout] = useState<DesktopLeftFlyout>(null);
   const [rightCollapsed, setRightCollapsed] = useState(false);
   const [filmstripOpen, setFilmstripOpen] = useState(false);
-  const [compareMode, setCompareMode] = useState<DesktopCompareMode>('split');
+  const [compareMode, setCompareMode] = useState<DesktopCompareMode>('single');
   const [splitPercent, setSplitPercent] = useState<number>(50);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [exportPopoverOpen, setExportPopoverOpen] = useState(false);
-  const [zoomMenuOpen, setZoomMenuOpen] = useState(false);
 
   // Topaz right sidebar inline switch-row expansion states
   const [upscaleRowOpen, setUpscaleRowOpen] = useState(false);
@@ -1119,80 +1211,8 @@ export function DesktopPhotoWorkspace({
             )}
           </div>
 
-          {/* CENTER: Before/After Toggle + Zoom Dropdown + Undo/Redo */}
+          {/* CENTER: History Undo/Redo (View Mode & Zoom live exclusively in bottom bar) */}
           <div className="dp-top-center">
-            <div className="dp-seg-group" role="group" aria-label="Comparison view">
-              <button
-                id="photo-compare-single"
-                type="button"
-                className={`dp-seg-btn ${compareMode === 'single' ? 'active' : ''}`}
-                onClick={() => setCompareMode('single')}
-                title="Single View"
-                aria-label="Single View"
-              >
-                <Square size={13} />
-              </button>
-              <button
-                id="photo-compare-split"
-                type="button"
-                className={`dp-seg-btn ${compareMode === 'split' ? 'active' : ''}`}
-                onClick={() => setCompareMode('split')}
-                title="Split Slider (Before / After)"
-                aria-label="Split Slider"
-              >
-                <SplitSquareHorizontal size={13} />
-              </button>
-              <button
-                id="photo-compare-side"
-                type="button"
-                className={`dp-seg-btn ${compareMode === 'side-by-side' ? 'active' : ''}`}
-                onClick={() => setCompareMode('side-by-side')}
-                title="Side-by-Side Comparison"
-                aria-label="Side-by-Side"
-              >
-                <Columns2 size={13} />
-              </button>
-            </div>
-
-            <div className="dp-zoom-wrap">
-              <button
-                id="photo-zoom-dropdown-btn"
-                type="button"
-                className="dp-zoom-trigger mono"
-                onClick={() => setZoomMenuOpen((v) => !v)}
-                aria-expanded={zoomMenuOpen}
-                title="Zoom presets"
-              >
-                <span>{currentZoomPct}%</span>
-                <ChevronDown size={12} />
-              </button>
-              {zoomMenuOpen && (
-                <div className="dp-zoom-menu" role="menu">
-                  {(
-                    [
-                      { label: 'Fit', action: () => onSetZoomPreset('fit') },
-                      { label: '1:1', action: () => onSetZoomPreset(1) },
-                      { label: '100%', action: () => onSetZoomPreset(1) },
-                      { label: '200%', action: () => onSetZoomPreset(2) },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.label}
-                      type="button"
-                      role="menuitem"
-                      className="dp-zoom-item"
-                      onClick={() => {
-                        opt.action();
-                        setZoomMenuOpen(false);
-                      }}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
             <div className="dp-seg-group" role="group" aria-label="History">
               <button
                 id="photo-undo-btn"
@@ -2717,17 +2737,20 @@ export function DesktopPhotoWorkspace({
                       <div
                         key={entry.id}
                         className={`dp-film-card ${isActive ? 'active' : ''}`}
+                        style={{
+                          contentVisibility: 'auto',
+                          containIntrinsicSize: '94px 68px',
+                        }}
                         onClick={() => {
                           if (entry.projectItem) onSelectProjectPhoto(entry.projectItem.id);
                           else if (entry.stockItem) onSelectStockPhoto(entry.stockItem);
                         }}
                       >
                         <div className="dp-film-thumb-wrap">
-                          <img
-                            src={entry.thumbUrl}
+                          <LazyFilmstripThumb
+                            thumbUrl={entry.thumbUrl}
+                            sourceFile={entry.projectItem?.sourceFile}
                             alt={entry.title}
-                            className="dp-film-thumb"
-                            draggable={false}
                           />
                           {entry.edited && <span className="dp-film-edited-dot" title="Edited" />}
                         </div>
