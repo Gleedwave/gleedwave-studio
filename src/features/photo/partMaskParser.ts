@@ -1,11 +1,18 @@
 /**
- * Lightweight 100% client-side People/Part & Object mask parser for `/photo`.
+ * Real client-side neural people & part segmentation for `/photo` using
+ * `@mediapipe/tasks-vision` (Apache-2.0):
+ * - MediaPipe `ImageSegmenter` (`selfie_multiclass_256x256.tflite`) for
+ *   Hair (1), Body-Skin (2), Face-Skin (3), Clothes (4), and Background (0).
+ * - MediaPipe `FaceLandmarker` (`face_landmarker.task`) for exact Eyes
+ *   contours (left + right, slightly expanded for lashes/lids) and Face oval
+ *   refinement on high-contrast/monochrome portraits.
  *
- * Runs on a compact 96×96 downsampled Canvas2D buffer (< 15 ms, 0 network downloads,
- * 0 GPU memory risk) to generate soft-feathered alpha grids for:
- * - People Parts: Face, Eyes, Skin / Body, Hair, Clothes
- * - SlimSAM Object masks converted from HTMLCanvasElement
+ * Strictly lazy-loaded on first part-mask click. Caches both loaded models and
+ * per-photo inference outputs so subsequent part clicks on the same photo are
+ * instantaneous. Never falls back to fake geometric blobs.
  */
+
+import type { FaceLandmarker, ImageSegmenter, NormalizedLandmark } from '@mediapipe/tasks-vision';
 
 export interface AlphaMaskGrid {
   w: number;
@@ -16,24 +23,207 @@ export interface AlphaMaskGrid {
 
 export type PeoplePartMaskKind = 'face' | 'eyes' | 'skin-body' | 'hair' | 'clothes';
 
+export interface PartMaskResult {
+  alphaGrid: AlphaMaskGrid | null;
+  coverage: number;
+  backend: 'GPU' | 'CPU';
+  notDetectedMessage?: string;
+}
+
+const MEDIAPIPE_WASM_URL =
+  'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm';
+const SELFIE_MULTICLASS_MODEL_URL =
+  'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite';
+const FACE_LANDMARKER_MODEL_URL =
+  'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+
+// Official MediaPipe Face Mesh contour landmark indices
+const LEFT_EYE_INDICES = [
+  33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246,
+];
+const RIGHT_EYE_INDICES = [
+  362, 382, 381, 380, 374, 373, 390, 249, 263, 466, 388, 387, 386, 385, 384, 398,
+];
+const FACE_OVAL_INDICES = [
+  10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378,
+  400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21,
+  54, 103, 67, 109,
+];
+
+let visionFilesetPromise: Promise<unknown> | null = null;
+let segmenterInstance: ImageSegmenter | null = null;
+let segmenterDelegate: 'GPU' | 'CPU' = 'GPU';
+let segmenterInitPromise: Promise<ImageSegmenter> | null = null;
+
+let landmarkerInstance: FaceLandmarker | null = null;
+let landmarkerDelegate: 'GPU' | 'CPU' = 'GPU';
+let landmarkerInitPromise: Promise<FaceLandmarker> | null = null;
+
+interface CachedMulticlass {
+  photoKey: string;
+  width: number;
+  height: number;
+  /** 6 Float32Array confidence maps (0=bg, 1=hair, 2=body-skin, 3=face-skin, 4=clothes, 5=others) */
+  classes: Float32Array[];
+  backend: 'GPU' | 'CPU';
+}
+
+interface CachedLandmarks {
+  photoKey: string;
+  faces: NormalizedLandmark[][];
+  backend: 'GPU' | 'CPU';
+}
+
+let lastMulticlassCache: CachedMulticlass | null = null;
+let lastLandmarksCache: CachedLandmarks | null = null;
+
 function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
-function smoothstep(edge0: number, edge1: number, x: number): number {
-  const t = clamp01((x - edge0) / Math.max(1e-5, edge1 - edge0));
-  return t * t * (3 - 2 * t);
+function isMobileOrSafari(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent;
+  return /iPhone|iPad|iPod|Android/i.test(ua) || (/Safari/i.test(ua) && !/Chrome|Chromium/i.test(ua));
+}
+
+async function getVisionFileset() {
+  if (!visionFilesetPromise) {
+    visionFilesetPromise = import('@mediapipe/tasks-vision').then(({ FilesetResolver }) =>
+      FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_URL),
+    );
+  }
+  return visionFilesetPromise;
+}
+
+async function getImageSegmenter(
+  onStatus?: (msg: string) => void,
+): Promise<{ segmenter: ImageSegmenter; delegate: 'GPU' | 'CPU' }> {
+  if (segmenterInstance) {
+    return { segmenter: segmenterInstance, delegate: segmenterDelegate };
+  }
+  if (!segmenterInitPromise) {
+    segmenterInitPromise = (async () => {
+      onStatus?.('Loading Face/Body AI...');
+      const [{ ImageSegmenter: MpImageSegmenter }, vision] = await Promise.all([
+        import('@mediapipe/tasks-vision'),
+        getVisionFileset(),
+      ]);
+      // Prefer GPU delegate, falling back cleanly to CPU
+      const preferCpuFirst = isMobileOrSafari() && typeof WebGL2RenderingContext === 'undefined';
+      const delegates: ('GPU' | 'CPU')[] = preferCpuFirst ? ['CPU'] : ['GPU', 'CPU'];
+      let lastErr: unknown = null;
+      for (const delegate of delegates) {
+        try {
+          const inst = await MpImageSegmenter.createFromOptions(
+            vision as Parameters<typeof MpImageSegmenter.createFromOptions>[0],
+            {
+              baseOptions: {
+                modelAssetPath: SELFIE_MULTICLASS_MODEL_URL,
+                delegate,
+              },
+              runningMode: 'IMAGE',
+              outputCategoryMask: false,
+              outputConfidenceMasks: true,
+            },
+          );
+          segmenterInstance = inst;
+          segmenterDelegate = delegate;
+          return inst;
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      throw lastErr instanceof Error ? lastErr : new Error('Failed to initialize ImageSegmenter');
+    })().catch((err) => {
+      segmenterInitPromise = null;
+      throw err;
+    });
+  }
+  const segmenter = await segmenterInitPromise;
+  return { segmenter, delegate: segmenterDelegate };
+}
+
+async function getFaceLandmarker(
+  onStatus?: (msg: string) => void,
+): Promise<{ landmarker: FaceLandmarker; delegate: 'GPU' | 'CPU' }> {
+  if (landmarkerInstance) {
+    return { landmarker: landmarkerInstance, delegate: landmarkerDelegate };
+  }
+  if (!landmarkerInitPromise) {
+    landmarkerInitPromise = (async () => {
+      onStatus?.('Loading Face Landmark AI...');
+      const [{ FaceLandmarker: MpFaceLandmarker }, vision] = await Promise.all([
+        import('@mediapipe/tasks-vision'),
+        getVisionFileset(),
+      ]);
+      const preferCpuFirst = isMobileOrSafari() && typeof WebGL2RenderingContext === 'undefined';
+      const delegates: ('GPU' | 'CPU')[] = preferCpuFirst ? ['CPU'] : ['GPU', 'CPU'];
+      let lastErr: unknown = null;
+      for (const delegate of delegates) {
+        try {
+          const inst = await MpFaceLandmarker.createFromOptions(
+            vision as Parameters<typeof MpFaceLandmarker.createFromOptions>[0],
+            {
+              baseOptions: {
+                modelAssetPath: FACE_LANDMARKER_MODEL_URL,
+                delegate,
+              },
+              runningMode: 'IMAGE',
+              numFaces: 4,
+              minFaceDetectionConfidence: 0.35,
+              minFacePresenceConfidence: 0.35,
+              outputFaceBlendshapes: false,
+              outputFacialTransformationMatrixes: false,
+            },
+          );
+          landmarkerInstance = inst;
+          landmarkerDelegate = delegate;
+          return inst;
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      throw lastErr instanceof Error ? lastErr : new Error('Failed to initialize FaceLandmarker');
+    })().catch((err) => {
+      landmarkerInitPromise = null;
+      throw err;
+    });
+  }
+  const landmarker = await landmarkerInitPromise;
+  return { landmarker, delegate: landmarkerDelegate };
 }
 
 /**
- * Separable 2-pass box blur on a 0..1 float buffer for soft feathered mask edges.
+ * Draw source image to a clean bounded canvas (safe for iOS/mobile GPU textures).
+ */
+function prepareInferenceCanvas(
+  source: HTMLImageElement | HTMLCanvasElement,
+  maxEdge = 768,
+): HTMLCanvasElement {
+  const natW = source instanceof HTMLImageElement ? source.naturalWidth || source.width : source.width;
+  const natH = source instanceof HTMLImageElement ? source.naturalHeight || source.height : source.height;
+  const scale = Math.min(1, maxEdge / Math.max(1, natW, natH));
+  const w = Math.max(32, Math.round(natW * scale));
+  const h = Math.max(32, Math.round(natH * scale));
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    ctx.drawImage(source, 0, 0, w, h);
+  }
+  return c;
+}
+
+/**
+ * Separable 2-pass box feather on a 0..1 float buffer (2-3px smooth edge).
  */
 function featherFloatGrid(src: Float32Array, w: number, h: number, radius: number): Float32Array {
   const r = Math.max(1, Math.round(radius));
   const tmp = new Float32Array(w * h);
   const dst = new Float32Array(w * h);
 
-  // Horizontal pass
   for (let y = 0; y < h; y++) {
     const row = y * w;
     for (let x = 0; x < w; x++) {
@@ -49,7 +239,6 @@ function featherFloatGrid(src: Float32Array, w: number, h: number, radius: numbe
     }
   }
 
-  // Vertical pass
   for (let x = 0; x < w; x++) {
     for (let y = 0; y < h; y++) {
       let sum = 0;
@@ -68,17 +257,353 @@ function featherFloatGrid(src: Float32Array, w: number, h: number, radius: numbe
 }
 
 /**
- * Convert an HTMLCanvasElement mask (white RGB or non-zero alpha) to a compact AlphaMaskGrid.
+ * Bilinearly resample a float mask to the target aspect-ratio AlphaMaskGrid with subtle feathering.
+ */
+function resampleFloatMaskToGrid(
+  src: Float32Array,
+  srcW: number,
+  srcH: number,
+  targetAspectW: number,
+  targetAspectH: number,
+  maxDim = 192,
+  featherPx = 2,
+): { alphaGrid: AlphaMaskGrid; coverage: number } {
+  const scale = Math.min(1, maxDim / Math.max(1, targetAspectW, targetAspectH));
+  const dstW = Math.max(32, Math.round(targetAspectW * scale));
+  const dstH = Math.max(32, Math.round(targetAspectH * scale));
+
+  const resampled = new Float32Array(dstW * dstH);
+  for (let y = 0; y < dstH; y++) {
+    const sy = (y / Math.max(1, dstH - 1)) * (srcH - 1);
+    const y0 = Math.floor(sy);
+    const y1 = Math.min(srcH - 1, y0 + 1);
+    const fy = sy - y0;
+    for (let x = 0; x < dstW; x++) {
+      const sx = (x / Math.max(1, dstW - 1)) * (srcW - 1);
+      const x0 = Math.floor(sx);
+      const x1 = Math.min(srcW - 1, x0 + 1);
+      const fx = sx - x0;
+      const v00 = src[y0 * srcW + x0] ?? 0;
+      const v10 = src[y0 * srcW + x1] ?? 0;
+      const v01 = src[y1 * srcW + x0] ?? 0;
+      const v11 = src[y1 * srcW + x1] ?? 0;
+      const top = v00 + (v10 - v00) * fx;
+      const bot = v01 + (v11 - v01) * fx;
+      // Soft S-curve sharpening around 0.35..0.65 so probability boundaries stay crisp
+      const p = top + (bot - top) * fy;
+      const crisp = clamp01((p - 0.22) / 0.52);
+      resampled[y * dstW + x] = crisp;
+    }
+  }
+
+  const feathered = featherPx > 0 ? featherFloatGrid(resampled, dstW, dstH, featherPx) : resampled;
+  const data = new Array<number>(dstW * dstH);
+  let activeCount = 0;
+  for (let i = 0; i < dstW * dstH; i++) {
+    const val = Math.round(clamp01(feathered[i]) * 255);
+    data[i] = val;
+    if (val >= 32) activeCount++;
+  }
+  return {
+    alphaGrid: { w: dstW, h: dstH, data },
+    coverage: activeCount / Math.max(1, dstW * dstH),
+  };
+}
+
+/**
+ * Run (or reuse cached) MediaPipe `selfie_multiclass_256x256.tflite` segmentation.
+ */
+async function runMulticlassSegmentation(
+  source: HTMLImageElement | HTMLCanvasElement,
+  photoKey: string,
+  onStatus?: (msg: string) => void,
+): Promise<CachedMulticlass> {
+  if (lastMulticlassCache && lastMulticlassCache.photoKey === photoKey) {
+    return lastMulticlassCache;
+  }
+
+  const { segmenter, delegate } = await getImageSegmenter(onStatus);
+  onStatus?.('Analyzing person & parts...');
+  const inferCanvas = prepareInferenceCanvas(source, isMobileOrSafari() ? 512 : 768);
+  const result = segmenter.segment(inferCanvas);
+  try {
+    const confMasks = result.confidenceMasks ?? [];
+    if (confMasks.length < 5) {
+      throw new Error('Multiclass segmenter returned fewer than 5 confidence classes');
+    }
+    const width = confMasks[0].width;
+    const height = confMasks[0].height;
+    const classes: Float32Array[] = [];
+    for (let i = 0; i < confMasks.length; i++) {
+      // Copy float buffer before closing MediaPipe MPImage/MPMask
+      classes.push(new Float32Array(confMasks[i].getAsFloat32Array()));
+    }
+    const cached: CachedMulticlass = {
+      photoKey,
+      width,
+      height,
+      classes,
+      backend: delegate,
+    };
+    lastMulticlassCache = cached;
+    return cached;
+  } finally {
+    result.close();
+    inferCanvas.width = 0;
+    inferCanvas.height = 0;
+  }
+}
+
+/**
+ * Run (or reuse cached) MediaPipe `FaceLandmarker` detection.
+ */
+async function runFaceLandmarks(
+  source: HTMLImageElement | HTMLCanvasElement,
+  photoKey: string,
+  onStatus?: (msg: string) => void,
+): Promise<CachedLandmarks> {
+  if (lastLandmarksCache && lastLandmarksCache.photoKey === photoKey) {
+    return lastLandmarksCache;
+  }
+
+  const { landmarker, delegate } = await getFaceLandmarker(onStatus);
+  onStatus?.('Detecting facial landmarks...');
+  const inferCanvas = prepareInferenceCanvas(source, isMobileOrSafari() ? 512 : 768);
+  try {
+    const res = landmarker.detect(inferCanvas);
+    const faces = (res.faceLandmarks ?? []).map((lms) =>
+      lms.map((pt) => ({ x: pt.x, y: pt.y, z: pt.z, visibility: pt.visibility })),
+    );
+    const cached: CachedLandmarks = {
+      photoKey,
+      faces,
+      backend: delegate,
+    };
+    lastLandmarksCache = cached;
+    return cached;
+  } finally {
+    inferCanvas.width = 0;
+    inferCanvas.height = 0;
+  }
+}
+
+/**
+ * Rasterize polygon contours from normalized FaceLandmarker landmarks into an AlphaMaskGrid.
+ */
+function rasterizeLandmarkContours(
+  faces: NormalizedLandmark[][],
+  contourGroups: readonly (readonly number[])[],
+  targetAspectW: number,
+  targetAspectH: number,
+  options: { maxDim?: number; expandPx?: number; featherPx?: number } = {},
+): { alphaGrid: AlphaMaskGrid; coverage: number } {
+  const maxDim = options.maxDim ?? 192;
+  const expandPx = options.expandPx ?? 2;
+  const featherPx = options.featherPx ?? 2;
+  const scale = Math.min(1, maxDim / Math.max(1, targetAspectW, targetAspectH));
+  const w = Math.max(32, Math.round(targetAspectW * scale));
+  const h = Math.max(32, Math.round(targetAspectH * scale));
+
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  const empty = new Array<number>(w * h).fill(0);
+  if (!ctx || faces.length === 0) {
+    return { alphaGrid: { w, h, data: empty }, coverage: 0 };
+  }
+
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = '#ffffff';
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.lineWidth = Math.max(1, expandPx * 2);
+
+  for (const landmarks of faces) {
+    for (const indices of contourGroups) {
+      if (indices.length < 3) continue;
+      ctx.beginPath();
+      let started = false;
+      for (const idx of indices) {
+        const pt = landmarks[idx];
+        if (!pt) continue;
+        const px = pt.x * w;
+        const py = pt.y * h;
+        if (!started) {
+          ctx.moveTo(px, py);
+          started = true;
+        } else {
+          ctx.lineTo(px, py);
+        }
+      }
+      if (started) {
+        ctx.closePath();
+        ctx.fill();
+        if (expandPx > 0) ctx.stroke();
+      }
+    }
+  }
+
+  const rgba = ctx.getImageData(0, 0, w, h).data;
+  const rawFloat = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) {
+    rawFloat[i] = rgba[i * 4 + 3] / 255;
+  }
+
+  const feathered = featherPx > 0 ? featherFloatGrid(rawFloat, w, h, featherPx) : rawFloat;
+  const data = new Array<number>(w * h);
+  let activeCount = 0;
+  for (let i = 0; i < w * h; i++) {
+    const val = Math.round(clamp01(feathered[i]) * 255);
+    data[i] = val;
+    if (val >= 24) activeCount++;
+  }
+  c.width = 0;
+  c.height = 0;
+  return {
+    alphaGrid: { w, h, data },
+    coverage: activeCount / Math.max(1, w * h),
+  };
+}
+
+/**
+ * Real neural people & part mask generator (MediaPipe ImageSegmenter + FaceLandmarker).
+ * Never synthesizes fake geometric blobs; returns `alphaGrid: null` + crisp message if
+ * the requested part is not present in the photo.
+ */
+export async function detectPeoplePartMask(
+  source: HTMLImageElement | HTMLCanvasElement,
+  kind: PeoplePartMaskKind,
+  photoKey: string,
+  onStatus?: (msg: string) => void,
+): Promise<PartMaskResult> {
+  const natW = source instanceof HTMLImageElement ? source.naturalWidth || source.width : source.width;
+  const natH = source instanceof HTMLImageElement ? source.naturalHeight || source.height : source.height;
+
+  // 1. Eyes -> MediaPipe FaceLandmarker exact eye contours
+  if (kind === 'eyes') {
+    onStatus?.('Detecting Eyes...');
+    const lm = await runFaceLandmarks(source, photoKey, onStatus);
+    if (lm.faces.length === 0) {
+      return {
+        alphaGrid: null,
+        coverage: 0,
+        backend: lm.backend,
+        notDetectedMessage: 'No eyes found in this photo',
+      };
+    }
+    const { alphaGrid, coverage } = rasterizeLandmarkContours(
+      lm.faces,
+      [LEFT_EYE_INDICES, RIGHT_EYE_INDICES],
+      natW,
+      natH,
+      { maxDim: 192, expandPx: 2.2, featherPx: 1 },
+    );
+    if (coverage < 0.0001) {
+      return {
+        alphaGrid: null,
+        coverage: 0,
+        backend: lm.backend,
+        notDetectedMessage: 'No eyes found in this photo',
+      };
+    }
+    return { alphaGrid, coverage, backend: lm.backend };
+  }
+
+  // 2. Hair, Skin / Body, Face, Clothes -> MediaPipe ImageSegmenter (selfie_multiclass_256x256)
+  const labelMap: Record<Exclude<PeoplePartMaskKind, 'eyes'>, string> = {
+    face: 'Detecting Face...',
+    hair: 'Detecting Hair...',
+    'skin-body': 'Detecting Skin / Body...',
+    clothes: 'Detecting Clothes...',
+  };
+  onStatus?.(labelMap[kind]);
+
+  const seg = await runMulticlassSegmentation(source, photoKey, onStatus);
+  const { width: sw, height: sh, classes } = seg;
+  const len = sw * sh;
+  const combined = new Float32Array(len);
+
+  if (kind === 'hair') {
+    const hair = classes[1];
+    for (let i = 0; i < len; i++) combined[i] = hair[i] ?? 0;
+  } else if (kind === 'skin-body') {
+    const bodySkin = classes[2];
+    const faceSkin = classes[3];
+    for (let i = 0; i < len; i++) {
+      combined[i] = Math.max(bodySkin[i] ?? 0, faceSkin[i] ?? 0);
+    }
+  } else if (kind === 'face') {
+    const faceSkin = classes[3];
+    for (let i = 0; i < len; i++) combined[i] = faceSkin[i] ?? 0;
+  } else if (kind === 'clothes') {
+    const clothes = classes[4];
+    for (let i = 0; i < len; i++) combined[i] = clothes[i] ?? 0;
+  }
+
+  const { alphaGrid, coverage } = resampleFloatMaskToGrid(
+    combined,
+    sw,
+    sh,
+    natW,
+    natH,
+    192,
+    2,
+  );
+
+  // Refine Face with FaceLandmarker oval if selfie_multiclass missed a monochrome/B&W portrait
+  if (kind === 'face' && coverage < 0.002) {
+    try {
+      const lm = await runFaceLandmarks(source, photoKey, onStatus);
+      if (lm.faces.length > 0) {
+        const ovalRes = rasterizeLandmarkContours(
+          lm.faces,
+          [FACE_OVAL_INDICES],
+          natW,
+          natH,
+          { maxDim: 192, expandPx: 1.5, featherPx: 2 },
+        );
+        if (ovalRes.coverage >= 0.001) {
+          return { alphaGrid: ovalRes.alphaGrid, coverage: ovalRes.coverage, backend: lm.backend };
+        }
+      }
+    } catch {
+      // Fall through to not-detected message
+    }
+  }
+
+  if (coverage < 0.001) {
+    const notFoundLabels: Record<Exclude<PeoplePartMaskKind, 'eyes'>, string> = {
+      face: 'No face detected in this photo',
+      hair: 'No hair detected in this photo',
+      'skin-body': 'No person skin/body detected in this photo',
+      clothes: 'No clothes detected in this photo',
+    };
+    return {
+      alphaGrid: null,
+      coverage: 0,
+      backend: seg.backend,
+      notDetectedMessage: notFoundLabels[kind],
+    };
+  }
+
+  return { alphaGrid, coverage, backend: seg.backend };
+}
+
+/**
+ * Convert an HTMLCanvasElement mask (white RGB or non-zero alpha, e.g. SlimSAM)
+ * to a compact AlphaMaskGrid.
  */
 export function canvasMaskToAlphaGrid(
   maskCanvas: HTMLCanvasElement,
-  maxDim = 96,
+  maxDim = 192,
 ): AlphaMaskGrid {
   const srcW = Math.max(1, maskCanvas.width);
   const srcH = Math.max(1, maskCanvas.height);
   const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
-  const w = Math.max(16, Math.round(srcW * scale));
-  const h = Math.max(16, Math.round(srcH * scale));
+  const w = Math.max(32, Math.round(srcW * scale));
+  const h = Math.max(32, Math.round(srcH * scale));
 
   const tmp = document.createElement('canvas');
   tmp.width = w;
@@ -94,140 +619,83 @@ export function canvasMaskToAlphaGrid(
     const r = img[i * 4];
     data[i] = Math.round(Math.max(0, Math.min(255, (a / 255) * r)));
   }
+  tmp.width = 0;
+  tmp.height = 0;
   return { w, h, data };
 }
 
 /**
- * Compute a soft, chrominance + anatomy-aware part mask on a downsampled image canvas.
+ * Convert a mask data URL (from MODNet/BiRefNet Subject or SegFormer-B0 Sky)
+ * into a high-res AlphaMaskGrid, optionally inverted (for Background).
  */
-export function computePeoplePartMaskGrid(
-  source: HTMLImageElement | HTMLCanvasElement,
-  kind: PeoplePartMaskKind,
-  maxDim = 96,
-): AlphaMaskGrid {
-  const natW = source instanceof HTMLImageElement ? source.naturalWidth || source.width : source.width;
-  const natH = source instanceof HTMLImageElement ? source.naturalHeight || source.height : source.height;
-  const scale = Math.min(1, maxDim / Math.max(1, natW, natH));
-  const w = Math.max(24, Math.round(natW * scale));
-  const h = Math.max(24, Math.round(natH * scale));
+export async function maskDataUrlToAlphaGrid(
+  maskDataUrl: string,
+  maxDim = 192,
+  invert = false,
+): Promise<{ alphaGrid: AlphaMaskGrid; coverage: number }> {
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Failed to decode AI mask data URL'));
+    el.src = maskDataUrl;
+  });
 
-  const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
-  const ctx = c.getContext('2d', { willReadFrequently: true });
-  const empty = new Array<number>(w * h).fill(0);
-  if (!ctx) return { w, h, data: empty };
+  const srcW = Math.max(1, img.naturalWidth || img.width);
+  const srcH = Math.max(1, img.naturalHeight || img.height);
+  const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
+  const w = Math.max(32, Math.round(srcW * scale));
+  const h = Math.max(32, Math.round(srcH * scale));
 
-  ctx.drawImage(source, 0, 0, w, h);
+  const tmp = document.createElement('canvas');
+  tmp.width = w;
+  tmp.height = h;
+  const ctx = tmp.getContext('2d', { willReadFrequently: true });
+  const data = new Array<number>(w * h).fill(0);
+  if (!ctx) return { alphaGrid: { w, h, data }, coverage: 0 };
+
+  ctx.drawImage(img, 0, 0, w, h);
   const rgba = ctx.getImageData(0, 0, w, h).data;
-
-  // 1. Compute YCbCr skin probability + luminance per pixel
-  const skinProb = new Float32Array(w * h);
-  const luma = new Float32Array(w * h);
-  let sumX = 0;
-  let sumY = 0;
-  let sumW = 0;
-
-  for (let y = 0; y < h; y++) {
-    const v = y / Math.max(1, h - 1);
-    for (let x = 0; x < w; x++) {
-      const u = x / Math.max(1, w - 1);
-      const idx = y * w + x;
-      const r = rgba[idx * 4];
-      const g = rgba[idx * 4 + 1];
-      const b = rgba[idx * 4 + 2];
-
-      const Y = 0.299 * r + 0.587 * g + 0.114 * b;
-      const Cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
-      const Cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
-      luma[idx] = Y / 255;
-
-      // Soft YCbCr skin cluster (broadly inclusive across skin tones)
-      const cbScore =
-        smoothstep(74, 86, Cb) * (1 - smoothstep(124, 136, Cb));
-      const crScore =
-        smoothstep(130, 140, Cr) * (1 - smoothstep(170, 184, Cr));
-      const yScore = smoothstep(32, 58, Y);
-      const rawSkin = cbScore * crScore * yScore;
-      skinProb[idx] = rawSkin;
-
-      // Bias face-center estimation toward upper-center 75% of frame
-      if (rawSkin > 0.35 && v < 0.72 && u > 0.12 && u < 0.88) {
-        const upperBias = 1 - v * 0.45;
-        const wt = rawSkin * upperBias;
-        sumX += u * wt;
-        sumY += v * wt;
-        sumW += wt;
-      }
-    }
-  }
-
-  // Estimated face center & radii (graceful portrait fallback if no skin cluster)
-  const hasSkin = sumW > w * h * 0.012;
-  const faceCx = hasSkin ? clamp01(sumX / sumW) : 0.5;
-  const faceCy = hasSkin ? clamp01(sumY / sumW) : 0.36;
-  const faceRx = 0.14;
-  const faceRy = 0.19;
-
-  const out = new Float32Array(w * h);
-
-  for (let y = 0; y < h; y++) {
-    const v = y / Math.max(1, h - 1);
-    for (let x = 0; x < w; x++) {
-      const u = x / Math.max(1, w - 1);
-      const idx = y * w + x;
-      const sp = skinProb[idx];
-      const lum = luma[idx];
-
-      if (kind === 'face') {
-        const d = Math.hypot((u - faceCx) / faceRx, (v - faceCy) / faceRy);
-        const oval = 1 - smoothstep(0.65, 1.18, d);
-        out[idx] = hasSkin ? oval * (0.35 + 0.65 * sp) : oval;
-      } else if (kind === 'eyes') {
-        // Two eye ovals sitting slightly above face center
-        const eyeY = faceCy - faceRy * 0.14;
-        const eyeDx = faceRx * 0.36;
-        const eyeRx = faceRx * 0.24;
-        const eyeRy = faceRy * 0.11;
-        const dL = Math.hypot((u - (faceCx - eyeDx)) / eyeRx, (v - eyeY) / eyeRy);
-        const dR = Math.hypot((u - (faceCx + eyeDx)) / eyeRx, (v - eyeY) / eyeRy);
-        const eyeOval = Math.max(
-          1 - smoothstep(0.5, 1.15, dL),
-          1 - smoothstep(0.5, 1.15, dR),
-        );
-        // Emphasize darker iris/lash detail inside the eye region
-        const detailBoost = 0.55 + 0.45 * (1 - smoothstep(0.25, 0.78, lum));
-        out[idx] = clamp01(eyeOval * detailBoost);
-      } else if (kind === 'skin-body') {
-        const bodyOval =
-          1 - smoothstep(0.55, 1.25, Math.hypot((u - faceCx) / 0.34, (v - (faceCy + 0.18)) / 0.48));
-        out[idx] = hasSkin ? clamp01(sp * (0.45 + 0.55 * bodyOval)) : bodyOval;
-      } else if (kind === 'hair') {
-        // Crown & sides around upper face, excluding skin pixels
-        const hairCy = faceCy - faceRy * 0.48;
-        const outer =
-          1 - smoothstep(0.65, 1.22, Math.hypot((u - faceCx) / (faceRx * 1.48), (v - hairCy) / (faceRy * 1.15)));
-        const innerFace =
-          1 - smoothstep(0.6, 1.0, Math.hypot((u - faceCx) / (faceRx * 0.85), (v - (faceCy + faceRy * 0.12)) / (faceRy * 0.85)));
-        const nonSkin = 1 - sp * 0.85;
-        const darkHairBoost = 0.45 + 0.55 * (1 - smoothstep(0.18, 0.72, lum));
-        out[idx] = clamp01(outer * (1 - innerFace * 0.9) * nonSkin * darkHairBoost);
-      } else if (kind === 'clothes') {
-        // Torso/garment region below face/neck, excluding skin
-        const torsoCy = Math.min(0.92, faceCy + faceRy * 1.75);
-        const torso =
-          1 - smoothstep(0.55, 1.2, Math.hypot((u - faceCx) / 0.32, (v - torsoCy) / 0.34));
-        const belowChin = smoothstep(faceCy + faceRy * 0.55, faceCy + faceRy * 1.05, v);
-        const nonSkin = 1 - sp * 0.82;
-        out[idx] = clamp01(torso * belowChin * nonSkin);
-      }
-    }
-  }
-
-  const feathered = featherFloatGrid(out, w, h, kind === 'eyes' ? 1 : 2);
-  const data = new Array<number>(w * h);
+  let activeCount = 0;
   for (let i = 0; i < w * h; i++) {
-    data[i] = Math.round(clamp01(feathered[i]) * 255);
+    // alphaMatteToMaskDataUrl encodes matte in alpha channel with white RGB
+    const raw = rgba[i * 4 + 3];
+    const v = invert ? 255 - raw : raw;
+    data[i] = v;
+    if (v >= 24) activeCount++;
   }
-  return { w, h, data };
+  tmp.width = 0;
+  tmp.height = 0;
+  return {
+    alphaGrid: { w, h, data },
+    coverage: activeCount / Math.max(1, w * h),
+  };
+}
+
+/**
+ * Clear per-photo cached inference outputs when switching photos.
+ */
+export function clearPartMaskPhotoCache(): void {
+  lastMulticlassCache = null;
+  lastLandmarksCache = null;
+}
+
+/**
+ * Dispose loaded MediaPipe models & caches on unmount to free GPU/WASM memory.
+ */
+export function disposePartMaskModels(): void {
+  clearPartMaskPhotoCache();
+  try {
+    segmenterInstance?.close();
+  } catch {
+    // ignore
+  }
+  try {
+    landmarkerInstance?.close();
+  } catch {
+    // ignore
+  }
+  segmenterInstance = null;
+  segmenterInitPromise = null;
+  landmarkerInstance = null;
+  landmarkerInitPromise = null;
 }

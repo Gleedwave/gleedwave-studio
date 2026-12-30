@@ -372,47 +372,7 @@ export function MaskCanvasOverlay({
         );
       })()}
 
-      {/* SKY / SUBJECT / BACKGROUND / BRUSH RUBYLITH PREVIEW */}
-      {mask.kind === 'sky' && (
-        <svg className="photo-mask-svg" width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
-          <defs>
-            <linearGradient id={`ruby-sky-${mask.id}`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={isInverted ? 'rgba(239,68,68,0)' : 'rgba(239,68,68,0.42)'} />
-              <stop offset="65%" stopColor={isInverted ? 'rgba(239,68,68,0.42)' : 'rgba(239,68,68,0)'} />
-            </linearGradient>
-          </defs>
-          <rect width={width} height={height} fill={`url(#ruby-sky-${mask.id})`} />
-        </svg>
-      )}
-
-      {(mask.kind === 'subject' || mask.kind === 'background') && (
-        <svg className="photo-mask-svg" width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
-          <defs>
-            <radialGradient id={`ruby-subj-${mask.id}`}>
-              <stop offset="0%" stopColor="rgba(239,68,68,0.42)" />
-              <stop offset="100%" stopColor="rgba(239,68,68,0)" />
-            </radialGradient>
-            <mask id={`ruby-bg-${mask.id}`}>
-              <rect width={width} height={height} fill="white" />
-              <ellipse cx={width * 0.5} cy={height * 0.5} rx={width * 0.32} ry={height * 0.38} fill="black" />
-            </mask>
-          </defs>
-          {(mask.kind === 'background') !== isInverted ? (
-            <rect width={width} height={height} fill="rgba(239,68,68,0.34)" mask={`url(#ruby-bg-${mask.id})`} />
-          ) : (
-            <ellipse
-              cx={width * 0.5}
-              cy={height * 0.5}
-              rx={width * 0.32}
-              ry={height * 0.38}
-              fill={`url(#ruby-subj-${mask.id})`}
-              stroke="rgba(255,255,255,0.75)"
-              strokeDasharray="4 4"
-            />
-          )}
-        </svg>
-      )}
-
+      {/* BRUSH & REAL NEURAL ALPHA-GRID RUBYLITH PREVIEW (Zero fake geometric blobs) */}
       {mask.kind === 'brush' && (mask.strokes?.length ?? 0) > 0 && (
         <svg className="photo-mask-svg" width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
           {(mask.strokes ?? []).map((st, idx) => (

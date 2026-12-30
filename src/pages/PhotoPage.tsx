@@ -3646,15 +3646,261 @@ export default function PhotoPage() {
     return masks[0] ?? null;
   }, [targetImageLayer?.localMasks, selectedMaskId]);
 
+  const [partMaskStatus, setPartMaskStatus] = useState<string | null>(null);
+  const subjectMatteCacheRef = useRef<{ photoKey: string; maskDataUrl: string } | null>(null);
+  const pendingObjectMaskLayerRef = useRef<string | null>(null);
+
+  // Clear per-photo AI part-mask cache when switching photos & dispose MediaPipe models on unmount
+  useEffect(() => {
+    subjectMatteCacheRef.current = null;
+    pendingObjectMaskLayerRef.current = null;
+    setPartMaskStatus(null);
+    void import('../features/photo/partMaskParser')
+      .then((m) => m.clearPartMaskPhotoCache())
+      .catch(() => {});
+  }, [activePhotoId, targetImageLayer?.id]);
+
+  useEffect(() => {
+    return () => {
+      void import('../features/photo/partMaskParser')
+        .then((m) => m.disposePartMaskModels())
+        .catch(() => {});
+    };
+  }, []);
+
+  // When user clicked "Object" mask and then clicked an object with SlimSAM, convert it into an independent Object mask
+  useEffect(() => {
+    const targetId = pendingObjectMaskLayerRef.current;
+    if (!targetId || !smartSelectMaskCanvas || smartSelectLayerId !== targetId) return;
+    pendingObjectMaskLayerRef.current = null;
+    void import('../features/photo/partMaskParser')
+      .then(({ canvasMaskToAlphaGrid }) => {
+        const alphaGrid = canvasMaskToAlphaGrid(smartSelectMaskCanvas, 192);
+        const targetLayer = stateRef.current.layers.find(
+          (l): l is ImageLayer => l.id === targetId && l.kind === 'image',
+        );
+        if (!targetLayer) return;
+        const sameKindCount = (targetLayer.localMasks ?? []).filter((m) => m.kind === 'object').length;
+        const mask = {
+          ...createDefaultLocalMask('object', sameKindCount + 1),
+          alphaGrid,
+        };
+        commitDocChange((prev) => ({
+          ...prev,
+          layers: prev.layers.map((l) =>
+            l.id === targetId && l.kind === 'image'
+              ? { ...l, localMasks: [...(l.localMasks ?? []), mask] }
+              : l,
+          ),
+        }));
+        setSelectedMaskId(mask.id);
+        setShowMaskOverlay(true);
+        setActiveTool('select');
+        handleClearSmartSelect();
+        setPartMaskStatus(null);
+        showToast(`Created ${mask.name} mask.`);
+      })
+      .catch(() => {
+        setPartMaskStatus('Object mask failed');
+      });
+  }, [smartSelectMaskCanvas, smartSelectLayerId, commitDocChange, handleClearSmartSelect, showToast]);
+
   const handleCreateLocalMask = useCallback(
     (kind: LocalMaskKind) => {
       if (!targetImageLayer) return;
       const targetId = targetImageLayer.id;
       const targetSrc = targetImageLayer.src;
+      const photoKey = `${targetId}:${targetSrc.slice(0, 128)}:${targetImageLayer.naturalWidth}x${targetImageLayer.naturalHeight}`;
       const existing = targetImageLayer.localMasks ?? [];
       const sameKindCount = existing.filter((m) => m.kind === kind).length;
-      const mask = createDefaultLocalMask(kind, sameKindCount + 1);
 
+      // 1. People Parts -> Real MediaPipe ImageSegmenter (selfie_multiclass_256x256) + FaceLandmarker
+      if (
+        kind === 'face' ||
+        kind === 'eyes' ||
+        kind === 'skin-body' ||
+        kind === 'hair' ||
+        kind === 'clothes'
+      ) {
+        setPartMaskStatus(kind === 'eyes' ? 'Detecting Eyes...' : 'Loading Face/Body AI...');
+        void Promise.all([
+          import('../features/photo/partMaskParser'),
+          loadHtmlImage(targetSrc),
+        ])
+          .then(async ([{ detectPeoplePartMask }, img]) => {
+            const res = await detectPeoplePartMask(img, kind, photoKey, setPartMaskStatus);
+            if (!res.alphaGrid) {
+              const msg = res.notDetectedMessage ?? `No ${kind} detected in this photo`;
+              setPartMaskStatus(msg);
+              showToast(msg);
+              return;
+            }
+            const mask = {
+              ...createDefaultLocalMask(kind, sameKindCount + 1),
+              alphaGrid: res.alphaGrid,
+            };
+            commitDocChange((prev) => ({
+              ...prev,
+              layers: prev.layers.map((l) =>
+                l.id === targetId && l.kind === 'image'
+                  ? { ...l, localMasks: [...(l.localMasks ?? []), mask] }
+                  : l,
+              ),
+            }));
+            setSelectedMaskId(mask.id);
+            setShowMaskOverlay(true);
+            setActiveTool('select');
+            setPartMaskStatus(null);
+            showToast(`Created ${mask.name} mask (${res.backend}).`);
+          })
+          .catch((err) => {
+            const msg = err instanceof Error ? err.message : 'AI part detection failed';
+            setPartMaskStatus(msg);
+            showToast(msg);
+          });
+        return;
+      }
+
+      // 2. Subject & Background -> Real MODNet / BiRefNet-lite neural segmentation worker
+      if (kind === 'subject' || kind === 'background') {
+        setPartMaskStatus(
+          kind === 'subject' ? 'Detecting Subject (AI)...' : 'Detecting Background (AI)...',
+        );
+        void (async () => {
+          try {
+            let maskDataUrl =
+              subjectMatteCacheRef.current?.photoKey === photoKey
+                ? subjectMatteCacheRef.current.maskDataUrl
+                : null;
+            if (!maskDataUrl) {
+              const segRes = await segmentBackgroundOnnx(targetSrc, {
+                onProgress: (p) => setPartMaskStatus(p.message),
+              });
+              maskDataUrl = segRes.maskDataUrl;
+              subjectMatteCacheRef.current = { photoKey, maskDataUrl };
+            }
+            const { maskDataUrlToAlphaGrid } = await import('../features/photo/partMaskParser');
+            const { alphaGrid, coverage } = await maskDataUrlToAlphaGrid(
+              maskDataUrl,
+              192,
+              kind === 'background',
+            );
+            if (coverage < 0.001) {
+              const msg =
+                kind === 'subject'
+                  ? 'No subject detected in this photo'
+                  : 'No background detected in this photo';
+              setPartMaskStatus(msg);
+              showToast(msg);
+              return;
+            }
+            const mask = {
+              ...createDefaultLocalMask(kind, sameKindCount + 1),
+              alphaGrid,
+            };
+            commitDocChange((prev) => ({
+              ...prev,
+              layers: prev.layers.map((l) =>
+                l.id === targetId && l.kind === 'image'
+                  ? { ...l, localMasks: [...(l.localMasks ?? []), mask] }
+                  : l,
+              ),
+            }));
+            setSelectedMaskId(mask.id);
+            setShowMaskOverlay(true);
+            setActiveTool('select');
+            setPartMaskStatus(null);
+            showToast(`Created ${mask.name} mask.`);
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : 'Subject segmentation failed';
+            setPartMaskStatus(msg);
+            showToast(msg);
+          }
+        })();
+        return;
+      }
+
+      // 3. Sky -> Real SegFormer-B0 sky segmentation worker
+      if (kind === 'sky') {
+        setPartMaskStatus('Detecting Sky (AI)...');
+        void (async () => {
+          try {
+            const skyRes = await segmentSkyOnnx(targetSrc, (p) => setPartMaskStatus(p.message));
+            const { maskDataUrlToAlphaGrid } = await import('../features/photo/partMaskParser');
+            const { alphaGrid, coverage } = await maskDataUrlToAlphaGrid(
+              skyRes.maskDataUrl,
+              192,
+              false,
+            );
+            if (coverage < 0.002) {
+              const msg = 'No sky detected in this photo';
+              setPartMaskStatus(msg);
+              showToast(msg);
+              return;
+            }
+            const mask = {
+              ...createDefaultLocalMask('sky', sameKindCount + 1),
+              alphaGrid,
+            };
+            commitDocChange((prev) => ({
+              ...prev,
+              layers: prev.layers.map((l) =>
+                l.id === targetId && l.kind === 'image'
+                  ? { ...l, localMasks: [...(l.localMasks ?? []), mask] }
+                  : l,
+              ),
+            }));
+            setSelectedMaskId(mask.id);
+            setShowMaskOverlay(true);
+            setActiveTool('select');
+            setPartMaskStatus(null);
+            showToast(`Created ${mask.name} mask.`);
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : 'Sky segmentation failed';
+            setPartMaskStatus(msg);
+            showToast(msg);
+          }
+        })();
+        return;
+      }
+
+      // 4. Object -> SlimSAM Click-to-Select real mask
+      if (kind === 'object') {
+        if (smartSelectMaskCanvas && smartSelectLayerId === targetId) {
+          void import('../features/photo/partMaskParser').then(({ canvasMaskToAlphaGrid }) => {
+            const alphaGrid = canvasMaskToAlphaGrid(smartSelectMaskCanvas, 192);
+            const mask = {
+              ...createDefaultLocalMask('object', sameKindCount + 1),
+              alphaGrid,
+            };
+            commitDocChange((prev) => ({
+              ...prev,
+              layers: prev.layers.map((l) =>
+                l.id === targetId && l.kind === 'image'
+                  ? { ...l, localMasks: [...(l.localMasks ?? []), mask] }
+                  : l,
+              ),
+            }));
+            setSelectedMaskId(mask.id);
+            setShowMaskOverlay(true);
+            setActiveTool('select');
+            handleClearSmartSelect();
+            setPartMaskStatus(null);
+            showToast(`Created ${mask.name} from selected object.`);
+          });
+        } else {
+          pendingObjectMaskLayerRef.current = targetId;
+          setActiveTool('spot-heal');
+          setObjectRemovalMode('click');
+          setObjectRemovalOp('add');
+          setPartMaskStatus('Click any object on the photo to select...');
+          showToast('Click any object on the photo to create an Object mask.');
+        }
+        return;
+      }
+
+      // 5. Manual masks (Brush, Linear, Radial, Luminance, Color)
+      const mask = createDefaultLocalMask(kind, sameKindCount + 1);
       commitDocChange((prev) => ({
         ...prev,
         layers: prev.layers.map((l) =>
@@ -3672,66 +3918,6 @@ export default function PhotoPage() {
       } else if (activeTool === 'mask-brush' || activeTool === 'mask-color-picker') {
         setActiveTool('select');
       }
-
-      if (
-        kind === 'face' ||
-        kind === 'eyes' ||
-        kind === 'skin-body' ||
-        kind === 'hair' ||
-        kind === 'clothes'
-      ) {
-        showToast(`Created ${mask.name} mask.`);
-        void Promise.all([
-          import('../features/photo/partMaskParser'),
-          loadHtmlImage(targetSrc),
-        ])
-          .then(([{ computePeoplePartMaskGrid }, img]) => {
-            const alphaGrid = computePeoplePartMaskGrid(img, kind, 96);
-            setProjectState((prev) => ({
-              ...prev,
-              layers: prev.layers.map((l) =>
-                l.id === targetId && l.kind === 'image'
-                  ? {
-                      ...l,
-                      localMasks: (l.localMasks ?? []).map((m) =>
-                        m.id === mask.id ? { ...m, alphaGrid } : m,
-                      ),
-                    }
-                  : l,
-              ),
-            }));
-          })
-          .catch(() => {
-            // Fallback analytical mask weight in colorEngine already active
-          });
-        return;
-      }
-
-      if (kind === 'object') {
-        if (smartSelectMaskCanvas && smartSelectLayerId === targetId) {
-          void import('../features/photo/partMaskParser').then(({ canvasMaskToAlphaGrid }) => {
-            const alphaGrid = canvasMaskToAlphaGrid(smartSelectMaskCanvas, 96);
-            setProjectState((prev) => ({
-              ...prev,
-              layers: prev.layers.map((l) =>
-                l.id === targetId && l.kind === 'image'
-                  ? {
-                      ...l,
-                      localMasks: (l.localMasks ?? []).map((m) =>
-                        m.id === mask.id ? { ...m, alphaGrid } : m,
-                      ),
-                    }
-                  : l,
-              ),
-            }));
-          });
-          showToast(`Created ${mask.name} from selected object.`);
-        } else {
-          showToast(`Created ${mask.name} mask. Adjust sliders or use Click Select.`);
-        }
-        return;
-      }
-
       showToast(`Created ${mask.name} mask.`);
     },
     [
@@ -3741,7 +3927,7 @@ export default function PhotoPage() {
       showToast,
       smartSelectMaskCanvas,
       smartSelectLayerId,
-      setProjectState,
+      handleClearSmartSelect,
     ],
   );
 
@@ -4806,6 +4992,7 @@ export default function PhotoPage() {
           maskBrushRadius={maskBrushRadius}
           bgRemovalStatus={bgRemovalStatus}
           skyReplaceStatus={skyReplaceStatus}
+          partMaskStatus={partMaskStatus}
           activeAiBackend={activeAiBackend}
           onSelectMask={(id, layerId) => {
             if (layerId) {

@@ -1022,24 +1022,22 @@ export function evaluateLocalMaskWeight(
     const vert = 1 - smoothstep(0.18, 0.68, v);
     const brightCool = smoothstep(0.25, 0.75, lum + (b - r) * 0.35);
     w = clamp01(vert * (0.55 + 0.45 * brightCool));
-  } else if (mask.kind === 'subject' || mask.kind === 'background' || mask.kind === 'object') {
-    const dx = (u - 0.5) / 0.32;
-    const dy = (v - 0.5) / 0.38;
-    const d = Math.hypot(dx, dy);
-    const subj = 1 - smoothstep(0.45, 1.12, d);
-    w = mask.kind === 'background' ? 1 - subj : subj;
   } else if (
+    mask.kind === 'object' ||
     mask.kind === 'face' ||
     mask.kind === 'eyes' ||
     mask.kind === 'skin-body' ||
     mask.kind === 'hair' ||
     mask.kind === 'clothes'
   ) {
-    const cy = mask.kind === 'clothes' ? 0.76 : mask.kind === 'hair' ? 0.22 : 0.38;
-    const rx = mask.kind === 'eyes' ? 0.14 : mask.kind === 'clothes' ? 0.3 : 0.18;
-    const ry = mask.kind === 'eyes' ? 0.06 : mask.kind === 'clothes' ? 0.24 : 0.2;
-    const d = Math.hypot((u - 0.5) / rx, (v - cy) / ry);
-    w = 1 - smoothstep(0.5, 1.15, d);
+    // Neural part/object masks require a real alphaGrid; never draw a fake ellipse
+    w = 0;
+  } else if (mask.kind === 'subject' || mask.kind === 'background') {
+    const dx = (u - 0.5) / 0.32;
+    const dy = (v - 0.5) / 0.38;
+    const d = Math.hypot(dx, dy);
+    const subj = 1 - smoothstep(0.45, 1.12, d);
+    w = mask.kind === 'background' ? 1 - subj : subj;
   } else if (mask.kind === 'luminance') {
     const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) * 100;
     const f = Math.max(3, mask.feather * 0.35);

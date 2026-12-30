@@ -357,6 +357,7 @@ export interface DesktopPhotoWorkspaceProps {
   maskBrushRadius: number;
   bgRemovalStatus: string | null;
   skyReplaceStatus: string | null;
+  partMaskStatus?: string | null;
   activeAiBackend: string | null;
   onSelectMask: (id: string, layerId?: string) => void;
   onToggleMaskOverlay: () => void;
@@ -629,6 +630,7 @@ export function DesktopPhotoWorkspace({
   maskBrushRadius,
   bgRemovalStatus,
   skyReplaceStatus,
+  partMaskStatus = null,
   activeAiBackend,
   onSelectMask,
   onToggleMaskOverlay,
@@ -745,6 +747,11 @@ export function DesktopPhotoWorkspace({
 
   const [renamingMaskId, setRenamingMaskId] = useState<string | null>(null);
   const [renamingMaskValue, setRenamingMaskValue] = useState('');
+  const [navImgFailed, setNavImgFailed] = useState(false);
+
+  useEffect(() => {
+    setNavImgFailed(false);
+  }, [targetImageLayer?.src]);
 
   // Left flyout accordion states
   const [presetSearch, setPresetSearch] = useState('');
@@ -2250,6 +2257,14 @@ export function DesktopPhotoWorkspace({
                         </button>
                       ))}
                     </div>
+                    <div
+                      className="dp-ai-status-slot"
+                      role="status"
+                      aria-live="polite"
+                      data-testid="part-mask-status"
+                    >
+                      {partMaskStatus ?? ''}
+                    </div>
                   </div>
 
                   <div className="dp-card" data-testid="photo-nested-masks-tree">
@@ -3061,15 +3076,21 @@ export function DesktopPhotoWorkspace({
                   }
                 }}
               >
-                {targetImageLayer?.src ? (
+                {targetImageLayer?.src && !navImgFailed ? (
                   <img
                     src={targetImageLayer.src}
-                    alt="Navigator preview"
+                    alt=""
+                    crossOrigin={
+                      /^https?:\/\//i.test(targetImageLayer.src) ? 'anonymous' : undefined
+                    }
                     className="dp-topaz-nav-img"
                     draggable={false}
+                    onError={() => setNavImgFailed(true)}
                   />
                 ) : (
-                  <div className="dp-nav-empty">No Photo</div>
+                  <div className="dp-nav-empty" aria-label="Navigator preview placeholder">
+                    <ImageIcon size={20} strokeWidth={1.6} />
+                  </div>
                 )}
                 <div
                   className="dp-topaz-viewport-rect"
@@ -3087,7 +3108,8 @@ export function DesktopPhotoWorkspace({
                 <div className="dp-topaz-status-left" role="status" aria-live="polite">
                   <span className="dp-topaz-status-dot" />
                   <span className="dp-topaz-status-text">
-                    {upscaleStatus ||
+                    {partMaskStatus ||
+                      upscaleStatus ||
                       objectRemovalStatus ||
                       lensBlurStatus ||
                       expandStatus ||
