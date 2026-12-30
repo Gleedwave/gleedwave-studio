@@ -30,9 +30,31 @@ export interface Transform {
   keyframes?: TransformKeyframes;
 }
 
-export type TrackId = 'V2' | 'V1' | 'A1' | 'A2';
+export type TrackId = 'V2' | 'V1' | 'A1' | 'A2' | `FX${number}`;
 
-export type TrackKind = 'video' | 'audio';
+export type TrackKind = 'video' | 'audio' | 'fx';
+
+export type EffectLayerPreset =
+  | 'colorGrade'
+  | 'vignette'
+  | 'blur'
+  | 'chromaKey'
+  | 'lut'
+  | 'empty';
+
+export interface EffectLayerConfig {
+  preset: EffectLayerPreset;
+  enabled: boolean;
+  exposure: number;
+  temperature: number;
+  tint: number;
+  saturation: number;
+  vignette: number;
+  blurPx: number;
+  chromaKeyEnabled: boolean;
+  lutPresetId: string;
+  lutIntensity: number;
+}
 
 export interface TimelineClip {
   id: string;
@@ -41,6 +63,7 @@ export interface TimelineClip {
   startMs: TimeMs;
   durationMs: TimeMs;
   sourceOffsetMs?: TimeMs;
+  effect?: EffectLayerConfig;
 }
 
 export interface TimelineTrack {

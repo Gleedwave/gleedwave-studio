@@ -16,23 +16,37 @@ import {
   Volume2,
   Type,
   RotateCcw,
-  Plus,
   Layers,
   Undo2,
   Redo2,
   Trash2,
-  Scissors,
-  Magnet,
-  ZoomIn,
-  ZoomOut,
 } from 'lucide-react';
-import type { Keyframe, TimelineState, TrackId, Transform } from '../cut-v2/core/schema.ts';
+import type {
+  EffectLayerConfig,
+  EffectLayerPreset,
+  Keyframe,
+  TimelineState,
+  TrackId,
+  Transform,
+} from '../cut-v2/core/schema.ts';
 import {
+  AddEffectLayerCommand,
   CommandStack,
+  MoveClipCommand,
   RemoveClipCommand,
+  RemoveEffectLayerCommand,
+  ReorderTrackCommand,
   SplitClipCommand,
+  TrimClipCommand,
+  UpdateEffectLayerCommand,
   createDefaultTimelineState,
 } from '../cut-v2/core/commands.ts';
+import type { TimelineCommand } from '../cut-v2/core/commands.ts';
+import {
+  EFFECT_LAYER_PRESET_LABELS,
+  createDefaultEffectConfig,
+  evaluateActiveEffectLayers,
+} from '../cut-v2/core/effectLayers.ts';
 import { evaluateTransform } from '../cut-v2/compositor/keyframes.ts';
 import { DEFAULT_CHROMA_KEY } from '../cut-v2/compositor/chromaKey.ts';
 import type { ChromaKeyParams } from '../cut-v2/compositor/chromaKey.ts';
@@ -83,6 +97,9 @@ import type { TitlePresetId } from '../cut-v2/graphics/titleTemplates.ts';
 import { ScopesCanvas } from '../cut-v2/ui/ScopesCanvas.tsx';
 import { WaveformCanvas } from '../cut-v2/ui/WaveformCanvas.tsx';
 import { ExportDialog } from '../cut-v2/ui/ExportDialog.tsx';
+import { LeftToolRail } from '../cut-v2/ui/LeftToolRail.tsx';
+import type { LeftRailTab, ProjectSettings } from '../cut-v2/ui/LeftToolRail.tsx';
+import { TimelineDock } from '../cut-v2/ui/TimelineDock.tsx';
 
 type InspectorTab = 'color' | 'vfx' | 'audio' | 'graphics';
 type MaskShapeType = MaskShape['type'];
@@ -268,6 +285,7 @@ export function CutV2Page() {
   const stripNodesRef = useRef<ChannelStripNodes | null>(null);
   const whisperAdapterRef = useRef<WhisperWorkerAdapter | null>(null);
   const commandStackRef = useRef<CommandStack>(new CommandStack());
+  const playheadMsRef = useRef(1200);
 
   const [rendererBackend, setRendererBackend] = useState<'webgl2' | 'canvas2d'>('canvas2d');
   const [autoCaptionRunning, setAutoCaptionRunning] = useState(false);
@@ -277,13 +295,22 @@ export function CutV2Page() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('color');
+  const [leftRailTab, setLeftRailTab] = useState<LeftRailTab>('media');
+  const [leftRailCollapsed, setLeftRailCollapsed] = useState(false);
+  const [timelineHeight, setTimelineHeight] = useState(236);
+  const [projectSettings, setProjectSettings] = useState<ProjectSettings>({
+    resolution: '1920x1080',
+    fps: 30,
+    aspectRatio: '16:9',
+  });
   const [timelineState, setTimelineState] = useState<TimelineState>(() =>
     createDefaultTimelineState(DEMO_DURATION_MS)
   );
   const [selectedClip, setSelectedClip] = useState<{ trackId: TrackId; clipId: string } | null>(
     null
   );
-  const [, setHistoryTick] = useState(0);
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
 
   // Media & playback state
   const [mediaKind, setMediaKind] = useState<'demo' | 'video' | 'image'>('demo');
@@ -298,6 +325,10 @@ export function CutV2Page() {
   const [previewFit, setPreviewFit] = useState<'fit' | 'fill'>('fit');
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [timelineZoom, setTimelineZoom] = useState(1);
+
+  useEffect(() => {
+    playheadMsRef.current = playheadMs;
+  }, [playheadMs]);
 
   // Transform keyframes wired to compositor/keyframes.ts
   const [scaleKeyframes, setScaleKeyframes] = useState<Keyframe<number>[]>([
@@ -349,16 +380,48 @@ export function CutV2Page() {
   const [titleSubtitle, setTitleSubtitle] = useState('WebCodecs · Color Scopes · LUFS');
   const [captionsText, setCaptionsText] = useState(DEFAULT_SRT);
 
+  // Non-destructive Effect Layers evaluated at the current playhead
+  const evaluatedFx = useMemo(
+    () => evaluateActiveEffectLayers(timelineState, playheadMs),
+    [timelineState, playheadMs]
+  );
+
+  const selectedFxClip = useMemo(() => {
+    if (!selectedClip) return null;
+    const track = timelineState.tracks.find((t) => t.id === selectedClip.trackId);
+    if (!track || track.kind !== 'fx') return null;
+    const clip = track.clips.find((c) => c.id === selectedClip.clipId);
+    return clip && clip.effect ? { trackId: track.id, clip } : null;
+  }, [selectedClip, timelineState.tracks]);
+
+  const resolvedLutId = evaluatedFx.lutPresetId ?? lutPresetId;
+
   const activeLut = useMemo<ParsedLut | null>(() => {
-    if (lutPresetId === 'custom') return customLut;
-    const entry = BUILTIN_LUTS[lutPresetId];
+    if (resolvedLutId === 'custom') return customLut;
+    const entry = BUILTIN_LUTS[resolvedLutId];
     if (!entry || !entry.cube) return null;
     return parseCubeLut(entry.cube);
-  }, [lutPresetId, customLut]);
+  }, [resolvedLutId, customLut]);
 
   const effectiveGrade = useMemo<ColorGrade>(
-    () => ({ ...grade, lut: activeLut }),
-    [grade, activeLut]
+    () => ({
+      ...grade,
+      exposure: Math.max(-2.5, Math.min(2.5, grade.exposure + evaluatedFx.exposureDelta)),
+      temperature: Math.max(-1.5, Math.min(1.5, grade.temperature + evaluatedFx.temperatureDelta)),
+      tint: Math.max(-1.5, Math.min(1.5, grade.tint + evaluatedFx.tintDelta)),
+      saturation: Math.max(0, Math.min(2.5, grade.saturation * evaluatedFx.saturationMul)),
+      lut: activeLut,
+      lutIntensity: evaluatedFx.lutPresetId ? evaluatedFx.lutIntensity : grade.lutIntensity,
+    }),
+    [grade, evaluatedFx, activeLut]
+  );
+
+  const effectiveChromaKey = useMemo<ChromaKeyParams>(
+    () => ({
+      ...chromaKey,
+      enabled: chromaKey.enabled || evaluatedFx.chromaKeyEnabled,
+    }),
+    [chromaKey, evaluatedFx.chromaKeyEnabled]
   );
 
   const transformSpec = useMemo<Transform>(
@@ -463,40 +526,125 @@ export function CutV2Page() {
     }
   }, []);
 
+  const syncHistoryFlags = useCallback(() => {
+    setCanUndo(commandStackRef.current.canUndo());
+    setCanRedo(commandStackRef.current.canRedo());
+  }, []);
+
+  const runTimelineCommand = useCallback(
+    (command: TimelineCommand) => {
+      setTimelineState((prev) => commandStackRef.current.execute(prev, command));
+      syncHistoryFlags();
+    },
+    [syncHistoryFlags]
+  );
+
   // Command stack operations (matched by actual trackId + clipId, never hardcoded to V1)
   const handleDeleteSelectedClip = useCallback(() => {
     if (!selectedClip) return;
     const { trackId, clipId } = selectedClip;
-    setTimelineState((prev) =>
-      commandStackRef.current.execute(prev, new RemoveClipCommand(trackId, clipId))
-    );
+    const track = timelineState.tracks.find((t) => t.id === trackId);
+    if (track?.kind === 'fx') {
+      runTimelineCommand(new RemoveEffectLayerCommand(trackId, clipId));
+    } else {
+      runTimelineCommand(new RemoveClipCommand(trackId, clipId));
+    }
     setSelectedClip(null);
-    setHistoryTick((t) => t + 1);
-  }, [selectedClip]);
+  }, [selectedClip, timelineState.tracks, runTimelineCommand]);
 
   const handleSplitSelectedClip = useCallback(() => {
     if (!selectedClip) return;
     const { trackId, clipId } = selectedClip;
     const rightClipId = `${clipId}-r-${Date.now().toString(36)}`;
-    setTimelineState((prev) =>
-      commandStackRef.current.execute(prev, new SplitClipCommand(trackId, clipId, playheadMs, rightClipId))
-    );
-    setHistoryTick((t) => t + 1);
-  }, [selectedClip, playheadMs]);
+    runTimelineCommand(new SplitClipCommand(trackId, clipId, playheadMs, rightClipId));
+  }, [selectedClip, playheadMs, runTimelineCommand]);
+
+  const handleMoveClip = useCallback(
+    (sourceTrackId: TrackId, clipId: string, nextStartMs: number, targetTrackId?: TrackId) => {
+      runTimelineCommand(new MoveClipCommand(sourceTrackId, clipId, nextStartMs, targetTrackId));
+    },
+    [runTimelineCommand]
+  );
+
+  const handleTrimClip = useCallback(
+    (
+      trackId: TrackId,
+      clipId: string,
+      nextStartMs: number,
+      nextDurationMs: number,
+      nextSourceOffsetMs?: number
+    ) => {
+      runTimelineCommand(
+        new TrimClipCommand(trackId, clipId, nextStartMs, nextDurationMs, nextSourceOffsetMs)
+      );
+    },
+    [runTimelineCommand]
+  );
+
+  const handleReorderTrack = useCallback(
+    (trackId: TrackId, direction: 'up' | 'down') => {
+      runTimelineCommand(new ReorderTrackCommand(trackId, direction));
+    },
+    [runTimelineCommand]
+  );
+
+  const handleAddEffectLayer = useCallback(
+    (preset: EffectLayerPreset = 'colorGrade') => {
+      const fxId = `fx-${Date.now().toString(36)}`;
+      const start = Math.max(0, Math.min(durationMs - 1000, Math.round(playheadMsRef.current)));
+      const dur = Math.min(Math.max(2500, Math.round(durationMs * 0.45)), Math.max(1000, durationMs - start));
+      const clip = {
+        id: fxId,
+        trackId: 'FX1' as const,
+        name: EFFECT_LAYER_PRESET_LABELS[preset],
+        startMs: start,
+        durationMs: dur,
+        effect: createDefaultEffectConfig(preset),
+      };
+      runTimelineCommand(new AddEffectLayerCommand(clip, 'FX1'));
+      setSelectedClip({ trackId: 'FX1', clipId: fxId });
+      setInspectorTab('color');
+    },
+    [durationMs, runTimelineCommand]
+  );
+
+  const handleDeleteEffectLayer = useCallback(
+    (trackId: TrackId, clipId: string) => {
+      runTimelineCommand(new RemoveEffectLayerCommand(trackId, clipId));
+      setSelectedClip((prev) =>
+        prev && prev.trackId === trackId && prev.clipId === clipId ? null : prev
+      );
+    },
+    [runTimelineCommand]
+  );
+
+  const handleUpdateEffectLayer = useCallback(
+    (trackId: TrackId, clipId: string, patch: Partial<EffectLayerConfig>) => {
+      runTimelineCommand(new UpdateEffectLayerCommand(trackId, clipId, patch));
+    },
+    [runTimelineCommand]
+  );
+
+  const handleSelectClip = useCallback((selection: { trackId: TrackId; clipId: string } | null) => {
+    setSelectedClip(selection);
+    if (!selection) return;
+    if (selection.trackId === 'V2') setInspectorTab('vfx');
+    else if (selection.trackId === 'A1' || selection.trackId === 'A2') setInspectorTab('audio');
+  }, []);
 
   const handleUndo = useCallback(() => {
     if (!commandStackRef.current.canUndo()) return;
     setTimelineState((prev) => commandStackRef.current.undo(prev));
     setSelectedClip(null);
-    setHistoryTick((t) => t + 1);
-  }, []);
+    syncHistoryFlags();
+  }, [syncHistoryFlags]);
 
   const handleRedo = useCallback(() => {
     if (!commandStackRef.current.canRedo()) return;
     setTimelineState((prev) => commandStackRef.current.redo(prev));
     setSelectedClip(null);
-    setHistoryTick((t) => t + 1);
-  }, []);
+    syncHistoryFlags();
+  }, [syncHistoryFlags]);
 
   useEffect(() => {
     const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
@@ -563,7 +711,7 @@ export function CutV2Page() {
     }
 
     if (mediaKind === 'video' && videoRef.current) {
-      videoRef.current.currentTime = playheadMs / 1000;
+      videoRef.current.currentTime = playheadMsRef.current / 1000;
       void videoRef.current.play().catch(() => {});
     }
 
@@ -627,6 +775,11 @@ export function CutV2Page() {
 
     srcCtx.save();
     srcCtx.clearRect(0, 0, PREVIEW_W, PREVIEW_H);
+    if (evaluatedFx.blurPx > 0) {
+      srcCtx.filter = `blur(${evaluatedFx.blurPx}px)`;
+    } else {
+      srcCtx.filter = 'none';
+    }
     srcCtx.translate(PREVIEW_W / 2 + evaluatedTransform.x, PREVIEW_H / 2 + evaluatedTransform.y);
     srcCtx.rotate((evaluatedTransform.rotation * Math.PI) / 180);
     srcCtx.scale(evaluatedTransform.scaleX, evaluatedTransform.scaleY);
@@ -642,6 +795,21 @@ export function CutV2Page() {
     }
     srcCtx.restore();
 
+    // Non-destructive FX Layer Vignette pass (works on both WebGL2 and Canvas2D fallback)
+    if (evaluatedFx.vignette > 0) {
+      srcCtx.save();
+      const cx = PREVIEW_W * 0.5;
+      const cy = PREVIEW_H * 0.5;
+      const rInner = Math.min(PREVIEW_W, PREVIEW_H) * 0.28;
+      const rOuter = Math.hypot(cx, cy);
+      const vig = srcCtx.createRadialGradient(cx, cy, rInner, cx, cy, rOuter);
+      vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      vig.addColorStop(1, `rgba(0, 0, 0, ${(evaluatedFx.vignette * 0.82).toFixed(3)})`);
+      srcCtx.fillStyle = vig;
+      srcCtx.fillRect(0, 0, PREVIEW_W, PREVIEW_H);
+      srcCtx.restore();
+    }
+
     // Polygon masks fall back to CPU SDF masking since the WebGL2 shader handles rect/ellipse
     const isPolygonMask = maskEnabled && maskShapeType === 'polygon';
     if (isPolygonMask) {
@@ -653,7 +821,7 @@ export function CutV2Page() {
     // Single-pass GPU render: Chroma Key -> SDF Mask -> Exposure -> WB/Tint -> LGG -> Saturation -> 3D LUT
     renderer.render(srcCanvas, {
       grade: effectiveGrade,
-      chromaKey,
+      chromaKey: effectiveChromaKey,
       mask: maskEnabled && !isPolygonMask ? maskParams : null,
     });
 
@@ -683,8 +851,9 @@ export function CutV2Page() {
     playheadMs,
     mediaKind,
     evaluatedTransform,
+    evaluatedFx,
     effectiveGrade,
-    chromaKey,
+    effectiveChromaKey,
     maskEnabled,
     maskShapeType,
     maskParams,
@@ -692,13 +861,16 @@ export function CutV2Page() {
   ]);
 
   // Scrubbing video element when paused
-  const handleScrub = (ms: number) => {
-    const clamped = Math.max(0, Math.min(durationMs, ms));
-    setPlayheadMs(clamped);
-    if (mediaKind === 'video' && videoRef.current) {
-      videoRef.current.currentTime = clamped / 1000;
-    }
-  };
+  const handleScrub = useCallback(
+    (ms: number) => {
+      const clamped = Math.max(0, Math.min(durationMs, ms));
+      setPlayheadMs(clamped);
+      if (mediaKind === 'video' && videoRef.current) {
+        videoRef.current.currentTime = clamped / 1000;
+      }
+    },
+    [durationMs, mediaKind]
+  );
 
   const handleLoadMedia = (file: File) => {
     if (mediaUrl) URL.revokeObjectURL(mediaUrl);
@@ -863,9 +1035,95 @@ export function CutV2Page() {
         .cutv2-main {
           flex: 1;
           display: grid;
-          grid-template-columns: minmax(0, 1fr) 336px;
+          grid-template-columns: auto minmax(0, 1fr) 332px;
           min-height: 0;
           background: #09090b;
+        }
+        .cutv2-rail-shell {
+          display: flex;
+          flex-shrink: 0;
+          background: #111113;
+          border-right: 1px solid #27272a;
+          min-height: 0;
+        }
+        .cutv2-icon-rail {
+          width: 56px;
+          min-width: 56px;
+          flex-shrink: 0;
+          background: #111113;
+          border-right: 1px solid #27272a;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          padding: 8px 4px;
+          gap: 4px;
+          box-sizing: border-box;
+        }
+        .cutv2-rail-btn {
+          width: 46px;
+          min-height: 44px;
+          padding: 5px 2px;
+          border-radius: 6px;
+          border: 1px solid transparent;
+          background: transparent;
+          color: #a1a1aa;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          gap: 3px;
+          cursor: pointer;
+          transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+        }
+        .cutv2-rail-btn:hover {
+          background: #171717;
+          color: #f4f4f5;
+        }
+        .cutv2-rail-btn.active {
+          background: #171717;
+          border-color: #27272a;
+          color: #fafafa;
+          box-shadow: inset 2px 0 0 #2563eb;
+        }
+        .cutv2-rail-btn-label {
+          font-size: 9.5px;
+          font-weight: 500;
+          line-height: 1;
+          white-space: nowrap;
+        }
+        .cutv2-rail-panel {
+          width: 224px;
+          min-width: 224px;
+          flex-shrink: 0;
+          background: #111113;
+          display: flex;
+          flex-direction: column;
+          min-height: 0;
+          overflow: hidden;
+        }
+        .cutv2-rail-panel-header {
+          height: 34px;
+          padding: 0 10px;
+          border-bottom: 1px solid #27272a;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          flex-shrink: 0;
+        }
+        .cutv2-rail-panel-title {
+          font-size: 11px;
+          font-weight: 600;
+          color: #e4e4e7;
+          letter-spacing: 0.02em;
+        }
+        .cutv2-rail-panel-body {
+          padding: 10px;
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+          overflow-y: auto;
+          flex: 1;
+          min-height: 0;
         }
         .cutv2-left {
           display: flex;
@@ -886,8 +1144,8 @@ export function CutV2Page() {
           display: flex;
           align-items: center;
           justify-content: center;
-          padding: 14px 18px 10px;
-          min-height: 260px;
+          padding: 12px 16px 8px;
+          min-height: 220px;
           background: #09090b;
         }
         .cutv2-transport {
@@ -898,7 +1156,6 @@ export function CutV2Page() {
           padding: 6px 14px 8px;
           background: #111113;
           border-top: 1px solid #27272a;
-          border-bottom: 1px solid #27272a;
           flex-shrink: 0;
         }
         .cutv2-timeline {
@@ -947,9 +1204,14 @@ export function CutV2Page() {
         }
         @media (max-width: 1199px) {
           .cutv2-main {
-            grid-template-columns: minmax(0, 1fr);
+            grid-template-columns: auto minmax(0, 1fr);
+          }
+          .cutv2-rail-panel {
+            width: 196px;
+            min-width: 196px;
           }
           .cutv2-inspector {
+            grid-column: 1 / -1;
             border-left: none;
             border-top: 1px solid #27272a;
           }
@@ -1010,7 +1272,7 @@ export function CutV2Page() {
         }}
       />
 
-      {/* Compact 44px Top Header Bar */}
+      {/* Compact 44px Top Header Bar (matching /photo shell) */}
       <header className="cutv2-header">
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
           <Link
@@ -1032,7 +1294,7 @@ export function CutV2Page() {
               flexShrink: 0,
             }}
           >
-            <Home size={13} /> Home
+            <Home size={13} /> Studio Home
           </Link>
 
           <span style={{ width: 1, height: 16, background: '#27272a', flexShrink: 0 }} />
@@ -1056,7 +1318,7 @@ export function CutV2Page() {
               whiteSpace: 'nowrap',
               overflow: 'hidden',
               textOverflow: 'ellipsis',
-              maxWidth: 180,
+              maxWidth: 160,
             }}
             title={mediaName}
           >
@@ -1102,8 +1364,9 @@ export function CutV2Page() {
           <button
             type="button"
             className="cutv2-icon-btn"
+            data-testid="header-undo-btn"
             onClick={handleUndo}
-            disabled={!commandStackRef.current.canUndo()}
+            disabled={!canUndo}
             title="Undo (Ctrl/Cmd+Z)"
             aria-label="Undo"
           >
@@ -1112,8 +1375,9 @@ export function CutV2Page() {
           <button
             type="button"
             className="cutv2-icon-btn"
+            data-testid="header-redo-btn"
             onClick={handleRedo}
-            disabled={!commandStackRef.current.canRedo()}
+            disabled={!canRedo}
             title="Redo (Ctrl/Cmd+Shift+Z / Ctrl+Y)"
             aria-label="Redo"
           >
@@ -1177,9 +1441,47 @@ export function CutV2Page() {
         </div>
       </header>
 
-      {/* Main Workspace */}
+      {/* Main 3-Pane Workspace: Collapsible Left Rail | Center Preview + Timeline | Unified Right Inspector */}
       <main className="cutv2-main">
-        {/* Left: Hero Preview Monitor + Centered Transport + 4-Track Timeline */}
+        <LeftToolRail
+          activeTab={leftRailTab}
+          collapsed={leftRailCollapsed}
+          onSelectTab={(tab) => {
+            setLeftRailTab(tab);
+            setLeftRailCollapsed(false);
+          }}
+          onToggleCollapse={() => setLeftRailCollapsed((c) => !c)}
+          mediaName={mediaName}
+          timelineState={timelineState}
+          selectedClip={selectedClip}
+          onSelectClip={(trackId, clipId) => handleSelectClip({ trackId, clipId })}
+          onLoadMedia={() => fileInputRef.current?.click()}
+          onAddEffectLayer={(preset) => handleAddEffectLayer(preset)}
+          lutPresetId={lutPresetId}
+          onSelectLutPreset={(id) => setLutPresetId(id)}
+          builtinLuts={BUILTIN_LUTS}
+          onUploadLut={() => lutInputRef.current?.click()}
+          titlePreset={titlePreset}
+          onSelectTitlePreset={setTitlePreset}
+          titleText={titleText}
+          onChangeTitleText={setTitleText}
+          captionCueCount={captionCues.length}
+          autoCaptionRunning={autoCaptionRunning}
+          onRunAutoCaptions={() => void handleAutoCaptions()}
+          onOpenGraphicsInspector={() => setInspectorTab('graphics')}
+          loudnessLufs={loudness.integratedLufs}
+          audioMuted={audioStrip.muted}
+          onToggleAudioMute={() => {
+            ensureAudioStripNodes();
+            setAudioStrip((s) => ({ ...s, muted: !s.muted }));
+          }}
+          onAutoNormalizeAudio={handleAutoNormalize}
+          onOpenAudioInspector={() => setInspectorTab('audio')}
+          settings={projectSettings}
+          onChangeSettings={(patch) => setProjectSettings((prev) => ({ ...prev, ...patch }))}
+        />
+
+        {/* Center: Hero Preview Monitor + Centered Transport + Interactive Resizable Timeline */}
         <div className="cutv2-left">
           {/* Preview Monitor Section */}
           <section className="cutv2-preview-area">
@@ -1198,8 +1500,9 @@ export function CutV2Page() {
               }}
             >
               <span className="cutv2-mono" style={{ fontSize: 11, color: '#71717a' }}>
-                {PREVIEW_W}×{PREVIEW_H} · Scale {evaluatedTransform.scaleX.toFixed(2)}x · Rot{' '}
-                {evaluatedTransform.rotation.toFixed(1)}°
+                {projectSettings.resolution} · {projectSettings.fps}fps · Scale{' '}
+                {evaluatedTransform.scaleX.toFixed(2)}x · Rot {evaluatedTransform.rotation.toFixed(1)}°
+                {evaluatedFx.hasActiveFx ? ' · FX Active' : ''}
               </span>
               <button
                 type="button"
@@ -1426,14 +1729,18 @@ export function CutV2Page() {
                     whiteSpace: 'nowrap',
                   }}
                 >
-                  {formatTimecode(playheadMs)}{' '}
-                  <span style={{ color: '#52525b' }}>/ {formatTimecode(durationMs)}</span>
+                  {formatTimecode(playheadMs, projectSettings.fps)}{' '}
+                  <span style={{ color: '#52525b' }}>
+                    / {formatTimecode(durationMs, projectSettings.fps)}
+                  </span>
                 </span>
               </div>
 
               {/* Right: Subtle Aspect / Fit Controls */}
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 4 }}>
-                <span style={{ fontSize: 10.5, color: '#71717a', marginRight: 2 }}>16:9</span>
+                <span style={{ fontSize: 10.5, color: '#71717a', marginRight: 2 }}>
+                  {projectSettings.aspectRatio}
+                </span>
                 <button
                   type="button"
                   className="cutv2-icon-btn"
@@ -1447,361 +1754,33 @@ export function CutV2Page() {
             </div>
           </section>
 
-          {/* Polished 4-Track Timeline (V2 / V1 / A1 / A2) */}
-          <section className="cutv2-timeline">
-            {/* Slim Timeline Toolbar */}
-            <div
-              style={{
-                height: 36,
-                padding: '0 12px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 8,
-                borderBottom: '1px solid #27272a',
-                background: '#111113',
-                flexShrink: 0,
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
-                <span
-                  style={{
-                    fontSize: 11,
-                    fontWeight: 600,
-                    color: '#a1a1aa',
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.05em',
-                    marginRight: 4,
-                  }}
-                >
-                  Timeline{selectedClip ? ` · ${selectedClip.trackId}` : ''}
-                </span>
-                <button
-                  type="button"
-                  className="cutv2-icon-btn"
-                  onClick={handleSplitSelectedClip}
-                  disabled={!selectedClip}
-                  title="Split selected clip at playhead"
-                  style={{ height: 24, gap: 4, fontSize: 11 }}
-                >
-                  <Scissors size={11} /> Split
-                </button>
-                <button
-                  type="button"
-                  className="cutv2-icon-btn"
-                  onClick={handleDeleteSelectedClip}
-                  disabled={!selectedClip}
-                  title="Delete selected clip (Delete / Backspace)"
-                  style={{
-                    height: 24,
-                    gap: 4,
-                    fontSize: 11,
-                    borderColor: selectedClip ? 'rgba(239, 68, 68, 0.45)' : '#27272a',
-                    color: selectedClip ? '#fca5a5' : '#71717a',
-                  }}
-                >
-                  <Trash2 size={11} /> Delete
-                </button>
-                <button
-                  type="button"
-                  className="cutv2-icon-btn"
-                  aria-pressed={snapEnabled}
-                  onClick={() => setSnapEnabled((s) => !s)}
-                  title={snapEnabled ? 'Snap enabled' : 'Snap disabled'}
-                  style={{
-                    height: 24,
-                    gap: 4,
-                    fontSize: 11,
-                    borderColor: snapEnabled ? '#2563eb' : '#27272a',
-                    color: snapEnabled ? '#93c5fd' : '#a1a1aa',
-                  }}
-                >
-                  <Magnet size={11} /> Snap
-                </button>
-                <button
-                  type="button"
-                  className="cutv2-icon-btn"
-                  onClick={handleAddScaleKeyframe}
-                  title="Add scale keyframe at playhead"
-                  style={{ height: 24, gap: 4, fontSize: 11 }}
-                >
-                  <Plus size={11} /> Keyframe
-                </button>
-              </div>
-
-              {/* Timeline Zoom Controls */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-                <button
-                  type="button"
-                  className="cutv2-icon-btn"
-                  aria-label="Zoom out timeline"
-                  title="Zoom out timeline"
-                  disabled={timelineZoom <= 1}
-                  onClick={() => setTimelineZoom((z) => Math.max(1, Number((z - 0.5).toFixed(1))))}
-                  style={{ height: 24, minWidth: 24, padding: 0 }}
-                >
-                  <ZoomOut size={12} />
-                </button>
-                <span
-                  className="cutv2-mono"
-                  style={{ fontSize: 10.5, color: '#a1a1aa', minWidth: 36, textAlign: 'center' }}
-                >
-                  {Math.round(timelineZoom * 100)}%
-                </span>
-                <button
-                  type="button"
-                  className="cutv2-icon-btn"
-                  aria-label="Zoom in timeline"
-                  title="Zoom in timeline"
-                  disabled={timelineZoom >= 3}
-                  onClick={() => setTimelineZoom((z) => Math.min(3, Number((z + 0.5).toFixed(1))))}
-                  style={{ height: 24, minWidth: 24, padding: 0 }}
-                >
-                  <ZoomIn size={12} />
-                </button>
-              </div>
-            </div>
-
-            {/* 4-Track Layout: Left Fixed Headers (flex-shrink: 0) + Right Lanes */}
-            <div
-              style={{
-                display: 'flex',
-                background: '#09090b',
-                overflow: 'hidden',
-              }}
-            >
-              {/* Track Headers Column */}
-              <div
-                style={{
-                  width: 132,
-                  minWidth: 132,
-                  flexShrink: 0,
-                  borderRight: '1px solid #27272a',
-                  background: '#111113',
-                  display: 'flex',
-                  flexDirection: 'column',
-                }}
-              >
-                {timelineState.tracks.map((track) => {
-                  const rowHeight = track.id === 'V1' ? 40 : track.id === 'A1' ? 38 : 34;
-                  const badgeColor =
-                    track.id === 'V2'
-                      ? '#c4b5fd'
-                      : track.id === 'V1'
-                        ? '#93c5fd'
-                        : track.id === 'A1'
-                          ? '#6ee7b7'
-                          : '#7dd3fc';
-                  return (
-                    <div
-                      key={track.id}
-                      style={{
-                        height: rowHeight,
-                        flexShrink: 0,
-                        padding: '0 10px',
-                        borderBottom: '1px solid #27272a',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        justifyContent: 'center',
-                        boxSizing: 'border-box',
-                      }}
-                    >
-                      <span style={{ fontSize: 11, fontWeight: 600, color: badgeColor, lineHeight: 1.2 }}>
-                        {track.label}
-                      </span>
-                      <span
-                        style={{
-                          fontSize: 9.5,
-                          color: '#71717a',
-                          lineHeight: 1.2,
-                          whiteSpace: 'nowrap',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                        }}
-                      >
-                        {track.subtitle}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Track Lanes Scrollable Viewport */}
-              <div style={{ flex: 1, minWidth: 0, overflowX: 'auto', overflowY: 'hidden' }}>
-                <div
-                  style={{
-                    position: 'relative',
-                    width: `${Math.round(timelineZoom * 100)}%`,
-                    minWidth: '100%',
-                    display: 'flex',
-                    flexDirection: 'column',
-                  }}
-                >
-                  {timelineState.tracks.map((track) => {
-                    const rowHeight = track.id === 'V1' ? 40 : track.id === 'A1' ? 38 : 34;
-                    const clipBg =
-                      track.id === 'V2'
-                        ? 'rgba(139, 92, 246, 0.16)'
-                        : track.id === 'V1'
-                          ? 'rgba(37, 99, 235, 0.18)'
-                          : track.id === 'A1'
-                            ? 'rgba(16, 185, 129, 0.14)'
-                            : 'rgba(14, 165, 233, 0.14)';
-                    const clipBorder =
-                      track.id === 'V2'
-                        ? 'rgba(167, 139, 250, 0.35)'
-                        : track.id === 'V1'
-                          ? 'rgba(96, 165, 250, 0.35)'
-                          : track.id === 'A1'
-                            ? 'rgba(52, 211, 153, 0.32)'
-                            : 'rgba(56, 189, 248, 0.32)';
-                    const clipText =
-                      track.id === 'V2'
-                        ? '#ddd6fe'
-                        : track.id === 'V1'
-                          ? '#dbeafe'
-                          : track.id === 'A1'
-                            ? '#d1fae5'
-                            : '#e0f2fe';
-
-                    return (
-                      <div
-                        key={track.id}
-                        data-track-id={track.id}
-                        style={{
-                          position: 'relative',
-                          height: rowHeight,
-                          flexShrink: 0,
-                          borderBottom: '1px solid #27272a',
-                          boxSizing: 'border-box',
-                          overflow: 'hidden',
-                        }}
-                      >
-                        {/* Embedded A1 Waveform backdrop */}
-                        {track.id === 'A1' && track.clips.length > 0 && (
-                          <div style={{ position: 'absolute', inset: 0, opacity: 0.4, pointerEvents: 'none' }}>
-                            <WaveformCanvas
-                              waveform={waveform}
-                              playheadFraction={playheadFraction}
-                              height={rowHeight}
-                              color="#34d399"
-                            />
-                          </div>
-                        )}
-
-                        {track.clips.map((clip) => {
-                          const leftPct =
-                            durationMs > 0 ? Math.min(100, Math.max(0, (clip.startMs / durationMs) * 100)) : 0;
-                          const widthPct =
-                            durationMs > 0
-                              ? Math.min(100 - leftPct, Math.max(4, (clip.durationMs / durationMs) * 100))
-                              : 100;
-                          const isSelected =
-                            selectedClip?.trackId === track.id && selectedClip?.clipId === clip.id;
-
-                          return (
-                            <div
-                              key={clip.id}
-                              data-clip-id={clip.id}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSelectedClip({ trackId: track.id, clipId: clip.id });
-                                if (track.id === 'V2') setInspectorTab('vfx');
-                                else if (track.id === 'A1' || track.id === 'A2') setInspectorTab('audio');
-                              }}
-                              style={{
-                                position: 'absolute',
-                                top: 3,
-                                bottom: 3,
-                                left: `${leftPct}%`,
-                                width: `${widthPct}%`,
-                                borderRadius: 5,
-                                border: '1px solid',
-                                borderColor: isSelected ? '#3b82f6' : clipBorder,
-                                boxShadow: isSelected ? 'inset 0 0 0 1px #3b82f6' : undefined,
-                                background: clipBg,
-                                padding: '0 8px',
-                                display: 'flex',
-                                alignItems: 'center',
-                                fontSize: 11,
-                                fontWeight: 500,
-                                color: clipText,
-                                whiteSpace: 'nowrap',
-                                overflow: 'hidden',
-                                textOverflow: 'ellipsis',
-                                cursor: 'pointer',
-                                boxSizing: 'border-box',
-                              }}
-                            >
-                              {track.id === 'V1' && clip.id === 'v1-main-1' ? mediaName : clip.name}
-                            </div>
-                          );
-                        })}
-
-                        {/* V1 Keyframe Diamonds */}
-                        {track.id === 'V1' &&
-                          scaleKeyframes.map((kf) => {
-                            const pct =
-                              durationMs > 0 ? Math.min(100, Math.max(0, (kf.timeMs / durationMs) * 100)) : 0;
-                            return (
-                              <button
-                                key={kf.timeMs}
-                                type="button"
-                                title={`Scale keyframe ${kf.value}x @ ${kf.timeMs}ms (${kf.easing ?? 'linear'})`}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleScrub(kf.timeMs);
-                                }}
-                                style={{
-                                  position: 'absolute',
-                                  left: `calc(${pct}% - 4px)`,
-                                  top: '50%',
-                                  width: 8,
-                                  height: 8,
-                                  padding: 0,
-                                  transform: 'translateY(-50%) rotate(45deg)',
-                                  background: '#facc15',
-                                  border: '1px solid #09090b',
-                                  cursor: 'pointer',
-                                  zIndex: 2,
-                                }}
-                              />
-                            );
-                          })}
-                      </div>
-                    );
-                  })}
-
-                  {/* Crisp Vertical Playhead Line with Top Handle */}
-                  <div
-                    style={{
-                      position: 'absolute',
-                      top: 0,
-                      bottom: 0,
-                      left: `${playheadFraction * 100}%`,
-                      width: 1.5,
-                      background: '#3b82f6',
-                      pointerEvents: 'none',
-                      zIndex: 3,
-                    }}
-                  >
-                    <div
-                      style={{
-                        position: 'absolute',
-                        top: 0,
-                        left: '50%',
-                        transform: 'translateX(-50%)',
-                        width: 9,
-                        height: 7,
-                        background: '#3b82f6',
-                        clipPath: 'polygon(0 0, 100% 0, 100% 55%, 50% 100%, 0 55%)',
-                      }}
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
-          </section>
+          {/* Interactive Multi-Track Resizable Timeline (FX1 / V2 / V1 / A1 / A2) */}
+          <TimelineDock
+            timelineState={timelineState}
+            durationMs={durationMs}
+            playheadMs={playheadMs}
+            fps={projectSettings.fps}
+            mediaName={mediaName}
+            selectedClip={selectedClip}
+            snapEnabled={snapEnabled}
+            timelineZoom={timelineZoom}
+            timelineHeight={timelineHeight}
+            waveform={waveform}
+            scaleKeyframes={scaleKeyframes}
+            onChangeTimelineHeight={setTimelineHeight}
+            onToggleSnap={() => setSnapEnabled((s) => !s)}
+            onChangeZoom={setTimelineZoom}
+            onSelectClip={handleSelectClip}
+            onScrub={handleScrub}
+            onSplitSelected={handleSplitSelectedClip}
+            onDeleteSelected={handleDeleteSelectedClip}
+            onAddKeyframe={handleAddScaleKeyframe}
+            onAddEffectLayer={() => handleAddEffectLayer('colorGrade')}
+            onDeleteEffectLayer={handleDeleteEffectLayer}
+            onMoveClip={handleMoveClip}
+            onTrimClip={handleTrimClip}
+            onReorderTrack={handleReorderTrack}
+          />
         </div>
 
         {/* Unified Right Inspector (Color | VFX | Audio | Graphics) */}
@@ -1852,6 +1831,193 @@ export function CutV2Page() {
           </div>
 
           <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 12, overflowY: 'auto' }}>
+            {/* Non-Destructive Effect Layer Controls (shown when an FX Layer clip is selected) */}
+            {selectedFxClip && selectedFxClip.clip.effect && (
+              <div
+                data-testid="inspector-fx-controls"
+                style={{
+                  padding: 10,
+                  borderRadius: 6,
+                  border: '1px solid rgba(168, 85, 247, 0.45)',
+                  background: 'rgba(147, 51, 234, 0.08)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 9,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      fontSize: 11,
+                      fontWeight: 700,
+                      color: '#e9d5ff',
+                      textTransform: 'uppercase',
+                      letterSpacing: '0.04em',
+                    }}
+                  >
+                    <Sparkles size={12} /> Effect Layer Controls
+                  </span>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: '#d8b4fe', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={selectedFxClip.clip.effect.enabled}
+                      onChange={(e) =>
+                        handleUpdateEffectLayer(selectedFxClip.trackId, selectedFxClip.clip.id, {
+                          enabled: e.target.checked,
+                        })
+                      }
+                    />
+                    Active
+                  </label>
+                </div>
+
+                <div style={{ fontSize: 10.5, color: '#a1a1aa' }}>
+                  Non-destructive over V2 & V1 ({(selectedFxClip.clip.startMs / 1000).toFixed(1)}s –{' '}
+                  {((selectedFxClip.clip.startMs + selectedFxClip.clip.durationMs) / 1000).toFixed(1)}s)
+                </div>
+
+                <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11.5, color: '#e4e4e7', cursor: 'pointer' }}>
+                  <span>Chroma Key</span>
+                  <input
+                    type="checkbox"
+                    checked={selectedFxClip.clip.effect.chromaKeyEnabled}
+                    onChange={(e) =>
+                      handleUpdateEffectLayer(selectedFxClip.trackId, selectedFxClip.clip.id, {
+                        chromaKeyEnabled: e.target.checked,
+                      })
+                    }
+                  />
+                </label>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                  <label htmlFor="fx-layer-lut-select" style={{ fontSize: 11, color: '#d4d4d8' }}>
+                    Film .cube LUT
+                  </label>
+                  <select
+                    id="fx-layer-lut-select"
+                    value={selectedFxClip.clip.effect.lutPresetId}
+                    onChange={(e) =>
+                      handleUpdateEffectLayer(selectedFxClip.trackId, selectedFxClip.clip.id, {
+                        lutPresetId: e.target.value,
+                      })
+                    }
+                    style={{
+                      padding: '5px 8px',
+                      borderRadius: 5,
+                      border: '1px solid #27272a',
+                      background: '#09090b',
+                      color: '#f8fafc',
+                      fontSize: 11.5,
+                    }}
+                  >
+                    {Object.entries(BUILTIN_LUTS).map(([id, item]) => (
+                      <option key={id} value={id}>
+                        {item.label}
+                      </option>
+                    ))}
+                    {customLut && <option value="custom">Custom: {customLut.title || 'LUT'}</option>}
+                  </select>
+                </div>
+
+                {(
+                  [
+                    [
+                      'Exposure',
+                      selectedFxClip.clip.effect.exposure,
+                      -2,
+                      2,
+                      0.05,
+                      (v: number) =>
+                        handleUpdateEffectLayer(selectedFxClip.trackId, selectedFxClip.clip.id, {
+                          exposure: v,
+                        }),
+                    ],
+                    [
+                      'Vignette',
+                      selectedFxClip.clip.effect.vignette,
+                      0,
+                      1,
+                      0.05,
+                      (v: number) =>
+                        handleUpdateEffectLayer(selectedFxClip.trackId, selectedFxClip.clip.id, {
+                          vignette: v,
+                        }),
+                    ],
+                    [
+                      'Blur (px)',
+                      selectedFxClip.clip.effect.blurPx,
+                      0,
+                      20,
+                      0.5,
+                      (v: number) =>
+                        handleUpdateEffectLayer(selectedFxClip.trackId, selectedFxClip.clip.id, {
+                          blurPx: v,
+                        }),
+                    ],
+                    [
+                      'Saturation',
+                      selectedFxClip.clip.effect.saturation,
+                      0,
+                      2,
+                      0.05,
+                      (v: number) =>
+                        handleUpdateEffectLayer(selectedFxClip.trackId, selectedFxClip.clip.id, {
+                          saturation: v,
+                        }),
+                    ],
+                  ] as const
+                ).map(([label, val, min, max, step, onChange]) => (
+                  <div key={label} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11 }}>
+                      <span style={{ color: '#d4d4d8' }}>{label}</span>
+                      <span className="cutv2-mono" style={{ color: '#a1a1aa' }}>
+                        {val.toFixed(2)}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label={`FX ${label}`}
+                      min={min}
+                      max={max}
+                      step={step}
+                      value={val}
+                      onChange={(e) => onChange(Number(e.target.value))}
+                      style={{ accentColor: '#a855f7' }}
+                    />
+                  </div>
+                ))}
+
+                <button
+                  type="button"
+                  data-testid="inspector-delete-fx-layer"
+                  onClick={() =>
+                    handleDeleteEffectLayer(selectedFxClip.trackId, selectedFxClip.clip.id)
+                  }
+                  style={{
+                    width: '100%',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                    height: 28,
+                    borderRadius: 5,
+                    border: '1px solid rgba(239, 68, 68, 0.45)',
+                    background: 'rgba(239, 68, 68, 0.12)',
+                    color: '#fca5a5',
+                    fontSize: 11.5,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    marginTop: 2,
+                  }}
+                >
+                  <Trash2 size={12} /> Delete Effect Layer
+                </button>
+              </div>
+            )}
+
             {inspectorTab === 'vfx' && (
               <>
                 {/* Chroma Key Section */}
