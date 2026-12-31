@@ -1044,6 +1044,7 @@ export function ProgramViewer({
                     alt={activeV1Clip.name}
                     className="cut-preview-image"
                     style={mediaStyle}
+                    crossOrigin="anonymous"
                     onLoad={onMediaFrameReady}
                     draggable={false}
                   />
@@ -1055,6 +1056,7 @@ export function ProgramViewer({
                   preload="auto"
                   className="cut-preview-video"
                   playsInline
+                  crossOrigin="anonymous"
                   muted={v1Muted}
                   style={mediaStyle}
                   onLoadedData={onMediaFrameReady}
@@ -2064,13 +2066,84 @@ function LaneVideoLayer({
     }
   }, [clip, playhead, playing]);
 
-  const t = clip.transform;
-  const fade = computeFadeMultiplier(
-    Math.max(0, playhead - clip.start),
-    clip.duration,
-    clip.fadeIn,
-    clip.fadeOut,
-  );
+  const t = clip.transform ?? DEFAULT_TRANSFORM;
+  const local = Math.max(0, playhead - clip.start);
+  const fade = computeFadeMultiplier(local, clip.duration, clip.fadeIn, clip.fadeOut);
+
+  let transOpacity = 1;
+  let transSlideX = 0;
+  let transScaleExtra = 1;
+  let transRotExtra = 0;
+  let transBlurPx = 0;
+  let transWipeClip: string | null = null;
+  if (
+    clip.transitionIn !== 'none' &&
+    clip.transitionDuration > 0.05 &&
+    local < clip.transitionDuration
+  ) {
+    const p = Math.max(0, Math.min(1, local / clip.transitionDuration));
+    if (clip.transitionIn === 'cross-dissolve' || clip.transitionIn === 'blur-dissolve') {
+      transOpacity = p;
+      if (clip.transitionIn === 'blur-dissolve') transBlurPx = Math.round((1 - p) * 12);
+    } else if (clip.transitionIn === 'dip-to-black' || clip.transitionIn === 'dip-to-white') {
+      transOpacity = p < 0.5 ? 0 : (p - 0.5) * 2;
+    } else if (clip.transitionIn === 'slide-left') {
+      transSlideX = (1 - p) * 100;
+    } else if (clip.transitionIn === 'slide-right') {
+      transSlideX = -(1 - p) * 100;
+    } else if (clip.transitionIn === 'wipe') {
+      transWipeClip = `inset(0% ${(100 - p * 100).toFixed(1)}% 0% 0%)`;
+    } else if (clip.transitionIn === 'zoom-in') {
+      transScaleExtra = 0.72 + p * 0.28;
+      transOpacity = Math.min(1, p * 1.4);
+    } else if (clip.transitionIn === 'zoom-out') {
+      transScaleExtra = 1.38 - p * 0.38;
+      transOpacity = Math.min(1, p * 1.4);
+    } else if (clip.transitionIn === 'spin') {
+      transRotExtra = (1 - p) * -90;
+      transScaleExtra = 0.72 + p * 0.28;
+      transOpacity = p;
+    } else if (clip.transitionIn === 'whip-pan') {
+      transSlideX = (1 - p) * 120;
+      transBlurPx = Math.round((1 - p) * 10);
+    } else if (clip.transitionIn === 'zoom-blur') {
+      transScaleExtra = 1 + (1 - p) * 0.48;
+      transBlurPx = Math.round((1 - p) * 9);
+      transOpacity = Math.min(1, p * 1.4);
+    }
+  }
+
+  const sx = (clip.flipH ? -1 : 1) * t.scale * transScaleExtra;
+  const sy = (clip.flipV ? -1 : 1) * t.scale * transScaleExtra;
+  const gradeCss = buildLiveGradeCss(clip.color ?? DEFAULT_COLOR_GRADE);
+  const fxFilters: string[] = [];
+  for (const fx of clip.effects ?? []) {
+    if (!fx.enabled) continue;
+    const amt = Math.max(0, Math.min(1, fx.intensity / 100));
+    if (fx.id === 'gaussian-blur') fxFilters.push(`blur(${(amt * 12).toFixed(1)}px)`);
+    else if (fx.id === 'directional-blur') fxFilters.push(`blur(${(amt * 7).toFixed(1)}px)`);
+    else if (fx.id === 'old-movie') fxFilters.push(`sepia(${(amt * 0.88).toFixed(2)})`);
+    else if (fx.id === 'sharpen') fxFilters.push(`contrast(${(1 + amt * 0.28).toFixed(2)})`);
+  }
+  const filterStr = [
+    gradeCss.filter,
+    ...fxFilters,
+    transBlurPx > 0 ? `blur(${transBlurPx}px)` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  let clipPath =
+    transWipeClip ??
+    `inset(${t.cropTop}% ${t.cropRight}% ${t.cropBottom}% ${t.cropLeft}%)`;
+  if (!transWipeClip) {
+    if (clip.maskShape === 'circle') clipPath = 'circle(42% at 50% 50%)';
+    else if (clip.maskShape === 'oval') clipPath = 'ellipse(44% 36% at 50% 50%)';
+    else if (clip.maskShape === 'rectangle') clipPath = 'inset(10% 10% 10% 10%)';
+    else if (clip.maskShape === 'rounded')
+      clipPath = `inset(${Math.max(4, t.cropTop)}% ${Math.max(4, t.cropRight)}% ${Math.max(4, t.cropBottom)}% ${Math.max(4, t.cropLeft)}% round 20px)`;
+  }
+
   return (
     <div
       id={`cut-viewer-lane-${clip.id}`}
@@ -2078,15 +2151,22 @@ function LaneVideoLayer({
       data-lane-clip={clip.id}
       style={{
         zIndex: 'auto',
-        opacity: clip.opacity * fade,
-        transform: `translate(${t.posX}%, ${t.posY}%) scale(${t.scale}) rotate(${t.rotation}deg)`,
-        filter: buildLiveGradeCss(clip.color ?? DEFAULT_COLOR_GRADE).filter,
+        opacity: Math.max(0, Math.min(1, clip.opacity * fade * transOpacity)),
+        transform: `translate(${t.posX + transSlideX}%, ${t.posY}%) scale(${sx.toFixed(3)}, ${sy.toFixed(3)}) rotate(${(t.rotation + transRotExtra).toFixed(1)}deg)`,
+        filter: filterStr,
+        clipPath,
         mixBlendMode:
           clip.blendMode && clip.blendMode !== 'normal' ? clip.blendMode : undefined,
       }}
     >
       {clip.kind === 'image' ? (
-        <img src={asset.url} alt={clip.name} className="cut-shell-media" draggable={false} />
+        <img
+          src={asset.url}
+          alt={clip.name}
+          className="cut-shell-media"
+          crossOrigin="anonymous"
+          draggable={false}
+        />
       ) : (
         <video
           ref={ref}

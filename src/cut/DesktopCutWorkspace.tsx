@@ -490,6 +490,11 @@ export interface DesktopCutWorkspaceProps {
 
   onAddStockClip: (clip: Stock4kClip) => void;
   onAddAssetToTimeline: (asset: MediaAsset, track: 'V1' | 'V2' | 'A1' | 'A2') => void;
+  onDropMediaToTrack?: (
+    asset: MediaAsset,
+    targetTrack: LaneId | '__CREATE_VIDEO__' | '__CREATE_AUDIO__',
+    startTime: number,
+  ) => void;
   onTriggerImport: () => void;
   onOpenStockPhotos: () => void;
   onSplitAtTime: (time: number) => void;
@@ -599,6 +604,7 @@ export function DesktopCutWorkspace({
   o1Clips,
   markers = [],
   extraTracks = [],
+  trackOrder = [],
   trackHeights = {},
   lockedTracks = {},
   hiddenTracks = {},
@@ -634,6 +640,7 @@ export function DesktopCutWorkspace({
   onToggleMasterMute,
   onAddTrack,
   onRemoveTrack,
+  onReorderTracks,
   onSetTrackRowHeight,
   onApplyTrackHeightPreset,
   onToggleLockTrack,
@@ -647,6 +654,7 @@ export function DesktopCutWorkspace({
   onSetOutPoint,
   onAddStockClip,
   onAddAssetToTimeline,
+  onDropMediaToTrack,
   onTriggerImport,
   onOpenStockPhotos,
   onSplitAtTime,
@@ -700,6 +708,7 @@ export function DesktopCutWorkspace({
 }: DesktopCutWorkspaceProps) {
   const [modeTab, setModeTab] = useState<DesktopModeTab>('color');
   const [leftTab, setLeftTab] = useState<DesktopLeftTab>('media');
+  const [mediaFilter, setMediaFilter] = useState<'all' | 'video' | 'image' | 'audio'>('all');
   const [leftPanelWidth, setLeftPanelWidth] = useState<number>(288);
   const [effectFilter, setEffectFilter] = useState<DesktopEffectFilter>('all');
   const [textSubTab, setTextSubTab] = useState<DesktopTextSubTab>('titles');
@@ -794,18 +803,26 @@ export function DesktopCutWorkspace({
       if (ex.kind === 'video') videoTracks.add(ex.id);
       else if (ex.kind === 'audio' || ex.kind === 'sfx') audioTracks.add(ex.id);
     }
+    const orderIndex = new Map<string, number>();
+    (trackOrder ?? []).forEach((id, idx) => orderIndex.set(id, idx));
     const parseTrackNum = (id: string) => {
       const m = id.match(/\d+$/);
       return m ? Number(m[0]) : 0;
     };
-    const sortedVideo = Array.from(videoTracks).sort(
-      (a, b) => parseTrackNum(b) - parseTrackNum(a),
-    );
-    const sortedAudio = Array.from(audioTracks).sort(
-      (a, b) => parseTrackNum(a) - parseTrackNum(b),
-    );
+    const sortedVideo = Array.from(videoTracks).sort((a, b) => {
+      const ia = orderIndex.get(a);
+      const ib = orderIndex.get(b);
+      if (ia !== undefined && ib !== undefined && ia !== ib) return ia - ib;
+      return parseTrackNum(b) - parseTrackNum(a);
+    });
+    const sortedAudio = Array.from(audioTracks).sort((a, b) => {
+      const ia = orderIndex.get(a);
+      const ib = orderIndex.get(b);
+      if (ia !== undefined && ib !== undefined && ia !== ib) return ia - ib;
+      return parseTrackNum(a) - parseTrackNum(b);
+    });
     return ['SUB1', ...sortedVideo, ...sortedAudio];
-  }, [extraTracks]);
+  }, [extraTracks, trackOrder]);
 
   const nextVideoTrackLabel = useMemo(() => {
     const existing = new Set(orderedTracks);
@@ -1103,11 +1120,16 @@ export function DesktopCutWorkspace({
   const normalizedQuery = panelQuery.trim().toLowerCase();
 
   const filteredMediaBin = useMemo(() => {
-    if (!normalizedQuery) return mediaBin;
-    return mediaBin.filter((a) => a.name.toLowerCase().includes(normalizedQuery));
-  }, [mediaBin, normalizedQuery]);
+    const byKind =
+      mediaFilter === 'all'
+        ? mediaBin
+        : mediaBin.filter((a) => a.kind === mediaFilter);
+    if (!normalizedQuery) return byKind;
+    return byKind.filter((a) => a.name.toLowerCase().includes(normalizedQuery));
+  }, [mediaBin, mediaFilter, normalizedQuery]);
 
   const filteredStockClips = useMemo(() => {
+    if (mediaFilter !== 'all' && mediaFilter !== 'video') return [];
     const base = STOCK_4K_CLIPS.slice(0, 6);
     if (!normalizedQuery) return base;
     return base.filter(
@@ -1115,7 +1137,7 @@ export function DesktopCutWorkspace({
         c.title.toLowerCase().includes(normalizedQuery) ||
         c.category.toLowerCase().includes(normalizedQuery),
     );
-  }, [normalizedQuery]);
+  }, [mediaFilter, normalizedQuery]);
 
   const filteredLogTransforms = useMemo(() => {
     if (!normalizedQuery) return LOG_TO_REC709_TRANSFORMS;
@@ -1234,9 +1256,18 @@ export function DesktopCutWorkspace({
       const rect = scroller.getBoundingClientRect();
       const x = clientX - rect.left + scroller.scrollLeft;
       const nextTime = Math.max(0, Math.min(timelineDuration, x / pxPerSec));
-      onSetPlayhead(Number(nextTime.toFixed(2)));
+      const t = Number(nextTime.toFixed(2));
+      onSetPlayhead(t);
+      // Keep Inspector selection synced to the visible clip under the playhead while scrubbing
+      const hitV1 = v1Clips.find((c) => t >= c.start && t < c.start + c.duration);
+      if (hitV1) {
+        onSelectKeys([clipKey('V1', hitV1.id)]);
+      } else {
+        const hitV2 = v2Clips.find((c) => t >= c.start && t < c.start + c.duration);
+        if (hitV2) onSelectKeys([clipKey('V2', hitV2.id)]);
+      }
     },
-    [onSetPlayhead, pxPerSec, timelineDuration],
+    [onSetPlayhead, onSelectKeys, pxPerSec, timelineDuration, v1Clips, v2Clips],
   );
 
   // Trim handle dragging for any Video or Audio clip
@@ -1249,6 +1280,7 @@ export function DesktopCutWorkspace({
   ) => {
     e.stopPropagation();
     if (isLocked) return;
+    onSelectKeys([clipKey(storageTrack, clip.id)]);
     const startX = e.clientX;
     const origStart = clip.start;
     const origDuration = clip.duration;
@@ -1305,6 +1337,7 @@ export function DesktopCutWorkspace({
     if (timelineTool === 'blade') return;
     if (lockedTracks[sourceTrack]) return;
     e.stopPropagation();
+    onSelectKeys([clipKey(storageTrack, clip.id)]);
 
     const startX = e.clientX;
     const startY = e.clientY;
@@ -1908,16 +1941,74 @@ export function DesktopCutWorkspace({
                       />
                     </div>
 
+                    <div
+                      className="cut-desk-filter-pills"
+                      role="tablist"
+                      aria-label="Media Type Filter"
+                      data-testid="media-filter-pills"
+                    >
+                      {(
+                        [
+                          ['all', 'All'],
+                          ['video', 'Video'],
+                          ['image', 'Image'],
+                          ['audio', 'Audio'],
+                        ] as const
+                      ).map(([id, label]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          role="tab"
+                          data-testid={`media-filter-${id}`}
+                          aria-selected={mediaFilter === id}
+                          className={`cut-desk-filter-pill ${mediaFilter === id ? 'active' : ''}`}
+                          onClick={() => setMediaFilter(id)}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+
                     <div className="cut-desk-media-list">
                       {filteredMediaBin.map((asset) => {
                         const isActive = activeV1Asset?.id === asset.id;
+                        const isAudio = asset.kind === 'audio';
                         const thumb = asset.thumbnails?.[0] || (asset.kind === 'image' ? asset.url : '');
+                        const miniWave =
+                          asset.waveform?.length
+                            ? asset.waveform.slice(0, 12)
+                            : [0.35, 0.72, 0.5, 0.88, 0.42, 0.66, 0.8, 0.38, 0.62, 0.48];
                         return (
-                          <button
+                          <div
                             key={asset.id}
-                            type="button"
+                            role="button"
+                            tabIndex={0}
+                            draggable
+                            data-testid={`media-card-${asset.kind}-${asset.id}`}
+                            data-media-kind={asset.kind}
                             className={`cut-desk-clip-card ${isActive ? 'active' : ''}`}
+                            onDragStart={(e) => {
+                              e.dataTransfer.effectAllowed = 'copy';
+                              e.dataTransfer.setData('application/x-gleedwave-media', asset.id);
+                              e.dataTransfer.setData('text/plain', asset.id);
+                            }}
                             onClick={() => {
+                              if (isAudio) {
+                                const existingA1 = a1Clips.find((c) => c.mediaId === asset.id);
+                                const existingA2 = !existingA1
+                                  ? a2Clips.find((c) => c.mediaId === asset.id)
+                                  : undefined;
+                                if (existingA1) {
+                                  onSelectKeys([clipKey('A1', existingA1.id)]);
+                                  onSetPlayhead(Number((existingA1.start + 0.05).toFixed(2)));
+                                } else if (existingA2) {
+                                  onSelectKeys([clipKey('A2', existingA2.id)]);
+                                  onSetPlayhead(Number((existingA2.start + 0.05).toFixed(2)));
+                                } else {
+                                  onAddAssetToTimeline(asset, 'A1');
+                                }
+                                return;
+                              }
                               const existingV1 = v1Clips.find((c) => c.mediaId === asset.id);
                               const existingV2 = !existingV1
                                 ? v2Clips.find((c) => c.mediaId === asset.id)
@@ -1929,16 +2020,58 @@ export function DesktopCutWorkspace({
                                 onSelectKeys([clipKey('V2', existingV2.id)]);
                                 onSetPlayhead(Number((existingV2.start + 0.05).toFixed(2)));
                               } else {
-                                onAddAssetToTimeline(asset, asset.kind === 'audio' ? 'A1' : 'V1');
+                                onAddAssetToTimeline(asset, 'V1');
+                              }
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                onAddAssetToTimeline(asset, isAudio ? 'A1' : 'V1');
                               }
                             }}
                           >
                             <div className="cut-desk-clip-thumb">
                               {thumb ? (
-                                <img src={thumb} alt={asset.name} />
+                                <img src={thumb} alt={asset.name} draggable={false} />
+                              ) : isAudio ? (
+                                <div
+                                  className="cut-desk-clip-thumb-fallback"
+                                  style={{
+                                    flexDirection: 'column',
+                                    gap: 3,
+                                    padding: '4px 5px',
+                                    background: 'linear-gradient(180deg, #0d2119 0%, #091310 100%)',
+                                    color: '#34d399',
+                                  }}
+                                >
+                                  <Music size={13} />
+                                  <div
+                                    style={{
+                                      display: 'flex',
+                                      alignItems: 'flex-end',
+                                      gap: 1.5,
+                                      height: 12,
+                                      width: '100%',
+                                      justifyContent: 'center',
+                                    }}
+                                  >
+                                    {miniWave.map((amp, i) => (
+                                      <span
+                                        key={i}
+                                        style={{
+                                          width: 2,
+                                          height: `${Math.max(20, Math.round(amp * 100))}%`,
+                                          background: '#34d399',
+                                          borderRadius: 1,
+                                          opacity: 0.85,
+                                        }}
+                                      />
+                                    ))}
+                                  </div>
+                                </div>
                               ) : (
                                 <div className="cut-desk-clip-thumb-fallback">
-                                  {asset.kind === 'audio' ? <Music size={15} /> : <Film size={15} />}
+                                  <Film size={15} />
                                 </div>
                               )}
                               <span className="cut-desk-clip-dur cut-desk-mono">
@@ -1948,18 +2081,33 @@ export function DesktopCutWorkspace({
                             <div className="cut-desk-clip-meta">
                               <div className="cut-desk-clip-name-row">
                                 <span className="cut-desk-clip-name">{asset.name}</span>
-                                {isActive && <span className="cut-desk-active-pill">Active</span>}
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                                  {isActive && <span className="cut-desk-active-pill">Active</span>}
+                                  <button
+                                    type="button"
+                                    data-testid={`media-add-btn-${asset.id}`}
+                                    className="cut-desk-tl-mini-icon-btn"
+                                    title={isAudio ? 'Add to A1 Timeline' : 'Add to V1 Timeline'}
+                                    aria-label={`Add ${asset.name} to timeline`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onAddAssetToTimeline(asset, isAudio ? 'A1' : 'V1');
+                                    }}
+                                  >
+                                    <Plus size={10} />
+                                  </button>
+                                </div>
                               </div>
                               <span className="cut-desk-clip-spec cut-desk-mono">
-                                {asset.kind === 'audio'
-                                  ? '48 kHz · Audio'
+                                {isAudio
+                                  ? '48 kHz · Audio · Drag to A1/A2/A3'
                                   : `${asset.width || 1920}×${asset.height || 1080} · ${asset.fps || 30} fps`}
                               </span>
                               <span className="cut-desk-clip-spec">
                                 {asset.codec || 'Local Media'}
                               </span>
                             </div>
-                          </button>
+                          </div>
                         );
                       })}
 
@@ -4815,6 +4963,51 @@ export function DesktopCutWorkspace({
                     )}
                   </button>
                 </div>
+                {onReorderTracks && trackSettingsId !== 'SUB1' && (() => {
+                  const isVid = trackSettingsId.startsWith('V');
+                  const group = orderedTracks.filter((t) =>
+                    isVid ? t.startsWith('V') : t.startsWith('A') || t.startsWith('S') && t !== 'SUB1',
+                  );
+                  const pos = group.indexOf(trackSettingsId);
+                  const moveTrack = (dir: -1 | 1) => {
+                    const nextPos = pos + dir;
+                    if (pos < 0 || nextPos < 0 || nextPos >= group.length) return;
+                    const nextGroup = [...group];
+                    const [item] = nextGroup.splice(pos, 1);
+                    nextGroup.splice(nextPos, 0, item);
+                    const nextFull = orderedTracks.map((t) => {
+                      const gi = group.indexOf(t);
+                      return gi >= 0 ? nextGroup[gi] : t;
+                    });
+                    onRecordHistory?.();
+                    onReorderTracks(nextFull);
+                  };
+                  return (
+                    <div className="cut-desk-tl-popover-row">
+                      <span className="cut-desk-tl-popover-label">Reorder</span>
+                      <div style={{ display: 'flex', gap: 4 }}>
+                        <button
+                          type="button"
+                          data-testid="track-reorder-up"
+                          className="cut-desk-mini-btn"
+                          disabled={pos <= 0}
+                          onClick={() => moveTrack(-1)}
+                        >
+                          <ChevronUp size={10} /> Up
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="track-reorder-down"
+                          className="cut-desk-mini-btn"
+                          disabled={pos < 0 || pos >= group.length - 1}
+                          onClick={() => moveTrack(1)}
+                        >
+                          <ChevronDown size={10} /> Down
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
                 {extraById.has(trackSettingsId) && onRemoveTrack && (
                   <button
                     type="button"
@@ -5160,6 +5353,34 @@ export function DesktopCutWorkspace({
                           data-track-lane-id={trackId}
                           className={`cut-desk-tl-lane ${laneCls} ${isDropTarget ? 'drop-target' : ''}`}
                           style={{ height: rowH, opacity: laneHidden ? 0.35 : 1 }}
+                          onDragOver={(e) => {
+                            if (e.dataTransfer.types.includes('application/x-gleedwave-media')) {
+                              e.preventDefault();
+                              e.dataTransfer.dropEffect = 'copy';
+                              if (dragDropHint !== trackId) setDragDropHint(trackId);
+                            }
+                          }}
+                          onDragLeave={() => {
+                            if (dragDropHint === trackId) setDragDropHint(null);
+                          }}
+                          onDrop={(e) => {
+                            const assetId = e.dataTransfer.getData('application/x-gleedwave-media');
+                            setDragDropHint(null);
+                            if (!assetId) return;
+                            e.preventDefault();
+                            const asset = mediaBinById.get(assetId);
+                            if (!asset || asset.kind === 'audio') return;
+                            const scroller = timelineScrollRef.current;
+                            const rect = scroller?.getBoundingClientRect();
+                            const dropTime = rect && scroller
+                              ? Math.max(0, (e.clientX - rect.left + scroller.scrollLeft) / pxPerSec)
+                              : playhead;
+                            if (onDropMediaToTrack) {
+                              onDropMediaToTrack(asset, trackId, dropTime);
+                            } else {
+                              onAddAssetToTimeline(asset, trackId === 'V1' ? 'V1' : 'V2');
+                            }
+                          }}
                         >
                           {laneVideoClips.map((clip) => {
                             const asset = mediaBinById.get(clip.mediaId);
@@ -5242,7 +5463,7 @@ export function DesktopCutWorkspace({
                       );
                     }
 
-                    // 3. AUDIO TRACKS (A1 -> A2 -> A3+) — Smooth 2D Dragging
+                    // 3. AUDIO TRACKS (A1 -> A2 -> A3+) — Smooth 2D Dragging + Media Pool Drop
                     const audioStorage: TrackId = trackId === 'A2' ? 'A2' : 'A1';
                     const laneAudioClips = getAudioClipsForTrack(trackId);
                     const audioCls = trackId === 'A2' ? 'a2' : 'a1';
@@ -5256,6 +5477,34 @@ export function DesktopCutWorkspace({
                         style={{
                           height: rowH,
                           opacity: hiddenTracks[trackId] ? 0.35 : 1,
+                        }}
+                        onDragOver={(e) => {
+                          if (e.dataTransfer.types.includes('application/x-gleedwave-media')) {
+                            e.preventDefault();
+                            e.dataTransfer.dropEffect = 'copy';
+                            if (dragDropHint !== trackId) setDragDropHint(trackId);
+                          }
+                        }}
+                        onDragLeave={() => {
+                          if (dragDropHint === trackId) setDragDropHint(null);
+                        }}
+                        onDrop={(e) => {
+                          const assetId = e.dataTransfer.getData('application/x-gleedwave-media');
+                          setDragDropHint(null);
+                          if (!assetId) return;
+                          e.preventDefault();
+                          const asset = mediaBinById.get(assetId);
+                          if (!asset || asset.kind !== 'audio') return;
+                          const scroller = timelineScrollRef.current;
+                          const rect = scroller?.getBoundingClientRect();
+                          const dropTime = rect && scroller
+                            ? Math.max(0, (e.clientX - rect.left + scroller.scrollLeft) / pxPerSec)
+                            : playhead;
+                          if (onDropMediaToTrack) {
+                            onDropMediaToTrack(asset, trackId, dropTime);
+                          } else {
+                            onAddAssetToTimeline(asset, trackId === 'A2' ? 'A2' : 'A1');
+                          }
                         }}
                       >
                         {laneAudioClips.map((clip) => {
@@ -5277,7 +5526,15 @@ export function DesktopCutWorkspace({
                               onPointerDown={(e) =>
                                 startClip2DDrag(e, 'audio', trackId, audioStorage, clip)
                               }
-                              onClick={() => onSelectKeys([key])}
+                              onClick={(e) => {
+                                if (timelineTool === 'blade') {
+                                  const rect = e.currentTarget.getBoundingClientRect();
+                                  const rel = (e.clientX - rect.left) / pxPerSec;
+                                  onSplitAtTime(Number((clip.start + rel).toFixed(2)));
+                                } else {
+                                  onSelectKeys([key]);
+                                }
+                              }}
                             >
                               <div
                                 className="cut-desk-tl-trim left"
@@ -5316,12 +5573,41 @@ export function DesktopCutWorkspace({
                     );
                   })}
 
-                  {/* Auto-Create Audio Track Drop Indicator */}
-                  {dragDropHint === '__CREATE_AUDIO__' && (
-                    <div className="cut-desk-tl-create-banner audio">
-                      Drop to create new audio track ({nextAudioTrackLabel})
-                    </div>
-                  )}
+                  {/* Auto-Create Audio Track Drop Zone below bottom audio track */}
+                  <div
+                    data-testid="track-drop-create-audio"
+                    style={{ minHeight: 28, width: '100%' }}
+                    onDragOver={(e) => {
+                      if (e.dataTransfer.types.includes('application/x-gleedwave-media')) {
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = 'copy';
+                        if (dragDropHint !== '__CREATE_AUDIO__') setDragDropHint('__CREATE_AUDIO__');
+                      }
+                    }}
+                    onDragLeave={() => {
+                      if (dragDropHint === '__CREATE_AUDIO__') setDragDropHint(null);
+                    }}
+                    onDrop={(e) => {
+                      const assetId = e.dataTransfer.getData('application/x-gleedwave-media');
+                      setDragDropHint(null);
+                      if (!assetId) return;
+                      e.preventDefault();
+                      const asset = mediaBinById.get(assetId);
+                      if (!asset || asset.kind !== 'audio') return;
+                      const scroller = timelineScrollRef.current;
+                      const rect = scroller?.getBoundingClientRect();
+                      const dropTime = rect && scroller
+                        ? Math.max(0, (e.clientX - rect.left + scroller.scrollLeft) / pxPerSec)
+                        : playhead;
+                      onDropMediaToTrack?.(asset, '__CREATE_AUDIO__', dropTime);
+                    }}
+                  >
+                    {dragDropHint === '__CREATE_AUDIO__' && (
+                      <div className="cut-desk-tl-create-banner audio">
+                        Drop to create new audio track ({nextAudioTrackLabel})
+                      </div>
+                    )}
+                  </div>
 
                   {/* Magnetic Snap Guide Line */}
                   {snapGuideTime !== null && (

@@ -505,12 +505,14 @@ export default function CutPage() {
   const mediaInputRef = useRef<HTMLInputElement | null>(null);
   const ffmpegRef = useRef<FFmpeg | null>(null);
   const mediaBinMapRef = useRef<Map<string, MediaAsset>>(new Map());
-  const [masterVolume] = useState(1);
+  const effectiveMasterGain = masterMuted ? 0 : Math.min(2, dbToGain(masterGainDb));
   const masterVolumeRef = useRef(1);
-  masterVolumeRef.current = masterVolume;
+  masterVolumeRef.current = effectiveMasterGain;
   const activeVideoUrlRef = useRef<string | null>(null);
   const activeA1UrlRef = useRef<string | null>(null);
   const activeA2UrlRef = useRef<string | null>(null);
+  const extraAudioElsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
+  const extraAudioUrlsRef = useRef<Map<string, string | null>>(new Map());
   const dragSnapshotRef = useRef<TimelineSnapshot | null>(null);
   const seekRafRef = useRef<number | null>(null);
   const pendingSeekRef = useRef<{ video: HTMLVideoElement; time: number } | null>(
@@ -519,9 +521,11 @@ export default function CutPage() {
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recorderChunksRef = useRef<Blob[]>([]);
 
-  // Web Audio graph refs for Fairlight EQ + Voice Effect DSP + live peak meters
+  // Web Audio graph refs for Fairlight EQ + Compressor + Limiter + Voice DSP + Master Bus + live peak meters
   const audioCtxRef = useRef<AudioContext | null>(null);
-  const audioNodesRef = useRef<Partial<Record<'A1' | 'A2', AudioStripNodes>>>({});
+  const masterGainNodeRef = useRef<GainNode | null>(null);
+  const masterAnalyserRef = useRef<AnalyserNode | null>(null);
+  const audioNodesRef = useRef<Record<string, AudioStripNodes>>({});
 
   const {
     projectName,
@@ -994,7 +998,7 @@ export default function CutPage() {
       ? { track: 'A2' as const, clip: selectedA2 }
       : null;
 
-  // Wire Web Audio 3-Band EQ + Voice Effect DSP (HPF/LPF/WaveShaper/Delay/LFO) + Pan + Gain + Analyser
+  // Wire Web Audio 3-Band EQ + Compressor + Limiter + Voice Cleanup/Noise Gate + Pan + Gain + Master Bus
   const ensureAudioGraph = useCallback(() => {
     if (typeof window === 'undefined') return;
     if (!audioCtxRef.current) {
@@ -1010,7 +1014,20 @@ export default function CutPage() {
       void ctx.resume().catch(() => {});
     }
 
-    const wireTrack = (track: 'A1' | 'A2', el: HTMLAudioElement | null) => {
+    if (!masterGainNodeRef.current || !masterAnalyserRef.current) {
+      const masterGain = ctx.createGain();
+      masterGain.gain.value = masterVolumeRef.current;
+      const masterAnalyser = ctx.createAnalyser();
+      masterAnalyser.fftSize = 256;
+      masterGain.connect(masterAnalyser);
+      masterAnalyser.connect(ctx.destination);
+      masterGainNodeRef.current = masterGain;
+      masterAnalyserRef.current = masterAnalyser;
+    }
+
+    const masterBus = masterGainNodeRef.current;
+
+    const wireTrack = (track: string, el: HTMLMediaElement | null) => {
       if (!el || audioNodesRef.current[track]) return;
       try {
         const source = ctx.createMediaElementSource(el);
@@ -1097,7 +1114,7 @@ export default function CutPage() {
         gain.connect(compressor);
         compressor.connect(limiter);
         limiter.connect(analyser);
-        analyser.connect(ctx.destination);
+        analyser.connect(masterBus);
 
         audioNodesRef.current[track] = {
           hpf,
@@ -1123,45 +1140,63 @@ export default function CutPage() {
       }
     };
 
+    wireTrack('V1', videoRef.current);
     wireTrack('A1', audioA1Ref.current);
     wireTrack('A2', audioA2Ref.current);
+    for (const [laneId, el] of extraAudioElsRef.current.entries()) {
+      wireTrack(laneId, el);
+    }
   }, []);
 
-  // Push Fairlight EQ + Compressor + Limiter + Voice Cleanup + Voice FX DSP parameters to Web Audio nodes
+  // Resume AudioContext cleanly on first user interaction
   useEffect(() => {
-    const activeByTrack: Record<'A1' | 'A2', AudioClip | null> = {
-      A1: activeA1Clip,
-      A2: activeA2Clip,
+    const unlock = () => {
+      ensureAudioGraph();
     };
+    window.addEventListener('pointerdown', unlock, { once: true, passive: true });
+    window.addEventListener('keydown', unlock, { once: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, [ensureAudioGraph]);
 
-    for (const track of ['A1', 'A2'] as const) {
-      const nodes = audioNodesRef.current[track];
-      const ch = channels[track];
-      if (!nodes || !ch) continue;
-      const clip = activeByTrack[track];
+  // Push Fairlight EQ + Compressor + Limiter + Voice Cleanup/Noise Gate + Voice FX + Master Bus to Web Audio nodes
+  useEffect(() => {
+    if (masterGainNodeRef.current) {
+      masterGainNodeRef.current.gain.value = effectiveMasterGain;
+    }
+
+    const applyStripParams = (
+      nodes: AudioStripNodes,
+      ch: AudioChannelState,
+      audible: boolean,
+      clip: AudioClip | VideoClip | null,
+    ) => {
       const fx = getVoiceEffectPreset(clip?.voiceEffect);
-      const voiceClean = Boolean(ch.humCut || clip?.noiseReduction);
+      const isAudioClip = clip && 'noiseReduction' in clip;
+      const voiceClean = Boolean(ch.humCut || (isAudioClip && clip.noiseReduction));
 
       nodes.hpf.frequency.value = Math.max(
         fx.highpassHz,
-        voiceClean ? 85 : 20,
+        voiceClean ? 90 : 20,
       );
       nodes.lpf.frequency.value = Math.min(
         fx.lowpassHz,
-        voiceClean ? 12500 : 20000,
+        voiceClean ? 12000 : 20000,
       );
       nodes.low.gain.value = Math.max(
         -18,
-        Math.min(18, ch.eqLow + (clip?.eqLow ?? 0) + fx.lowGain),
+        Math.min(18, ch.eqLow + (isAudioClip ? (clip.eqLow ?? 0) : 0) + fx.lowGain),
       );
       nodes.mid.frequency.value = fx.midFreq;
       nodes.mid.gain.value = Math.max(
         -18,
-        Math.min(18, ch.eqMid + (clip?.eqMid ?? 0) + fx.midGain),
+        Math.min(18, ch.eqMid + (isAudioClip ? (clip.eqMid ?? 0) : 0) + fx.midGain),
       );
       nodes.high.gain.value = Math.max(
         -18,
-        Math.min(18, ch.eqHigh + (clip?.eqHigh ?? 0) + fx.highGain),
+        Math.min(18, ch.eqHigh + (isAudioClip ? (clip.eqHigh ?? 0) : 0) + fx.highGain),
       );
       nodes.shaper.curve = makeDistortionCurve(fx.distortion);
 
@@ -1183,24 +1218,75 @@ export default function CutPage() {
         nodes.delayWet.gain.value = 0;
       }
 
-      nodes.pan.pan.value = Math.max(-1, Math.min(1, ch.pan + (clip?.pan ?? 0)));
-      nodes.gain.gain.value = isTrackAudible(track, channels)
-        ? Math.min(2.5, dbToGain(ch.gainDb))
-        : 0;
+      const clipPan = isAudioClip ? (clip.pan ?? 0) : 0;
+      nodes.pan.pan.value = Math.max(-1, Math.min(1, ch.pan + clipPan));
+      nodes.gain.gain.value = audible ? Math.min(2.5, dbToGain(ch.gainDb)) : 0;
 
-      const compEnabled = Boolean(ch.compressor || clip?.compressor);
+      const compEnabled = Boolean(ch.compressor || (isAudioClip && clip.compressor));
       nodes.compressor.threshold.value = compEnabled
         ? Math.max(-36, Math.min(0, ch.compressorThreshold ?? -24))
-        : 0;
-      nodes.compressor.knee.value = compEnabled ? 12 : 0;
-      nodes.compressor.ratio.value = compEnabled ? 6 : 1;
+        : voiceClean
+          ? -32
+          : 0;
+      nodes.compressor.knee.value = compEnabled ? 12 : voiceClean ? 6 : 0;
+      nodes.compressor.ratio.value = compEnabled ? 6 : voiceClean ? 2.5 : 1;
 
       const limEnabled = Boolean(ch.limiter);
       nodes.limiter.threshold.value = limEnabled ? -1 : 0;
       nodes.limiter.knee.value = 0;
       nodes.limiter.ratio.value = limEnabled ? 20 : 1;
+    };
+
+    const activeByTrack: Record<'V1' | 'A1' | 'A2', AudioClip | VideoClip | null> = {
+      V1: activeV1Clip,
+      A1: activeA1Clip,
+      A2: activeA2Clip,
+    };
+
+    for (const track of ['V1', 'A1', 'A2'] as const) {
+      const nodes = audioNodesRef.current[track];
+      const ch = channels[track];
+      if (!nodes || !ch) continue;
+      applyStripParams(
+        nodes,
+        ch,
+        isTrackAudible(track, channels) &&
+          (track !== 'V1' || !activeV1Clip?.audioDetached),
+        activeByTrack[track],
+      );
     }
-  }, [channels, activeA1Clip, activeA2Clip]);
+
+    // Sync extra audio lanes (A3+) using their backing channel (A1/A2)
+    for (const ex of extraTracks) {
+      if (ex.kind !== 'audio' && ex.kind !== 'sfx') continue;
+      const nodes = audioNodesRef.current[ex.id];
+      if (!nodes) continue;
+      const baseTrack: 'A1' | 'A2' = ex.kind === 'sfx' ? 'A2' : 'A1';
+      const ch = channels[baseTrack];
+      const laneClips = (baseTrack === 'A2' ? a2Clips : a1Clips).filter(
+        (c) => c.lane === ex.id,
+      );
+      const activeExtra =
+        laneClips.find((c) => playhead >= c.start && playhead < c.start + c.duration) ?? null;
+      applyStripParams(
+        nodes,
+        ch,
+        isTrackAudible(baseTrack, channels) && !hiddenTracks[ex.id],
+        activeExtra,
+      );
+    }
+  }, [
+    channels,
+    activeV1Clip,
+    activeA1Clip,
+    activeA2Clip,
+    effectiveMasterGain,
+    extraTracks,
+    a1Clips,
+    a2Clips,
+    playhead,
+    hiddenTracks,
+  ]);
 
   const scheduleVideoSeek = useCallback((video: HTMLVideoElement, time: number) => {
     pendingSeekRef.current = { video, time };
@@ -1259,10 +1345,13 @@ export default function CutPage() {
           viewerClip.fadeOut,
         );
         const chGain = dbToGain(channels.V1.gainDb);
-        video.volume = Math.max(
-          0,
-          Math.min(1, viewerClip.volume * chGain * fade * masterVolumeRef.current),
-        );
+        const v1Routed = Boolean(audioNodesRef.current.V1);
+        video.volume = v1Routed
+          ? Math.max(0, Math.min(1, viewerClip.volume * fade))
+          : Math.max(
+              0,
+              Math.min(1, viewerClip.volume * chGain * fade * masterVolumeRef.current),
+            );
 
         const hasRamp =
           Boolean(viewerClip.speedRampPreset) && viewerClip.speedRampPreset !== 'constant';
@@ -1305,6 +1394,8 @@ export default function CutPage() {
           if (video.paused) void video.play().catch(() => {});
         } else {
           if (!video.paused) video.pause();
+          // Keep playbackRate synced even while paused so Inspector speed changes reflect immediately
+          video.playbackRate = Math.max(0.25, Math.min(4, viewerClip.speed));
           if (video.readyState >= 1) {
             scheduleVideoSeek(video, targetSrc);
           } else {
@@ -1327,18 +1418,21 @@ export default function CutPage() {
 
     const syncAudioTrack = (
       track: 'A1' | 'A2',
+      nodeKey: string,
       el: HTMLAudioElement | null,
       clip: AudioClip | null,
-      urlRef: React.MutableRefObject<string | null>,
+      getUrl: () => string | null,
+      setUrl: (u: string | null) => void,
+      laneHidden = false,
     ) => {
       if (!el) return;
-      const audible = isTrackAudible(track, channels) && isForwardNormal;
+      const audible = isTrackAudible(track, channels) && !laneHidden && isForwardNormal;
       el.muted = !audible;
       if (clip) {
         const asset = mediaBinById.get(clip.mediaId);
         if (asset) {
-          if (urlRef.current !== asset.url) {
-            urlRef.current = asset.url;
+          if (getUrl() !== asset.url) {
+            setUrl(asset.url);
             el.src = asset.url;
           }
           const localTime = Math.max(0, playhead - clip.start);
@@ -1368,10 +1462,13 @@ export default function CutPage() {
               reductionDb: duckDb,
             });
           }
-          el.volume = Math.max(
-            0,
-            Math.min(1, clip.volume * chGain * fade * duckGain * masterVolumeRef.current),
-          );
+          const routed = Boolean(audioNodesRef.current[nodeKey]);
+          el.volume = routed
+            ? Math.max(0, Math.min(1, clip.volume * fade * duckGain))
+            : Math.max(
+                0,
+                Math.min(1, clip.volume * chGain * fade * duckGain * masterVolumeRef.current),
+              );
 
           const fx = getVoiceEffectPreset(clip.voiceEffect);
           const rate = Math.max(
@@ -1406,8 +1503,58 @@ export default function CutPage() {
       }
     };
 
-    syncAudioTrack('A1', audioA1Ref.current, activeA1Clip, activeA1UrlRef);
-    syncAudioTrack('A2', audioA2Ref.current, activeA2Clip, activeA2UrlRef);
+    syncAudioTrack(
+      'A1',
+      'A1',
+      audioA1Ref.current,
+      activeA1Clip,
+      () => activeA1UrlRef.current,
+      (u) => {
+        activeA1UrlRef.current = u;
+      },
+    );
+    syncAudioTrack(
+      'A2',
+      'A2',
+      audioA2Ref.current,
+      activeA2Clip,
+      () => activeA2UrlRef.current,
+      (u) => {
+        activeA2UrlRef.current = u;
+      },
+    );
+
+    // Sync extra audio lanes (A3+) with real HTMLAudioElements routed through Web Audio DSP
+    for (const ex of extraTracks) {
+      if (ex.kind !== 'audio' && ex.kind !== 'sfx') continue;
+      const baseTrack: 'A1' | 'A2' = ex.kind === 'sfx' ? 'A2' : 'A1';
+      const laneClips = (baseTrack === 'A2' ? a2Clips : a1Clips).filter(
+        (c) => c.lane === ex.id,
+      );
+      const activeExtra =
+        laneClips.find((c) => playhead >= c.start && playhead < c.start + c.duration) ?? null;
+      let el = extraAudioElsRef.current.get(ex.id) ?? null;
+      if (!el && activeExtra && typeof document !== 'undefined') {
+        el = document.createElement('audio');
+        el.crossOrigin = 'anonymous';
+        el.preload = 'auto';
+        extraAudioElsRef.current.set(ex.id, el);
+        ensureAudioGraph();
+      }
+      if (el) {
+        syncAudioTrack(
+          baseTrack,
+          ex.id,
+          el,
+          activeExtra,
+          () => extraAudioUrlsRef.current.get(ex.id) ?? null,
+          (u) => {
+            extraAudioUrlsRef.current.set(ex.id, u);
+          },
+          Boolean(hiddenTracks[ex.id]),
+        );
+      }
+    }
 
     return () => {
       cleanupLoadedListener?.();
@@ -1419,11 +1566,18 @@ export default function CutPage() {
     gradingTargetV1,
     activeA1Clip,
     activeA2Clip,
+    a1Clips,
+    a2Clips,
+    v1Clips,
+    extraTracks,
+    hiddenTracks,
     playhead,
     shuttleRate,
     channels,
+    effectiveMasterGain,
     mediaBinById,
     scheduleVideoSeek,
+    ensureAudioGraph,
   ]);
 
   // Master shuttle playback clock with Loop toggle
@@ -1495,31 +1649,33 @@ export default function CutPage() {
     scopeRedrawTick,
   ]);
 
-  // Live Peak Meter polling loop (active during playback or when Fairlight Audio Mixer is open)
+  // Live Peak / RMS Meter polling loop (drops cleanly to 0 when paused, empty, or master muted)
   useEffect(() => {
-    if (!audioMixerOpen && shuttleRate === 0) {
+    if (shuttleRate === 0 || masterMuted) {
       setMeterLevels({ V1: 0, A1: 0, A2: 0, MASTER: 0 });
       return;
     }
     const dataArr = new Uint8Array(128);
-    const interval = window.setInterval(() => {
-      const readAnalyser = (track: 'A1' | 'A2'): number => {
-        const node = audioNodesRef.current[track]?.analyser;
-        if (!node) return 0;
-        node.getByteTimeDomainData(dataArr);
-        let peak = 0;
-        for (let i = 0; i < dataArr.length; i += 1) {
-          const v = Math.abs((dataArr[i] - 128) / 128);
-          if (v > peak) peak = v;
-        }
-        return Math.min(1, peak * 2.2);
-      };
+    const readNodeLevel = (node: AnalyserNode | null | undefined): number => {
+      if (!node) return 0;
+      node.getByteTimeDomainData(dataArr);
+      let sumSq = 0;
+      let peak = 0;
+      for (let i = 0; i < dataArr.length; i += 1) {
+        const v = (dataArr[i] - 128) / 128;
+        sumSq += v * v;
+        const abs = Math.abs(v);
+        if (abs > peak) peak = abs;
+      }
+      const rms = Math.sqrt(sumSq / dataArr.length);
+      return Math.min(1, Math.max(peak * 1.8, rms * 2.6));
+    };
 
-      const isPlaying = shuttleRate !== 0;
+    const interval = window.setInterval(() => {
       const sampleWavePeak = (clip: AudioClip | null, track: 'A1' | 'A2'): number => {
-        if (!isPlaying || !clip || !isTrackAudible(track, channels)) return 0;
-        const live = readAnalyser(track);
-        if (live > 0.02) return live;
+        if (!clip || !isTrackAudible(track, channels)) return 0;
+        const live = readNodeLevel(audioNodesRef.current[track]?.analyser);
+        if (live > 0.015) return live;
         const asset = mediaBinById.get(clip.mediaId);
         if (!asset || asset.waveform.length === 0) return 0;
         const rel = Math.max(
@@ -1535,27 +1691,37 @@ export default function CutPage() {
 
       const a1Lvl = sampleWavePeak(activeA1Clip, 'A1');
       const a2Lvl = sampleWavePeak(activeA2Clip, 'A2');
-      const v1Lvl =
-        isPlaying &&
-        activeV1Clip &&
-        activeV1Clip.kind === 'video' &&
-        !activeV1Clip.audioDetached &&
-        isTrackAudible('V1', channels)
-          ? Math.min(
+      const v1Audible =
+        Boolean(
+          activeV1Clip &&
+            activeV1Clip.kind === 'video' &&
+            !activeV1Clip.audioDetached &&
+            isTrackAudible('V1', channels),
+        );
+      const liveV1 = v1Audible ? readNodeLevel(audioNodesRef.current.V1?.analyser) : 0;
+      const v1Lvl = v1Audible
+        ? liveV1 > 0.015
+          ? liveV1
+          : Math.min(
               1,
               (0.28 + 0.16 * Math.abs(Math.sin(playhead * 9))) *
-                activeV1Clip.volume *
+                (activeV1Clip?.volume ?? 1) *
                 dbToGain(channels.V1.gainDb),
             )
-          : 0;
-      const masterLvl = Math.min(1, Math.max(v1Lvl, a1Lvl, a2Lvl) * 1.05);
+        : 0;
+      const liveMaster = readNodeLevel(masterAnalyserRef.current);
+      const masterLvl = Math.min(
+        1,
+        Math.max(liveMaster, Math.max(v1Lvl, a1Lvl, a2Lvl) * effectiveMasterGain),
+      );
 
       setMeterLevels({ V1: v1Lvl, A1: a1Lvl, A2: a2Lvl, MASTER: masterLvl });
     }, 80);
     return () => window.clearInterval(interval);
   }, [
-    audioMixerOpen,
     shuttleRate,
+    masterMuted,
+    effectiveMasterGain,
     activeV1Clip,
     activeA1Clip,
     activeA2Clip,
@@ -3960,6 +4126,7 @@ export default function CutPage() {
           : next;
       });
       setV2Clips((prev) => (prev.some((c) => c.id === id) ? applyPatch(prev) : prev));
+      setScopeRedrawTick((n) => n + 1);
     },
     [currentSnapshot, pushHistory, magneticRipple],
   );
@@ -3976,6 +4143,7 @@ export default function CutPage() {
           c.id === id ? { ...c, color: { ...c.color, ...colorPatch } } : c,
         ),
       );
+      setScopeRedrawTick((n) => n + 1);
     },
     [],
   );
@@ -3992,6 +4160,7 @@ export default function CutPage() {
           c.id === id ? { ...c, transform: { ...c.transform, ...trPatch } } : c,
         ),
       );
+      setScopeRedrawTick((n) => n + 1);
     },
     [],
   );
@@ -5250,7 +5419,7 @@ export default function CutPage() {
         ref={mediaInputRef}
         id="cut-file-input"
         type="file"
-        accept="video/*,audio/*,image/*,.svg"
+        accept="video/*,audio/*,image/*,.svg,.mp3,.wav,.m4a,.aac,.ogg,.flac"
         multiple
         onChange={handleFileInput}
         style={{ display: 'none' }}
@@ -5269,8 +5438,8 @@ export default function CutPage() {
         }}
         style={{ display: 'none' }}
       />
-      <audio ref={audioA1Ref} style={{ display: 'none' }} />
-      <audio ref={audioA2Ref} style={{ display: 'none' }} />
+      <audio ref={audioA1Ref} crossOrigin="anonymous" style={{ display: 'none' }} />
+      <audio ref={audioA2Ref} crossOrigin="anonymous" style={{ display: 'none' }} />
 
       {isDesktopProLayout ? (
         <DesktopCutWorkspace
@@ -5414,6 +5583,113 @@ export default function CutPage() {
           onSetOutPoint={handleSetOutPoint}
           onAddStockClip={(clip) => void handleAddStockClip(clip)}
           onAddAssetToTimeline={(asset, track) => addAssetToTimeline(asset, track)}
+          onDropMediaToTrack={(asset, targetTrack, startTime) => {
+            const safeStart = Math.max(0, Number(startTime.toFixed(2)));
+            if (asset.kind === 'audio') {
+              if (targetTrack === '__CREATE_AUDIO__') {
+                pushHistory(currentSnapshot());
+                const existing = new Set<string>([
+                  ...(DEFAULT_TRACK_ORDER as string[]),
+                  ...extraTracks.map((x) => x.id),
+                ]);
+                let n = 3;
+                while (existing.has(`A${n}`)) n += 1;
+                const newId = `A${n}`;
+                const order = [...trackOrder, newId];
+                patchPersisted({
+                  extraTracks: [...extraTracks, { id: newId, kind: 'audio' }],
+                  trackOrder: order,
+                  trackHeights: { ...trackHeights, [newId]: 44 },
+                });
+                const clip: AudioClip = {
+                  id: makeId('a1'),
+                  track: 'A1',
+                  lane: newId,
+                  mediaId: asset.id,
+                  name: asset.name,
+                  start: safeStart,
+                  duration: asset.duration,
+                  sourceStart: 0,
+                  sourceDuration: asset.duration,
+                  speed: 1,
+                  volume: 1,
+                  fadeIn: 0,
+                  fadeOut: 0,
+                  voiceEffect: 'none',
+                };
+                setA1Clips((prev) => [...prev, clip]);
+                setSelectedKeys([clipKey('A1', clip.id)]);
+                setStatusMessage(`Added "${asset.name}" to new track ${newId}.`);
+                return;
+              }
+              if (targetTrack === 'A1' || targetTrack === 'A2') {
+                addAssetToTimeline(asset, targetTrack, safeStart);
+              } else if (extraTracks.some((x) => x.id === targetTrack)) {
+                addAssetToTimeline(asset, undefined, safeStart, targetTrack);
+              } else {
+                addAssetToTimeline(asset, 'A1', safeStart);
+              }
+              return;
+            }
+            if (targetTrack === '__CREATE_VIDEO__') {
+              pushHistory(currentSnapshot());
+              const existing = new Set<string>([
+                ...(DEFAULT_TRACK_ORDER as string[]),
+                ...extraTracks.map((x) => x.id),
+              ]);
+              let n = 3;
+              while (existing.has(`V${n}`)) n += 1;
+              const newId = `V${n}`;
+              const order = [...trackOrder];
+              const firstV = order.findIndex((t) => t.startsWith('V'));
+              order.splice(firstV === -1 ? 0 : firstV, 0, newId);
+              patchPersisted({
+                extraTracks: [...extraTracks, { id: newId, kind: 'video' }],
+                trackOrder: order,
+                trackHeights: { ...trackHeights, [newId]: 50 },
+              });
+              const clip: VideoClip = {
+                id: makeId('v2'),
+                track: 'V2',
+                lane: newId,
+                mediaId: asset.id,
+                kind: asset.kind === 'image' ? 'image' : 'video',
+                name: asset.name,
+                start: safeStart,
+                duration: asset.duration,
+                sourceStart: 0,
+                sourceDuration: asset.duration,
+                speed: 1,
+                reverse: false,
+                volume: 1,
+                opacity: 1,
+                fadeIn: 0,
+                fadeOut: 0,
+                transitionIn: 'none',
+                transitionDuration: 0.5,
+                transform: { ...DEFAULT_TRANSFORM },
+                color: structuredClone(DEFAULT_COLOR_GRADE),
+                audioDetached: true,
+                flipH: false,
+                flipV: false,
+                maskShape: 'none',
+                blendMode: 'normal',
+                keyframeZoom: false,
+                voiceEffect: 'none',
+              };
+              setV2Clips((prev) => [...prev, clip]);
+              setSelectedKeys([clipKey('V2', clip.id)]);
+              setStatusMessage(`Added "${asset.name}" to new track ${newId}.`);
+              return;
+            }
+            if (targetTrack === 'V1' || targetTrack === 'V2') {
+              addAssetToTimeline(asset, targetTrack, safeStart);
+            } else if (extraTracks.some((x) => x.id === targetTrack)) {
+              addAssetToTimeline(asset, 'V2', safeStart, targetTrack);
+            } else {
+              addAssetToTimeline(asset, 'V1', safeStart);
+            }
+          }}
           onTriggerImport={() => mediaInputRef.current?.click()}
           onOpenStockPhotos={() => {
             setStockPhotoTarget('V1');
