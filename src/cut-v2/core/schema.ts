@@ -82,6 +82,29 @@ export interface EffectLayerConfig {
   lutIntensity: number;
 }
 
+export type PlaybackQuality = 'full' | 'half' | 'quarter';
+
+export interface TitleOverlayState {
+  enabled: boolean;
+  preset: 'lowerThird' | 'centerTitle' | 'calloutPill' | 'subtitleBar';
+  text: string;
+  subtitle: string;
+  /** Normalized [0..1] X anchor position on the preview monitor. */
+  x: number;
+  /** Normalized [0..1] Y anchor position on the preview monitor. */
+  y: number;
+  /** Visual scale multiplier (0.4..3.0, default 1.0). */
+  scale: number;
+}
+
+export interface ClipColorGradePatch {
+  exposure: number;
+  temperature: number;
+  tint: number;
+  saturation: number;
+  lutPresetId?: string;
+}
+
 export interface TimelineClip {
   id: string;
   trackId: TrackId;
@@ -95,6 +118,12 @@ export interface TimelineClip {
   speed?: number;
   reversed?: boolean;
   freezeFrameMs?: TimeMs;
+  fadeInMs?: TimeMs;
+  fadeOutMs?: TimeMs;
+  gainDb?: number;
+  colorGrade?: ClipColorGradePatch;
+  transform?: Partial<Transform>;
+  nestedClips?: TimelineClip[];
   transitionIn?: ClipTransition;
   transitionOut?: ClipTransition;
   titlePresetId?: string;
@@ -134,4 +163,5 @@ export interface TimelineState {
   tracks: TimelineTrack[];
   videoDenoise?: VideoDenoiseSettings;
   voiceDenoise?: VoiceDenoiseSettings;
+  titleOverlay?: TitleOverlayState;
 }

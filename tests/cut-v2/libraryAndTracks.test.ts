@@ -105,7 +105,17 @@ describe('DaVinci-Style Library Catalog & Sample Stock Media', () => {
     assert.ok(stockVideos.length >= 8);
     assert.ok(stockAudio.length >= 6);
     for (const item of SAMPLE_STOCK_MEDIA) {
-      assert.ok(item.thumbnailUrl.startsWith('data:image/svg+xml'));
+      if (item.kind === 'video') {
+        assert.ok(
+          item.thumbnailUrl.startsWith('https://') && item.thumbnailUrl.endsWith('.webp'),
+          `Expected real .webp poster for ${item.id}`
+        );
+      } else {
+        assert.ok(
+          item.thumbnailUrl.startsWith('data:image/svg+xml'),
+          `Expected SVG waveform thumbnail for ${item.id}`
+        );
+      }
     }
 
     const pcm = synthesizeSampleAudioPcm('ambient-pad', 0.5, 48_000);

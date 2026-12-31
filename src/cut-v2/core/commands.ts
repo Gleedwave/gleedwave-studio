@@ -1,13 +1,16 @@
 import type {
+  ClipColorGradePatch,
   ClipTransition,
   EffectLayerConfig,
   TimeMs,
   TimelineClip,
   TimelineState,
   TimelineTrack,
+  TitleOverlayState,
   TrackHeightPreset,
   TrackId,
   TrackKind,
+  Transform,
   VideoDenoiseSettings,
   VoiceDenoiseSettings,
 } from './schema.ts';
@@ -1929,5 +1932,338 @@ export class ApplyClipTransitionCommand implements TimelineCommand {
           : c
       ),
     }));
+  }
+}
+
+export const DEFAULT_TITLE_OVERLAY_STATE: TitleOverlayState = {
+  enabled: false,
+  preset: 'lowerThird',
+  text: 'Gleedwave Cut v2',
+  subtitle: '',
+  x: 0.5,
+  y: 0.5,
+  scale: 1,
+};
+
+/**
+ * Commits on-screen title overlay drag, corner resize, preset, or text edits
+ * cleanly through CommandStack so Undo/Redo works reliably.
+ */
+export class UpdateTitleOverlayCommand implements TimelineCommand {
+  readonly label: string;
+  private readonly patch: Partial<TitleOverlayState>;
+  private prev: TitleOverlayState | null = null;
+
+  constructor(patch: Partial<TitleOverlayState>, label = 'Update Title Overlay') {
+    this.patch = { ...patch };
+    this.label = label;
+  }
+
+  execute(state: TimelineState): TimelineState {
+    const current = state.titleOverlay ?? DEFAULT_TITLE_OVERLAY_STATE;
+    if (!this.prev) {
+      this.prev = { ...current };
+    }
+    const next: TitleOverlayState = {
+      ...current,
+      ...this.patch,
+      x: Math.max(0.05, Math.min(0.95, this.patch.x ?? current.x)),
+      y: Math.max(0.05, Math.min(0.95, this.patch.y ?? current.y)),
+      scale: Math.max(0.4, Math.min(3, Number((this.patch.scale ?? current.scale).toFixed(2)))),
+    };
+    return { ...state, titleOverlay: next };
+  }
+
+  undo(state: TimelineState): TimelineState {
+    if (!this.prev) return state;
+    return { ...state, titleOverlay: { ...this.prev } };
+  }
+}
+
+/**
+ * Sets audio rubber-band fade-in, fade-out, and/or clip-level gain (dB) on an
+ * audio clip with full Undo/Redo support.
+ */
+export class SetClipAudioFadeCommand implements TimelineCommand {
+  readonly label: string;
+  private readonly trackId: TrackId;
+  private readonly clipId: string;
+  private readonly patch: { fadeInMs?: TimeMs; fadeOutMs?: TimeMs; gainDb?: number };
+  private prev: { fadeInMs?: TimeMs; fadeOutMs?: TimeMs; gainDb?: number } | null = null;
+
+  constructor(
+    trackId: TrackId,
+    clipId: string,
+    patch: { fadeInMs?: TimeMs; fadeOutMs?: TimeMs; gainDb?: number }
+  ) {
+    this.trackId = trackId;
+    this.clipId = clipId;
+    this.patch = { ...patch };
+    this.label = `Update Audio Fade/Gain on ${clipId}`;
+  }
+
+  execute(state: TimelineState): TimelineState {
+    return updateTrack(state, this.trackId, (track) => {
+      if (track.locked) return track;
+      const target = track.clips.find((c) => c.id === this.clipId);
+      if (!target) return track;
+      if (!this.prev) {
+        this.prev = {
+          fadeInMs: target.fadeInMs,
+          fadeOutMs: target.fadeOutMs,
+          gainDb: target.gainDb,
+        };
+      }
+      const maxFade = Math.max(0, Math.round(target.durationMs * 0.5));
+      const nextFadeIn =
+        this.patch.fadeInMs !== undefined
+          ? Math.max(0, Math.min(maxFade, Math.round(this.patch.fadeInMs)))
+          : target.fadeInMs;
+      const nextFadeOut =
+        this.patch.fadeOutMs !== undefined
+          ? Math.max(0, Math.min(maxFade, Math.round(this.patch.fadeOutMs)))
+          : target.fadeOutMs;
+      const nextGain =
+        this.patch.gainDb !== undefined
+          ? Math.max(-24, Math.min(12, Number(this.patch.gainDb.toFixed(1))))
+          : target.gainDb;
+      return {
+        ...track,
+        clips: track.clips.map((c) =>
+          c.id === this.clipId
+            ? { ...c, fadeInMs: nextFadeIn, fadeOutMs: nextFadeOut, gainDb: nextGain }
+            : c
+        ),
+      };
+    });
+  }
+
+  undo(state: TimelineState): TimelineState {
+    const prev = this.prev;
+    if (!prev) return state;
+    return updateTrack(state, this.trackId, (track) => ({
+      ...track,
+      clips: track.clips.map((c) =>
+        c.id === this.clipId
+          ? { ...c, fadeInMs: prev.fadeInMs, fadeOutMs: prev.fadeOutMs, gainDb: prev.gainDb }
+          : c
+      ),
+    }));
+  }
+}
+
+export interface CopiedClipAttributes {
+  speed?: number;
+  reversed?: boolean;
+  fadeInMs?: TimeMs;
+  fadeOutMs?: TimeMs;
+  gainDb?: number;
+  colorGrade?: ClipColorGradePatch;
+  transform?: Partial<Transform>;
+}
+
+/**
+ * Pastes copied clip attributes (color grade, transform, speed, audio fades/gain)
+ * onto one or more selected clips atomically via CommandStack.
+ */
+export class PasteClipAttributesCommand implements TimelineCommand {
+  readonly label: string;
+  private readonly targets: ClipSelectionRef[];
+  private readonly attrs: CopiedClipAttributes;
+  private prevTracks: TimelineTrack[] | null = null;
+
+  constructor(targets: readonly ClipSelectionRef[], attrs: CopiedClipAttributes) {
+    this.targets = targets.map((t) => ({ ...t }));
+    this.attrs = { ...attrs };
+    this.label = `Paste Attributes (${targets.length} clip${targets.length === 1 ? '' : 's'})`;
+  }
+
+  execute(state: TimelineState): TimelineState {
+    if (this.targets.length === 0) return state;
+    if (!this.prevTracks) {
+      this.prevTracks = state.tracks.map((t) => ({
+        ...t,
+        clips: t.clips.map((c) => ({ ...c })),
+      }));
+    }
+    const idSet = new Set(this.targets.map((t) => `${t.trackId}:${t.clipId}`));
+    return {
+      ...state,
+      tracks: state.tracks.map((track) => {
+        if (track.locked) return track;
+        let changed = false;
+        const clips = track.clips.map((c) => {
+          if (!idSet.has(`${track.id}:${c.id}`)) return c;
+          changed = true;
+          return {
+            ...c,
+            ...(this.attrs.speed !== undefined ? { speed: this.attrs.speed } : {}),
+            ...(this.attrs.reversed !== undefined ? { reversed: this.attrs.reversed } : {}),
+            ...(this.attrs.fadeInMs !== undefined ? { fadeInMs: this.attrs.fadeInMs } : {}),
+            ...(this.attrs.fadeOutMs !== undefined ? { fadeOutMs: this.attrs.fadeOutMs } : {}),
+            ...(this.attrs.gainDb !== undefined ? { gainDb: this.attrs.gainDb } : {}),
+            ...(this.attrs.colorGrade ? { colorGrade: { ...this.attrs.colorGrade } } : {}),
+            ...(this.attrs.transform ? { transform: { ...this.attrs.transform } } : {}),
+          };
+        });
+        return changed ? { ...track, clips } : track;
+      }),
+    };
+  }
+
+  undo(state: TimelineState): TimelineState {
+    if (!this.prevTracks) return state;
+    return { ...state, tracks: this.prevTracks };
+  }
+}
+
+/**
+ * Nests 2+ selected clips into a single Compound / Nested clip on the primary
+ * selected track. Fully reversible via CommandStack.
+ */
+export class NestClipsCommand implements TimelineCommand {
+  readonly label: string;
+  private readonly targets: ClipSelectionRef[];
+  private readonly compoundId: string;
+  private readonly compoundName: string;
+  private prevTracks: TimelineTrack[] | null = null;
+  createdRef: ClipSelectionRef | null = null;
+
+  constructor(
+    targets: readonly ClipSelectionRef[],
+    compoundId: string,
+    compoundName = 'Nested Sequence 1'
+  ) {
+    this.targets = targets.map((t) => ({ ...t }));
+    this.compoundId = compoundId;
+    this.compoundName = compoundName;
+    this.label = `Nest ${targets.length} clips`;
+  }
+
+  execute(state: TimelineState): TimelineState {
+    if (this.targets.length < 2) return state;
+    if (!this.prevTracks) {
+      this.prevTracks = state.tracks.map((t) => ({
+        ...t,
+        clips: t.clips.map((c) => ({ ...c })),
+      }));
+    }
+    const idSet = new Set(this.targets.map((t) => `${t.trackId}:${t.clipId}`));
+    const collected: TimelineClip[] = [];
+    let targetTrackId: TrackId | null = null;
+    for (const track of state.tracks) {
+      if (track.locked) continue;
+      for (const clip of track.clips) {
+        if (idSet.has(`${track.id}:${clip.id}`)) {
+          collected.push({ ...clip });
+          if (!targetTrackId || track.kind === 'video') {
+            targetTrackId = track.id;
+          }
+        }
+      }
+    }
+    if (collected.length < 2 || !targetTrackId) return state;
+
+    const minStart = Math.min(...collected.map((c) => c.startMs));
+    const maxEnd = Math.max(...collected.map((c) => c.startMs + c.durationMs));
+    const firstThumb = collected.find((c) => c.thumbnails?.length)?.thumbnails;
+
+    const compoundClip: TimelineClip = {
+      id: this.compoundId,
+      trackId: targetTrackId,
+      name: `${this.compoundName} (${collected.length} clips)`,
+      startMs: minStart,
+      durationMs: Math.max(MIN_CLIP_DURATION_MS, maxEnd - minStart),
+      nestedClips: collected,
+      thumbnails: firstThumb,
+    };
+    this.createdRef = { trackId: targetTrackId, clipId: this.compoundId };
+
+    return {
+      ...state,
+      tracks: state.tracks.map((track) => {
+        if (track.locked) return track;
+        const remaining = track.clips.filter((c) => !idSet.has(`${track.id}:${c.id}`));
+        if (track.id === targetTrackId) {
+          return {
+            ...track,
+            clips: [...remaining, compoundClip].sort((a, b) => a.startMs - b.startMs),
+          };
+        }
+        return remaining.length === track.clips.length ? track : { ...track, clips: remaining };
+      }),
+    };
+  }
+
+  undo(state: TimelineState): TimelineState {
+    if (!this.prevTracks) return state;
+    return { ...state, tracks: this.prevTracks };
+  }
+}
+
+/**
+ * Rolls the shared cut point between two adjacent clips on the same track
+ * without leaving accidental black gaps. Reversible via CommandStack.
+ */
+export class RollTrimCommand implements TimelineCommand {
+  readonly label: string;
+  private readonly trackId: TrackId;
+  private readonly leftClipId: string;
+  private readonly rightClipId: string;
+  private readonly nextCutMs: TimeMs;
+  private prevClips: TimelineClip[] | null = null;
+
+  constructor(
+    trackId: TrackId,
+    leftClipId: string,
+    rightClipId: string,
+    nextCutMs: TimeMs
+  ) {
+    this.trackId = trackId;
+    this.leftClipId = leftClipId;
+    this.rightClipId = rightClipId;
+    this.nextCutMs = Math.max(0, Math.round(nextCutMs));
+    this.label = `Roll Edit on ${trackId}`;
+  }
+
+  execute(state: TimelineState): TimelineState {
+    return updateTrack(state, this.trackId, (track) => {
+      if (track.locked) return track;
+      const left = track.clips.find((c) => c.id === this.leftClipId);
+      const right = track.clips.find((c) => c.id === this.rightClipId);
+      if (!left || !right) return track;
+      const minCut = left.startMs + MIN_CLIP_DURATION_MS;
+      const maxCut = right.startMs + right.durationMs - MIN_CLIP_DURATION_MS;
+      if (minCut >= maxCut) return track;
+      const clampedCut = Math.max(minCut, Math.min(maxCut, this.nextCutMs));
+      if (!this.prevClips) {
+        this.prevClips = track.clips.map((c) => ({ ...c }));
+      }
+      const rightEnd = right.startMs + right.durationMs;
+      const deltaRightStart = clampedCut - right.startMs;
+      return {
+        ...track,
+        clips: track.clips.map((c) => {
+          if (c.id === this.leftClipId) {
+            return { ...c, durationMs: clampedCut - c.startMs };
+          }
+          if (c.id === this.rightClipId) {
+            return {
+              ...c,
+              startMs: clampedCut,
+              durationMs: rightEnd - clampedCut,
+              sourceOffsetMs: Math.max(0, (c.sourceOffsetMs ?? 0) + deltaRightStart),
+            };
+          }
+          return c;
+        }),
+      };
+    });
+  }
+
+  undo(state: TimelineState): TimelineState {
+    if (!this.prevClips) return state;
+    const restore = this.prevClips;
+    return updateTrack(state, this.trackId, (track) => ({ ...track, clips: restore }));
   }
 }

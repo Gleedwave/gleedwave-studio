@@ -10,7 +10,6 @@ import {
   SkipBack,
   SkipForward,
   Repeat,
-  Upload,
   Sparkles,
   Sliders,
   Volume2,
@@ -26,10 +25,13 @@ import {
 } from 'lucide-react';
 import type {
   CutDragPayload,
+  EasingType,
   EffectLayerConfig,
   EffectLayerPreset,
   Keyframe,
+  PlaybackQuality,
   TimelineState,
+  TitleOverlayState,
   TrackId,
   TrackKind,
   Transform,
@@ -40,18 +42,23 @@ import {
   AddTrackCommand,
   ApplyClipTransitionCommand,
   CommandStack,
+  DEFAULT_TITLE_OVERLAY_STATE,
   DuplicateClipCommand,
   DuplicateMultipleClipsCommand,
   FreezeFrameCommand,
   LinkClipsCommand,
   MoveClipCommand,
   MoveMultipleClipsCommand,
+  NestClipsCommand,
+  PasteClipAttributesCommand,
   RemoveClipCommand,
   RemoveEffectLayerCommand,
   RemoveMultipleClipsCommand,
   RemoveTrackCommand,
   ReorderTrackCommand,
   RippleDeleteClipCommand,
+  RollTrimCommand,
+  SetClipAudioFadeCommand,
   SetClipSpeedCommand,
   SetVideoDenoiseCommand,
   SetVoiceDenoiseCommand,
@@ -60,11 +67,13 @@ import {
   TrimClipCommand,
   UnlinkClipsCommand,
   UpdateEffectLayerCommand,
+  UpdateTitleOverlayCommand,
   UpdateTrackSettingsCommand,
   createProTimelineState,
 } from '../cut-v2/core/commands.ts';
 import type {
   ClipSelectionRef,
+  CopiedClipAttributes,
   TimelineCommand,
   TrackSettingsPatch,
 } from '../cut-v2/core/commands.ts';
@@ -128,11 +137,8 @@ import type { TitlePresetId } from '../cut-v2/graphics/titleTemplates.ts';
 import {
   BUILTIN_LUTS,
   SAMPLE_STOCK_MEDIA,
-  buildScenicThumbUrl,
-  drawSampleStockScene,
   synthesizeSampleAudioPcm,
 } from '../cut-v2/media/sampleLibrary.ts';
-import type { SampleSceneId } from '../cut-v2/media/sampleLibrary.ts';
 import { ScopesCanvas } from '../cut-v2/ui/ScopesCanvas.tsx';
 import { WaveformCanvas } from '../cut-v2/ui/WaveformCanvas.tsx';
 import { ExportDialog } from '../cut-v2/ui/ExportDialog.tsx';
@@ -178,48 +184,6 @@ function createDemoAudioPcm(durationSec: number, sampleRate: number): Float32Arr
     buf[i] = wave * env;
   }
   return buf;
-}
-
-function drawProceduralDemoFrame(
-  ctx: CanvasRenderingContext2D,
-  w: number,
-  h: number,
-  timeMs: number
-): void {
-  const t = timeMs / 1000;
-  const grad = ctx.createLinearGradient(0, 0, w, h);
-  grad.addColorStop(0, '#0f172a');
-  grad.addColorStop(0.52, '#1e3a5f');
-  grad.addColorStop(1, '#312e81');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, w, h);
-
-  // Subtle moving studio light orbs
-  const orbX = w * (0.28 + 0.22 * Math.sin(t * 0.9));
-  const orbY = h * (0.36 + 0.12 * Math.cos(t * 1.1));
-  const radial = ctx.createRadialGradient(orbX, orbY, 8, orbX, orbY, w * 0.36);
-  radial.addColorStop(0, 'rgba(56, 189, 248, 0.75)');
-  radial.addColorStop(0.5, 'rgba(37, 99, 235, 0.25)');
-  radial.addColorStop(1, 'rgba(15, 23, 42, 0)');
-  ctx.fillStyle = radial;
-  ctx.fillRect(0, 0, w, h);
-
-  const warmX = w * (0.72 + 0.15 * Math.cos(t * 0.7));
-  const warmY = h * (0.64 + 0.12 * Math.sin(t * 0.8));
-  const warm = ctx.createRadialGradient(warmX, warmY, 8, warmX, warmY, w * 0.32);
-  warm.addColorStop(0, 'rgba(251, 146, 60, 0.72)');
-  warm.addColorStop(0.55, 'rgba(244, 63, 94, 0.22)');
-  warm.addColorStop(1, 'rgba(15, 23, 42, 0)');
-  ctx.fillStyle = warm;
-  ctx.fillRect(0, 0, w, h);
-
-  // SMPTE-inspired color reference strip along bottom edge for scopes
-  const swatches = ['#f8fafc', '#facc15', '#38bdf8', '#4ade80', '#e879f9', '#f87171', '#2563eb'];
-  const swW = w / swatches.length;
-  for (let i = 0; i < swatches.length; i++) {
-    ctx.fillStyle = swatches[i];
-    ctx.fillRect(i * swW, h - 18, swW + 1, 18);
-  }
 }
 
 function rgbToHex([r, g, b]: [number, number, number]): string {
@@ -301,8 +265,14 @@ export function CutV2Page() {
   const [exportOpen, setExportOpen] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('video');
   const [leftPanelsCollapsed, setLeftPanelsCollapsed] = useState(false);
-  const [timelineHeight, setTimelineHeight] = useState(252);
-  const [projectTitle, setProjectTitle] = useState('My Sequence');
+  const [timelineHeight, setTimelineHeight] = useState(300);
+  const [monitorZoom, setMonitorZoom] = useState<'fit' | '50' | '75' | '100'>('fit');
+  const [playbackQuality, setPlaybackQuality] = useState<PlaybackQuality>('full');
+  const [showSafeMargins, setShowSafeMargins] = useState(false);
+  const [copiedAttributes, setCopiedAttributes] = useState<CopiedClipAttributes | null>(null);
+  const [keyframeEasing, setKeyframeEasing] = useState<EasingType>('easeInOut');
+  const defaultStock = SAMPLE_STOCK_MEDIA[0];
+  const [projectTitle, setProjectTitle] = useState('Aerial Over Lake Geneva');
   const [videoFrameTick, setVideoFrameTick] = useState(0);
   const [projectSettings] = useState({
     resolution: '1920x1080',
@@ -310,7 +280,7 @@ export function CutV2Page() {
     aspectRatio: '16:9',
   });
   const [timelineState, setTimelineState] = useState<TimelineState>(() =>
-    createProTimelineState(DEMO_DURATION_MS)
+    createProTimelineState(defaultStock.durationMs)
   );
   const [selectedClip, setSelectedClip] = useState<{ trackId: TrackId; clipId: string } | null>({
     trackId: 'V1',
@@ -336,48 +306,44 @@ export function CutV2Page() {
   const toggleSection = (key: string) =>
     setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
 
-  // Media Pool & playback state (every clip has a real scenic or waveform thumbnail — zero blank boxes)
-  const [mediaKind, setMediaKind] = useState<'demo' | 'video' | 'image'>('demo');
-  const [activeSampleScene, setActiveSampleScene] = useState<SampleSceneId | null>('alpine-drone');
-  const [mediaName, setMediaName] = useState('Alpine Ridge Drone 4K.mp4');
-  const [mediaUrl, setMediaUrl] = useState<string | null>(null);
-  const [activeMediaId, setActiveMediaId] = useState<string>('stock-alpine-drone');
-  const [mediaPool, setMediaPool] = useState<MediaPoolItem[]>(() => [
-    ...SAMPLE_STOCK_MEDIA.map((s) => ({
+  // Media Pool & playback state (100% real open-source 4K nature/drone MP4s & real .webp posters)
+  const [mediaKind, setMediaKind] = useState<'demo' | 'video' | 'image'>('video');
+  const [mediaName, setMediaName] = useState(defaultStock.name);
+  const [mediaUrl, setMediaUrl] = useState<string | null>(defaultStock.videoUrl ?? null);
+  const [posterUrl, setPosterUrl] = useState<string | null>(defaultStock.thumbnailUrl);
+  const posterImgRef = useRef<HTMLImageElement | null>(null);
+  const [activeMediaId, setActiveMediaId] = useState<string>(defaultStock.id);
+  const [mediaPool, setMediaPool] = useState<MediaPoolItem[]>(() =>
+    SAMPLE_STOCK_MEDIA.map((s) => ({
       id: s.id,
       name: s.name,
       kind: s.kind,
       bin: s.bin,
       durationMs: s.durationMs,
-      url: null,
+      url: s.videoUrl ?? null,
       thumbnailUrl: s.thumbnailUrl,
       subtitle: s.subtitle,
-      sceneId: s.sceneId,
       audioKind: s.audioKind,
-    })),
-    {
-      id: 'demo-broll',
-      name: 'City Dusk B-Roll.mp4',
-      kind: 'video',
-      bin: 'broll',
-      durationMs: 4800,
-      url: null,
-      sceneId: 'coastal-highway',
-      subtitle: 'B-Roll · Urban · CC0',
-      thumbnailUrl: buildScenicThumbUrl('#1e1b4b', '#818cf8', '#f472b6', '#312e81', '#0f172a', '#1e293b', 190, 52),
-    },
-    {
-      id: 'demo-interview',
-      name: 'Studio Interview A-Cam.mp4',
-      kind: 'video',
-      bin: 'interviews',
-      durationMs: 10_000,
-      url: null,
-      sceneId: 'golden-sunset',
-      subtitle: 'Studio · Talking Head',
-      thumbnailUrl: buildScenicThumbUrl('#27272a', '#71717a', '#fbbf24', '#3f3f46', '#18181b', '#09090b', 160, 56),
-    },
-  ]);
+    }))
+  );
+
+  // Preload real photographic .webp poster with CORS so frame 0 renders immediately while MP4 buffers
+  useEffect(() => {
+    if (!posterUrl) {
+      posterImgRef.current = null;
+      return;
+    }
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      posterImgRef.current = img;
+      setVideoFrameTick((t) => t + 1);
+    };
+    img.onerror = () => {
+      posterImgRef.current = null;
+    };
+    img.src = posterUrl;
+  }, [posterUrl]);
   const [durationMs, setDurationMs] = useState(DEMO_DURATION_MS);
   const [playheadMs, setPlayheadMs] = useState(1200);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -463,11 +429,29 @@ export function CutV2Page() {
   }, [durationMs, timelineState.tracks]);
 
   // Graphics: Title overlay & Captions (hidden automatically when user loads their own media)
-  const [titleEnabled, setTitleEnabled] = useState(false);
+  // CommandStack-backed Title Overlay state (zero cursor jump, zero revert on blur, full Undo/Redo)
+  const committedTitle: TitleOverlayState =
+    timelineState.titleOverlay ?? DEFAULT_TITLE_OVERLAY_STATE;
+  const titleEnabled = committedTitle.enabled;
+  const titlePreset = committedTitle.preset;
+  const [titleTextDraft, setTitleTextDraft] = useState<string | null>(null);
+  const [titleSubtitleDraft, setTitleSubtitleDraft] = useState<string | null>(null);
+  const [titleDragDraft, setTitleDragDraft] = useState<{
+    x: number;
+    y: number;
+    scale: number;
+    snapX: boolean;
+    snapY: boolean;
+  } | null>(null);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
+  const previewFrameRef = useRef<HTMLDivElement | null>(null);
+
+  const titleText = titleTextDraft ?? committedTitle.text;
+  const titleSubtitle = titleSubtitleDraft ?? committedTitle.subtitle;
+  const activeTitleX = titleDragDraft?.x ?? committedTitle.x;
+  const activeTitleY = titleDragDraft?.y ?? committedTitle.y;
+  const activeTitleScale = titleDragDraft?.scale ?? committedTitle.scale;
   const [captionsEnabled, setCaptionsEnabled] = useState(false);
-  const [titlePreset, setTitlePreset] = useState<TitlePresetId>('lowerThird');
-  const [titleText, setTitleText] = useState('Gleedwave Cut v2');
-  const [titleSubtitle, setTitleSubtitle] = useState('WebCodecs · Color Scopes · LUFS');
   const [captionsText, setCaptionsText] = useState(DEFAULT_SRT);
 
   // Non-destructive Effect Layers evaluated at the current playhead
@@ -838,6 +822,97 @@ export function CutV2Page() {
     setMarkers((prev) => (prev.includes(splitAt) ? prev : [...prev, splitAt].sort((a, b) => a - b)));
   }, [selectedClip, timelineState.tracks, playheadMs, runTimelineCommand]);
 
+  const handleCommitTitleOverlay = useCallback(
+    (patch: Partial<TitleOverlayState>, label = 'Update Title Overlay') => {
+      runTimelineCommand(new UpdateTitleOverlayCommand(patch, label));
+    },
+    [runTimelineCommand]
+  );
+
+  const handleCopyClipAttributes = useCallback(
+    (trackId: TrackId, clipId: string) => {
+      const track = timelineState.tracks.find((t) => t.id === trackId);
+      const clip = track?.clips.find((c) => c.id === clipId);
+      if (!clip) return;
+      setCopiedAttributes({
+        speed: clip.speed ?? 1,
+        reversed: Boolean(clip.reversed),
+        fadeInMs: clip.fadeInMs ?? 0,
+        fadeOutMs: clip.fadeOutMs ?? 0,
+        gainDb: clip.gainDb ?? 0,
+        colorGrade: {
+          exposure: grade.exposure,
+          temperature: grade.temperature,
+          tint: grade.tint,
+          saturation: grade.saturation,
+          lutPresetId,
+        },
+        transform: {
+          x: baseTransform.x,
+          y: baseTransform.y,
+          scaleX: baseTransform.scale,
+          scaleY: baseTransform.scale,
+          rotation: baseTransform.rotation,
+          opacity: baseTransform.opacity,
+        },
+      });
+    },
+    [timelineState.tracks, grade, lutPresetId, baseTransform]
+  );
+
+  const handlePasteClipAttributes = useCallback(() => {
+    if (!copiedAttributes) return;
+    const targets =
+      selectedClips.length > 0
+        ? selectedClips
+        : selectedClip
+          ? [selectedClip]
+          : [];
+    if (targets.length === 0) return;
+    runTimelineCommand(new PasteClipAttributesCommand(targets, copiedAttributes));
+    if (copiedAttributes.colorGrade) {
+      setGrade((g) => ({
+        ...g,
+        exposure: copiedAttributes.colorGrade!.exposure,
+        temperature: copiedAttributes.colorGrade!.temperature,
+        tint: copiedAttributes.colorGrade!.tint,
+        saturation: copiedAttributes.colorGrade!.saturation,
+      }));
+      if (copiedAttributes.colorGrade.lutPresetId) {
+        setLutPresetId(copiedAttributes.colorGrade.lutPresetId);
+      }
+    }
+  }, [copiedAttributes, selectedClips, selectedClip, runTimelineCommand]);
+
+  const handleNestSelectedClips = useCallback(() => {
+    if (selectedClips.length < 2) return;
+    const compoundId = `nest-${Date.now().toString(36)}`;
+    const cmd = new NestClipsCommand(selectedClips, compoundId, 'Nested Sequence');
+    runTimelineCommand(cmd);
+    if (cmd.createdRef) {
+      setSelectedClip(cmd.createdRef);
+      setSelectedClips([cmd.createdRef]);
+    }
+  }, [selectedClips, runTimelineCommand]);
+
+  const handleSetClipAudioFade = useCallback(
+    (
+      trackId: TrackId,
+      clipId: string,
+      patch: { fadeInMs?: number; fadeOutMs?: number; gainDb?: number }
+    ) => {
+      runTimelineCommand(new SetClipAudioFadeCommand(trackId, clipId, patch));
+    },
+    [runTimelineCommand]
+  );
+
+  const handleRollTrim = useCallback(
+    (trackId: TrackId, leftClipId: string, rightClipId: string, nextCutMs: number) => {
+      runTimelineCommand(new RollTrimCommand(trackId, leftClipId, rightClipId, nextCutMs));
+    },
+    [runTimelineCommand]
+  );
+
   const handleDropItem = useCallback(
     (drag: CutDragPayload, targetTrackId: TrackId, dropTimeMs: number) => {
       const startMs = Math.max(0, Math.round(dropTimeMs));
@@ -858,6 +933,7 @@ export function CutV2Page() {
         const durMs = typeof p.durationMs === 'number' && p.durationMs > 200 ? p.durationMs : 6000;
         const name = typeof p.name === 'string' ? p.name : drag.id;
         const thumb = typeof p.thumbnailUrl === 'string' ? p.thumbnailUrl : undefined;
+        const url = typeof p.url === 'string' ? p.url : null;
         const groupId = drag.kind === 'media-video' ? `av-drop-${Date.now().toString(36)}` : undefined;
 
         runTimelineCommand(
@@ -890,10 +966,13 @@ export function CutV2Page() {
             );
           }
         }
-        if (typeof p.sceneId === 'string') {
-          setActiveSampleScene(p.sceneId as SampleSceneId);
+        if (url) {
+          setMediaKind(drag.kind === 'media-image' ? 'image' : 'video');
+          setMediaUrl(url);
+          if (thumb) setPosterUrl(thumb);
           setMediaName(name);
           setHasAudio(true);
+          setVideoFrameTick((t) => t + 1);
         }
         setSelectedClip({ trackId: videoTrackId, clipId });
         setSelectedClips([{ trackId: videoTrackId, clipId }]);
@@ -942,6 +1021,12 @@ export function CutV2Page() {
           effect.lutIntensity = 1;
           setLutPresetId(lutId);
         }
+        // Ensure dropped FX layer immediately covers the current playhead for instant monitor feedback
+        const effectiveStart =
+          playheadMs >= startMs && playheadMs <= startMs + 4000
+            ? startMs
+            : Math.max(0, Math.min(startMs, Math.round(playheadMs)));
+        const effectiveDur = Math.max(4000, Math.round(playheadMs) - effectiveStart + 2000);
         const fxClipId = `fx-drop-${Date.now().toString(36)}`;
         runTimelineCommand(
           new AddEffectLayerCommand(
@@ -949,8 +1034,8 @@ export function CutV2Page() {
               id: fxClipId,
               trackId: fxTrackId,
               name: label,
-              startMs,
-              durationMs: 4000,
+              startMs: effectiveStart,
+              durationMs: effectiveDur,
               effect,
             },
             fxTrackId
@@ -958,6 +1043,7 @@ export function CutV2Page() {
         );
         setSelectedClip({ trackId: fxTrackId, clipId: fxClipId });
         setSelectedClips([{ trackId: fxTrackId, clipId: fxClipId }]);
+        setVideoFrameTick((t) => t + 1);
         return;
       }
 
@@ -970,7 +1056,6 @@ export function CutV2Page() {
             : timelineState.tracks.find((t) => t.kind === wantKind && t.clips.length > 0);
         if (!track || track.clips.length === 0) return;
 
-        // Find nearest clip edge (in or out) to dropTimeMs
         let bestClip = track.clips[0];
         let bestEdge: 'in' | 'out' = 'in';
         let bestDist = Infinity;
@@ -998,6 +1083,7 @@ export function CutV2Page() {
         );
         setSelectedClip({ trackId: track.id, clipId: bestClip.id });
         setSelectedClips([{ trackId: track.id, clipId: bestClip.id }]);
+        setVideoFrameTick((t) => t + 1);
         return;
       }
 
@@ -1008,7 +1094,7 @@ export function CutV2Page() {
             ? hovered.id
             : (timelineState.tracks.find((t) => t.id === 'V2' && !t.locked)?.id ?? 'V1');
         const label = typeof p.label === 'string' ? p.label : 'Title';
-        const titlePreset =
+        const nextPreset =
           typeof p.titlePreset === 'string' ? (p.titlePreset as TitlePresetId) : 'lowerThird';
         const clipId = `title-drop-${Date.now().toString(36)}`;
         runTimelineCommand(
@@ -1018,17 +1104,21 @@ export function CutV2Page() {
             name: `Title: ${label}`,
             startMs,
             durationMs: 4000,
-            titlePresetId: titlePreset,
+            titlePresetId: nextPreset,
           })
         );
-        setTitlePreset(titlePreset);
-        setTitleText(label);
-        setTitleEnabled(true);
+        setTitleTextDraft(null);
+        runTimelineCommand(
+          new UpdateTitleOverlayCommand(
+            { enabled: true, preset: nextPreset, text: label },
+            `Drop Title ${label}`
+          )
+        );
         setSelectedClip({ trackId: vTrackId, clipId });
         setSelectedClips([{ trackId: vTrackId, clipId }]);
       }
     },
-    [timelineState.tracks, runTimelineCommand]
+    [timelineState.tracks, playheadMs, runTimelineCommand]
   );
 
   const handleDropExternalFiles = useCallback(
@@ -1436,6 +1526,15 @@ export function CutV2Page() {
       srcCtx.drawImage(el, dx, dy, dw, dh);
     };
 
+    const qualityScale =
+      playbackQuality === 'quarter' ? 0.25 : playbackQuality === 'half' ? 0.5 : 1;
+    const renderW = Math.max(160, Math.round(PREVIEW_W * qualityScale));
+    const renderH = Math.max(90, Math.round(PREVIEW_H * qualityScale));
+    if (previewCanvas.width !== renderW || previewCanvas.height !== renderH) {
+      previewCanvas.width = renderW;
+      previewCanvas.height = renderH;
+    }
+
     if (mediaKind === 'video' && videoRef.current && videoRef.current.readyState >= 2) {
       drawSourceFitted(
         videoRef.current,
@@ -1448,10 +1547,19 @@ export function CutV2Page() {
         imageRef.current.naturalWidth || PREVIEW_W,
         imageRef.current.naturalHeight || PREVIEW_H
       );
-    } else if (activeSampleScene) {
-      drawSampleStockScene(srcCtx, PREVIEW_W, PREVIEW_H, playheadMs, activeSampleScene);
+    } else if (
+      posterImgRef.current &&
+      posterImgRef.current.complete &&
+      posterImgRef.current.naturalWidth > 0
+    ) {
+      drawSourceFitted(
+        posterImgRef.current,
+        posterImgRef.current.naturalWidth,
+        posterImgRef.current.naturalHeight
+      );
     } else {
-      drawProceduralDemoFrame(srcCtx, PREVIEW_W, PREVIEW_H, playheadMs);
+      srcCtx.fillStyle = '#09090b';
+      srcCtx.fillRect(0, 0, PREVIEW_W, PREVIEW_H);
     }
     srcCtx.restore();
 
@@ -1511,7 +1619,7 @@ export function CutV2Page() {
   }, [
     playheadMs,
     mediaKind,
-    activeSampleScene,
+    playbackQuality,
     videoFrameTick,
     previewFit,
     baseTransform,
@@ -1733,12 +1841,14 @@ export function CutV2Page() {
     setChromaKey({ ...DEFAULT_CHROMA_KEY, enabled: false });
     setMaskEnabled(false);
     // 3. Hide/clear demo text overlays so user video is completely unobstructed
-    setTitleEnabled(false);
+    setTitleTextDraft(null);
+    setTitleSubtitleDraft(null);
+    runTimelineCommand(
+      new UpdateTitleOverlayCommand({ enabled: false, text: '', subtitle: '' }, 'Clear Title Overlay')
+    );
     setCaptionsEnabled(false);
-    setTitleText('');
-    setTitleSubtitle('');
     setCaptionsText('');
-  }, []);
+  }, [runTimelineCommand]);
 
   const handleLoadMedia = (file: File) => {
     const url = URL.createObjectURL(file);
@@ -1748,6 +1858,7 @@ export function CutV2Page() {
 
     resetForCleanUserMedia();
     setMediaUrl(url);
+    setPosterUrl(null);
     setMediaName(file.name);
     setProjectTitle(file.name.replace(/\.[^.]+$/, '') || 'My Sequence');
     setActiveMediaId(itemId);
@@ -1767,17 +1878,16 @@ export function CutV2Page() {
       bin: 'master',
       durationMs: initialDur,
       url,
-      thumbnailUrl: buildScenicThumbUrl('#1e293b', '#334155', '#60a5fa', '#0f172a', '#09090b', '#18181b'),
+      thumbnailUrl: isImage ? url : '',
       subtitle: 'User Media',
     };
     setMediaPool((prev) => [newItem, ...prev]);
-    syncImportedClipToV1(file.name, initialDur, undefined, { clearDemoAudio: true });
+    syncImportedClipToV1(file.name, initialDur, isImage ? url : undefined, { clearDemoAudio: true });
     setSelectedClip({ trackId: 'V1', clipId: 'v1-main-1' });
     setSelectedClips([{ trackId: 'V1', clipId: 'v1-main-1' }]);
 
     if (isVideo) {
       setMediaKind('video');
-      setActiveSampleScene(null);
       // Decode real audio stream via Web Audio API; if present, link V1 + A1 with real waveform
       void extractRealAudioFromFile(file).then((decoded) => {
         if (!decoded) return;
@@ -1790,7 +1900,6 @@ export function CutV2Page() {
       });
     } else if (isImage) {
       setMediaKind('image');
-      setActiveSampleScene(null);
       setDurationMs(DEMO_DURATION_MS);
       setInPointMs(0);
       setOutPointMs(DEMO_DURATION_MS);
@@ -1842,16 +1951,17 @@ export function CutV2Page() {
       setInspectorTab('audio');
       return;
     }
-    if (!item.url) {
-      setMediaKind('demo');
-      setActiveSampleScene(item.sceneId ?? 'alpine-drone');
-      setMediaName(item.name);
-      setProjectTitle(item.name.replace(/\.[^.]+$/, '') || 'My Sequence');
-      setDurationMs(item.durationMs);
-      setInPointMs(0);
-      setOutPointMs(item.durationMs);
-      setPlayheadMs(0);
-      // Sync matching ambient nature audio cleanly on A1 linked with V1
+    resetForCleanUserMedia();
+    setMediaUrl(item.url);
+    setPosterUrl(item.thumbnailUrl || null);
+    setMediaName(item.name);
+    setProjectTitle(item.name.replace(/\.[^.]+$/, '') || 'My Sequence');
+    setMediaKind(item.kind === 'image' ? 'image' : 'video');
+    setDurationMs(item.durationMs);
+    setInPointMs(0);
+    setOutPointMs(item.durationMs);
+    setPlayheadMs(0);
+    if (item.bin === 'stock') {
       const pcm = synthesizeSampleAudioPcm('mountain-wind', item.durationMs / 1000, 48_000);
       setAudioPcm(pcm);
       setHasAudio(true);
@@ -1859,20 +1969,9 @@ export function CutV2Page() {
         clearDemoAudio: true,
         linkedAudio: true,
       });
-      setSelectedClip({ trackId: 'V1', clipId: 'v1-main-1' });
-      setSelectedClips([{ trackId: 'V1', clipId: 'v1-main-1' }]);
-      return;
+    } else {
+      syncImportedClipToV1(item.name, item.durationMs, item.thumbnailUrl);
     }
-    resetForCleanUserMedia();
-    setActiveSampleScene(null);
-    setMediaUrl(item.url);
-    setMediaName(item.name);
-    setMediaKind(item.kind === 'image' ? 'image' : 'video');
-    setDurationMs(item.durationMs);
-    setInPointMs(0);
-    setOutPointMs(item.durationMs);
-    setPlayheadMs(0);
-    syncImportedClipToV1(item.name, item.durationMs, item.thumbnailUrl);
     setSelectedClip({ trackId: 'V1', clipId: 'v1-main-1' });
     setSelectedClips([{ trackId: 'V1', clipId: 'v1-main-1' }]);
     setVideoFrameTick((t) => t + 1);
@@ -2185,12 +2284,13 @@ export function CutV2Page() {
           background: #09090b;
         }
         .cutv2-stage-wrap {
-          flex: 1;
+          flex: 1 1 0;
           display: flex;
           align-items: center;
           justify-content: center;
-          padding: 10px 14px 6px;
-          min-height: 220px;
+          padding: 4px 10px 4px;
+          min-height: 150px;
+          overflow: hidden;
           background: #09090b;
         }
         .cutv2-transport {
@@ -2314,6 +2414,7 @@ export function CutV2Page() {
       {mediaKind === 'video' && mediaUrl && (
         <video
           ref={videoRef}
+          crossOrigin="anonymous"
           src={mediaUrl}
           muted={audioStrip.muted}
           preload="auto"
@@ -2570,36 +2671,52 @@ export function CutV2Page() {
           onToggleCollapse={() => setLeftPanelsCollapsed((c) => !c)}
           mediaPool={mediaPool}
           activeMediaId={activeMediaId}
+          trackCount={timelineState.tracks.length}
+          captionsCount={captionCues.length}
+          autoCaptionRunning={autoCaptionRunning}
+          cleanVoiceEnabled={voiceDenoise.enabled}
           onSelectMediaItem={handleSelectMediaPoolItem}
           onAddMediaToTimeline={handleSelectMediaPoolItem}
           onLoadMedia={() => fileInputRef.current?.click()}
           onDropExternalFiles={handleDropExternalFiles}
           onAddEffectLayer={(preset, customName) => handleAddEffectLayer(preset, customName)}
           onApplyTitlePreset={(preset, customLabel) => {
-            setTitlePreset(preset);
-            setTitleEnabled(true);
-            setTitleText(customLabel ?? (titleText || 'Title Card'));
+            setTitleTextDraft(null);
+            handleCommitTitleOverlay(
+              {
+                enabled: true,
+                preset,
+                text: customLabel ?? (titleText || 'Title Card'),
+              },
+              `Apply Title ${customLabel ?? preset}`
+            );
             setInspectorTab('graphics');
           }}
           onSelectLutPreset={(id) => {
             setLutPresetId(id);
             setInspectorTab('color');
           }}
+          onRunAutoCaptions={() => {
+            setCaptionsEnabled(true);
+            setInspectorTab('graphics');
+            void handleAutoCaptions();
+          }}
+          onOpenInspectorTab={(tab) => setInspectorTab(tab)}
         />
 
-        {/* Center: Clean 16:9 Preview Monitor + Transport + Resizable Timeline & Audio Mixer */}
+        {/* Center: Compact 16:9 Preview Monitor + Transport + Resizable Timeline & Audio Mixer */}
         <div className="cutv2-left">
           {/* Preview Monitor Section */}
           <section className="cutv2-preview-area">
-            {/* Monitor utility strip */}
+            {/* Monitor utility strip: Status | Playback Quality | Framing Zoom | Safe Margins */}
             <div
               style={{
-                height: 30,
-                padding: '0 12px',
+                height: 28,
+                padding: '0 10px',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                gap: 8,
+                gap: 6,
                 borderBottom: '1px solid #27272a',
                 background: '#09090b',
                 flexShrink: 0,
@@ -2608,33 +2725,104 @@ export function CutV2Page() {
               <span
                 className="cutv2-mono"
                 data-testid="monitor-status-readout"
-                style={{ fontSize: 10.5, color: '#71717a' }}
+                style={{ fontSize: 10, color: '#a1a1aa', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
               >
                 {projectSettings.resolution} · {projectSettings.fps}fps · Scale{' '}
                 {evaluatedTransform.scaleX.toFixed(2)}x · Rot {evaluatedTransform.rotation.toFixed(1)}°
                 {evaluatedFx.hasActiveFx ? ' · FX Active' : ''}
               </span>
-              <span className="cutv2-mono" style={{ fontSize: 11, color: '#a1a1aa' }}>
-                {formatTimecode(playheadMs, projectSettings.fps)} /{' '}
-                {formatTimecode(durationMs, projectSettings.fps)}
-              </span>
-              <button
-                type="button"
-                className="cutv2-icon-btn"
-                onClick={() => fileInputRef.current?.click()}
-                style={{ height: 22, padding: '0 8px', fontSize: 11, gap: 5 }}
-              >
-                <Upload size={11} /> Load Media
-              </button>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+                {/* Playback Quality Toggle (Full / 1/2 / 1/4) */}
+                <div
+                  data-testid="playback-quality-group"
+                  style={{ display: 'inline-flex', borderRadius: 4, border: '1px solid #27272a', overflow: 'hidden' }}
+                >
+                  {(
+                    [
+                      ['full', 'Full'],
+                      ['half', '1/2'],
+                      ['quarter', '1/4'],
+                    ] as const
+                  ).map(([qId, qLabel]) => (
+                    <button
+                      key={qId}
+                      type="button"
+                      data-testid={`quality-${qId}`}
+                      onClick={() => setPlaybackQuality(qId)}
+                      title={`Preview playback quality: ${qLabel}`}
+                      style={{
+                        height: 20,
+                        padding: '0 6px',
+                        border: 'none',
+                        background: playbackQuality === qId ? '#2563eb' : '#111113',
+                        color: playbackQuality === qId ? '#ffffff' : '#a1a1aa',
+                        fontSize: 9.5,
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {qLabel}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Monitor Framing Zoom (Fit / 50% / 75% / 100%) */}
+                <select
+                  aria-label="Monitor zoom"
+                  data-testid="monitor-zoom-select"
+                  value={monitorZoom}
+                  onChange={(e) => setMonitorZoom(e.target.value as 'fit' | '50' | '75' | '100')}
+                  style={{
+                    height: 20,
+                    padding: '0 5px',
+                    borderRadius: 4,
+                    border: '1px solid #27272a',
+                    background: '#111113',
+                    color: '#e4e4e7',
+                    fontSize: 10,
+                  }}
+                >
+                  <option value="fit">Fit</option>
+                  <option value="50">50%</option>
+                  <option value="75">75%</option>
+                  <option value="100">100%</option>
+                </select>
+
+                {/* Safe Margins / Rule-of-Thirds Grid Toggle */}
+                <button
+                  type="button"
+                  data-testid="toggle-safe-margins"
+                  aria-pressed={showSafeMargins}
+                  onClick={() => setShowSafeMargins((s) => !s)}
+                  title="Toggle Broadcast Safe Margins & Rule-of-Thirds Grid"
+                  style={{
+                    height: 20,
+                    padding: '0 7px',
+                    borderRadius: 4,
+                    border: '1px solid',
+                    borderColor: showSafeMargins ? '#06b6d4' : '#27272a',
+                    background: showSafeMargins ? 'rgba(6, 182, 212, 0.22)' : '#111113',
+                    color: showSafeMargins ? '#67e8f9' : '#d4d4d8',
+                    fontSize: 9.5,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Guides
+                </button>
+              </div>
             </div>
 
-            {/* Clean 16:9 Canvas Stage */}
+            {/* Clean 16:9 Canvas Stage (capped cleanly so timeline gets generous space) */}
             <div className="cutv2-stage-wrap">
               <div
+                ref={previewFrameRef}
                 style={{
                   position: 'relative',
-                  width: '100%',
-                  maxWidth: 880,
+                  height: monitorZoom === 'fit' ? '100%' : `${monitorZoom}%`,
+                  maxHeight: '100%',
+                  maxWidth: '100%',
                   aspectRatio: '16 / 9',
                   background:
                     effectiveChromaKey.enabled || maskEnabled
@@ -2658,26 +2846,137 @@ export function CutV2Page() {
                   }}
                 />
 
-                {/* Title Overlay (only rendered when explicitly enabled & non-empty) */}
+                {/* Broadcast Safe Margins & Rule-of-Thirds Grid Overlay */}
+                {showSafeMargins && (
+                  <svg
+                    data-testid="safe-margins-overlay"
+                    viewBox="0 0 100 100"
+                    preserveAspectRatio="none"
+                    style={{
+                      position: 'absolute',
+                      inset: 0,
+                      width: '100%',
+                      height: '100%',
+                      pointerEvents: 'none',
+                      zIndex: 6,
+                    }}
+                  >
+                    {/* Action Safe (90%) */}
+                    <rect x="5" y="5" width="90" height="90" fill="none" stroke="rgba(6, 182, 212, 0.55)" strokeWidth="0.35" strokeDasharray="1.5 1" />
+                    {/* Title Safe (80%) */}
+                    <rect x="10" y="10" width="80" height="80" fill="none" stroke="rgba(250, 204, 21, 0.55)" strokeWidth="0.35" strokeDasharray="1.5 1" />
+                    {/* Rule of Thirds */}
+                    <line x1="33.33" y1="0" x2="33.33" y2="100" stroke="rgba(255,255,255,0.2)" strokeWidth="0.25" />
+                    <line x1="66.66" y1="0" x2="66.66" y2="100" stroke="rgba(255,255,255,0.2)" strokeWidth="0.25" />
+                    <line x1="0" y1="33.33" x2="100" y2="33.33" stroke="rgba(255,255,255,0.2)" strokeWidth="0.25" />
+                    <line x1="0" y1="66.66" x2="100" y2="66.66" stroke="rgba(255,255,255,0.2)" strokeWidth="0.25" />
+                    {/* Center Crosshair */}
+                    <line x1="48" y1="50" x2="52" y2="50" stroke="rgba(6, 182, 212, 0.8)" strokeWidth="0.35" />
+                    <line x1="50" y1="48" x2="50" y2="52" stroke="rgba(6, 182, 212, 0.8)" strokeWidth="0.35" />
+                  </svg>
+                )}
+
+                {/* Center Snap Guides during Interactive Title Drag */}
+                {titleDragDraft?.snapX && (
+                  <div
+                    data-testid="title-snap-guide-x"
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      bottom: 0,
+                      left: '50%',
+                      width: 1,
+                      background: '#06b6d4',
+                      pointerEvents: 'none',
+                      zIndex: 8,
+                    }}
+                  />
+                )}
+                {titleDragDraft?.snapY && (
+                  <div
+                    data-testid="title-snap-guide-y"
+                    style={{
+                      position: 'absolute',
+                      left: 0,
+                      right: 0,
+                      top: '50%',
+                      height: 1,
+                      background: '#06b6d4',
+                      pointerEvents: 'none',
+                      zIndex: 8,
+                    }}
+                  />
+                )}
+
+                {/* Direct Interactive On-Screen Draggable & Resizable Title Overlay */}
                 {titleEnabled && titleText.trim().length > 0 && titleAnim.visible && (
                   <div
                     data-testid="preview-title-overlay"
+                    data-title-x={activeTitleX.toFixed(3)}
+                    data-title-y={activeTitleY.toFixed(3)}
+                    data-title-scale={activeTitleScale.toFixed(2)}
+                    onPointerDown={(e) => {
+                      if (e.button !== 0) return;
+                      e.stopPropagation();
+                      e.preventDefault();
+                      const stage = previewFrameRef.current;
+                      if (!stage) return;
+                      const rect = stage.getBoundingClientRect();
+                      const startClientX = e.clientX;
+                      const startClientY = e.clientY;
+                      const startX = activeTitleX;
+                      const startY = activeTitleY;
+                      let latestX = startX;
+                      let latestY = startY;
+
+                      const onMove = (ev: PointerEvent) => {
+                        let nx = Math.max(0.06, Math.min(0.94, startX + (ev.clientX - startClientX) / Math.max(1, rect.width)));
+                        let ny = Math.max(0.08, Math.min(0.92, startY + (ev.clientY - startClientY) / Math.max(1, rect.height)));
+                        const snapX = Math.abs(nx - 0.5) < 0.025;
+                        const snapY = Math.abs(ny - 0.5) < 0.025;
+                        if (snapX) nx = 0.5;
+                        if (snapY) ny = 0.5;
+                        latestX = nx;
+                        latestY = ny;
+                        setTitleDragDraft({ x: nx, y: ny, scale: activeTitleScale, snapX, snapY });
+                      };
+                      const onUp = () => {
+                        window.removeEventListener('pointermove', onMove);
+                        window.removeEventListener('pointerup', onUp);
+                        setTitleDragDraft(null);
+                        if (Math.abs(latestX - startX) > 0.002 || Math.abs(latestY - startY) > 0.002) {
+                          handleCommitTitleOverlay({ x: latestX, y: latestY }, 'Move Title Overlay');
+                        }
+                      };
+                      window.addEventListener('pointermove', onMove);
+                      window.addEventListener('pointerup', onUp);
+                    }}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      setInspectorTab('graphics');
+                      setTimeout(() => titleInputRef.current?.focus(), 0);
+                    }}
+                    title="Drag to move · Drag corner to resize · Double-click to edit text"
                     style={{
                       position: 'absolute',
-                      left: `${titleOverlay.x * 100}%`,
-                      top: `${titleOverlay.y * 100}%`,
-                      transform: `translate(${titleOverlay.style.align === 'center' ? '-50%' : '0%'}, -50%) translate(${titleAnim.offsetX}px, ${titleAnim.offsetY}px) scale(${titleAnim.scale})`,
+                      left: `${activeTitleX * 100}%`,
+                      top: `${activeTitleY * 100}%`,
+                      transform: `translate(-50%, -50%) translate(${titleAnim.offsetX}px, ${titleAnim.offsetY}px) scale(${(titleAnim.scale * activeTitleScale).toFixed(3)})`,
                       opacity: titleAnim.opacity,
                       background: titleOverlay.style.backgroundColor,
                       color: titleOverlay.style.color,
                       borderRadius: titleOverlay.style.borderRadiusPx,
                       padding: `${Math.round(titleOverlay.style.paddingY * 0.65)}px ${Math.round(titleOverlay.style.paddingX * 0.75)}px`,
+                      border: '1px dashed rgba(6, 182, 212, 0.75)',
                       borderLeft: titleOverlay.style.accentColor
                         ? `3px solid ${titleOverlay.style.accentColor}`
-                        : undefined,
+                        : '1px dashed rgba(6, 182, 212, 0.75)',
                       textAlign: titleOverlay.style.align,
-                      pointerEvents: 'none',
+                      pointerEvents: 'auto',
+                      cursor: 'move',
+                      userSelect: 'none',
                       maxWidth: '82%',
+                      zIndex: 9,
                     }}
                   >
                     <div
@@ -2688,13 +2987,57 @@ export function CutV2Page() {
                         lineHeight: 1.15,
                       }}
                     >
-                      {titleOverlay.text}
+                      {titleText}
                     </div>
-                    {titleOverlay.subtitle && titlePreset === 'lowerThird' && (
+                    {titleSubtitle && titlePreset === 'lowerThird' && (
                       <div style={{ fontSize: 11, color: '#d4d4d8', marginTop: 2 }}>
-                        {titleOverlay.subtitle}
+                        {titleSubtitle}
                       </div>
                     )}
+                    {/* Corner Resize Handle (SE) */}
+                    <div
+                      data-testid="title-resize-handle-se"
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        e.preventDefault();
+                        const startX = e.clientX;
+                        const startScale = activeTitleScale;
+                        let latestScale = startScale;
+                        const onMove = (ev: PointerEvent) => {
+                          const nextScale = Math.max(0.4, Math.min(3, Number((startScale + (ev.clientX - startX) / 140).toFixed(2))));
+                          latestScale = nextScale;
+                          setTitleDragDraft({
+                            x: activeTitleX,
+                            y: activeTitleY,
+                            scale: nextScale,
+                            snapX: false,
+                            snapY: false,
+                          });
+                        };
+                        const onUp = () => {
+                          window.removeEventListener('pointermove', onMove);
+                          window.removeEventListener('pointerup', onUp);
+                          setTitleDragDraft(null);
+                          if (Math.abs(latestScale - startScale) > 0.01) {
+                            handleCommitTitleOverlay({ scale: latestScale }, 'Resize Title Overlay');
+                          }
+                        };
+                        window.addEventListener('pointermove', onMove);
+                        window.addEventListener('pointerup', onUp);
+                      }}
+                      title="Drag to resize title"
+                      style={{
+                        position: 'absolute',
+                        right: -4,
+                        bottom: -4,
+                        width: 9,
+                        height: 9,
+                        borderRadius: 2,
+                        background: '#06b6d4',
+                        border: '1px solid #09090b',
+                        cursor: 'nwse-resize',
+                      }}
+                    />
                   </div>
                 )}
 
@@ -2919,6 +3262,12 @@ export function CutV2Page() {
             onUpdateTrackSettings={handleUpdateTrackSettings}
             onDropItem={handleDropItem}
             onDropExternalFiles={handleDropExternalFiles}
+            hasCopiedAttributes={copiedAttributes !== null}
+            onCopyClipAttributes={handleCopyClipAttributes}
+            onPasteClipAttributes={handlePasteClipAttributes}
+            onNestSelectedClips={handleNestSelectedClips}
+            onSetClipAudioFade={handleSetClipAudioFade}
+            onRollTrim={handleRollTrim}
             onScrub={handleScrub}
             onSplitSelected={handleSplitSelectedClip}
             onSplitClipAt={handleSplitClipAt}
@@ -3500,6 +3849,85 @@ export function CutV2Page() {
                         >
                           <RotateCcw size={10} /> Reset
                         </button>
+                      </div>
+
+                      {/* Keyframe Easing Presets & Mini Curve Editor */}
+                      <div
+                        data-testid="keyframe-curve-editor"
+                        style={{
+                          padding: 6,
+                          borderRadius: 5,
+                          background: '#09090b',
+                          border: '1px solid #27272a',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 5,
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+                          <span style={{ fontSize: 10, color: '#a1a1aa', fontWeight: 600 }}>Keyframe Easing</span>
+                          <div style={{ display: 'flex', gap: 3 }}>
+                            {(
+                              [
+                                ['linear', 'Lin'],
+                                ['easeIn', 'In'],
+                                ['easeOut', 'Out'],
+                                ['easeInOut', 'InOut'],
+                              ] as const
+                            ).map(([eId, eLabel]) => (
+                              <button
+                                key={eId}
+                                type="button"
+                                data-testid={`easing-${eId}`}
+                                onClick={() => {
+                                  setKeyframeEasing(eId);
+                                  setScaleKeyframes((kfs) =>
+                                    kfs.map((k) => ({ ...k, easing: eId }))
+                                  );
+                                }}
+                                style={{
+                                  height: 19,
+                                  padding: '0 5px',
+                                  borderRadius: 3,
+                                  border: '1px solid',
+                                  borderColor: keyframeEasing === eId ? '#06b6d4' : '#27272a',
+                                  background:
+                                    keyframeEasing === eId ? 'rgba(6, 182, 212, 0.22)' : '#18181b',
+                                  color: keyframeEasing === eId ? '#67e8f9' : '#a1a1aa',
+                                  fontSize: 9.5,
+                                  fontWeight: 600,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                {eLabel}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <svg
+                          viewBox="0 0 100 32"
+                          style={{ width: '100%', height: 28, display: 'block', background: '#111113', borderRadius: 4 }}
+                        >
+                          <line x1="6" y1="26" x2="94" y2="26" stroke="#27272a" strokeWidth="0.8" />
+                          <line x1="6" y1="6" x2="94" y2="6" stroke="#27272a" strokeWidth="0.8" />
+                          <path
+                            d={
+                              keyframeEasing === 'linear'
+                                ? 'M 6 26 L 94 6'
+                                : keyframeEasing === 'easeIn'
+                                  ? 'M 6 26 C 54 26, 86 20, 94 6'
+                                  : keyframeEasing === 'easeOut'
+                                    ? 'M 6 26 C 14 12, 46 6, 94 6'
+                                    : 'M 6 26 C 42 26, 58 6, 94 6'
+                            }
+                            fill="none"
+                            stroke="#06b6d4"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                          />
+                          <circle cx="6" cy="26" r="2.2" fill="#facc15" />
+                          <circle cx="94" cy="6" r="2.2" fill="#facc15" />
+                        </svg>
                       </div>
 
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -4374,8 +4802,11 @@ export function CutV2Page() {
                   <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: '#cbd5e1', cursor: 'pointer' }}>
                     <input
                       type="checkbox"
+                      data-testid="title-show-toggle"
                       checked={titleEnabled}
-                      onChange={(e) => setTitleEnabled(e.target.checked)}
+                      onChange={(e) =>
+                        handleCommitTitleOverlay({ enabled: e.target.checked }, 'Toggle Title Visibility')
+                      }
                     />
                     Show
                   </label>
@@ -4387,8 +4818,10 @@ export function CutV2Page() {
                       key={id}
                       type="button"
                       onClick={() => {
-                        setTitlePreset(id);
-                        setTitleEnabled(true);
+                        handleCommitTitleOverlay(
+                          { preset: id, enabled: true },
+                          `Set Title Preset ${id}`
+                        );
                       }}
                       style={{
                         padding: '7px 8px',
@@ -4408,11 +4841,27 @@ export function CutV2Page() {
                 </div>
 
                 <input
+                  ref={titleInputRef}
                   type="text"
+                  data-testid="graphics-title-input"
                   aria-label="Title text"
                   placeholder="Enter title headline..."
                   value={titleText}
-                  onChange={(e) => setTitleText(e.target.value)}
+                  onChange={(e) => setTitleTextDraft(e.target.value)}
+                  onBlur={() => {
+                    if (titleTextDraft !== null && titleTextDraft !== committedTitle.text) {
+                      handleCommitTitleOverlay(
+                        { text: titleTextDraft, enabled: titleTextDraft.trim().length > 0 ? true : titleEnabled },
+                        'Edit Title Text'
+                      );
+                    }
+                    setTitleTextDraft(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      (e.currentTarget as HTMLInputElement).blur();
+                    }
+                  }}
                   style={{
                     padding: '7px 10px',
                     borderRadius: 8,
@@ -4424,10 +4873,22 @@ export function CutV2Page() {
                 />
                 <input
                   type="text"
+                  data-testid="graphics-subtitle-input"
                   aria-label="Subtitle text"
                   placeholder="Enter subtitle..."
                   value={titleSubtitle}
-                  onChange={(e) => setTitleSubtitle(e.target.value)}
+                  onChange={(e) => setTitleSubtitleDraft(e.target.value)}
+                  onBlur={() => {
+                    if (titleSubtitleDraft !== null && titleSubtitleDraft !== committedTitle.subtitle) {
+                      handleCommitTitleOverlay({ subtitle: titleSubtitleDraft }, 'Edit Subtitle Text');
+                    }
+                    setTitleSubtitleDraft(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      (e.currentTarget as HTMLInputElement).blur();
+                    }
+                  }}
                   style={{
                     padding: '7px 10px',
                     borderRadius: 8,
@@ -4437,6 +4898,10 @@ export function CutV2Page() {
                     fontSize: 12,
                   }}
                 />
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10, color: '#71717a' }}>
+                  <span>Pos: {Math.round(activeTitleX * 100)}%, {Math.round(activeTitleY * 100)}%</span>
+                  <span>Scale: {activeTitleScale.toFixed(2)}x</span>
+                </div>
 
                 <div style={{ borderTop: '1px solid #27272a', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>

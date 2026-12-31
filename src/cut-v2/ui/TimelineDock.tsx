@@ -94,6 +94,21 @@ interface TimelineDockProps {
   onUpdateTrackSettings?: (trackId: TrackId, patch: TrackSettingsPatch) => void;
   onDropItem?: (payload: CutDragPayload, targetTrackId: TrackId, dropTimeMs: number) => void;
   onDropExternalFiles?: (files: FileList, targetTrackId?: TrackId, dropTimeMs?: number) => void;
+  hasCopiedAttributes?: boolean;
+  onCopyClipAttributes?: (trackId: TrackId, clipId: string) => void;
+  onPasteClipAttributes?: () => void;
+  onNestSelectedClips?: () => void;
+  onSetClipAudioFade?: (
+    trackId: TrackId,
+    clipId: string,
+    patch: { fadeInMs?: number; fadeOutMs?: number; gainDb?: number }
+  ) => void;
+  onRollTrim?: (
+    trackId: TrackId,
+    leftClipId: string,
+    rightClipId: string,
+    nextCutMs: number
+  ) => void;
   onScrub: (ms: number) => void;
   onSplitSelected: () => void;
   onSplitClipAt?: (trackId: TrackId, clipId: string, splitMs: number) => void;
@@ -217,6 +232,12 @@ export function TimelineDock({
   onUpdateTrackSettings,
   onDropItem,
   onDropExternalFiles,
+  hasCopiedAttributes = false,
+  onCopyClipAttributes,
+  onPasteClipAttributes,
+  onNestSelectedClips,
+  onSetClipAudioFade,
+  onRollTrim,
   onScrub,
   onSplitSelected,
   onSplitClipAt,
@@ -225,6 +246,8 @@ export function TimelineDock({
   onToggleLinkSelected,
   onAddMarker,
   onDeleteSelected,
+  onRippleDeleteSelected,
+  onFreezeFrameSelected,
   onDeleteEffectLayer,
   onMoveClip,
   onTrimClip,
@@ -252,6 +275,13 @@ export function TimelineDock({
   const [dropIndicator, setDropIndicator] = useState<{
     trackId: TrackId;
     timeMs: number;
+  } | null>(null);
+  const [hoveredDropClipId, setHoveredDropClipId] = useState<string | null>(null);
+  const [clipContextMenu, setClipContextMenu] = useState<{
+    trackId: TrackId;
+    clipId: string;
+    x: number;
+    y: number;
   } | null>(null);
   const [addTrackMenuOpen, setAddTrackMenuOpen] = useState(false);
   const [trackSettingsId, setTrackSettingsId] = useState<TrackId | null>(null);
@@ -769,6 +799,37 @@ export function TimelineDock({
             current.previewStartMs !== current.origStartMs ||
             current.previewDurationMs !== current.origDurationMs
           ) {
+            const trackObj = timelineState.tracks.find((t) => t.id === current.sourceTrackId);
+            const origEnd = current.origStartMs + current.origDurationMs;
+            if (onRollTrim && trackObj && current.mode === 'trim-right') {
+              const adjRight = trackObj.clips.find(
+                (c) => c.id !== current.clipId && Math.abs(c.startMs - origEnd) <= 60
+              );
+              if (adjRight) {
+                onRollTrim(
+                  current.sourceTrackId,
+                  current.clipId,
+                  adjRight.id,
+                  current.previewStartMs + current.previewDurationMs
+                );
+                return null;
+              }
+            } else if (onRollTrim && trackObj && current.mode === 'trim-left') {
+              const adjLeft = trackObj.clips.find(
+                (c) =>
+                  c.id !== current.clipId &&
+                  Math.abs(c.startMs + c.durationMs - current.origStartMs) <= 60
+              );
+              if (adjLeft) {
+                onRollTrim(
+                  current.sourceTrackId,
+                  adjLeft.id,
+                  current.clipId,
+                  current.previewStartMs
+                );
+                return null;
+              }
+            }
             onTrimClip(
               current.sourceTrackId,
               current.clipId,
@@ -2303,6 +2364,19 @@ export function TimelineDock({
                             ? 'col-resize'
                             : 'grab';
 
+                    const isDropRingActive = hoveredDropClipId === clip.id;
+                    const fadeInPct =
+                      clip.durationMs > 0 && clip.fadeInMs
+                        ? Math.min(45, (clip.fadeInMs / clip.durationMs) * 100)
+                        : 0;
+                    const fadeOutPct =
+                      clip.durationMs > 0 && clip.fadeOutMs
+                        ? Math.min(45, (clip.fadeOutMs / clip.durationMs) * 100)
+                        : 0;
+                    const gainDb = clip.gainDb ?? 0;
+                    // Map [-24..+12] dB -> [86%..14%] Y position
+                    const gainLineTopPct = Math.max(12, Math.min(88, 50 - (gainDb / 18) * 34));
+
                     return (
                       <div
                         key={clip.id}
@@ -2313,14 +2387,47 @@ export function TimelineDock({
                         data-clip-id={clip.id}
                         data-clip-track={track.id}
                         data-clip-selected={isSelected ? 'true' : 'false'}
+                        data-clip-drop-ring={isDropRingActive ? 'true' : 'false'}
                         data-clip-start-ms={clip.startMs}
                         data-clip-duration-ms={clip.durationMs}
                         data-clip-source-offset-ms={clip.sourceOffsetMs ?? 0}
+                        data-clip-fade-in-ms={clip.fadeInMs ?? 0}
+                        data-clip-fade-out-ms={clip.fadeOutMs ?? 0}
+                        data-clip-gain-db={gainDb}
+                        data-clip-nested={clip.nestedClips ? 'true' : 'false'}
                         data-clip-linked={clip.linkedGroupId ? 'true' : 'false'}
                         data-linked-group={clip.linkedGroupId ?? ''}
-                        onPointerDown={(e) => beginClipDrag(e, 'move', track, clip)}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          if (hoveredDropClipId !== clip.id) setHoveredDropClipId(clip.id);
+                        }}
+                        onDragLeave={() => {
+                          if (hoveredDropClipId === clip.id) setHoveredDropClipId(null);
+                        }}
+                        onDrop={() => {
+                          setHoveredDropClipId(null);
+                        }}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          if (!effectiveSelectedSet.has(clipKey)) {
+                            onSelectClips?.([{ trackId: track.id, clipId: clip.id }]);
+                            onSelectClip({ trackId: track.id, clipId: clip.id });
+                          }
+                          setClipContextMenu({
+                            trackId: track.id,
+                            clipId: clip.id,
+                            x: e.clientX,
+                            y: e.clientY,
+                          });
+                        }}
+                        onPointerDown={(e) => {
+                          setClipContextMenu(null);
+                          beginClipDrag(e, 'move', track, clip);
+                        }}
                         onClick={(e) => {
                           e.stopPropagation();
+                          setClipContextMenu(null);
                           if (!e.shiftKey) {
                             onSelectClips?.([{ trackId: track.id, clipId: clip.id }]);
                             onSelectClip({ trackId: track.id, clipId: clip.id });
@@ -2334,15 +2441,21 @@ export function TimelineDock({
                           width: `${widthPct}%`,
                           borderRadius: 5,
                           border: '1px solid',
-                          borderColor: isSelected
-                            ? track.kind === 'fx'
-                              ? '#c084fc'
-                              : '#3b82f6'
-                            : clipBorder,
-                          boxShadow: isSelected
-                            ? `inset 0 0 0 1px ${track.kind === 'fx' ? '#c084fc' : '#3b82f6'}`
-                            : undefined,
-                          background: clipBg,
+                          borderColor: isDropRingActive
+                            ? '#a855f7'
+                            : isSelected
+                              ? track.kind === 'fx'
+                                ? '#c084fc'
+                                : '#3b82f6'
+                              : clipBorder,
+                          boxShadow: isDropRingActive
+                            ? '0 0 0 2px #a855f7, 0 0 12px rgba(168, 85, 247, 0.55)'
+                            : isSelected
+                              ? `inset 0 0 0 1px ${track.kind === 'fx' ? '#c084fc' : '#3b82f6'}`
+                              : undefined,
+                          background: clip.nestedClips
+                            ? 'rgba(6, 182, 212, 0.22)'
+                            : clipBg,
                           opacity: isBeingMoved ? 0.35 : 1,
                           padding: '0 10px',
                           display: 'flex',
@@ -2355,10 +2468,154 @@ export function TimelineDock({
                           cursor: clipCursor,
                           userSelect: 'none',
                           boxSizing: 'border-box',
-                          zIndex: isSelected ? 4 : 1,
+                          zIndex: isDropRingActive ? 9 : isSelected ? 4 : 1,
                           overflow: 'hidden',
                         }}
                       >
+                        {/* Audio Rubber-Band Fade Ramps, Corner Handles & Clip Gain Line */}
+                        {track.kind === 'audio' && (
+                          <>
+                            {(fadeInPct > 0 || fadeOutPct > 0) && (
+                              <svg
+                                viewBox="0 0 100 100"
+                                preserveAspectRatio="none"
+                                style={{
+                                  position: 'absolute',
+                                  inset: 0,
+                                  width: '100%',
+                                  height: '100%',
+                                  pointerEvents: 'none',
+                                  zIndex: 3,
+                                }}
+                              >
+                                {fadeInPct > 0 && (
+                                  <polygon
+                                    points={`0,0 ${fadeInPct},0 0,100`}
+                                    fill="rgba(9, 9, 11, 0.58)"
+                                  />
+                                )}
+                                {fadeOutPct > 0 && (
+                                  <polygon
+                                    points={`${100 - fadeOutPct},0 100,0 100,100`}
+                                    fill="rgba(9, 9, 11, 0.58)"
+                                  />
+                                )}
+                              </svg>
+                            )}
+                            {/* Clip-Level Gain Line */}
+                            <div
+                              data-testid={`audio-gain-line-${clip.id}`}
+                              title={`Clip Gain: ${gainDb >= 0 ? '+' : ''}${gainDb.toFixed(1)} dB (drag up/down)`}
+                              onPointerDown={(e) => {
+                                if (!onSetClipAudioFade || track.locked) return;
+                                e.stopPropagation();
+                                e.preventDefault();
+                                const startY = e.clientY;
+                                const startGain = gainDb;
+                                const onMove = (ev: PointerEvent) => {
+                                  const deltaDb = Number(((startY - ev.clientY) * 0.4).toFixed(1));
+                                  onSetClipAudioFade(track.id, clip.id, {
+                                    gainDb: Math.max(-24, Math.min(12, startGain + deltaDb)),
+                                  });
+                                };
+                                const onUp = () => {
+                                  window.removeEventListener('pointermove', onMove);
+                                  window.removeEventListener('pointerup', onUp);
+                                };
+                                window.addEventListener('pointermove', onMove);
+                                window.addEventListener('pointerup', onUp);
+                              }}
+                              style={{
+                                position: 'absolute',
+                                left: 6,
+                                right: 6,
+                                top: `${gainLineTopPct}%`,
+                                height: 2,
+                                background: 'rgba(250, 204, 21, 0.72)',
+                                cursor: 'ns-resize',
+                                zIndex: 5,
+                              }}
+                            />
+                            {/* Fade-In Corner Handle */}
+                            <div
+                              data-fade-handle="in"
+                              data-testid={`fade-in-handle-${clip.id}`}
+                              title={`Fade In: ${clip.fadeInMs ?? 0}ms (drag right)`}
+                              onPointerDown={(e) => {
+                                if (!onSetClipAudioFade || track.locked) return;
+                                e.stopPropagation();
+                                e.preventDefault();
+                                const startX = e.clientX;
+                                const startFade = clip.fadeInMs ?? 0;
+                                const clipRect = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect();
+                                const onMove = (ev: PointerEvent) => {
+                                  const dx = ev.clientX - startX;
+                                  const deltaMs = clipRect.width > 0 ? (dx / clipRect.width) * clip.durationMs : 0;
+                                  onSetClipAudioFade(track.id, clip.id, {
+                                    fadeInMs: Math.max(0, Math.round(startFade + deltaMs)),
+                                  });
+                                };
+                                const onUp = () => {
+                                  window.removeEventListener('pointermove', onMove);
+                                  window.removeEventListener('pointerup', onUp);
+                                };
+                                window.addEventListener('pointermove', onMove);
+                                window.addEventListener('pointerup', onUp);
+                              }}
+                              style={{
+                                position: 'absolute',
+                                top: 1,
+                                left: `calc(${fadeInPct}% + 2px)`,
+                                width: 9,
+                                height: 9,
+                                borderRadius: 2,
+                                background: '#34d399',
+                                border: '1px solid #09090b',
+                                cursor: 'ew-resize',
+                                zIndex: 7,
+                              }}
+                            />
+                            {/* Fade-Out Corner Handle */}
+                            <div
+                              data-fade-handle="out"
+                              data-testid={`fade-out-handle-${clip.id}`}
+                              title={`Fade Out: ${clip.fadeOutMs ?? 0}ms (drag left)`}
+                              onPointerDown={(e) => {
+                                if (!onSetClipAudioFade || track.locked) return;
+                                e.stopPropagation();
+                                e.preventDefault();
+                                const startX = e.clientX;
+                                const startFade = clip.fadeOutMs ?? 0;
+                                const clipRect = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect();
+                                const onMove = (ev: PointerEvent) => {
+                                  const dx = startX - ev.clientX;
+                                  const deltaMs = clipRect.width > 0 ? (dx / clipRect.width) * clip.durationMs : 0;
+                                  onSetClipAudioFade(track.id, clip.id, {
+                                    fadeOutMs: Math.max(0, Math.round(startFade + deltaMs)),
+                                  });
+                                };
+                                const onUp = () => {
+                                  window.removeEventListener('pointermove', onMove);
+                                  window.removeEventListener('pointerup', onUp);
+                                };
+                                window.addEventListener('pointermove', onMove);
+                                window.addEventListener('pointerup', onUp);
+                              }}
+                              style={{
+                                position: 'absolute',
+                                top: 1,
+                                right: `calc(${fadeOutPct}% + 2px)`,
+                                width: 9,
+                                height: 9,
+                                borderRadius: 2,
+                                background: '#34d399',
+                                border: '1px solid #09090b',
+                                cursor: 'ew-resize',
+                                zIndex: 7,
+                              }}
+                            />
+                          </>
+                        )}
                         {/* Real Audio Waveform rendered strictly inside actual audio clips */}
                         {track.kind === 'audio' && hasAudio && waveform.peaks.length > 0 && (
                           <div
@@ -2395,6 +2652,7 @@ export function TimelineDock({
                                 key={tIdx}
                                 src={src}
                                 alt=""
+                                crossOrigin="anonymous"
                                 style={{
                                   flex: 1,
                                   minWidth: 0,
@@ -2958,6 +3216,140 @@ export function TimelineDock({
         </div>
         {rightSlot}
       </div>
+
+      {/* Right-Click Clip Context Menu (Copy/Paste Attributes, Nest/Compound, Freeze Frame, Ripple Delete) */}
+      {clipContextMenu && (
+        <div
+          data-testid="clip-context-menu"
+          role="menu"
+          style={{
+            position: 'fixed',
+            left: Math.min(clipContextMenu.x, (typeof window !== 'undefined' ? window.innerWidth : 1200) - 210),
+            top: Math.min(clipContextMenu.y, (typeof window !== 'undefined' ? window.innerHeight : 800) - 180),
+            width: 196,
+            background: '#141417',
+            border: '1px solid #3f3f46',
+            borderRadius: 8,
+            padding: 5,
+            boxShadow: '0 14px 36px rgba(0,0,0,0.72)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 2,
+            zIndex: 80,
+          }}
+          onMouseLeave={() => setClipContextMenu(null)}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="ctx-copy-attributes"
+            onClick={() => {
+              onCopyClipAttributes?.(clipContextMenu.trackId, clipContextMenu.clipId);
+              setClipContextMenu(null);
+            }}
+            style={{
+              padding: '6px 8px',
+              borderRadius: 5,
+              border: 'none',
+              background: 'transparent',
+              color: '#e4e4e7',
+              fontSize: 11.5,
+              textAlign: 'left',
+              cursor: 'pointer',
+            }}
+          >
+            Copy Attributes
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="ctx-paste-attributes"
+            disabled={!hasCopiedAttributes}
+            onClick={() => {
+              onPasteClipAttributes?.();
+              setClipContextMenu(null);
+            }}
+            style={{
+              padding: '6px 8px',
+              borderRadius: 5,
+              border: 'none',
+              background: 'transparent',
+              color: hasCopiedAttributes ? '#e4e4e7' : '#52525b',
+              fontSize: 11.5,
+              textAlign: 'left',
+              cursor: hasCopiedAttributes ? 'pointer' : 'not-allowed',
+            }}
+          >
+            Paste Attributes
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="ctx-nest-clips"
+            disabled={effectiveSelectedSet.size < 2}
+            onClick={() => {
+              onNestSelectedClips?.();
+              setClipContextMenu(null);
+            }}
+            style={{
+              padding: '6px 8px',
+              borderRadius: 5,
+              border: 'none',
+              background: 'transparent',
+              color: effectiveSelectedSet.size >= 2 ? '#67e8f9' : '#52525b',
+              fontSize: 11.5,
+              fontWeight: effectiveSelectedSet.size >= 2 ? 600 : 400,
+              textAlign: 'left',
+              cursor: effectiveSelectedSet.size >= 2 ? 'pointer' : 'not-allowed',
+            }}
+          >
+            Nest / Compound Clip ({effectiveSelectedSet.size})
+          </button>
+          <div style={{ height: 1, background: '#27272a', margin: '2px 4px' }} />
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="ctx-freeze-frame"
+            onClick={() => {
+              onFreezeFrameSelected?.();
+              setClipContextMenu(null);
+            }}
+            style={{
+              padding: '6px 8px',
+              borderRadius: 5,
+              border: 'none',
+              background: 'transparent',
+              color: '#e4e4e7',
+              fontSize: 11.5,
+              textAlign: 'left',
+              cursor: 'pointer',
+            }}
+          >
+            Freeze Frame (2s Hold)
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="ctx-ripple-delete"
+            onClick={() => {
+              onRippleDeleteSelected?.();
+              setClipContextMenu(null);
+            }}
+            style={{
+              padding: '6px 8px',
+              borderRadius: 5,
+              border: 'none',
+              background: 'transparent',
+              color: '#fca5a5',
+              fontSize: 11.5,
+              textAlign: 'left',
+              cursor: 'pointer',
+            }}
+          >
+            Ripple Delete
+          </button>
+        </div>
+      )}
     </section>
   );
 }

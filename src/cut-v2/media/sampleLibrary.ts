@@ -183,18 +183,6 @@ export const BUILTIN_LUTS: Record<string, BuiltinLutEntry> = {
   },
 };
 
-export type SampleSceneId =
-  | 'alpine-drone'
-  | 'ocean-cliffs'
-  | 'misty-forest'
-  | 'golden-sunset'
-  | 'canyon-aerial'
-  | 'nordic-lake'
-  | 'aurora-peaks'
-  | 'waterfall-valley'
-  | 'desert-dunes'
-  | 'coastal-highway';
-
 export type SampleAudioKind =
   | 'ambient-pad'
   | 'lofi-bed'
@@ -211,48 +199,18 @@ export interface SampleStockItem {
   kind: 'video' | 'audio';
   bin: 'stock' | 'audio';
   durationMs: number;
-  sceneId?: SampleSceneId;
+  /** Real CORS-enabled MP4 stream URL (hosted on R2 under the 25 MiB cap). */
+  videoUrl?: string;
   audioKind?: SampleAudioKind;
   subtitle: string;
+  /** Real photographic .webp poster thumbnail for videos, or waveform preview for audio. */
   thumbnailUrl: string;
+  license?: string;
+  attribution?: string;
 }
 
 function encodeSvgDataUrl(svg: string): string {
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg.replace(/\s+/g, ' ').trim())}`;
-}
-
-/** Generates a crisp scenic 16:9 SVG thumbnail (zero external network errors, zero blank boxes). */
-export function buildScenicThumbUrl(
-  skyTop: string,
-  skyBot: string,
-  sunColor: string,
-  farMountain: string,
-  nearMountain: string,
-  waterOrGround: string,
-  sunX = 228,
-  sunY = 58
-): string {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180">
-    <defs>
-      <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="${skyTop}"/>
-        <stop offset="100%" stop-color="${skyBot}"/>
-      </linearGradient>
-      <radialGradient id="sun" cx="50%" cy="50%" r="50%">
-        <stop offset="0%" stop-color="${sunColor}" stop-opacity="0.95"/>
-        <stop offset="100%" stop-color="${sunColor}" stop-opacity="0"/>
-      </radialGradient>
-    </defs>
-    <rect width="320" height="180" fill="url(#sky)"/>
-    <circle cx="${sunX}" cy="${sunY}" r="42" fill="url(#sun)"/>
-    <circle cx="${sunX}" cy="${sunY}" r="11" fill="${sunColor}" opacity="0.9"/>
-    <path d="M0 124 L56 76 L112 106 L176 62 L242 98 L320 68 L320 180 L0 180 Z" fill="${farMountain}" opacity="0.82"/>
-    <path d="M0 142 L74 96 L142 128 L216 86 L286 124 L320 108 L320 180 L0 180 Z" fill="${nearMountain}"/>
-    <rect y="138" width="320" height="42" fill="${waterOrGround}" opacity="0.9"/>
-    <line x1="${sunX - 24}" y1="150" x2="${sunX + 24}" y2="150" stroke="${sunColor}" stroke-width="2" opacity="0.55"/>
-    <line x1="${sunX - 16}" y1="158" x2="${sunX + 18}" y2="158" stroke="${sunColor}" stroke-width="1.5" opacity="0.38"/>
-  </svg>`;
-  return encodeSvgDataUrl(svg);
 }
 
 /** Generates a crisp audio waveform preview SVG thumbnail so audio cards never look blank. */
@@ -278,108 +236,146 @@ export function buildAudioThumbUrl(accent: string, bgTop: string, bgBot: string,
   return encodeSvgDataUrl(svg);
 }
 
-/** Royalty-free CC0 Nature & Aerial Drone Video Samples + Sample Audio Pack. */
+const R2_STOCK_BASE = 'https://templates.gleedwave.ai/cut/starter-4k';
+
+/**
+ * Real open-source / Creative Commons nature & aerial drone 4K MP4 videos
+ * hosted on Cloudflare R2 (CORS-enabled, under 25 MiB cap) + Sample Audio Pack.
+ * Zero synthetic or AI-generated placeholder videos.
+ */
 export const SAMPLE_STOCK_MEDIA: readonly SampleStockItem[] = [
-  // Nature & Drone Videos
+  // Real Open-Source Nature & Aerial Drone MP4 Videos
   {
-    id: 'stock-alpine-drone',
-    name: 'Alpine Ridge Drone 4K.mp4',
-    kind: 'video',
-    bin: 'stock',
-    durationMs: 12_000,
-    sceneId: 'alpine-drone',
-    subtitle: 'Aerial · Mountains · CC0',
-    thumbnailUrl: buildScenicThumbUrl('#0c4a6e', '#7dd3fc', '#fef08a', '#334155', '#1e293b', '#0f172a', 240, 48),
-  },
-  {
-    id: 'stock-ocean-cliffs',
-    name: 'Ocean Cliffs Aerial.mp4',
+    id: 'stock-geneva-lake-aerial',
+    name: 'Aerial Over Lake Geneva.mp4',
     kind: 'video',
     bin: 'stock',
     durationMs: 10_000,
-    sceneId: 'ocean-cliffs',
-    subtitle: 'Aerial · Coastline · CC0',
-    thumbnailUrl: buildScenicThumbUrl('#0369a1', '#38bdf8', '#fde68a', '#0f766e', '#115e59', '#083344', 95, 52),
+    videoUrl: `${R2_STOCK_BASE}/geneva-lake-aerial.mp4`,
+    thumbnailUrl: `${R2_STOCK_BASE}/geneva-lake-aerial.webp`,
+    subtitle: '4K Aerial · Lake & Alps · CC',
+    license: 'CC BY 4.0',
   },
   {
-    id: 'stock-misty-forest',
-    name: 'Misty Pine Forest.mp4',
-    kind: 'video',
-    bin: 'stock',
-    durationMs: 11_000,
-    sceneId: 'misty-forest',
-    subtitle: 'Nature · Forest · CC0',
-    thumbnailUrl: buildScenicThumbUrl('#1e293b', '#64748b', '#e2e8f0', '#14532d', '#052e16', '#064e3b', 165, 54),
-  },
-  {
-    id: 'stock-golden-sunset',
-    name: 'Golden Sunset Horizon.mp4',
+    id: 'stock-pacific-ocean-sunset',
+    name: 'Pacific Ocean Sunset Waves.mp4',
     kind: 'video',
     bin: 'stock',
     durationMs: 10_000,
-    sceneId: 'golden-sunset',
-    subtitle: 'Sunset · Warm · CC0',
-    thumbnailUrl: buildScenicThumbUrl('#7c2d12', '#fb923c', '#fef08a', '#9a3412', '#431407', '#7c2d12', 160, 82),
+    videoUrl: `${R2_STOCK_BASE}/pacific-ocean-sunset.mp4`,
+    thumbnailUrl: `${R2_STOCK_BASE}/pacific-ocean-sunset.webp`,
+    subtitle: '4K Nature · Ocean Sunset · CC',
+    license: 'CC BY-SA 4.0',
   },
   {
-    id: 'stock-canyon-aerial',
-    name: 'Red Canyon Flyover.mp4',
-    kind: 'video',
-    bin: 'stock',
-    durationMs: 12_000,
-    sceneId: 'canyon-aerial',
-    subtitle: 'Drone · Desert · CC0',
-    thumbnailUrl: buildScenicThumbUrl('#0284c7', '#fdba74', '#fffbeb', '#c2410c', '#7c2d12', '#451a03', 248, 44),
-  },
-  {
-    id: 'stock-nordic-lake',
-    name: 'Nordic Fjord Mirror.mp4',
+    id: 'stock-arena-cove-ocean',
+    name: 'Arena Cove Ocean Surf.mp4',
     kind: 'video',
     bin: 'stock',
     durationMs: 10_000,
-    sceneId: 'nordic-lake',
-    subtitle: 'Nature · Lake · CC0',
-    thumbnailUrl: buildScenicThumbUrl('#1e3a8a', '#93c5fd', '#f8fafc', '#1e293b', '#0f172a', '#1d4ed8', 210, 48),
+    videoUrl: `${R2_STOCK_BASE}/arena-cove-ocean.mp4`,
+    thumbnailUrl: `${R2_STOCK_BASE}/arena-cove-ocean.webp`,
+    subtitle: '4K Nature · Coastline · CC',
+    license: 'CC BY 4.0',
   },
   {
-    id: 'stock-aurora-peaks',
-    name: 'Aurora Mountain Night.mp4',
-    kind: 'video',
-    bin: 'stock',
-    durationMs: 12_000,
-    sceneId: 'aurora-peaks',
-    subtitle: 'Night · Aerial · CC0',
-    thumbnailUrl: buildScenicThumbUrl('#020617', '#10b981', '#5eead4', '#1e1b4b', '#09090b', '#064e3b', 140, 44),
-  },
-  {
-    id: 'stock-waterfall-valley',
-    name: 'Emerald Valley Falls.mp4',
-    kind: 'video',
-    bin: 'stock',
-    durationMs: 9_000,
-    sceneId: 'waterfall-valley',
-    subtitle: 'Nature · Waterfall · CC0',
-    thumbnailUrl: buildScenicThumbUrl('#065f46', '#6ee7b7', '#fef9c3', '#047857', '#064e3b', '#0f766e', 180, 50),
-  },
-  {
-    id: 'stock-desert-dunes',
-    name: 'Sahara Dunes Drift.mp4',
+    id: 'stock-forest-pond-mist',
+    name: 'Forest Pond at Dawn.mp4',
     kind: 'video',
     bin: 'stock',
     durationMs: 10_000,
-    sceneId: 'desert-dunes',
-    subtitle: 'Drone · Dunes · CC0',
-    thumbnailUrl: buildScenicThumbUrl('#1d4ed8', '#fcd34d', '#fef9c3', '#d97706', '#92400e', '#78350f', 110, 56),
+    videoUrl: `${R2_STOCK_BASE}/forest-pond-mist.mp4`,
+    thumbnailUrl: `${R2_STOCK_BASE}/forest-pond-mist.webp`,
+    subtitle: '4K Nature · Forest Mist · CC',
+    license: 'CC BY-SA 4.0',
   },
   {
-    id: 'stock-coastal-highway',
-    name: 'Pacific Coast Drone.mp4',
+    id: 'stock-greenland-glacier',
+    name: 'Glacier Calving Slow-Mo.mp4',
     kind: 'video',
     bin: 'stock',
-    durationMs: 11_000,
-    sceneId: 'coastal-highway',
-    subtitle: 'Aerial · Ocean · CC0',
-    thumbnailUrl: buildScenicThumbUrl('#312e81', '#f472b6', '#fde047', '#334155', '#1e293b', '#0c4a6e', 235, 62),
+    durationMs: 10_000,
+    videoUrl: `${R2_STOCK_BASE}/greenland-glacier-calving.mp4`,
+    thumbnailUrl: `${R2_STOCK_BASE}/greenland-glacier-calving.webp`,
+    subtitle: '4K Nature · Glacier · CC',
+    license: 'CC BY-SA 4.0',
+  },
+  {
+    id: 'stock-belfort-sunset',
+    name: 'Belfort Sunset Timelapse.mp4',
+    kind: 'video',
+    bin: 'stock',
+    durationMs: 10_000,
+    videoUrl: `${R2_STOCK_BASE}/belfort-sunset-timelapse.mp4`,
+    thumbnailUrl: `${R2_STOCK_BASE}/belfort-sunset-timelapse.webp`,
+    subtitle: '4K Timelapse · Sunset · CC',
+    license: 'CC BY 4.0',
+  },
+  {
+    id: 'stock-aurora-saguenay',
+    name: 'Aurora Night Sky Timelapse.mp4',
+    kind: 'video',
+    bin: 'stock',
+    durationMs: 10_000,
+    videoUrl: `${R2_STOCK_BASE}/aurora-saguenay-timelapse.mp4`,
+    thumbnailUrl: `${R2_STOCK_BASE}/aurora-saguenay-timelapse.webp`,
+    subtitle: '4K Nature · Aurora · CC',
+    license: 'CC BY-SA 4.0',
+  },
+  {
+    id: 'stock-racing-clouds',
+    name: 'Racing Clouds Timelapse.mp4',
+    kind: 'video',
+    bin: 'stock',
+    durationMs: 10_000,
+    videoUrl: `${R2_STOCK_BASE}/belfort-cloud-timelapse.mp4`,
+    thumbnailUrl: `${R2_STOCK_BASE}/belfort-cloud-timelapse.webp`,
+    subtitle: '4K Timelapse · Clouds · CC',
+    license: 'CC BY 4.0',
+  },
+  {
+    id: 'stock-sunrise-horizon',
+    name: 'Sunrise Over the Horizon.mp4',
+    kind: 'video',
+    bin: 'stock',
+    durationMs: 10_000,
+    videoUrl: `${R2_STOCK_BASE}/sunrise-timelapse.mp4`,
+    thumbnailUrl: `${R2_STOCK_BASE}/sunrise-timelapse.webp`,
+    subtitle: '4K Nature · Sunrise · CC',
+    license: 'CC BY 4.0',
+  },
+  {
+    id: 'stock-frankfurt-aerial',
+    name: 'Frankfurt Skyline Aerial.mp4',
+    kind: 'video',
+    bin: 'stock',
+    durationMs: 10_000,
+    videoUrl: `${R2_STOCK_BASE}/frankfurt-aerial.mp4`,
+    thumbnailUrl: `${R2_STOCK_BASE}/frankfurt-aerial.webp`,
+    subtitle: '4K Drone · City Aerial · CC',
+    license: 'CC BY 4.0',
+  },
+  {
+    id: 'stock-amsterdam-aerial',
+    name: 'Amsterdam City Aerial.mp4',
+    kind: 'video',
+    bin: 'stock',
+    durationMs: 10_000,
+    videoUrl: `${R2_STOCK_BASE}/amsterdam-aerial.mp4`,
+    thumbnailUrl: `${R2_STOCK_BASE}/amsterdam-aerial.webp`,
+    subtitle: '4K Drone · Canals Aerial · CC',
+    license: 'CC BY 4.0',
+  },
+  {
+    id: 'stock-starry-galaxy',
+    name: 'Starry Night Galaxy.mp4',
+    kind: 'video',
+    bin: 'stock',
+    durationMs: 10_000,
+    videoUrl: `${R2_STOCK_BASE}/starry-galaxy-night.mp4`,
+    thumbnailUrl: `${R2_STOCK_BASE}/starry-galaxy-night.webp`,
+    subtitle: '4K Night · Milky Way · CC',
+    license: 'CC BY 4.0',
   },
 
   // Sample Audio Library
@@ -464,97 +460,6 @@ export const SAMPLE_STOCK_MEDIA: readonly SampleStockItem[] = [
     thumbnailUrl: buildAudioThumbUrl('#4ade80', '#14532d', '#09090b', 8),
   },
 ];
-
-/** Draws an animated, full-RGB scenic nature/drone frame for any sample stock video. */
-export function drawSampleStockScene(
-  ctx: CanvasRenderingContext2D,
-  w: number,
-  h: number,
-  timeMs: number,
-  sceneId: SampleSceneId
-): void {
-  const t = timeMs / 1000;
-  const palettes: Record<
-    SampleSceneId,
-    { skyTop: string; skyBot: string; sun: string; far: string; near: string; ground: string; glow: string }
-  > = {
-    'alpine-drone': { skyTop: '#0c4a6e', skyBot: '#7dd3fc', sun: '#fef08a', far: '#475569', near: '#1e293b', ground: '#0f172a', glow: 'rgba(254,240,138,0.45)' },
-    'ocean-cliffs': { skyTop: '#0369a1', skyBot: '#38bdf8', sun: '#fde68a', far: '#0f766e', near: '#115e59', ground: '#083344', glow: 'rgba(56,189,248,0.45)' },
-    'misty-forest': { skyTop: '#1e293b', skyBot: '#64748b', sun: '#e2e8f0', far: '#14532d', near: '#052e16', ground: '#064e3b', glow: 'rgba(110,231,183,0.35)' },
-    'golden-sunset': { skyTop: '#7c2d12', skyBot: '#fb923c', sun: '#fef08a', far: '#9a3412', near: '#431407', ground: '#7c2d12', glow: 'rgba(251,146,60,0.55)' },
-    'canyon-aerial': { skyTop: '#0284c7', skyBot: '#fdba74', sun: '#fffbeb', far: '#c2410c', near: '#7c2d12', ground: '#451a03', glow: 'rgba(251,191,36,0.45)' },
-    'nordic-lake': { skyTop: '#1e3a8a', skyBot: '#93c5fd', sun: '#f8fafc', far: '#1e293b', near: '#0f172a', ground: '#1d4ed8', glow: 'rgba(147,197,253,0.42)' },
-    'aurora-peaks': { skyTop: '#020617', skyBot: '#065f46', sun: '#5eead4', far: '#1e1b4b', near: '#09090b', ground: '#064e3b', glow: 'rgba(52,211,153,0.55)' },
-    'waterfall-valley': { skyTop: '#065f46', skyBot: '#6ee7b7', sun: '#fef9c3', far: '#047857', near: '#064e3b', ground: '#0f766e', glow: 'rgba(110,231,183,0.45)' },
-    'desert-dunes': { skyTop: '#1d4ed8', skyBot: '#fcd34d', sun: '#fef9c3', far: '#d97706', near: '#92400e', ground: '#78350f', glow: 'rgba(253,224,71,0.5)' },
-    'coastal-highway': { skyTop: '#312e81', skyBot: '#f472b6', sun: '#fde047', far: '#334155', near: '#1e293b', ground: '#0c4a6e', glow: 'rgba(244,114,182,0.5)' },
-  };
-  const pal = palettes[sceneId];
-
-  // Sky gradient
-  const sky = ctx.createLinearGradient(0, 0, 0, h * 0.78);
-  sky.addColorStop(0, pal.skyTop);
-  sky.addColorStop(1, pal.skyBot);
-  ctx.fillStyle = sky;
-  ctx.fillRect(0, 0, w, h);
-
-  // Moving drone sun / atmospheric glow
-  const panX = Math.sin(t * 0.45) * (w * 0.08);
-  const sunX = w * 0.68 + panX * 0.5;
-  const sunY = h * 0.28 + Math.cos(t * 0.35) * 10;
-  const rad = ctx.createRadialGradient(sunX, sunY, 8, sunX, sunY, w * 0.32);
-  rad.addColorStop(0, pal.glow);
-  rad.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = rad;
-  ctx.fillRect(0, 0, w, h);
-
-  ctx.fillStyle = pal.sun;
-  ctx.beginPath();
-  ctx.arc(sunX, sunY, 24, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Parallax far mountain ridge
-  ctx.fillStyle = pal.far;
-  ctx.beginPath();
-  ctx.moveTo(0, h);
-  for (let i = 0; i <= 8; i++) {
-    const px = (i / 8) * w;
-    const ridge = Math.sin(i * 1.4 + t * 0.25) * (h * 0.14) + Math.cos(i * 0.7) * (h * 0.06);
-    ctx.lineTo(px, h * 0.56 - ridge);
-  }
-  ctx.lineTo(w, h);
-  ctx.closePath();
-  ctx.fill();
-
-  // Parallax foreground terrain
-  ctx.fillStyle = pal.near;
-  ctx.beginPath();
-  ctx.moveTo(0, h);
-  for (let i = 0; i <= 10; i++) {
-    const px = (i / 10) * w;
-    const ridge = Math.sin(i * 1.9 + t * 0.55) * (h * 0.1) + (i % 2 === 0 ? 14 : -10);
-    ctx.lineTo(px, h * 0.72 - ridge);
-  }
-  ctx.lineTo(w, h);
-  ctx.closePath();
-  ctx.fill();
-
-  // Water / valley shimmer
-  ctx.fillStyle = pal.ground;
-  ctx.fillRect(0, h * 0.78, w, h * 0.22);
-  ctx.strokeStyle = pal.sun;
-  ctx.lineWidth = 2;
-  for (let row = 0; row < 5; row++) {
-    ctx.globalAlpha = 0.35 - row * 0.05;
-    const ry = h * 0.82 + row * 18;
-    const rw = (90 - row * 12) + Math.sin(t * 2 + row) * 14;
-    ctx.beginPath();
-    ctx.moveTo(sunX - rw, ry);
-    ctx.lineTo(sunX + rw, ry);
-    ctx.stroke();
-  }
-  ctx.globalAlpha = 1;
-}
 
 /** Synthesizes real 48 kHz mono PCM for each Sample Audio item so waveforms & LUFS are authentic. */
 export function synthesizeSampleAudioPcm(
