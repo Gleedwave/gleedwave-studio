@@ -5532,6 +5532,7 @@ export default function PhotoPage() {
           onImportImageClick={() => imageInputRef.current?.click()}
           onImportFilmstripClick={() => filmstripInputRef.current?.click()}
           filmstripOpenSignal={filmstripOpenSignal}
+          importProgress={filmstripImportProgress}
           onOpenNewModal={() => setNewProjectModalOpen(true)}
           exportQuality={state.exportQuality}
           onChangeExportQuality={(q) =>
