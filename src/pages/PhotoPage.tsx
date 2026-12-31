@@ -3082,7 +3082,7 @@ export default function PhotoPage() {
           naturalWidth: width,
           naturalHeight: height,
           rotation: 0,
-          opacity: 1,
+          opacity: 100,
           blendMode: 'normal',
           visible: true,
           locked: false,
@@ -4782,11 +4782,90 @@ export default function PhotoPage() {
   const handleExportWithOptions = useCallback(
     async ({ mime, quality, scale }: { mime: ExportMime; quality: number; scale: 1 | 2 | 3 }) => {
       await ensureDocumentFontsLoaded(state.layers);
-      const dataUrl = stageRef.current?.exportImage({
-        mime,
-        quality,
-        pixelRatio: scale,
-      });
+
+      // For single-photo high-megapixel documents (>2560px), export directly from the untouched
+      // original full-resolution image source rather than the GPU-capped interactive preview proxy.
+      let dataUrl: string | null = null;
+      const visibleLayers = state.layers.filter((l) => l.visible);
+      const hasBorder = Boolean(state.border && state.border.style !== 'none' && state.border.width > 0);
+      if (
+        visibleLayers.length === 1 &&
+        visibleLayers[0].kind === 'image' &&
+        !hasBorder &&
+        Math.max(state.docWidth, state.docHeight) > 2560
+      ) {
+        const imgLayer = visibleLayers[0];
+        const isUnrotatedFullFrame =
+          Math.abs(imgLayer.rotation) < 0.01 &&
+          Math.abs(imgLayer.x) < 1 &&
+          Math.abs(imgLayer.y) < 1 &&
+          Math.abs(imgLayer.width - state.docWidth) < 2 &&
+          Math.abs(imgLayer.height - state.docHeight) < 2 &&
+          !imgLayer.frameMask &&
+          !imgLayer.mask?.enabled &&
+          !imgLayer.skinSmooth?.enabled;
+        if (isUnrotatedFullFrame) {
+          try {
+            const fullImg = await loadHtmlImage(imgLayer.src);
+            const targetW = Math.round(state.docWidth * scale);
+            const targetH = Math.round(state.docHeight * scale);
+            const outCanvas = document.createElement('canvas');
+            outCanvas.width = targetW;
+            outCanvas.height = targetH;
+            const outCtx = outCanvas.getContext('2d');
+            if (outCtx) {
+              if (mime === 'image/jpeg' && state.transparentBackground) {
+                outCtx.fillStyle = '#ffffff';
+                outCtx.fillRect(0, 0, targetW, targetH);
+              }
+              const mergedAdj = { ...DEFAULT_ADJUSTMENTS, ...state.adjustments, ...(imgLayer.adjustments ?? {}) };
+              const needsGrade =
+                !isNeutralAdjustments(mergedAdj) ||
+                Boolean(imgLayer.activeLut?.cubeLut && imgLayer.activeLut.intensity > 0) ||
+                hasActiveLocalMasks(imgLayer.localMasks);
+
+              outCtx.save();
+              if (imgLayer.flipX || imgLayer.flipY) {
+                outCtx.translate(imgLayer.flipX ? targetW : 0, imgLayer.flipY ? targetH : 0);
+                outCtx.scale(imgLayer.flipX ? -1 : 1, imgLayer.flipY ? -1 : 1);
+              }
+              if (needsGrade) {
+                const { webgl2AdjustmentRenderer } = await import(
+                  '../components/photo/webglAdjustments'
+                );
+                const graded = webgl2AdjustmentRenderer.process(
+                  fullImg,
+                  mergedAdj,
+                  undefined,
+                  imgLayer.activeLut,
+                  imgLayer.localMasks,
+                  { maxEdge: Math.max(targetW, targetH) },
+                );
+                outCtx.drawImage(graded, 0, 0, targetW, targetH);
+              } else {
+                outCtx.drawImage(fullImg, 0, 0, targetW, targetH);
+              }
+              outCtx.restore();
+              const encoded = outCanvas.toDataURL(mime, quality);
+              if (encoded && encoded.startsWith('data:image/')) {
+                dataUrl = encoded;
+              }
+            }
+            outCanvas.width = 0;
+            outCanvas.height = 0;
+          } catch {
+            // Fall through to Konva stage export
+          }
+        }
+      }
+
+      if (!dataUrl) {
+        dataUrl = stageRef.current?.exportImage({
+          mime,
+          quality,
+          pixelRatio: scale,
+        }) ?? null;
+      }
       if (!dataUrl) {
         showToast('Could not export stage image.');
         return;
@@ -4797,7 +4876,16 @@ export default function PhotoPage() {
         `Exported ${ext.toUpperCase()} (${state.docWidth * scale}×${state.docHeight * scale}px).`,
       );
     },
-    [state.layers, state.docWidth, state.docHeight, projectName, showToast],
+    [
+      state.layers,
+      state.border,
+      state.transparentBackground,
+      state.adjustments,
+      state.docWidth,
+      state.docHeight,
+      projectName,
+      showToast,
+    ],
   );
 
   // ============================================================

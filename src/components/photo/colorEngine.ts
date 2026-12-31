@@ -749,10 +749,16 @@ export function renderGradedCanvas(
   cubeLut?: CubeLutData | null,
   lutIntensityPct = 100,
   watermark?: PhotoWatermarkDrawOptions | null,
+  maxEdge = 2560,
 ): ImageData | null {
-  const w = sourceCanvas.width;
-  const h = sourceCanvas.height;
-  if (w === 0 || h === 0) return null;
+  const rawW = sourceCanvas.width;
+  const rawH = sourceCanvas.height;
+  if (rawW === 0 || rawH === 0) return null;
+
+  const longest = Math.max(rawW, rawH);
+  const scale = maxEdge > 0 && longest > maxEdge ? maxEdge / longest : 1;
+  const w = Math.max(1, Math.round(rawW * scale));
+  const h = Math.max(1, Math.round(rawH * scale));
 
   if (targetCanvas.width !== w) targetCanvas.width = w;
   if (targetCanvas.height !== h) targetCanvas.height = h;
@@ -762,38 +768,46 @@ export function renderGradedCanvas(
 
   ctx.clearRect(0, 0, w, h);
   ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   if (adj.blur > 0) {
     ctx.filter = `blur(${adj.blur}px)`;
   }
-  ctx.drawImage(sourceCanvas, 0, 0);
+  ctx.drawImage(sourceCanvas, 0, 0, w, h);
   ctx.restore();
 
-  const imgData = ctx.getImageData(0, 0, w, h);
   const hasAdj = !isNeutralAdjustments(adj);
   const lutStrength =
     cubeLut && lutIntensityPct > 0 ? Math.max(0, Math.min(1, lutIntensityPct / 100)) : 0;
 
-  if (hasAdj) {
-    applyColorGradingToImageData(imgData, adj);
-  }
-  if (cubeLut && lutStrength > 0) {
-    const data = imgData.data;
-    for (let i = 0; i < data.length; i += 4) {
-      if (data[i + 3] === 0) continue;
-      const [rr, gg, bb] = sampleCubeLutRgb(
-        data[i] / 255,
-        data[i + 1] / 255,
-        data[i + 2] / 255,
-        cubeLut,
-        lutStrength,
-      );
-      data[i] = clamp255(rr * 255);
-      data[i + 1] = clamp255(gg * 255);
-      data[i + 2] = clamp255(bb * 255);
-    }
-  }
+  let imgData: ImageData | null = null;
   if (hasAdj || lutStrength > 0) {
-    ctx.putImageData(imgData, 0, 0);
+    try {
+      imgData = ctx.getImageData(0, 0, w, h);
+      if (hasAdj) {
+        applyColorGradingToImageData(imgData, adj);
+      }
+      if (cubeLut && lutStrength > 0) {
+        const data = imgData.data;
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i + 3] === 0) continue;
+          const [rr, gg, bb] = sampleCubeLutRgb(
+            data[i] / 255,
+            data[i + 1] / 255,
+            data[i + 2] / 255,
+            cubeLut,
+            lutStrength,
+          );
+          data[i] = clamp255(rr * 255);
+          data[i + 1] = clamp255(gg * 255);
+          data[i + 2] = clamp255(bb * 255);
+        }
+      }
+      ctx.putImageData(imgData, 0, 0);
+    } catch {
+      // Leave cleanly drawn source image intact if ImageData allocation fails
+      imgData = null;
+    }
   }
 
   if (watermark && watermark.config.enabled) {

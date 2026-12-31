@@ -273,7 +273,29 @@ function ImageLayerContent({
     layer.skinSmooth,
   );
 
-  const imageSource = liveRetouchCanvas ?? surface ?? undefined;
+  const [fallbackImg, setFallbackImg] = useState<HTMLImageElement | null>(null);
+  useEffect(() => {
+    let active = true;
+    loadHtmlImage(layer.src)
+      .then((img) => {
+        if (active) setFallbackImg(img);
+      })
+      .catch(() => {
+        if (active) setFallbackImg(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [layer.src]);
+
+  const validSurface = useMemo(() => {
+    if (!surface) return null;
+    const sw = surface instanceof HTMLImageElement ? surface.naturalWidth : surface.width;
+    const sh = surface instanceof HTMLImageElement ? surface.naturalHeight : surface.height;
+    return sw > 0 && sh > 0 ? surface : null;
+  }, [surface]);
+
+  const imageSource = liveRetouchCanvas ?? validSurface ?? fallbackImg ?? undefined;
   const clipFunc = useMemo(
     () => buildFrameMaskClipFunc(layer.frameMask, layer.width, layer.height),
     [layer.frameMask, layer.width, layer.height],
@@ -839,7 +861,7 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
       const availW = Math.max(80, vw - pad);
       const availH = Math.max(80, vh - pad);
       const nextZoom = Math.min(availW / Math.max(1, targetW), availH / Math.max(1, targetH), 1);
-      return Math.max(0.12, Math.min(4, Number(nextZoom.toFixed(3))));
+      return Math.max(0.02, Math.min(4, Number(nextZoom.toFixed(3))));
     },
     [docWidth, docHeight, mobileMode],
   );

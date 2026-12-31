@@ -24,7 +24,13 @@ import {
 } from './types';
 import { applyColorGradingToImageData, applyLocalMasksToImageData } from './colorEngine';
 import { applySkinSmoothing } from './retouchEngine';
-import { applyCubeLutToImageData, webgl2AdjustmentRenderer } from './webglAdjustments';
+import {
+  DEFAULT_INTERACTIVE_PREVIEW_MAX_EDGE,
+  applyCubeLutToImageData,
+  computeCappedDimensions,
+  webgl2AdjustmentRenderer,
+  type ProcessGradeOptions,
+} from './webglAdjustments';
 
 export interface ColorGradingProcessor {
   readonly id: string;
@@ -36,6 +42,7 @@ export interface ColorGradingProcessor {
     targetCanvas?: HTMLCanvasElement,
     activeLut?: ActiveLutState | null,
     localMasks?: PhotoLocalMask[],
+    options?: ProcessGradeOptions,
   ): HTMLCanvasElement;
   dispose?(): void;
 }
@@ -82,8 +89,11 @@ export class Canvas2DColorGradingProcessor implements ColorGradingProcessor {
     targetCanvas?: HTMLCanvasElement,
     activeLut?: ActiveLutState | null,
     localMasks?: PhotoLocalMask[],
+    options?: ProcessGradeOptions,
   ): HTMLCanvasElement {
-    const { width, height } = getSourceSize(source);
+    const raw = getSourceSize(source);
+    const maxEdge = options?.maxEdge ?? webgl2AdjustmentRenderer.getSafePreviewMaxEdge();
+    const { width, height } = computeCappedDimensions(raw.width, raw.height, maxEdge);
     const out = targetCanvas ?? document.createElement('canvas');
     if (out.width !== width) out.width = width;
     if (out.height !== height) out.height = height;
@@ -91,6 +101,8 @@ export class Canvas2DColorGradingProcessor implements ColorGradingProcessor {
     if (!ctx) return out;
 
     ctx.clearRect(0, 0, width, height);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     ctx.filter = adjustments.blur > 0 ? `blur(${adjustments.blur.toFixed(1)}px)` : 'none';
     ctx.drawImage(source, 0, 0, width, height);
     ctx.filter = 'none';
@@ -117,7 +129,7 @@ export class Canvas2DColorGradingProcessor implements ColorGradingProcessor {
         }
         ctx.putImageData(imgData, 0, 0);
       } catch {
-        // Cross-origin tainted canvas fallback: leave drawn source intact
+        // Cross-origin tainted or OOM canvas fallback: leave drawn source intact
       }
     }
     return out;
@@ -505,7 +517,7 @@ export function registerColorGradingProcessor(processor: ColorGradingProcessor):
 }
 
 export function getColorGradingProcessor(): ColorGradingProcessor {
-  if (!activeColorProcessor) {
+  if (!activeColorProcessor || !activeColorProcessor.isSupported()) {
     activeColorProcessor = webgl2AdjustmentRenderer.isSupported()
       ? webgl2AdjustmentRenderer
       : canvas2dFallbackProcessor;
@@ -610,6 +622,44 @@ export function loadHtmlImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
+// Cached GPU-safe interactive preview proxies (max Math.min(2560, gl.MAX_TEXTURE_SIZE) on long edge)
+// Keyed by HTMLImageElement so original full-res sourceFile/src stays untouched for Export.
+const interactivePreviewProxyCache = new WeakMap<HTMLImageElement, HTMLCanvasElement>();
+
+export function getOrCreateInteractivePreviewSource(
+  img: HTMLImageElement,
+): HTMLImageElement | HTMLCanvasElement {
+  const natW = img.naturalWidth || img.width;
+  const natH = img.naturalHeight || img.height;
+  if (natW <= 0 || natH <= 0) return img;
+
+  const maxEdge = webgl2AdjustmentRenderer.getSafePreviewMaxEdge(
+    DEFAULT_INTERACTIVE_PREVIEW_MAX_EDGE,
+  );
+  const { width, height, scaled } = computeCappedDimensions(natW, natH, maxEdge);
+  if (!scaled) return img;
+
+  const cached = interactivePreviewProxyCache.get(img);
+  if (cached && cached.width === width && cached.height === height) {
+    return cached;
+  }
+
+  try {
+    const proxy = document.createElement('canvas');
+    proxy.width = width;
+    proxy.height = height;
+    const ctx = proxy.getContext('2d');
+    if (!ctx) return img;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, width, height);
+    interactivePreviewProxyCache.set(img, proxy);
+    return proxy;
+  } catch {
+    return img;
+  }
+}
+
 /**
  * Loads an image layer's source and runs it non-destructively through the active
  * WebGL2 ColorGradingProcessor (with .cube LUT + Local Masks support) and PixelMaskProcessor.
@@ -697,6 +747,11 @@ export function useProcessedLayerImage(
       return;
     }
 
+    const previewSource = getOrCreateInteractivePreviewSource(baseImage);
+    const maxPreviewEdge = webgl2AdjustmentRenderer.getSafePreviewMaxEdge(
+      DEFAULT_INTERACTIVE_PREVIEW_MAX_EDGE,
+    );
+
     const hasLut = Boolean(activeLut?.cubeLut && activeLut.intensity > 0);
     const hasLocal = hasActiveLocalMasks(localMasks);
     const needsSkinSmooth = Boolean(
@@ -716,71 +771,99 @@ export function useProcessedLayerImage(
     );
 
     if (!needsSkinSmooth && !needsGrading && !needsMask && !needsSky && !needsFgMatch) {
-      setSurface(baseImage);
+      setSurface(previewSource);
       return;
     }
 
     let rafId = 0;
     rafId = window.requestAnimationFrame(() => {
-      let current: HTMLImageElement | HTMLCanvasElement = baseImage;
-      let unmaskedSkySurface: HTMLCanvasElement | null = null;
+      try {
+        let current: HTMLImageElement | HTMLCanvasElement = previewSource;
+        let unmaskedSkySurface: HTMLCanvasElement | null = null;
 
-      if (needsSky && skyConfig) {
-        const targetW = mask?.width || baseImage.naturalWidth || baseImage.width || 1080;
-        const targetH = mask?.height || baseImage.naturalHeight || baseImage.height || 1080;
-        unmaskedSkySurface = renderSkyLayerSurface(baseImage, skyConfig, targetW, targetH);
-        current = unmaskedSkySurface;
-      }
-
-      if (needsSkinSmooth && skinSmooth) {
-        if (!skinCanvasRef.current) {
-          skinCanvasRef.current = document.createElement('canvas');
+        if (needsSky && skyConfig) {
+          const rawW = mask?.width || baseImage.naturalWidth || baseImage.width || 1080;
+          const rawH = mask?.height || baseImage.naturalHeight || baseImage.height || 1080;
+          const cappedSky = computeCappedDimensions(rawW, rawH, maxPreviewEdge);
+          unmaskedSkySurface = renderSkyLayerSurface(
+            previewSource,
+            skyConfig,
+            cappedSky.width,
+            cappedSky.height,
+          );
+          current = unmaskedSkySurface;
         }
-        current = applySkinSmoothing(current, skinSmooth, skinCanvasRef.current);
-      }
 
-      if (needsGrading) {
-        if (!gradeCanvasRef.current) {
-          gradeCanvasRef.current = document.createElement('canvas');
+        if (needsSkinSmooth && skinSmooth) {
+          if (!skinCanvasRef.current) {
+            skinCanvasRef.current = document.createElement('canvas');
+          }
+          current = applySkinSmoothing(current, skinSmooth, skinCanvasRef.current);
         }
-        const processor = getColorGradingProcessor();
-        current = processor.process(
-          current,
-          effectiveAdj,
-          gradeCanvasRef.current,
-          activeLut,
-          localMasks,
-        );
-      }
 
-      if (needsFgMatch && skyForegroundMatch) {
-        current = applySkyForegroundMatch(current, skyForegroundMatch);
-      }
-
-      if (needsMask && mask) {
-        if (!maskCanvasRef.current) {
-          maskCanvasRef.current = document.createElement('canvas');
+        if (needsGrading) {
+          if (!gradeCanvasRef.current) {
+            gradeCanvasRef.current = document.createElement('canvas');
+          }
+          const processor = getColorGradingProcessor();
+          current = processor.process(
+            current,
+            effectiveAdj,
+            gradeCanvasRef.current,
+            activeLut,
+            localMasks,
+            { maxEdge: maxPreviewEdge },
+          );
         }
-        current = activeMaskProcessor.applyMask(
-          current,
-          mask,
-          maskImage,
-          maskCanvasRef.current,
-        );
-      }
 
-      if (needsSky && skyConfig?.waterReflection && unmaskedSkySurface && current instanceof HTMLCanvasElement) {
-        current = compositeSkyWaterReflection(current, unmaskedSkySurface, skyConfig);
-      }
+        if (needsFgMatch && skyForegroundMatch) {
+          current = applySkyForegroundMatch(current, skyForegroundMatch);
+        }
 
-      const displayCanvas = document.createElement('canvas');
-      const w = current instanceof HTMLImageElement ? current.naturalWidth : current.width;
-      const h = current instanceof HTMLImageElement ? current.naturalHeight : current.height;
-      displayCanvas.width = Math.max(1, w);
-      displayCanvas.height = Math.max(1, h);
-      const dctx = displayCanvas.getContext('2d');
-      if (dctx) dctx.drawImage(current, 0, 0);
-      setSurface(displayCanvas);
+        if (needsMask && mask) {
+          if (!maskCanvasRef.current) {
+            maskCanvasRef.current = document.createElement('canvas');
+          }
+          current = activeMaskProcessor.applyMask(
+            current,
+            mask,
+            maskImage,
+            maskCanvasRef.current,
+          );
+        }
+
+        if (
+          needsSky &&
+          skyConfig?.waterReflection &&
+          unmaskedSkySurface &&
+          current instanceof HTMLCanvasElement
+        ) {
+          current = compositeSkyWaterReflection(current, unmaskedSkySurface, skyConfig);
+        }
+
+        const displayCanvas = document.createElement('canvas');
+        const rawW = current instanceof HTMLImageElement ? current.naturalWidth : current.width;
+        const rawH = current instanceof HTMLImageElement ? current.naturalHeight : current.height;
+        if (rawW <= 0 || rawH <= 0) {
+          setSurface(previewSource);
+          return;
+        }
+        const cappedOut = computeCappedDimensions(rawW, rawH, maxPreviewEdge);
+        displayCanvas.width = cappedOut.width;
+        displayCanvas.height = cappedOut.height;
+        const dctx = displayCanvas.getContext('2d');
+        if (!dctx) {
+          setSurface(previewSource);
+          return;
+        }
+        dctx.imageSmoothingEnabled = true;
+        dctx.imageSmoothingQuality = 'high';
+        dctx.drawImage(current, 0, 0, cappedOut.width, cappedOut.height);
+        setSurface(displayCanvas);
+      } catch {
+        // Never allow the center canvas to turn black if WebGL2/Canvas2D pipeline throws
+        setSurface(previewSource);
+      }
     });
 
     return () => window.cancelAnimationFrame(rafId);

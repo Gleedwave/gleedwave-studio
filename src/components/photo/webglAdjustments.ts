@@ -707,6 +707,55 @@ function rasterizeBrushMasksToRgba(brushMasks: PhotoLocalMask[], size = 256): Ui
   return bytes;
 }
 
+export const DEFAULT_INTERACTIVE_PREVIEW_MAX_EDGE = 2560;
+
+export function computeCappedDimensions(
+  rawWidth: number,
+  rawHeight: number,
+  maxEdge: number,
+): { width: number; height: number; scaled: boolean } {
+  const w = Math.max(1, Math.round(rawWidth));
+  const h = Math.max(1, Math.round(rawHeight));
+  const limit = Math.max(64, Math.floor(maxEdge));
+  const longest = Math.max(w, h);
+  if (longest <= limit) {
+    return { width: w, height: h, scaled: false };
+  }
+  const scale = limit / longest;
+  return {
+    width: Math.max(1, Math.round(w * scale)),
+    height: Math.max(1, Math.round(h * scale)),
+    scaled: true,
+  };
+}
+
+function downsampleToProxyCanvas(
+  source: HTMLImageElement | HTMLCanvasElement,
+  targetW: number,
+  targetH: number,
+  reuseCanvas?: HTMLCanvasElement | null,
+): HTMLCanvasElement | null {
+  try {
+    const proxy = reuseCanvas ?? document.createElement('canvas');
+    if (proxy.width !== targetW) proxy.width = targetW;
+    if (proxy.height !== targetH) proxy.height = targetH;
+    const ctx = proxy.getContext('2d');
+    if (!ctx) return null;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.clearRect(0, 0, targetW, targetH);
+    ctx.drawImage(source, 0, 0, targetW, targetH);
+    return proxy;
+  } catch {
+    return null;
+  }
+}
+
+export interface ProcessGradeOptions {
+  /** Cap longest edge for interactive preview (defaults to Math.min(2560, gl.MAX_TEXTURE_SIZE)). */
+  maxEdge?: number;
+}
+
 export class WebGL2AdjustmentRenderer {
   readonly id = 'webgl2-lightcraft-shader';
   readonly backend = 'webgl2' as const;
@@ -718,39 +767,90 @@ export class WebGL2AdjustmentRenderer {
   private lutTexture: WebGLTexture | null = null;
   private curveTexture: WebGLTexture | null = null;
   private brushMaskTexture: WebGLTexture | null = null;
+  private proxyCanvas: HTMLCanvasElement | null = null;
   private uploadedLutKey: string | null = null;
   private uploadedCurveKey: string | null = null;
   private uploadedBrushKey: string | null = null;
   private uniforms: Record<string, WebGLUniformLocation | null> = {};
+  private maxTextureSize = 4096;
+  private contextLost = false;
   private initialized = false;
   private supported: boolean | null = null;
 
   isSupported(): boolean {
+    if (this.contextLost) return false;
     if (this.supported !== null) return this.supported;
     if (typeof document === 'undefined') {
       this.supported = false;
       return false;
     }
     this.ensureInit();
-    return Boolean(this.supported);
+    return Boolean(this.supported && !this.contextLost);
   }
 
+  getMaxTextureSize(): number {
+    if (typeof document !== 'undefined' && !this.initialized) {
+      this.ensureInit();
+    }
+    return this.maxTextureSize;
+  }
+
+  getSafePreviewMaxEdge(cap = DEFAULT_INTERACTIVE_PREVIEW_MAX_EDGE): number {
+    return Math.max(512, Math.min(cap, this.getMaxTextureSize()));
+  }
+
+  private handleContextLost = (e: Event) => {
+    e.preventDefault();
+    this.contextLost = true;
+  };
+
+  private handleContextRestored = () => {
+    this.contextLost = false;
+    this.initialized = false;
+    this.supported = null;
+    this.uploadedLutKey = null;
+    this.uploadedCurveKey = null;
+    this.uploadedBrushKey = null;
+  };
+
   private ensureInit(): boolean {
-    if (this.initialized) return Boolean(this.gl && this.program);
+    if (this.contextLost) return false;
+    if (this.initialized) {
+      if (this.gl && !this.gl.isContextLost() && this.program) {
+        return true;
+      }
+      if (this.gl && this.gl.isContextLost()) {
+        this.contextLost = true;
+        return false;
+      }
+      return false;
+    }
     this.initialized = true;
 
     try {
       const canvas = document.createElement('canvas');
+      canvas.addEventListener('webglcontextlost', this.handleContextLost, false);
+      canvas.addEventListener('webglcontextrestored', this.handleContextRestored, false);
+
       const gl = canvas.getContext('webgl2', {
         alpha: true,
         premultipliedAlpha: false,
         preserveDrawingBuffer: true,
         antialias: false,
       });
-      if (!gl) {
+      if (!gl || gl.isContextLost()) {
         this.supported = false;
         return false;
       }
+
+      const maxTex = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 4096;
+      const maxRb = Number(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE)) || maxTex;
+      const vpDims = gl.getParameter(gl.MAX_VIEWPORT_DIMS) as Int32Array | number[] | null;
+      const maxVp =
+        vpDims && vpDims.length >= 2
+          ? Math.min(Number(vpDims[0]) || maxTex, Number(vpDims[1]) || maxTex)
+          : maxTex;
+      this.maxTextureSize = Math.max(1024, Math.min(maxTex, maxRb, maxVp));
 
       const vs = compileShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER_SRC);
       const fs = compileShader(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER_SRC);
@@ -972,8 +1072,27 @@ export class WebGL2AdjustmentRenderer {
     targetCanvas?: HTMLCanvasElement,
     activeLut?: ActiveLutState | null,
     localMasks?: PhotoLocalMask[],
+    options?: ProcessGradeOptions,
   ): HTMLCanvasElement {
-    const { width, height } = getSourceDimensions(source);
+    const rawDims = getSourceDimensions(source);
+    const requestedMaxEdge = options?.maxEdge ?? this.getSafePreviewMaxEdge();
+    const safeMaxEdge = Math.max(64, Math.min(requestedMaxEdge, this.getMaxTextureSize()));
+    const { width, height, scaled } = computeCappedDimensions(
+      rawDims.width,
+      rawDims.height,
+      safeMaxEdge,
+    );
+
+    // Downsample oversized photos (e.g. 24–100 MP camera JPEGs) BEFORE uploading to WebGL2 or Canvas2D
+    let uploadSource: HTMLImageElement | HTMLCanvasElement = source;
+    if (scaled) {
+      const proxy = downsampleToProxyCanvas(source, width, height, this.proxyCanvas);
+      if (proxy) {
+        this.proxyCanvas = proxy;
+        uploadSource = proxy;
+      }
+    }
+
     const out = targetCanvas ?? document.createElement('canvas');
     if (out.width !== width) out.width = width;
     if (out.height !== height) out.height = height;
@@ -985,6 +1104,7 @@ export class WebGL2AdjustmentRenderer {
     if (
       !this.ensureInit() ||
       !this.gl ||
+      this.gl.isContextLost() ||
       !this.canvas ||
       !this.program ||
       !this.imageTexture ||
@@ -992,7 +1112,7 @@ export class WebGL2AdjustmentRenderer {
       !this.curveTexture ||
       !this.brushMaskTexture
     ) {
-      return renderCanvas2DFallback(source, adj, cubeLut, lutIntensity, out, localMasks);
+      return renderCanvas2DFallback(uploadSource, adj, cubeLut, lutIntensity, out, localMasks, width, height);
     }
 
     const gl = this.gl;
@@ -1003,11 +1123,20 @@ export class WebGL2AdjustmentRenderer {
       gl.viewport(0, 0, width, height);
       gl.useProgram(this.program);
 
-      // TEXTURE0: Source image
+      // Drain any stale GL error flags before texture upload
+      while (gl.getError() !== gl.NO_ERROR) {
+        // clear prior error queue
+      }
+
+      // TEXTURE0: Source image (guaranteed <= safeMaxEdge on longest edge)
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.imageTexture);
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, uploadSource);
+      const texErr = gl.getError();
+      if (texErr !== gl.NO_ERROR || gl.isContextLost()) {
+        throw new Error(`WebGL2 texImage2D failed (code ${texErr})`);
+      }
       gl.uniform1i(this.uniforms.u_image, 0);
 
       // TEXTURE1: 3D .cube LUT
@@ -1238,6 +1367,10 @@ export class WebGL2AdjustmentRenderer {
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
+      const drawErr = gl.getError();
+      if (drawErr !== gl.NO_ERROR || gl.isContextLost()) {
+        throw new Error(`WebGL2 drawArrays failed (code ${drawErr})`);
+      }
 
       const outCtx = out.getContext('2d');
       if (outCtx) {
@@ -1248,17 +1381,27 @@ export class WebGL2AdjustmentRenderer {
       }
       return out;
     } catch {
-      return renderCanvas2DFallback(source, adj, cubeLut, lutIntensity, out, localMasks);
+      return renderCanvas2DFallback(uploadSource, adj, cubeLut, lutIntensity, out, localMasks, width, height);
     }
   }
 
   dispose(): void {
-    if (!this.gl) return;
-    if (this.imageTexture) this.gl.deleteTexture(this.imageTexture);
-    if (this.lutTexture) this.gl.deleteTexture(this.lutTexture);
-    if (this.curveTexture) this.gl.deleteTexture(this.curveTexture);
-    if (this.brushMaskTexture) this.gl.deleteTexture(this.brushMaskTexture);
-    if (this.program) this.gl.deleteProgram(this.program);
+    if (this.canvas) {
+      this.canvas.removeEventListener('webglcontextlost', this.handleContextLost, false);
+      this.canvas.removeEventListener('webglcontextrestored', this.handleContextRestored, false);
+    }
+    if (this.gl && !this.gl.isContextLost()) {
+      if (this.imageTexture) this.gl.deleteTexture(this.imageTexture);
+      if (this.lutTexture) this.gl.deleteTexture(this.lutTexture);
+      if (this.curveTexture) this.gl.deleteTexture(this.curveTexture);
+      if (this.brushMaskTexture) this.gl.deleteTexture(this.brushMaskTexture);
+      if (this.program) this.gl.deleteProgram(this.program);
+    }
+    if (this.proxyCanvas) {
+      this.proxyCanvas.width = 0;
+      this.proxyCanvas.height = 0;
+      this.proxyCanvas = null;
+    }
     this.imageTexture = null;
     this.lutTexture = null;
     this.curveTexture = null;
@@ -1269,6 +1412,7 @@ export class WebGL2AdjustmentRenderer {
     this.uploadedLutKey = null;
     this.uploadedCurveKey = null;
     this.uploadedBrushKey = null;
+    this.contextLost = false;
     this.initialized = false;
   }
 }
@@ -1302,14 +1446,32 @@ function renderCanvas2DFallback(
   lutIntensity: number,
   out: HTMLCanvasElement,
   localMasks?: PhotoLocalMask[],
+  targetWidth?: number,
+  targetHeight?: number,
 ): HTMLCanvasElement {
-  const { width, height } = getSourceDimensions(source);
+  const raw = getSourceDimensions(source);
+  const capped = computeCappedDimensions(
+    targetWidth ?? raw.width,
+    targetHeight ?? raw.height,
+    DEFAULT_INTERACTIVE_PREVIEW_MAX_EDGE,
+  );
+  const width = targetWidth ?? capped.width;
+  const height = targetHeight ?? capped.height;
+  if (out.width !== width) out.width = width;
+  if (out.height !== height) out.height = height;
+
   const ctx = out.getContext('2d', { willReadFrequently: true });
   if (!ctx) return out;
-  ctx.clearRect(0, 0, width, height);
-  ctx.filter = adjustments.blur > 0 ? `blur(${adjustments.blur.toFixed(1)}px)` : 'none';
-  ctx.drawImage(source, 0, 0, width, height);
-  ctx.filter = 'none';
+  try {
+    ctx.clearRect(0, 0, width, height);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.filter = adjustments.blur > 0 ? `blur(${adjustments.blur.toFixed(1)}px)` : 'none';
+    ctx.drawImage(source, 0, 0, width, height);
+    ctx.filter = 'none';
+  } catch {
+    return out;
+  }
 
   const nonBlur: ColorAdjustments = { ...adjustments, blur: 0 };
   const hasAdj = !isNeutralAdjustments(nonBlur);
@@ -1325,7 +1487,7 @@ function renderCanvas2DFallback(
       }
       ctx.putImageData(imgData, 0, 0);
     } catch {
-      // Tainted canvas fallback
+      // Tainted or OOM Canvas2D fallback: leave cleanly drawn source image intact
     }
   }
   return out;
