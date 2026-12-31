@@ -6755,7 +6755,7 @@ a {
   width: min(100%, 760px);
 }
 
-.cut-v2-overlay-layer {
+.cut-shell-overlay-layer {
   position: absolute;
   inset: 0;
   pointer-events: none;
@@ -6765,8 +6765,8 @@ a {
   justify-content: center;
 }
 
-.cut-v2-overlay-layer img,
-.cut-v2-overlay-layer video {
+.cut-shell-overlay-layer img,
+.cut-shell-overlay-layer video {
   max-width: 100%;
   max-height: 100%;
   border-radius: 8px;
@@ -9837,7 +9837,7 @@ a {
 }
 
 /* Proxy (720p) Header Pill */
-.cut-v2-proxy-pill {
+.cut-shell-proxy-pill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -9853,18 +9853,18 @@ a {
   transition: all 0.14s ease;
 }
 
-.cut-v2-proxy-pill.active {
+.cut-shell-proxy-pill.active {
   background: rgba(16, 185, 129, 0.2);
   border-color: rgba(16, 185, 129, 0.6);
   color: #6ee7b7;
 }
 
-.cut-light .cut-v2-proxy-pill {
+.cut-light .cut-shell-proxy-pill {
   border-color: rgba(15, 23, 42, 0.15);
   background: rgba(15, 23, 42, 0.04);
 }
 
-.cut-light .cut-v2-proxy-pill.active {
+.cut-light .cut-shell-proxy-pill.active {
   background: rgba(16, 185, 129, 0.16);
   color: #047857;
 }

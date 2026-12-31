@@ -112,22 +112,22 @@ export function ClipEditorPanel({
   return (
     <aside
       id="cut-contextual-clip-editor"
-      className="vn-library-panel cut-v2-clip-editor"
+      className="vn-library-panel cut-shell-clip-editor"
       style={{ width }}
       aria-label="Contextual Clip Editor"
     >
-      <div className="cut-v2-clip-editor-head">
+      <div className="cut-shell-clip-editor-head">
         <button
           id="cut-clip-editor-back-btn"
           type="button"
-          className="cut-v2-back-btn"
+          className="cut-shell-back-btn"
           onClick={onBack}
           title="Back to Library"
         >
           <ArrowLeft size={13} />
           <span>Back</span>
         </button>
-        <span className="cut-v2-clip-badge">
+        <span className="cut-shell-clip-badge">
           <badge.Icon size={11} />
           <span>{badge.label}</span>
         </span>
@@ -142,21 +142,21 @@ export function ClipEditorPanel({
         </button>
       </div>
 
-      <div className="cut-v2-clip-editor-subhead" title={clipTitle}>
+      <div className="cut-shell-clip-editor-subhead" title={clipTitle}>
         {clipTitle}
       </div>
 
-      <div className="cut-v2-clip-editor-body">
+      <div className="cut-shell-clip-editor-body">
         {/* ================= VIDEO / IMAGE CLIP ================= */}
         {selection.kind === 'video' && (() => {
           const clip = selection.clip;
           const tr = clip.transform ?? DEFAULT_TRANSFORM;
           const isImage = clip.kind === 'image';
           return (
-            <div className="cut-v2-clip-sections">
+            <div className="cut-shell-clip-sections">
               {/* Trim */}
-              <section className="cut-v2-card-section">
-                <div className="cut-v2-card-head">
+              <section className="cut-shell-card-section">
+                <div className="cut-shell-card-head">
                   <span>Trim &amp; Timing</span>
                   <button
                     type="button"
@@ -167,7 +167,7 @@ export function ClipEditorPanel({
                     <Scissors size={10} /> Split
                   </button>
                 </div>
-                <label className="cut-v2-slider-row">
+                <label className="cut-shell-slider-row">
                   <span>Start</span>
                   <input
                     type="range"
@@ -181,7 +181,7 @@ export function ClipEditorPanel({
                   />
                   <span className="mono">{clip.start.toFixed(1)}s</span>
                 </label>
-                <label className="cut-v2-slider-row">
+                <label className="cut-shell-slider-row">
                   <span>Duration</span>
                   <input
                     type="range"
@@ -198,8 +198,8 @@ export function ClipEditorPanel({
               </section>
 
               {/* Crop / Transform */}
-              <section className="cut-v2-card-section">
-                <div className="cut-v2-card-head">
+              <section className="cut-shell-card-section">
+                <div className="cut-shell-card-head">
                   <span>Crop &amp; Transform</span>
                   <div style={{ display: 'flex', gap: 4 }}>
                     <button
@@ -223,7 +223,7 @@ export function ClipEditorPanel({
                     </button>
                   </div>
                 </div>
-                <label className="cut-v2-slider-row">
+                <label className="cut-shell-slider-row">
                   <span>Scale</span>
                   <input
                     type="range"
@@ -237,7 +237,7 @@ export function ClipEditorPanel({
                   />
                   <span className="mono">{Math.round(tr.scale * 100)}%</span>
                 </label>
-                <label className="cut-v2-slider-row">
+                <label className="cut-shell-slider-row">
                   <span>Pos X</span>
                   <input
                     type="range"
@@ -249,7 +249,7 @@ export function ClipEditorPanel({
                   />
                   <span className="mono">{Math.round(tr.posX)}%</span>
                 </label>
-                <label className="cut-v2-slider-row">
+                <label className="cut-shell-slider-row">
                   <span>Pos Y</span>
                   <input
                     type="range"
@@ -261,7 +261,7 @@ export function ClipEditorPanel({
                   />
                   <span className="mono">{Math.round(tr.posY)}%</span>
                 </label>
-                <label className="cut-v2-slider-row">
+                <label className="cut-shell-slider-row">
                   <span>Rotation</span>
                   <input
                     type="range"
@@ -275,7 +275,7 @@ export function ClipEditorPanel({
                   />
                   <span className="mono">{Math.round(tr.rotation)}°</span>
                 </label>
-                <div className="cut-v2-pill-row">
+                <div className="cut-shell-pill-row">
                   <button
                     type="button"
                     className={`cut-micro-btn ${clip.flipH ? 'active' : ''}`}
@@ -294,11 +294,11 @@ export function ClipEditorPanel({
               </section>
 
               {/* Opacity & Quick Pro Actions */}
-              <section className="cut-v2-card-section">
-                <div className="cut-v2-card-head">
+              <section className="cut-shell-card-section">
+                <div className="cut-shell-card-head">
                   <span>Compositing &amp; Actions</span>
                 </div>
-                <label className="cut-v2-slider-row">
+                <label className="cut-shell-slider-row">
                   <span>Opacity</span>
                   <input
                     type="range"
@@ -312,11 +312,11 @@ export function ClipEditorPanel({
                   />
                   <span className="mono">{Math.round(clip.opacity * 100)}%</span>
                 </label>
-                <div className="cut-v2-action-grid">
+                <div className="cut-shell-action-grid">
                   <button
                     id="cut-clip-detach-audio-btn"
                     type="button"
-                    className="cut-v2-action-btn"
+                    className="cut-shell-action-btn"
                     disabled={linkToggleState === 'disabled' && !clip.linkedGroupId && isImage}
                     onClick={onToggleLinkSelected}
                   >
@@ -327,7 +327,7 @@ export function ClipEditorPanel({
                     <button
                       id="cut-video-open-audio-btn"
                       type="button"
-                      className="cut-v2-action-btn"
+                      className="cut-shell-action-btn"
                       onClick={() => onOpenInAudio(clip.id, selection.track)}
                       title="Send clip audio stem to studio.gleedwave.ai/audio for 6-band Pro EQ"
                     >
@@ -339,15 +339,15 @@ export function ClipEditorPanel({
               </section>
 
               {/* Motion Keyframes & Interpolation Curves */}
-              <section className="cut-v2-card-section" id="cut-keyframes-section">
-                <div className="cut-v2-card-head">
+              <section className="cut-shell-card-section" id="cut-keyframes-section">
+                <div className="cut-shell-card-head">
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                     <Diamond size={11} color="#a78bfa" />
                     <span>Motion Keyframes</span>
                   </span>
                   <select
                     id="cut-kf-easing-select"
-                    className="cut-v2-aspect-select"
+                    className="cut-shell-aspect-select"
                     style={{ height: 22, fontSize: '0.68rem', padding: '0 6px' }}
                     value={kfEasing}
                     aria-label="Keyframe Interpolation Curve"
@@ -359,7 +359,7 @@ export function ClipEditorPanel({
                     <option value="linear">Linear</option>
                   </select>
                 </div>
-                <div className="cut-v2-pill-row" style={{ flexWrap: 'wrap', gap: 4 }}>
+                <div className="cut-shell-pill-row" style={{ flexWrap: 'wrap', gap: 4 }}>
                   {(
                     [
                       ['posX', 'Pos X', tr.posX],
@@ -427,9 +427,9 @@ export function ClipEditorPanel({
           const approxLufs = Math.max(-60, peakDb - 3.2);
           const meterPct = Math.round(activeLevel * 100);
           return (
-            <div className="cut-v2-clip-sections">
-              <section className="cut-v2-card-section">
-                <div className="cut-v2-card-head">
+            <div className="cut-shell-clip-sections">
+              <section className="cut-shell-card-section">
+                <div className="cut-shell-card-head">
                   <span>Volume, Pan &amp; LUFS</span>
                   <button
                     id="cut-audio-clip-mute-btn"
@@ -445,7 +445,7 @@ export function ClipEditorPanel({
                     <span>{clip.muted ? 'Muted' : 'Mute'}</span>
                   </button>
                 </div>
-                <label className="cut-v2-slider-row">
+                <label className="cut-shell-slider-row">
                   <span>Volume</span>
                   <input
                     type="range"
@@ -462,7 +462,7 @@ export function ClipEditorPanel({
                   />
                   <span className="mono">{Math.round((clip.muted ? 0 : clip.volume) * 100)}%</span>
                 </label>
-                <label className="cut-v2-slider-row">
+                <label className="cut-shell-slider-row">
                   <span>Pan</span>
                   <input
                     id="cut-audio-clip-pan-slider"
@@ -500,8 +500,8 @@ export function ClipEditorPanel({
               </section>
 
               {/* Auto-Duck & Beat Detection */}
-              <section className="cut-v2-card-section" id="cut-audio-duck-beats-section">
-                <div className="cut-v2-card-head">
+              <section className="cut-shell-card-section" id="cut-audio-duck-beats-section">
+                <div className="cut-shell-card-head">
                   <span>Auto-Duck &amp; Beats</span>
                   {onDetectBeats && (
                     <button
@@ -515,7 +515,7 @@ export function ClipEditorPanel({
                     </button>
                   )}
                 </div>
-                <label className="cut-v2-toggle-row" htmlFor="cut-audio-clip-autoduck">
+                <label className="cut-shell-toggle-row" htmlFor="cut-audio-clip-autoduck">
                   <span>Auto-Duck under Dialogue</span>
                   <input
                     id="cut-audio-clip-autoduck"
@@ -537,7 +537,7 @@ export function ClipEditorPanel({
                 </label>
                 {clip.autoDuck && (
                   <>
-                    <label className="cut-v2-slider-row">
+                    <label className="cut-shell-slider-row">
                       <span>Sensitivity</span>
                       <input
                         id="cut-audio-clip-duck-sens"
@@ -552,7 +552,7 @@ export function ClipEditorPanel({
                       />
                       <span className="mono">{Math.round(clip.duckSensitivity ?? 65)}%</span>
                     </label>
-                    <label className="cut-v2-slider-row">
+                    <label className="cut-shell-slider-row">
                       <span>Reduction</span>
                       <input
                         id="cut-audio-clip-duck-db"
@@ -572,8 +572,8 @@ export function ClipEditorPanel({
               </section>
 
               {/* 3-Band EQ & Compressor */}
-              <section className="cut-v2-card-section" id="cut-audio-quick-eq">
-                <div className="cut-v2-card-head">
+              <section className="cut-shell-card-section" id="cut-audio-quick-eq">
+                <div className="cut-shell-card-head">
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                     <Activity size={11} color="#2dd4bf" />
                     <span>3-Band EQ &amp; Compressor</span>
@@ -598,7 +598,7 @@ export function ClipEditorPanel({
                     ['eqHigh', 'High', clip.eqHigh ?? 0],
                   ] as const
                 ).map(([field, label, val]) => (
-                  <label key={field} className="cut-v2-slider-row">
+                  <label key={field} className="cut-shell-slider-row">
                     <span>{label}</span>
                     <input
                       type="range"
@@ -615,11 +615,11 @@ export function ClipEditorPanel({
                 ))}
               </section>
 
-              <section className="cut-v2-card-section">
-                <div className="cut-v2-card-head">
+              <section className="cut-shell-card-section">
+                <div className="cut-shell-card-head">
                   <span>Speed, Cleanup &amp; /audio Bridge</span>
                 </div>
-                <label className="cut-v2-slider-row">
+                <label className="cut-shell-slider-row">
                   <span>Speed</span>
                   <input
                     type="range"
@@ -633,7 +633,7 @@ export function ClipEditorPanel({
                   />
                   <span className="mono">{(clip.speed ?? 1).toFixed(2)}×</span>
                 </label>
-                <label className="cut-v2-toggle-row" htmlFor="cut-audio-noise-reduction">
+                <label className="cut-shell-toggle-row" htmlFor="cut-audio-noise-reduction">
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                     <Sparkles size={12} color="#7C5CFF" />
                     <span>Noise Reduction / Voice Isolation</span>
@@ -656,7 +656,7 @@ export function ClipEditorPanel({
                   <button
                     id="cut-open-in-audio-btn"
                     type="button"
-                    className="cut-v2-action-btn cut-open-audio-cta"
+                    className="cut-shell-action-btn cut-open-audio-cta"
                     style={{ marginTop: 8, width: '100%' }}
                     onClick={() => onOpenInAudio(clip.id, track)}
                   >
@@ -684,9 +684,9 @@ export function ClipEditorPanel({
         {selection.kind === 'overlay' && (() => {
           const clip = selection.clip;
           return (
-            <div className="cut-v2-clip-sections">
-              <section className="cut-v2-card-section">
-                <div className="cut-v2-card-head">
+            <div className="cut-shell-clip-sections">
+              <section className="cut-shell-card-section">
+                <div className="cut-shell-card-head">
                   <span>Element Properties</span>
                 </div>
                 <label className="control-row">
@@ -708,7 +708,7 @@ export function ClipEditorPanel({
                     />
                   </label>
                 </div>
-                <label className="cut-v2-slider-row">
+                <label className="cut-shell-slider-row">
                   <span>Scale</span>
                   <input
                     type="range"
@@ -722,7 +722,7 @@ export function ClipEditorPanel({
                   />
                   <span className="mono">{Math.round(clip.scale * 100)}%</span>
                 </label>
-                <label className="cut-v2-slider-row">
+                <label className="cut-shell-slider-row">
                   <span>Pos X</span>
                   <input
                     type="range"
@@ -734,7 +734,7 @@ export function ClipEditorPanel({
                   />
                   <span className="mono">{Math.round(clip.posX)}%</span>
                 </label>
-                <label className="cut-v2-slider-row">
+                <label className="cut-shell-slider-row">
                   <span>Pos Y</span>
                   <input
                     type="range"
@@ -746,7 +746,7 @@ export function ClipEditorPanel({
                   />
                   <span className="mono">{Math.round(clip.posY)}%</span>
                 </label>
-                <label className="cut-v2-slider-row">
+                <label className="cut-shell-slider-row">
                   <span>Opacity</span>
                   <input
                     type="range"

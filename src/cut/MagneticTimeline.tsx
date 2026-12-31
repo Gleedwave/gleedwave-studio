@@ -1787,7 +1787,7 @@ export function MagneticTimeline({
       {/* Slim Timeline Top Toolbar: Left (Undo, Redo, Split, Delete, Add/Folder) | Center (Timestamp) | Right (Zoom Out, Zoom In, Fit) */}
       <div
         id="vn-middle-toolbar"
-        className="vn-middle-toolbar cut-v2-tl-bar"
+        className="vn-middle-toolbar cut-shell-tl-bar"
         role="toolbar"
         aria-label="Timeline Editing Toolbar"
       >
@@ -1857,10 +1857,10 @@ export function MagneticTimeline({
           </button>
         </div>
 
-        <div className="cut-v2-tl-timecode mono" aria-label="Timeline Timecode">
-          <span className="cut-v2-tc-cur">{fmtTimecode(playhead)}</span>
-          <span className="cut-v2-tc-sep">/</span>
-          <span className="cut-v2-tc-tot">{fmtTimecode(totalDuration)}</span>
+        <div className="cut-shell-tl-timecode mono" aria-label="Timeline Timecode">
+          <span className="cut-shell-tc-cur">{fmtTimecode(playhead)}</span>
+          <span className="cut-shell-tc-sep">/</span>
+          <span className="cut-shell-tc-tot">{fmtTimecode(totalDuration)}</span>
         </div>
 
         <div className="vn-tb-group right">

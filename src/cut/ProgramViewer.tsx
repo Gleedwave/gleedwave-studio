@@ -2074,7 +2074,7 @@ function LaneVideoLayer({
   return (
     <div
       id={`cut-viewer-lane-${clip.id}`}
-      className="cut-v2-overlay-layer"
+      className="cut-shell-overlay-layer"
       data-lane-clip={clip.id}
       style={{
         zIndex: 'auto',
@@ -2086,12 +2086,12 @@ function LaneVideoLayer({
       }}
     >
       {clip.kind === 'image' ? (
-        <img src={asset.url} alt={clip.name} className="cut-v2-media" draggable={false} />
+        <img src={asset.url} alt={clip.name} className="cut-shell-media" draggable={false} />
       ) : (
         <video
           ref={ref}
           src={asset.url}
-          className="cut-v2-media"
+          className="cut-shell-media"
           muted
           playsInline
           preload="auto"

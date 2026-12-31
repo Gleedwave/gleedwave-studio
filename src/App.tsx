@@ -12,7 +12,6 @@ import { RouteLoading } from './components/RouteLoading';
 import StudioHome from './pages/StudioHome';
 
 const CutPage = lazy(() => import('./pages/CutPage'));
-const CutV2Page = lazy(() => import('./pages/CutV2Page'));
 const StagePage = lazy(() => import('./pages/StagePage'));
 const CanvasHomePage = lazy(() => import('./pages/CanvasHomePage'));
 const CanvasPage = lazy(() => import('./pages/CanvasPage'));
@@ -45,15 +44,6 @@ export function App() {
       <Routes>
         <Route
           path="cut"
-          element={
-            <Suspense fallback={<RouteLoading />}>
-              <CutV2Page />
-            </Suspense>
-          }
-        />
-        <Route path="cut-v2" element={<Navigate to="/cut" replace />} />
-        <Route
-          path="cut-legacy"
           element={
             <Suspense fallback={<RouteLoading />}>
               <CutPage />

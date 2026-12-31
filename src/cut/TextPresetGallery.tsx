@@ -350,17 +350,17 @@ const DesignPresetTile = memo(function DesignPresetTile({
   return (
     <button
       type="button"
-      className="te-preset-card cut-v2-design-text-card"
+      className="te-preset-card cut-shell-design-text-card"
       data-preset-id={preset.id}
       style={{ background: preset.cardBg }}
       title={`Add "${preset.name}" at playhead`}
       onClick={() => onAdd(preset)}
     >
-      <div className="cut-v2-design-text-stage">
+      <div className="cut-shell-design-text-stage">
         {preset.lines.map((line, idx) => (
           <span
             key={`${preset.id}-${idx}`}
-            className="cut-v2-design-text-line"
+            className="cut-shell-design-text-line"
             style={buildLinePreviewStyle(line, preset.effect)}
           >
             {line.text}
@@ -408,9 +408,9 @@ export function TextPresetGallery({ onAddTitlePreset }: TextPresetGalleryProps) 
 
   return (
     <div className="te-text-gallery" id="cut-text-presets">
-      <div className="cut-v2-text-lib-head">
+      <div className="cut-shell-text-lib-head">
         <h3 className="te-text-gallery-title">Text Library</h3>
-        <span className="mono cut-v2-text-count" data-testid="cut-text-preset-count">
+        <span className="mono cut-shell-text-count" data-testid="cut-text-preset-count">
           {TEXT_PRESETS.length} presets
         </span>
       </div>
@@ -447,13 +447,13 @@ export function TextPresetGallery({ onAddTitlePreset }: TextPresetGalleryProps) 
       </button>
 
       {/* Default Heading / Subheading / Body quick styles from /design */}
-      <div className="cut-v2-text-hierarchy" aria-label="Default text styles">
+      <div className="cut-shell-text-hierarchy" aria-label="Default text styles">
         {QUICK_HIERARCHY_STYLES.map((style) => (
           <button
             key={style.id}
             id={`cut-text-style-${style.id}`}
             type="button"
-            className="cut-v2-hierarchy-btn"
+            className="cut-shell-hierarchy-btn"
             onClick={() => onAddTitlePreset(style.clip, style.label)}
           >
             <span

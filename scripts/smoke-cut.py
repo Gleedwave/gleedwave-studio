@@ -20,8 +20,8 @@ with sync_playwright() as p:
         cur = pg.evaluate("document.querySelector('.cut-pro-shell').classList.contains('cut-dark') ? 'dark':'light'")
         if cur != theme:
             pg.click('#cut-dark-mode-toggle')
-        r['rail'] = pg.eval_on_selector_all('#cut-left-rail .cut-v2-rail-btn span', 'e=>e.map(x=>x.textContent)')
-        r['no_inner_tabs'] = pg.locator('.vn-lib-tabs, .cut-v2-drawer-segment').count() == 0
+        r['rail'] = pg.eval_on_selector_all('#cut-left-rail .cut-shell-rail-btn span', 'e=>e.map(x=>x.textContent)')
+        r['no_inner_tabs'] = pg.locator('.vn-lib-tabs, .cut-shell-drawer-segment').count() == 0
         r['no_bottom_bar'] = pg.locator('#cut-bottom-page-switcher').count() == 0
         r['inspector_collapsed_default'] = pg.evaluate("(()=>{const e=document.querySelector('[class*=vn-inspector]');return e? e.getBoundingClientRect().width : -1})()")
         # drawer resize

@@ -502,7 +502,7 @@ export function VnInspectorPanel({
   const activeEffects = activeV1?.effects ?? [];
 
   return (
-    <div className="vn-inspector-shell cut-v2-inspector-shell">
+    <div className="vn-inspector-shell cut-shell-inspector-shell">
       <input
         ref={cubeInputRef}
         id="cut-cube-lut-input"
@@ -521,18 +521,18 @@ export function VnInspectorPanel({
       {!collapsed && (
         <aside
           id="cut-right-inspector"
-          className="vn-inspector-drawer cut-v2-inspector-drawer"
+          className="vn-inspector-drawer cut-shell-inspector-drawer"
           style={{ width }}
           aria-label="Right Inspector Panel"
         >
           {/* ================= 1. ADJUST COLORS (DEFAULT) ================= */}
           {rightTab === 'adjust' && (
-            <div id="cut-adjust-colors-panel" className="cut-v2-adjust-panel full-height">
-              <div className="cut-v2-adjust-head">
+            <div id="cut-adjust-colors-panel" className="cut-shell-adjust-panel full-height">
+              <div className="cut-shell-adjust-head">
                 <strong>Adjust Colors</strong>
                 <button
                   type="button"
-                  className="cut-v2-reset-link"
+                  className="cut-shell-reset-link"
                   onClick={() => {
                     setActiveFilterId('none');
                     if (activeV1) {
@@ -546,24 +546,24 @@ export function VnInspectorPanel({
                 </button>
               </div>
 
-              <div className="cut-v2-adjust-scroll">
+              <div className="cut-shell-adjust-scroll">
                 {/* White Balance */}
-                <section className="cut-v2-sec">
-                  <div className="cut-v2-sec-head">
-                    <button type="button" className="cut-v2-sec-title" onClick={() => toggleGroup('wb')}>
+                <section className="cut-shell-sec">
+                  <div className="cut-shell-sec-head">
+                    <button type="button" className="cut-shell-sec-title" onClick={() => toggleGroup('wb')}>
                       <span>White Balance</span>
                     </button>
-                    <div className="cut-v2-sec-actions">
+                    <div className="cut-shell-sec-actions">
                       <button
                         type="button"
-                        className="cut-v2-sec-reset-txt"
+                        className="cut-shell-sec-reset-txt"
                         onClick={() => activeV1 && onPatchV1Color(activeV1.id, { temperature: 0, tint: 0 })}
                       >
                         Reset
                       </button>
                       <button
                         type="button"
-                        className="cut-v2-sec-chev"
+                        className="cut-shell-sec-chev"
                         aria-label="Toggle White Balance"
                         onClick={() => toggleGroup('wb')}
                       >
@@ -572,13 +572,13 @@ export function VnInspectorPanel({
                     </div>
                   </div>
                   {openGroups.wb && (
-                    <div className="cut-v2-sec-body">
-                      <div className="cut-v2-slider-row cut-v2-wb-color-row">
+                    <div className="cut-shell-sec-body">
+                      <div className="cut-shell-slider-row cut-shell-wb-color-row">
                         <span>Color</span>
-                        <label className="cut-v2-wb-picker" title="Pick white balance target color">
+                        <label className="cut-shell-wb-picker" title="Pick white balance target color">
                           <Pipette size={13} />
                           <span
-                            className="cut-v2-wb-swatch"
+                            className="cut-shell-wb-swatch"
                             style={{ backgroundColor: wbSwatchHex }}
                             aria-hidden="true"
                           />
@@ -604,44 +604,44 @@ export function VnInspectorPanel({
                           />
                         </label>
                       </div>
-                      <label className="cut-v2-slider-row">
+                      <label className="cut-shell-slider-row">
                         <span>Temperature</span>
                         <input
                           type="range"
-                          className="cut-v2-range cut-v2-range-temp"
+                          className="cut-shell-range cut-shell-range-temp"
                           min={-100}
                           max={100}
                           value={Math.round(liveColor.temperature ?? 0)}
                           onChange={(e) => activeV1 && onPatchV1Color(activeV1.id, { temperature: Number(e.target.value) })}
                         />
-                        <span className="cut-v2-num-box mono">{Math.round(liveColor.temperature ?? 0)}</span>
+                        <span className="cut-shell-num-box mono">{Math.round(liveColor.temperature ?? 0)}</span>
                       </label>
-                      <label className="cut-v2-slider-row">
+                      <label className="cut-shell-slider-row">
                         <span>Tint</span>
                         <input
                           type="range"
-                          className="cut-v2-range cut-v2-range-tint"
+                          className="cut-shell-range cut-shell-range-tint"
                           min={-100}
                           max={100}
                           value={Math.round(liveColor.tint ?? 0)}
                           onChange={(e) => activeV1 && onPatchV1Color(activeV1.id, { tint: Number(e.target.value) })}
                         />
-                        <span className="cut-v2-num-box mono">{Math.round(liveColor.tint ?? 0)}</span>
+                        <span className="cut-shell-num-box mono">{Math.round(liveColor.tint ?? 0)}</span>
                       </label>
                     </div>
                   )}
                 </section>
 
                 {/* Tone */}
-                <section className="cut-v2-sec">
-                  <div className="cut-v2-sec-head">
-                    <button type="button" className="cut-v2-sec-title" onClick={() => toggleGroup('tone')}>
+                <section className="cut-shell-sec">
+                  <div className="cut-shell-sec-head">
+                    <button type="button" className="cut-shell-sec-title" onClick={() => toggleGroup('tone')}>
                       <span>Tone</span>
                     </button>
-                    <div className="cut-v2-sec-actions">
+                    <div className="cut-shell-sec-actions">
                       <button
                         type="button"
-                        className="cut-v2-sec-reset-txt"
+                        className="cut-shell-sec-reset-txt"
                         onClick={() =>
                           activeV1 &&
                           onPatchV1Color(activeV1.id, {
@@ -656,7 +656,7 @@ export function VnInspectorPanel({
                       </button>
                       <button
                         type="button"
-                        className="cut-v2-sec-chev"
+                        className="cut-shell-sec-chev"
                         aria-label="Toggle Tone"
                         onClick={() => toggleGroup('tone')}
                       >
@@ -665,70 +665,70 @@ export function VnInspectorPanel({
                     </div>
                   </div>
                   {openGroups.tone && (
-                    <div className="cut-v2-sec-body">
-                      <label className="cut-v2-slider-row">
+                    <div className="cut-shell-sec-body">
+                      <label className="cut-shell-slider-row">
                         <span>Brightness</span>
                         <input
                           type="range"
-                          className="cut-v2-range"
+                          className="cut-shell-range"
                           min={-100}
                           max={100}
                           value={Math.round(liveColor.brightness ?? 0)}
                           onChange={(e) => activeV1 && onPatchV1Color(activeV1.id, { brightness: Number(e.target.value) })}
                         />
-                        <span className="cut-v2-num-box mono">{Math.round(liveColor.brightness ?? 0)}</span>
+                        <span className="cut-shell-num-box mono">{Math.round(liveColor.brightness ?? 0)}</span>
                       </label>
-                      <label className="cut-v2-slider-row">
+                      <label className="cut-shell-slider-row">
                         <span>Contrast</span>
                         <input
                           type="range"
-                          className="cut-v2-range"
+                          className="cut-shell-range"
                           min={50}
                           max={160}
                           value={Math.round(liveColor.contrast ?? 100)}
                           onChange={(e) => activeV1 && onPatchV1Color(activeV1.id, { contrast: Number(e.target.value) })}
                         />
-                        <span className="cut-v2-num-box mono">{Math.round((liveColor.contrast ?? 100) - 100)}</span>
+                        <span className="cut-shell-num-box mono">{Math.round((liveColor.contrast ?? 100) - 100)}</span>
                       </label>
-                      <label className="cut-v2-slider-row">
+                      <label className="cut-shell-slider-row">
                         <span>Saturation</span>
                         <input
                           type="range"
-                          className="cut-v2-range"
+                          className="cut-shell-range"
                           min={0}
                           max={200}
                           value={Math.round(liveColor.saturation ?? 100)}
                           onChange={(e) => activeV1 && onPatchV1Color(activeV1.id, { saturation: Number(e.target.value) })}
                         />
-                        <span className="cut-v2-num-box mono">{Math.round((liveColor.saturation ?? 100) - 100)}</span>
+                        <span className="cut-shell-num-box mono">{Math.round((liveColor.saturation ?? 100) - 100)}</span>
                       </label>
-                      <label className="cut-v2-slider-row">
+                      <label className="cut-shell-slider-row">
                         <span>Exposure</span>
                         <input
                           type="range"
-                          className="cut-v2-range"
+                          className="cut-shell-range"
                           min={-2}
                           max={2}
                           step={0.05}
                           value={Number((liveColor.exposure ?? 0).toFixed(2))}
                           onChange={(e) => activeV1 && onPatchV1Color(activeV1.id, { exposure: Number(e.target.value) })}
                         />
-                        <span className="cut-v2-num-box mono">{Math.round((liveColor.exposure ?? 0) * 50)}</span>
+                        <span className="cut-shell-num-box mono">{Math.round((liveColor.exposure ?? 0) * 50)}</span>
                       </label>
                     </div>
                   )}
                 </section>
 
                 {/* Creative */}
-                <section className="cut-v2-sec">
-                  <div className="cut-v2-sec-head">
-                    <button type="button" className="cut-v2-sec-title" onClick={() => toggleGroup('creative')}>
+                <section className="cut-shell-sec">
+                  <div className="cut-shell-sec-head">
+                    <button type="button" className="cut-shell-sec-title" onClick={() => toggleGroup('creative')}>
                       <span>Creative</span>
                     </button>
-                    <div className="cut-v2-sec-actions">
+                    <div className="cut-shell-sec-actions">
                       <button
                         type="button"
-                        className="cut-v2-sec-reset-txt"
+                        className="cut-shell-sec-reset-txt"
                         onClick={() => {
                           if (!activeV1) return;
                           onPatchV1Color(activeV1.id, { hue: 0, sharpen: 0, blur: 0 });
@@ -739,7 +739,7 @@ export function VnInspectorPanel({
                       </button>
                       <button
                         type="button"
-                        className="cut-v2-sec-chev"
+                        className="cut-shell-sec-chev"
                         aria-label="Toggle Creative"
                         onClick={() => toggleGroup('creative')}
                       >
@@ -748,73 +748,73 @@ export function VnInspectorPanel({
                     </div>
                   </div>
                   {openGroups.creative && (
-                    <div className="cut-v2-sec-body">
-                      <label className="cut-v2-slider-row">
+                    <div className="cut-shell-sec-body">
+                      <label className="cut-shell-slider-row">
                         <span>Hue</span>
                         <input
                           type="range"
-                          className="cut-v2-range cut-v2-range-hue"
+                          className="cut-shell-range cut-shell-range-hue"
                           min={-180}
                           max={180}
                           value={Math.round(liveColor.hue ?? 0)}
                           onChange={(e) => activeV1 && onPatchV1Color(activeV1.id, { hue: Number(e.target.value) })}
                         />
-                        <span className="cut-v2-num-box mono">{Math.round(liveColor.hue ?? 0)}</span>
+                        <span className="cut-shell-num-box mono">{Math.round(liveColor.hue ?? 0)}</span>
                       </label>
-                      <label className="cut-v2-slider-row">
+                      <label className="cut-shell-slider-row">
                         <span>Sharpness</span>
                         <input
                           type="range"
-                          className="cut-v2-range cut-v2-range-sharp"
+                          className="cut-shell-range cut-shell-range-sharp"
                           min={0}
                           max={100}
                           value={Math.round(liveColor.sharpen ?? 0)}
                           onChange={(e) => activeV1 && onPatchV1Color(activeV1.id, { sharpen: Number(e.target.value) })}
                         />
-                        <span className="cut-v2-num-box mono">{Math.round(liveColor.sharpen ?? 0)}</span>
+                        <span className="cut-shell-num-box mono">{Math.round(liveColor.sharpen ?? 0)}</span>
                       </label>
-                      <label className="cut-v2-slider-row">
+                      <label className="cut-shell-slider-row">
                         <span>Blur</span>
                         <input
                           type="range"
-                          className="cut-v2-range cut-v2-range-accent"
+                          className="cut-shell-range cut-shell-range-accent"
                           min={0}
                           max={100}
                           value={Math.round(liveColor.blur ?? 0)}
                           onChange={(e) => activeV1 && onPatchV1Color(activeV1.id, { blur: Number(e.target.value) })}
                         />
-                        <span className="cut-v2-num-box mono">{Math.round(liveColor.blur ?? 0)}</span>
+                        <span className="cut-shell-num-box mono">{Math.round(liveColor.blur ?? 0)}</span>
                       </label>
-                      <label className="cut-v2-slider-row">
+                      <label className="cut-shell-slider-row">
                         <span>Opacity</span>
                         <input
                           type="range"
-                          className="cut-v2-range cut-v2-range-accent"
+                          className="cut-shell-range cut-shell-range-accent"
                           min={0}
                           max={100}
                           value={Math.round((activeV1?.opacity ?? 1) * 100)}
                           onChange={(e) => activeV1 && onPatchV1(activeV1.id, { opacity: Number(e.target.value) / 100 })}
                         />
-                        <span className="cut-v2-num-box mono">{Math.round((activeV1?.opacity ?? 1) * 100)}</span>
+                        <span className="cut-shell-num-box mono">{Math.round((activeV1?.opacity ?? 1) * 100)}</span>
                       </label>
                     </div>
                   )}
                 </section>
 
                 {/* Filters (3x3 live thumbnail preview grid) */}
-                <section className="cut-v2-sec" id="cut-adjust-filters-section">
-                  <div className="cut-v2-sec-head">
+                <section className="cut-shell-sec" id="cut-adjust-filters-section">
+                  <div className="cut-shell-sec-head">
                     <button
                       type="button"
-                      className="cut-v2-sec-title"
+                      className="cut-shell-sec-title"
                       onClick={() => toggleGroup('filters')}
                     >
                       <span>Filters</span>
                     </button>
-                    <div className="cut-v2-sec-actions">
+                    <div className="cut-shell-sec-actions">
                       <button
                         type="button"
-                        className="cut-v2-sec-reset-txt"
+                        className="cut-shell-sec-reset-txt"
                         onClick={() => {
                           setActiveFilterId('none');
                           if (activeV1) {
@@ -827,7 +827,7 @@ export function VnInspectorPanel({
                       </button>
                       <button
                         type="button"
-                        className="cut-v2-sec-chev"
+                        className="cut-shell-sec-chev"
                         aria-label="Toggle Filters"
                         onClick={() => toggleGroup('filters')}
                       >
@@ -836,9 +836,9 @@ export function VnInspectorPanel({
                     </div>
                   </div>
                   {openGroups.filters && (
-                    <div className="cut-v2-sec-body">
+                    <div className="cut-shell-sec-body">
                       <div
-                        className="cut-v2-filter-grid"
+                        className="cut-shell-filter-grid"
                         role="listbox"
                         aria-label="Quick Color Filters"
                       >
@@ -855,7 +855,7 @@ export function VnInspectorPanel({
                               type="button"
                               role="option"
                               aria-selected={isActive}
-                              className={`cut-v2-filter-thumb ${isActive ? 'active' : ''}`}
+                              className={`cut-shell-filter-thumb ${isActive ? 'active' : ''}`}
                               onClick={() =>
                                 applyUnifiedFilter({
                                   id: preset.id,
@@ -865,7 +865,7 @@ export function VnInspectorPanel({
                                 })
                               }
                             >
-                              <span className="cut-v2-filter-frame">
+                              <span className="cut-shell-filter-frame">
                                 {filterThumbSrc ? (
                                   <img
                                     src={filterThumbSrc}
@@ -876,12 +876,12 @@ export function VnInspectorPanel({
                                   />
                                 ) : (
                                   <span
-                                    className="cut-v2-filter-swatch"
+                                    className="cut-shell-filter-swatch"
                                     style={{ filter: css?.filter }}
                                   />
                                 )}
                               </span>
-                              <span className="cut-v2-filter-lbl">{preset.label}</span>
+                              <span className="cut-shell-filter-lbl">{preset.label}</span>
                             </button>
                           );
                         })}
@@ -891,20 +891,20 @@ export function VnInspectorPanel({
                 </section>
 
                 {/* Pro Color (Expandable + .cube LUT Importer) */}
-                <section className="cut-v2-sec" id="cut-pro-color-section">
-                  <div className="cut-v2-sec-head">
+                <section className="cut-shell-sec" id="cut-pro-color-section">
+                  <div className="cut-shell-sec-head">
                     <button
                       id="cut-pro-color-toggle"
                       type="button"
-                      className="cut-v2-sec-title"
+                      className="cut-shell-sec-title"
                       onClick={() => toggleGroup('proColor')}
                     >
                       <span>Pro Color</span>
                     </button>
-                    <div className="cut-v2-sec-actions">
+                    <div className="cut-shell-sec-actions">
                       <button
                         type="button"
-                        className="cut-v2-sec-reset-txt"
+                        className="cut-shell-sec-reset-txt"
                         onClick={() =>
                           activeV1 &&
                           onPatchV1Color(activeV1.id, {
@@ -922,7 +922,7 @@ export function VnInspectorPanel({
                       </button>
                       <button
                         type="button"
-                        className="cut-v2-sec-chev"
+                        className="cut-shell-sec-chev"
                         aria-label="Toggle Pro Color"
                         onClick={() => toggleGroup('proColor')}
                       >
@@ -931,110 +931,110 @@ export function VnInspectorPanel({
                     </div>
                   </div>
                   {openGroups.proColor && (
-                    <div className="cut-v2-sec-body">
-                      <label className="cut-v2-slider-row">
+                    <div className="cut-shell-sec-body">
+                      <label className="cut-shell-slider-row">
                         <span>Highlights</span>
                         <input
                           type="range"
-                          className="cut-v2-range"
+                          className="cut-shell-range"
                           min={-100}
                           max={100}
                           value={Math.round(liveColor.highlights ?? 0)}
                           onChange={(e) => activeV1 && onPatchV1Color(activeV1.id, { highlights: Number(e.target.value) })}
                         />
-                        <span className="cut-v2-num-box mono">{Math.round(liveColor.highlights ?? 0)}</span>
+                        <span className="cut-shell-num-box mono">{Math.round(liveColor.highlights ?? 0)}</span>
                       </label>
-                      <label className="cut-v2-slider-row">
+                      <label className="cut-shell-slider-row">
                         <span>Shadows</span>
                         <input
                           type="range"
-                          className="cut-v2-range"
+                          className="cut-shell-range"
                           min={-100}
                           max={100}
                           value={Math.round(liveColor.shadows ?? 0)}
                           onChange={(e) => activeV1 && onPatchV1Color(activeV1.id, { shadows: Number(e.target.value) })}
                         />
-                        <span className="cut-v2-num-box mono">{Math.round(liveColor.shadows ?? 0)}</span>
+                        <span className="cut-shell-num-box mono">{Math.round(liveColor.shadows ?? 0)}</span>
                       </label>
-                      <label className="cut-v2-slider-row">
+                      <label className="cut-shell-slider-row">
                         <span>Whites</span>
                         <input
                           type="range"
-                          className="cut-v2-range"
+                          className="cut-shell-range"
                           min={-100}
                           max={100}
                           value={Math.round(liveColor.whites ?? 0)}
                           onChange={(e) => activeV1 && onPatchV1Color(activeV1.id, { whites: Number(e.target.value) })}
                         />
-                        <span className="cut-v2-num-box mono">{Math.round(liveColor.whites ?? 0)}</span>
+                        <span className="cut-shell-num-box mono">{Math.round(liveColor.whites ?? 0)}</span>
                       </label>
-                      <label className="cut-v2-slider-row">
+                      <label className="cut-shell-slider-row">
                         <span>Blacks</span>
                         <input
                           type="range"
-                          className="cut-v2-range"
+                          className="cut-shell-range"
                           min={-100}
                           max={100}
                           value={Math.round(liveColor.blacks ?? 0)}
                           onChange={(e) => activeV1 && onPatchV1Color(activeV1.id, { blacks: Number(e.target.value) })}
                         />
-                        <span className="cut-v2-num-box mono">{Math.round(liveColor.blacks ?? 0)}</span>
+                        <span className="cut-shell-num-box mono">{Math.round(liveColor.blacks ?? 0)}</span>
                       </label>
-                      <label className="cut-v2-slider-row">
+                      <label className="cut-shell-slider-row">
                         <span>Vibrance</span>
                         <input
                           type="range"
-                          className="cut-v2-range"
+                          className="cut-shell-range"
                           min={-100}
                           max={100}
                           value={Math.round(liveColor.vibrance ?? 0)}
                           onChange={(e) => activeV1 && onPatchV1Color(activeV1.id, { vibrance: Number(e.target.value) })}
                         />
-                        <span className="cut-v2-num-box mono">{Math.round(liveColor.vibrance ?? 0)}</span>
+                        <span className="cut-shell-num-box mono">{Math.round(liveColor.vibrance ?? 0)}</span>
                       </label>
-                      <label className="cut-v2-slider-row">
+                      <label className="cut-shell-slider-row">
                         <span>Vignette</span>
                         <input
                           type="range"
-                          className="cut-v2-range"
+                          className="cut-shell-range"
                           min={0}
                           max={100}
                           value={Math.round(liveColor.vignette ?? 0)}
                           onChange={(e) => activeV1 && onPatchV1Color(activeV1.id, { vignette: Number(e.target.value) })}
                         />
-                        <span className="cut-v2-num-box mono">{Math.round(liveColor.vignette ?? 0)}</span>
+                        <span className="cut-shell-num-box mono">{Math.round(liveColor.vignette ?? 0)}</span>
                       </label>
-                      <label className="cut-v2-slider-row">
+                      <label className="cut-shell-slider-row">
                         <span>Film Grain</span>
                         <input
                           type="range"
-                          className="cut-v2-range"
+                          className="cut-shell-range"
                           min={0}
                           max={100}
                           value={Math.round(liveColor.grain ?? 0)}
                           onChange={(e) => activeV1 && onPatchV1Color(activeV1.id, { grain: Number(e.target.value) })}
                         />
-                        <span className="cut-v2-num-box mono">{Math.round(liveColor.grain ?? 0)}</span>
+                        <span className="cut-shell-num-box mono">{Math.round(liveColor.grain ?? 0)}</span>
                       </label>
                     </div>
                   )}
                 </section>
 
                 {/* Live Video Scopes (Waveform / RGB Parade / Vectorscope) */}
-                <section className="cut-v2-sec" id="cut-scopes-section">
-                  <div className="cut-v2-sec-head">
+                <section className="cut-shell-sec" id="cut-scopes-section">
+                  <div className="cut-shell-sec-head">
                     <button
                       id="cut-scopes-toggle"
                       type="button"
-                      className="cut-v2-sec-title"
+                      className="cut-shell-sec-title"
                       onClick={() => toggleGroup('scopes')}
                     >
                       <span>Live Video Scopes</span>
                     </button>
-                    <div className="cut-v2-sec-actions">
+                    <div className="cut-shell-sec-actions">
                       <button
                         type="button"
-                        className="cut-v2-sec-chev"
+                        className="cut-shell-sec-chev"
                         aria-label="Toggle Video Scopes"
                         onClick={() => toggleGroup('scopes')}
                       >
@@ -1043,7 +1043,7 @@ export function VnInspectorPanel({
                     </div>
                   </div>
                   {openGroups.scopes && (
-                    <div className="cut-v2-sec-body">
+                    <div className="cut-shell-sec-body">
                       <div className="cut-scope-tabs" role="tablist" aria-label="Video Scope Mode">
                         {(
                           [
@@ -1078,20 +1078,20 @@ export function VnInspectorPanel({
                 </section>
 
                 {/* 3-Way Color Wheels (Lift / Gamma / Gain) */}
-                <section className="cut-v2-sec cut-v2-sec-last" id="cut-color-wheels-section">
-                  <div className="cut-v2-sec-head">
+                <section className="cut-shell-sec cut-shell-sec-last" id="cut-color-wheels-section">
+                  <div className="cut-shell-sec-head">
                     <button
                       id="cut-color-wheels-toggle"
                       type="button"
-                      className="cut-v2-sec-title"
+                      className="cut-shell-sec-title"
                       onClick={() => toggleGroup('wheels')}
                     >
                       <span>Color Wheels (Lift / Gamma / Gain)</span>
                     </button>
-                    <div className="cut-v2-sec-actions">
+                    <div className="cut-shell-sec-actions">
                       <button
                         type="button"
-                        className="cut-v2-sec-reset-txt"
+                        className="cut-shell-sec-reset-txt"
                         onClick={() =>
                           activeV1 &&
                           onPatchV1Color(activeV1.id, {
@@ -1105,7 +1105,7 @@ export function VnInspectorPanel({
                       </button>
                       <button
                         type="button"
-                        className="cut-v2-sec-chev"
+                        className="cut-shell-sec-chev"
                         aria-label="Toggle Color Wheels"
                         onClick={() => toggleGroup('wheels')}
                       >
@@ -1114,7 +1114,7 @@ export function VnInspectorPanel({
                     </div>
                   </div>
                   {openGroups.wheels && (
-                    <div className="cut-v2-sec-body cut-inspector-wheels-stack">
+                    <div className="cut-shell-sec-body cut-inspector-wheels-stack">
                       <ColorWheel
                         id="cut-inspector-wheel-lift"
                         label="Lift (Shadows)"
@@ -1142,8 +1142,8 @@ export function VnInspectorPanel({
 
           {/* ================= 2. UNIFIED FILTERS & LUTS TAB ================= */}
           {rightTab === 'filters' && (
-            <div id="cut-filters-panel" className="cut-v2-right-pane">
-              <div className="cut-v2-adjust-head">
+            <div id="cut-filters-panel" className="cut-shell-right-pane">
+              <div className="cut-shell-adjust-head">
                 <strong>Filters &amp; LUTs</strong>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                   <button
@@ -1158,7 +1158,7 @@ export function VnInspectorPanel({
                   <button
                     id="cut-load-cube-lut-btn"
                     type="button"
-                    className="cut-v2-reset-link"
+                    className="cut-shell-reset-link"
                     onClick={() => cubeInputRef.current?.click()}
                   >
                     <Upload size={10} style={{ marginRight: 3, verticalAlign: -1 }} />
@@ -1208,18 +1208,18 @@ export function VnInspectorPanel({
 
               {/* Intensity + Apply to All Controls */}
               <div className="cut-filter-controls-bar">
-                <label className="cut-v2-slider-row">
+                <label className="cut-shell-slider-row">
                   <span>Intensity</span>
                   <input
                     id="cut-filter-intensity-slider"
                     type="range"
-                    className="cut-v2-range cut-v2-range-accent"
+                    className="cut-shell-range cut-shell-range-accent"
                     min={0}
                     max={100}
                     value={Math.round(filterIntensity)}
                     onChange={(e) => handleFilterIntensityChange(Number(e.target.value))}
                   />
-                  <span className="cut-v2-num-box mono">{Math.round(filterIntensity)}%</span>
+                  <span className="cut-shell-num-box mono">{Math.round(filterIntensity)}%</span>
                 </label>
                 <label className="cut-apply-all-row">
                   <input
@@ -1232,11 +1232,11 @@ export function VnInspectorPanel({
                 </label>
               </div>
 
-              <div className="cut-v2-adjust-scroll">
+              <div className="cut-shell-adjust-scroll">
                 {filterCategory === 'custom-luts' && (
                   <button
                     type="button"
-                    className="cut-v2-cube-btn"
+                    className="cut-shell-cube-btn"
                     style={{ marginBottom: 8 }}
                     onClick={() => cubeInputRef.current?.click()}
                   >
@@ -1245,7 +1245,7 @@ export function VnInspectorPanel({
                   </button>
                 )}
 
-                <div className="cut-v2-filter-grid" role="listbox" aria-label="Unified Filters and LUTs">
+                <div className="cut-shell-filter-grid" role="listbox" aria-label="Unified Filters and LUTs">
                   {visibleFilters.map((item) => {
                     const css = filterCssMap[item.id];
                     const isActive =
@@ -1257,10 +1257,10 @@ export function VnInspectorPanel({
                           type="button"
                           role="option"
                           aria-selected={isActive}
-                          className={`cut-v2-filter-thumb ${isActive ? 'active' : ''}`}
+                          className={`cut-shell-filter-thumb ${isActive ? 'active' : ''}`}
                           onClick={() => applyUnifiedFilter(item)}
                         >
-                          <span className="cut-v2-filter-frame">
+                          <span className="cut-shell-filter-frame">
                             {filterThumbSrc ? (
                               <img
                                 src={filterThumbSrc}
@@ -1270,11 +1270,11 @@ export function VnInspectorPanel({
                                 style={{ filter: css?.filter }}
                               />
                             ) : (
-                              <span className="cut-v2-filter-fallback" />
+                              <span className="cut-shell-filter-fallback" />
                             )}
                             {css && css.tintOverlay !== 'transparent' && (
                               <span
-                                className="cut-v2-filter-tint"
+                                className="cut-shell-filter-tint"
                                 style={{ background: css.tintOverlay }}
                                 aria-hidden="true"
                               />
@@ -1285,7 +1285,7 @@ export function VnInspectorPanel({
                               </span>
                             )}
                           </span>
-                          <span className="cut-v2-filter-name">{item.label}</span>
+                          <span className="cut-shell-filter-name">{item.label}</span>
                         </button>
                         {item.isCustom && (
                           <button
@@ -1313,12 +1313,12 @@ export function VnInspectorPanel({
 
           {/* ================= 3. LIVE EFFECTS + CHROMA KEY TAB ================= */}
           {rightTab === 'effects' && (
-            <div id="cut-effects-panel" className="cut-v2-right-pane">
-              <div className="cut-v2-adjust-head">
+            <div id="cut-effects-panel" className="cut-shell-right-pane">
+              <div className="cut-shell-adjust-head">
                 <strong>Live Effects &amp; Keying</strong>
                 <button
                   type="button"
-                  className="cut-v2-reset-link"
+                  className="cut-shell-reset-link"
                   onClick={() => {
                     if (!activeV1) return;
                     onPatchV1(activeV1.id, { effects: [], maskShape: 'none', blendMode: 'normal' }, true);
@@ -1328,10 +1328,10 @@ export function VnInspectorPanel({
                   Clear
                 </button>
               </div>
-              <div className="cut-v2-adjust-scroll">
+              <div className="cut-shell-adjust-scroll">
                 {/* Live Frame Effects Thumbnail Grid */}
-                <div className="cut-v2-card-section">
-                  <div className="cut-v2-card-head">
+                <div className="cut-shell-card-section">
+                  <div className="cut-shell-card-head">
                     <span>Live Frame Effects</span>
                     <span className="mono" style={{ fontSize: '0.64rem', opacity: 0.7 }}>
                       {activeEffects.filter((e) => e.enabled).length} active
@@ -1378,8 +1378,8 @@ export function VnInspectorPanel({
 
                 {/* Active Effects Intensity & Speed Sliders */}
                 {activeEffects.filter((e) => e.enabled).length > 0 && (
-                  <div className="cut-v2-card-section" id="cut-active-effects-controls">
-                    <div className="cut-v2-card-head">
+                  <div className="cut-shell-card-section" id="cut-active-effects-controls">
+                    <div className="cut-shell-card-head">
                       <span>Effect Intensity &amp; Speed</span>
                     </div>
                     {activeEffects
@@ -1399,12 +1399,12 @@ export function VnInspectorPanel({
                               </button>
                             </div>
                             {onUpdateEffectIntensity && (
-                              <label className="cut-v2-slider-row">
+                              <label className="cut-shell-slider-row">
                                 <span>Intensity</span>
                                 <input
                                   id={`cut-effect-intensity-${fx.id}`}
                                   type="range"
-                                  className="cut-v2-range cut-v2-range-accent"
+                                  className="cut-shell-range cut-shell-range-accent"
                                   min={0}
                                   max={100}
                                   value={Math.round(fx.intensity)}
@@ -1412,16 +1412,16 @@ export function VnInspectorPanel({
                                     onUpdateEffectIntensity(fx.id, Number(e.target.value))
                                   }
                                 />
-                                <span className="cut-v2-num-box mono">{Math.round(fx.intensity)}%</span>
+                                <span className="cut-shell-num-box mono">{Math.round(fx.intensity)}%</span>
                               </label>
                             )}
                             {onUpdateEffectSpeed && (
-                              <label className="cut-v2-slider-row">
+                              <label className="cut-shell-slider-row">
                                 <span>Speed</span>
                                 <input
                                   id={`cut-effect-speed-${fx.id}`}
                                   type="range"
-                                  className="cut-v2-range"
+                                  className="cut-shell-range"
                                   min={0.25}
                                   max={3}
                                   step={0.05}
@@ -1430,7 +1430,7 @@ export function VnInspectorPanel({
                                     onUpdateEffectSpeed(fx.id, Number(e.target.value))
                                   }
                                 />
-                                <span className="cut-v2-num-box mono">{(fx.speed ?? 1).toFixed(2)}×</span>
+                                <span className="cut-shell-num-box mono">{(fx.speed ?? 1).toFixed(2)}×</span>
                               </label>
                             )}
                           </div>
@@ -1447,8 +1447,8 @@ export function VnInspectorPanel({
                     onPatchV1Color(activeV1.id, { chromaKey: { ...ck, ...p } });
                   };
                   return (
-                    <div className="cut-v2-card-section" id="cut-chroma-key-section">
-                      <div className="cut-v2-card-head">
+                    <div className="cut-shell-card-section" id="cut-chroma-key-section">
+                      <div className="cut-shell-card-head">
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                           <Pipette size={11} color="#22c55e" />
                           <span>Chroma Key (Green Screen)</span>
@@ -1486,56 +1486,56 @@ export function VnInspectorPanel({
                           Blue
                         </button>
                       </div>
-                      <label className="cut-v2-slider-row">
+                      <label className="cut-shell-slider-row">
                         <span>Similarity</span>
                         <input
                           id="cut-chroma-similarity"
                           type="range"
-                          className="cut-v2-range cut-v2-range-accent"
+                          className="cut-shell-range cut-shell-range-accent"
                           min={0}
                           max={100}
                           value={Math.round(ck.threshold)}
                           onChange={(e) => patchCk({ threshold: Number(e.target.value) })}
                         />
-                        <span className="cut-v2-num-box mono">{Math.round(ck.threshold)}</span>
+                        <span className="cut-shell-num-box mono">{Math.round(ck.threshold)}</span>
                       </label>
-                      <label className="cut-v2-slider-row">
+                      <label className="cut-shell-slider-row">
                         <span>Smoothness</span>
                         <input
                           id="cut-chroma-smoothness"
                           type="range"
-                          className="cut-v2-range"
+                          className="cut-shell-range"
                           min={0}
                           max={100}
                           value={Math.round(ck.feather)}
                           onChange={(e) => patchCk({ feather: Number(e.target.value) })}
                         />
-                        <span className="cut-v2-num-box mono">{Math.round(ck.feather)}</span>
+                        <span className="cut-shell-num-box mono">{Math.round(ck.feather)}</span>
                       </label>
-                      <label className="cut-v2-slider-row">
+                      <label className="cut-shell-slider-row">
                         <span>Spill</span>
                         <input
                           id="cut-chroma-spill"
                           type="range"
-                          className="cut-v2-range"
+                          className="cut-shell-range"
                           min={0}
                           max={100}
                           value={Math.round(ck.spill ?? 25)}
                           onChange={(e) => patchCk({ spill: Number(e.target.value) })}
                         />
-                        <span className="cut-v2-num-box mono">{Math.round(ck.spill ?? 25)}</span>
+                        <span className="cut-shell-num-box mono">{Math.round(ck.spill ?? 25)}</span>
                       </label>
                     </div>
                   );
                 })()}
 
-                <div className="cut-v2-card-section" id="cut-blend-mode-section">
-                  <div className="cut-v2-card-head">
+                <div className="cut-shell-card-section" id="cut-blend-mode-section">
+                  <div className="cut-shell-card-head">
                     <span>Blend Mode</span>
                     {(activeV1?.blendMode ?? 'normal') !== 'normal' && (
                       <button
                         type="button"
-                        className="cut-v2-reset-link"
+                        className="cut-shell-reset-link"
                         onClick={() => activeV1 && onPatchV1(activeV1.id, { blendMode: 'normal' }, true)}
                       >
                         Reset
@@ -1544,7 +1544,7 @@ export function VnInspectorPanel({
                   </div>
                   <select
                     id="cut-blend-mode-select"
-                    className="cut-v2-modern-select"
+                    className="cut-shell-modern-select"
                     aria-label="Clip Blend Mode"
                     disabled={!activeV1}
                     value={activeV1?.blendMode ?? 'normal'}
@@ -1564,11 +1564,11 @@ export function VnInspectorPanel({
                   </select>
                 </div>
 
-                <div className="cut-v2-card-section">
-                  <div className="cut-v2-card-head">
+                <div className="cut-shell-card-section">
+                  <div className="cut-shell-card-head">
                     <span>Mask Shape</span>
                   </div>
-                  <div className="cut-v2-pill-row">
+                  <div className="cut-shell-pill-row">
                     {MASK_OPTIONS.map((m) => (
                       <button
                         key={m.id}
@@ -1587,11 +1587,11 @@ export function VnInspectorPanel({
 
           {/* ================= 4. CAPTIONS & SUBTITLES TAB ================= */}
           {rightTab === 'captions' && (
-            <div id="cut-captions-panel" className="cut-v2-right-pane">
-              <div className="cut-v2-adjust-head">
+            <div id="cut-captions-panel" className="cut-shell-right-pane">
+              <div className="cut-shell-adjust-head">
                 <strong>Captions &amp; Subtitles (.SRT)</strong>
               </div>
-              <div className="cut-v2-adjust-scroll">
+              <div className="cut-shell-adjust-scroll">
                 <CaptionsPanel
                   cues={captionCues}
                   style={captionStyle}
@@ -1616,12 +1616,12 @@ export function VnInspectorPanel({
 
           {/* ================= 5. SPEED RAMP, REVERSE & FREEZE FRAME TAB ================= */}
           {rightTab === 'speed' && (
-            <div id="cut-speed-panel" className="cut-v2-right-pane">
-              <div className="cut-v2-adjust-head">
+            <div id="cut-speed-panel" className="cut-shell-right-pane">
+              <div className="cut-shell-adjust-head">
                 <strong>Speed, Ramp &amp; Freeze</strong>
                 <button
                   type="button"
-                  className="cut-v2-reset-link"
+                  className="cut-shell-reset-link"
                   onClick={() =>
                     activeV1 &&
                     onPatchV1(
@@ -1639,17 +1639,17 @@ export function VnInspectorPanel({
                   Reset
                 </button>
               </div>
-              <div className="cut-v2-adjust-scroll">
-                <div className="cut-v2-card-section">
-                  <div className="cut-v2-card-head">
+              <div className="cut-shell-adjust-scroll">
+                <div className="cut-shell-card-section">
+                  <div className="cut-shell-card-head">
                     <span>Clip Speed &amp; Actions</span>
                   </div>
-                  <label className="cut-v2-slider-row">
+                  <label className="cut-shell-slider-row">
                     <span>Rate</span>
                     <input
                       id="cut-speed-rate-slider"
                       type="range"
-                      className="cut-v2-range cut-v2-range-accent"
+                      className="cut-shell-range cut-shell-range-accent"
                       min={0.25}
                       max={4}
                       step={0.05}
@@ -1659,9 +1659,9 @@ export function VnInspectorPanel({
                         activeV1 && onPatchV1(activeV1.id, { speed: Number(e.target.value) })
                       }
                     />
-                    <span className="cut-v2-num-box mono">{(activeV1?.speed ?? 1).toFixed(2)}×</span>
+                    <span className="cut-shell-num-box mono">{(activeV1?.speed ?? 1).toFixed(2)}×</span>
                   </label>
-                  <div className="cut-v2-pill-row" style={{ marginBottom: 8 }}>
+                  <div className="cut-shell-pill-row" style={{ marginBottom: 8 }}>
                     {[0.25, 0.5, 1, 1.5, 2, 4].map((r) => (
                       <button
                         key={r}
@@ -1678,7 +1678,7 @@ export function VnInspectorPanel({
                     <button
                       id="cut-speed-reverse-btn"
                       type="button"
-                      className={`cut-v2-action-btn ${activeV1?.reverse ? 'active' : ''}`}
+                      className={`cut-shell-action-btn ${activeV1?.reverse ? 'active' : ''}`}
                       disabled={!activeV1}
                       onClick={() => {
                         if (!activeV1) return;
@@ -1696,7 +1696,7 @@ export function VnInspectorPanel({
                       <button
                         id="cut-speed-freeze-btn"
                         type="button"
-                        className="cut-v2-action-btn"
+                        className="cut-shell-action-btn"
                         disabled={!activeV1}
                         onClick={onFreezeFrame}
                       >
@@ -1707,11 +1707,11 @@ export function VnInspectorPanel({
                   </div>
                 </div>
 
-                <div className="cut-v2-card-section">
-                  <div className="cut-v2-card-head">
+                <div className="cut-shell-card-section">
+                  <div className="cut-shell-card-head">
                     <span>Speed Ramp Presets</span>
                   </div>
-                  <div className="cut-v2-ramp-grid" role="radiogroup" aria-label="Speed ramp presets">
+                  <div className="cut-shell-ramp-grid" role="radiogroup" aria-label="Speed ramp presets">
                     {RAMP_PRESET_IDS.map((id) => {
                       const meta = SPEED_RAMP_PRESETS[id];
                       const active = (activeV1?.speedRampPreset ?? 'constant') === id;
@@ -1729,7 +1729,7 @@ export function VnInspectorPanel({
                           type="button"
                           role="radio"
                           aria-checked={active}
-                          className={`cut-v2-ramp-card ${active ? 'active' : ''}`}
+                          className={`cut-shell-ramp-card ${active ? 'active' : ''}`}
                           title={meta.desc}
                           onClick={() => {
                             if (!activeV1) return;
@@ -1744,7 +1744,7 @@ export function VnInspectorPanel({
                             onStatus(`Applied ${meta.label} speed ramp.`);
                           }}
                         >
-                          <svg viewBox="0 0 80 36" className="cut-v2-ramp-svg" aria-hidden="true">
+                          <svg viewBox="0 0 80 36" className="cut-shell-ramp-svg" aria-hidden="true">
                             <polyline
                               points={polyline}
                               fill="none"
@@ -1766,12 +1766,12 @@ export function VnInspectorPanel({
 
           {/* ================= 6. AUDIO & VIDEO FADE CONTROLS TAB ================= */}
           {rightTab === 'fade' && (
-            <div id="cut-fade-panel" className="cut-v2-right-pane">
-              <div className="cut-v2-adjust-head">
+            <div id="cut-fade-panel" className="cut-shell-right-pane">
+              <div className="cut-shell-adjust-head">
                 <strong>Audio &amp; Video Fade</strong>
                 <button
                   type="button"
-                  className="cut-v2-reset-link"
+                  className="cut-shell-reset-link"
                   onClick={() => {
                     if (selectedAudio) {
                       onPatchAudio(selectedAudio.track, selectedAudio.clip.id, { fadeIn: 0, fadeOut: 0 });
@@ -1786,7 +1786,7 @@ export function VnInspectorPanel({
                   Reset
                 </button>
               </div>
-              <div className="cut-v2-adjust-scroll">
+              <div className="cut-shell-adjust-scroll">
                 {(() => {
                   const targetLabel = selectedAudio
                     ? `${selectedAudio.track} · ${selectedAudio.clip.name}`
@@ -1825,11 +1825,11 @@ export function VnInspectorPanel({
                   };
 
                   return (
-                    <div className="cut-v2-card-section">
-                      <div className="cut-v2-card-head">
+                    <div className="cut-shell-card-section">
+                      <div className="cut-shell-card-head">
                         <span>{targetLabel}</span>
                       </div>
-                      <label className="cut-v2-slider-row">
+                      <label className="cut-shell-slider-row">
                         <span>Fade In</span>
                         <input
                           id="cut-fade-in-slider"
@@ -1843,7 +1843,7 @@ export function VnInspectorPanel({
                         />
                         <span className="mono">{fadeInVal.toFixed(1)}s</span>
                       </label>
-                      <label className="cut-v2-slider-row">
+                      <label className="cut-shell-slider-row">
                         <span>Fade Out</span>
                         <input
                           id="cut-fade-out-slider"
@@ -1869,7 +1869,7 @@ export function VnInspectorPanel({
       {/* Far-Right Vertical Icon Rail — Strictly 6 Items */}
       <nav
         id="cut-right-rail"
-        className="vn-inspector-rail cut-v2-right-rail"
+        className="vn-inspector-rail cut-shell-right-rail"
         aria-label="Right Tool Rail"
       >
         {RIGHT_RAIL_ITEMS.map(({ id, label, Icon }) => {
@@ -1879,7 +1879,7 @@ export function VnInspectorPanel({
               key={id}
               id={`cut-right-rail-${id}`}
               type="button"
-              className={`vn-rail-btn cut-v2-right-rail-btn ${isActive ? 'active' : ''}`}
+              className={`vn-rail-btn cut-shell-right-rail-btn ${isActive ? 'active' : ''}`}
               aria-pressed={isActive}
               title={label}
               onClick={() => {

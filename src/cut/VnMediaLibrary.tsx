@@ -297,7 +297,7 @@ export function VnMediaLibrary({
   return (
     <aside
       id="cut-media-panel"
-      className="vn-library-panel nle-media-browser cut-v2-left-panel"
+      className="vn-library-panel nle-media-browser cut-shell-left-panel"
       style={{ width }}
       aria-label="Media and Asset Browser"
     >
@@ -305,15 +305,15 @@ export function VnMediaLibrary({
           1. MEDIA / TEMPLATE TAB — Reference Library | Media Pill Switcher + Search + Grid
           ==================================================================== */}
       {(activeTab === 'media' || activeTab === 'templates') && (
-        <div className="cut-v2-lib-body" id="edit-media-pool-section">
+        <div className="cut-shell-lib-body" id="edit-media-pool-section">
           {/* Segmented Pill Switcher: Library | Media */}
-          <div className="cut-v2-pill-switcher" role="tablist" aria-label="Library or My Media">
+          <div className="cut-shell-pill-switcher" role="tablist" aria-label="Library or My Media">
             <button
               id="cut-lib-pill-library"
               type="button"
               role="tab"
               aria-selected={mediaPill === 'library'}
-              className={`cut-v2-pill-tab ${mediaPill === 'library' ? 'active' : ''}`}
+              className={`cut-shell-pill-tab ${mediaPill === 'library' ? 'active' : ''}`}
               onClick={() => setMediaPill('library')}
             >
               Library
@@ -323,7 +323,7 @@ export function VnMediaLibrary({
               type="button"
               role="tab"
               aria-selected={mediaPill === 'media'}
-              className={`cut-v2-pill-tab ${mediaPill === 'media' ? 'active' : ''}`}
+              className={`cut-shell-pill-tab ${mediaPill === 'media' ? 'active' : ''}`}
               onClick={() => setMediaPill('media')}
             >
               Media
@@ -331,7 +331,7 @@ export function VnMediaLibrary({
           </div>
 
           {/* Clean Full-Width Search Bar */}
-          <div className="cut-v2-search-box">
+          <div className="cut-shell-search-box">
             <Search size={13} />
             <input
               id="cut-media-search-input"
@@ -350,18 +350,18 @@ export function VnMediaLibrary({
           </div>
 
           {/* Scrollable Content */}
-          <div className="cut-v2-lib-scroll">
+          <div className="cut-shell-lib-scroll">
             {mediaPill === 'library' ? (
               <>
                 {featuredClips.length > 0 && (
-                  <div className="cut-v2-thumb-grid-2">
+                  <div className="cut-shell-thumb-grid-2">
                     {featuredClips.map((clip) => {
                       const isBusy = loadingStockId === clip.id;
                       return (
                         <div
                           key={clip.id}
                           id={`cut-stock4k-${clip.id}`}
-                          className={`cut-v2-square-card ${isBusy ? 'busy' : ''}`}
+                          className={`cut-shell-square-card ${isBusy ? 'busy' : ''}`}
                           draggable
                           onDragStart={(e) =>
                             e.dataTransfer.setData('text/gleedwave-stock4k-id', clip.id)
@@ -383,11 +383,11 @@ export function VnMediaLibrary({
                               <Loader2 size={14} className="spin" color="#ffffff" />
                             </div>
                           )}
-                          <span className="cut-v2-card-badge">{stock4kBadge(clip)}</span>
-                          <span className="cut-v2-card-dur mono">
+                          <span className="cut-shell-card-badge">{stock4kBadge(clip)}</span>
+                          <span className="cut-shell-card-dur mono">
                             {fmtBadgeDuration(clip.duration)}
                           </span>
-                          <span className="cut-v2-card-title">{clip.title}</span>
+                          <span className="cut-shell-card-title">{clip.title}</span>
                         </div>
                       );
                     })}
@@ -395,13 +395,13 @@ export function VnMediaLibrary({
                 )}
 
                 {landscapeClips.length > 0 && (
-                  <div className="cut-v2-lib-section">
-                    <div className="cut-v2-lib-section-head">
+                  <div className="cut-shell-lib-section">
+                    <div className="cut-shell-lib-section-head">
                       <span>Landscape Video</span>
-                      <div className="cut-v2-lib-quick-links">
+                      <div className="cut-shell-lib-quick-links">
                         <button
                           type="button"
-                          className="cut-v2-lib-chip"
+                          className="cut-shell-lib-chip"
                           onClick={() => onChangeTab('audio')}
                           title="Browse Audio & SFX"
                         >
@@ -410,7 +410,7 @@ export function VnMediaLibrary({
                         {onOpenStockPhotos && (
                           <button
                             type="button"
-                            className="cut-v2-lib-chip"
+                            className="cut-shell-lib-chip"
                             onClick={() => onChangeTab('photos')}
                             title="Browse Stock Photos"
                           >
@@ -419,14 +419,14 @@ export function VnMediaLibrary({
                         )}
                       </div>
                     </div>
-                    <div className="cut-v2-landscape-list">
+                    <div className="cut-shell-landscape-list">
                       {landscapeClips.map((clip) => {
                         const isBusy = loadingStockId === clip.id;
                         return (
                           <div
                             key={clip.id}
                             id={`cut-stock4k-${clip.id}`}
-                            className={`cut-v2-landscape-card ${isBusy ? 'busy' : ''}`}
+                            className={`cut-shell-landscape-card ${isBusy ? 'busy' : ''}`}
                             draggable
                             onDragStart={(e) =>
                               e.dataTransfer.setData('text/gleedwave-stock4k-id', clip.id)
@@ -448,11 +448,11 @@ export function VnMediaLibrary({
                                 <Loader2 size={15} className="spin" color="#ffffff" />
                               </div>
                             )}
-                            <span className="cut-v2-card-badge">{stock4kBadge(clip)}</span>
-                            <span className="cut-v2-card-dur mono">
+                            <span className="cut-shell-card-badge">{stock4kBadge(clip)}</span>
+                            <span className="cut-shell-card-dur mono">
                               {fmtBadgeDuration(clip.duration)}
                             </span>
-                            <span className="cut-v2-landscape-label">{clip.title}</span>
+                            <span className="cut-shell-landscape-label">{clip.title}</span>
                           </div>
                         );
                       })}
@@ -469,11 +469,11 @@ export function VnMediaLibrary({
               </>
             ) : (
               <>
-                <div className="cut-v2-media-actions">
+                <div className="cut-shell-media-actions">
                   <button
                     id="cut-import-btn"
                     type="button"
-                    className="cut-v2-import-primary"
+                    className="cut-shell-import-primary"
                     onClick={onTriggerImport}
                     disabled={importingMedia}
                     title="Import local video, audio, or still images"
@@ -484,7 +484,7 @@ export function VnMediaLibrary({
                   <button
                     id="cut-record-btn"
                     type="button"
-                    className="cut-v2-import-secondary"
+                    className="cut-shell-import-secondary"
                     onClick={onOpenRecorder}
                     title="Record Screen or Webcam"
                   >
@@ -494,11 +494,11 @@ export function VnMediaLibrary({
                 </div>
 
                 {filteredUserAssets.length > 0 ? (
-                  <div className="cut-v2-thumb-grid-2">
+                  <div className="cut-shell-thumb-grid-2">
                     {filteredUserAssets.map((asset) => (
                       <div
                         key={asset.id}
-                        className="cut-v2-square-card"
+                        className="cut-shell-square-card"
                         draggable
                         onDragStart={(e) =>
                           e.dataTransfer.setData('text/gleedwave-asset-id', asset.id)
@@ -527,10 +527,10 @@ export function VnMediaLibrary({
                         ) : (
                           <Film size={18} color="#64748b" />
                         )}
-                        <span className="cut-v2-card-dur mono">
+                        <span className="cut-shell-card-dur mono">
                           {fmtBadgeDuration(asset.duration)}
                         </span>
-                        <span className="cut-v2-card-title">{asset.name}</span>
+                        <span className="cut-shell-card-title">{asset.name}</span>
                       </div>
                     ))}
                   </div>

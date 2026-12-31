@@ -459,6 +459,13 @@ export default function CutPage() {
     };
   }, []);
 
+  useEffect(() => {
+    document.title = 'Gleedwave Cut';
+  }, []);
+
+  const [masterGainDb, setMasterGainDb] = useState(0);
+  const [masterMuted, setMasterMuted] = useState(false);
+
   const [handoffMenuOpen, setHandoffMenuOpen] = useState(false);
   const [suiteRailExpanded, setSuiteRailExpanded] = useState(false);
   const [proxyMode, setProxyMode] = useState(false);
@@ -1431,9 +1438,12 @@ export default function CutPage() {
     scopeRedrawTick,
   ]);
 
-  // Fairlight Peak Meter polling loop (active when Fairlight Audio Mixer modal is open)
+  // Live Peak Meter polling loop (active during playback or when Fairlight Audio Mixer is open)
   useEffect(() => {
-    if (!audioMixerOpen) return;
+    if (!audioMixerOpen && shuttleRate === 0) {
+      setMeterLevels({ V1: 0, A1: 0, A2: 0, MASTER: 0 });
+      return;
+    }
     const dataArr = new Uint8Array(128);
     const interval = window.setInterval(() => {
       const readAnalyser = (track: 'A1' | 'A2'): number => {
@@ -4902,7 +4912,7 @@ export default function CutPage() {
   };
 
   const renderRail = () => (
-    <nav className="cut-v2-left-rail" aria-label="Cut Tool Rail" id="cut-left-rail">
+    <nav className="cut-shell-left-rail" aria-label="Cut Tool Rail" id="cut-left-rail">
       {(
         [
           { id: 'media', label: 'Media', Icon: Film },
@@ -4924,7 +4934,7 @@ export default function CutPage() {
             key={id}
             id={`cut-rail-${id}`}
             type="button"
-            className={`cut-v2-rail-btn ${active ? 'active' : ''}`}
+            className={`cut-shell-rail-btn ${active ? 'active' : ''}`}
             title={label}
             aria-pressed={active}
             onClick={() => handleRailTool(id)}
@@ -4934,11 +4944,11 @@ export default function CutPage() {
           </button>
         );
       })}
-      <div className="cut-v2-rail-bottom">
+      <div className="cut-shell-rail-bottom">
         <button
           id="cut-user-avatar-btn"
           type="button"
-          className="cut-v2-rail-avatar"
+          className="cut-shell-rail-avatar"
           title="Gleedwave Studio Creator — Back to Studio Home"
           aria-label="User profile"
           onClick={() => navigate('/')}
@@ -4958,7 +4968,7 @@ export default function CutPage() {
 
   return (
     <div
-      className={`workspace-page cut-pro-shell cut-v2-obsidian cut-standalone-shell ${darkMode ? 'cut-dark' : 'cut-light'}`}
+      className={`workspace-page cut-pro-shell cut-shell-obsidian cut-standalone-shell ${darkMode ? 'cut-dark' : 'cut-light'}`}
       data-cut-engine="native"
     >
       {/* Hidden file input (supports video, audio, images & SVG overlays), Project Open input & A1/A2 audio engines */}
@@ -5037,6 +5047,16 @@ export default function CutPage() {
           a2Clips={a2Clips}
           t1Clips={t1Clips}
           o1Clips={o1Clips}
+          markers={markers}
+          extraTracks={extraTracks}
+          trackOrder={trackOrder}
+          trackHeights={trackHeights}
+          lockedTracks={lockedTracks}
+          hiddenTracks={hiddenTracks}
+          magneticRipple={magneticRipple}
+          linkToggleState={linkToggleState}
+          masterGainDb={masterGainDb}
+          masterMuted={masterMuted}
           activeV1Clip={activeV1Clip}
           activeV1Asset={activeV1Asset}
           gradingTargetV1={gradingTargetV1}
@@ -5056,9 +5076,58 @@ export default function CutPage() {
           meterLevels={meterLevels}
           onSelectTool={setTimelineTool}
           onToggleSnap={() => patchPersisted({ snapEnabled: !snapEnabled })}
+          onToggleMagneticRipple={() => {
+            const next = !magneticRipple;
+            patchPersisted({ magneticRipple: next });
+            showCutToast(
+              next
+                ? 'Ripple Mode ON — edits & deletes close gaps automatically.'
+                : 'Ripple Mode OFF.',
+            );
+          }}
           onSetZoom={(nextZoom) => patchPersisted({ zoom: nextZoom })}
+          onFitZoom={handleFitZoom}
           onToggleV2Visible={() => patchPersisted({ v2Visible: !v2Visible })}
           onUpdateChannel={updateChannel}
+          onChangeMasterGain={setMasterGainDb}
+          onToggleMasterMute={() => setMasterMuted((m) => !m)}
+          onAddTrack={handleAddTrack}
+          onRemoveTrack={handleRemoveTrack}
+          onReorderTracks={(nextOrder) => patchPersisted({ trackOrder: nextOrder })}
+          onSetTrackRowHeight={(track, px) =>
+            patchPersisted({
+              trackHeights: { ...trackHeights, [track]: px },
+              ...(track === 'V1' ? { trackHeight: px } : {}),
+            })
+          }
+          onApplyTrackHeightPreset={(preset: TrackHeightPreset) =>
+            patchPersisted({
+              trackHeights: {
+                ...TRACK_HEIGHT_PRESETS[preset],
+                ...Object.fromEntries(
+                  extraTracks.map((x) => [
+                    x.id,
+                    TRACK_HEIGHT_PRESETS[preset][
+                      x.kind === 'video'
+                        ? 'V2'
+                        : x.kind === 'text'
+                          ? 'T1'
+                          : x.kind === 'overlay'
+                            ? 'O1'
+                            : x.kind === 'audio'
+                              ? 'A1'
+                              : 'A2'
+                    ],
+                  ]),
+                ),
+              },
+              trackHeight: TRACK_HEIGHT_PRESETS[preset].V1,
+            })
+          }
+          onToggleLockTrack={handleToggleTrackLock}
+          onToggleExtraTrackHidden={(id) =>
+            patchPersisted({ hiddenTracks: { ...hiddenTracks, [id]: !hiddenTracks[id] } })
+          }
           onSetPlayhead={(t) => {
             setShuttleRate(0);
             setPlayhead(t);
@@ -5078,6 +5147,9 @@ export default function CutPage() {
           }}
           onSplitAtTime={handleSplitAtTime}
           onDeleteSelected={() => handleDeleteSelected(false)}
+          onDuplicateSelected={handleDuplicateSelected}
+          onToggleLinkSelected={handleToggleLinkSelected}
+          onAddMarker={handleAddMarker}
           onAddQuickText={() => handleAddTitlePreset(TITLE_PRESETS[0].clip)}
           onAddOverlayPreset={handleAddOverlayPreset}
           onOpenAudioMixer={() => setAudioMixerOpen(true)}
@@ -5234,27 +5306,27 @@ export default function CutPage() {
       ) : (
         <>
       {/* 1. Clean 52px Obsidian Top Header Bar: Left (CUT logo + wordmark) | Center (Project Title) | Right (16:9 Aspect, Share, Export Video) */}
-      <header className="vn-top-bar resolve-pro-bar minimal-bar cut-v2-header" aria-label="Project Header">
+      <header className="vn-top-bar resolve-pro-bar minimal-bar cut-shell-header" aria-label="Project Header">
         {/* LEFT: Studio CUT Logo Mark + Brand Wordmark + Project Menu */}
-        <div className="cut-v2-header-left">
-          <div className="cut-v2-menu-anchor">
+        <div className="cut-shell-header-left">
+          <div className="cut-shell-menu-anchor">
             <button
               id="cut-logo-dropdown-btn"
               type="button"
-              className={`cut-v2-brand-btn ${cutMenuOpen ? 'active' : ''}`}
+              className={`cut-shell-brand-btn ${cutMenuOpen ? 'active' : ''}`}
               aria-expanded={cutMenuOpen}
               aria-haspopup="menu"
               onClick={() => setCutMenuOpen((v) => !v)}
             >
-              <span className="cut-v2-brand-mark" aria-hidden="true">
+              <span className="cut-shell-brand-mark" aria-hidden="true">
                 <GleedwaveEmblem size={18} />
               </span>
-              <strong className="cut-v2-brand-wordmark">STUDIO CUT</strong>
+              <strong className="cut-shell-brand-wordmark">STUDIO CUT</strong>
             </button>
             {cutMenuOpen && (
               <div
                 id="cut-logo-dropdown-menu"
-                className="cut-v2-dropdown-menu"
+                className="cut-shell-dropdown-menu"
                 role="menu"
                 onMouseLeave={() => setCutMenuOpen(false)}
               >
@@ -5262,7 +5334,7 @@ export default function CutPage() {
                   id="vn-back-home-btn"
                   type="button"
                   role="menuitem"
-                  className="cut-v2-dropdown-item"
+                  className="cut-shell-dropdown-item"
                   onClick={() => {
                     setCutMenuOpen(false);
                     navigate('/');
@@ -5275,7 +5347,7 @@ export default function CutPage() {
                   id="cut-new-project-btn"
                   type="button"
                   role="menuitem"
-                  className="cut-v2-dropdown-item"
+                  className="cut-shell-dropdown-item"
                   onClick={handleNewProject}
                 >
                   <FilePlus2 size={14} />
@@ -5285,7 +5357,7 @@ export default function CutPage() {
                   id="cut-save-project-btn"
                   type="button"
                   role="menuitem"
-                  className="cut-v2-dropdown-item"
+                  className="cut-shell-dropdown-item"
                   onClick={() => void handleSaveProject()}
                 >
                   <Save size={14} />
@@ -5295,7 +5367,7 @@ export default function CutPage() {
                   id="cut-open-project-btn"
                   type="button"
                   role="menuitem"
-                  className="cut-v2-dropdown-item"
+                  className="cut-shell-dropdown-item"
                   onClick={() => {
                     setCutMenuOpen(false);
                     projectFileInputRef.current?.click();
@@ -5309,7 +5381,7 @@ export default function CutPage() {
                   id="cut-proxy-toggle-btn"
                   type="button"
                   role="menuitem"
-                  className="cut-v2-dropdown-item"
+                  className="cut-shell-dropdown-item"
                   onClick={() => {
                     setCutMenuOpen(false);
                     setProxyMode((v) => {
@@ -5330,7 +5402,7 @@ export default function CutPage() {
                   id="cut-auto-reframe-btn"
                   type="button"
                   role="menuitem"
-                  className="cut-v2-dropdown-item"
+                  className="cut-shell-dropdown-item"
                   onClick={() => {
                     setCutMenuOpen(false);
                     const next = !autoReframe;
@@ -5357,7 +5429,7 @@ export default function CutPage() {
                   id="cut-audio-mixer-btn"
                   type="button"
                   role="menuitem"
-                  className="cut-v2-dropdown-item"
+                  className="cut-shell-dropdown-item"
                   onClick={() => {
                     setCutMenuOpen(false);
                     setAudioMixerOpen(true);
@@ -5370,7 +5442,7 @@ export default function CutPage() {
                   id="cut-shortcuts-btn"
                   type="button"
                   role="menuitem"
-                  className="cut-v2-dropdown-item"
+                  className="cut-shell-dropdown-item"
                   onClick={() => {
                     setCutMenuOpen(false);
                     setShowShortcutsModal(true);
@@ -5385,23 +5457,23 @@ export default function CutPage() {
         </div>
 
         {/* CENTER: Editable Project Title Dropdown */}
-        <div className="cut-v2-header-center">
-          <div className="cut-v2-title-wrap">
+        <div className="cut-shell-header-center">
+          <div className="cut-shell-title-wrap">
             <input
               id="cut-project-name-input"
               type="text"
-              className="vn-title-input compact cut-v2-title-input"
+              className="vn-title-input compact cut-shell-title-input"
               value={projectName}
               onChange={(e) => setProjectName(e.target.value)}
               aria-label="Project Title"
               placeholder="Sales Campaign Video"
             />
-            <ChevronDown size={13} className="cut-v2-title-chev" />
+            <ChevronDown size={13} className="cut-shell-title-chev" />
           </div>
         </div>
 
         {/* RIGHT: Try new editor | 16:9 Aspect Selector | Outlined Share | Solid Purple Export Video */}
-        <div className="cut-v2-header-right">
+        <div className="cut-shell-header-right">
           <Link
             to="/cut"
             title="Switch to the new Gleedwave Cut editor"
@@ -5423,7 +5495,7 @@ export default function CutPage() {
           </Link>
           <select
             id="cut-aspect-ratio-select"
-            className="cut-v2-aspect-select"
+            className="cut-shell-aspect-select"
             value={aspectRatio}
             onChange={(e) => handleChangeAspectRatio(e.target.value as AspectRatioPreset)}
             aria-label="Aspect Ratio"
@@ -5440,7 +5512,7 @@ export default function CutPage() {
             <button
               id="cut-handoff-menu-btn"
               type="button"
-              className={`cut-v2-share-btn ${handoffMenuOpen ? 'active' : ''}`}
+              className={`cut-shell-share-btn ${handoffMenuOpen ? 'active' : ''}`}
               title="Share or handoff frame to Photo, Design, or Drive"
               aria-expanded={handoffMenuOpen}
               onClick={() => setHandoffMenuOpen((v) => !v)}
@@ -5506,7 +5578,7 @@ export default function CutPage() {
           <button
             id="cut-export-btn"
             type="button"
-            className={`cut-v2-export-pill ${exportModalOpen ? 'active' : ''}`}
+            className={`cut-shell-export-pill ${exportModalOpen ? 'active' : ''}`}
             onClick={() => setExportModalOpen(true)}
             title={`Export Video (720p, 1080p, 4K · MP4 / WebM) · ${webCodecsCaps?.label ?? 'WebCodecs + FFmpeg'}`}
           >
@@ -5648,15 +5720,15 @@ export default function CutPage() {
               </>
             )}
 
-            <div className="cut-v2-center-column">
-              <div className="cut-v2-center-stage">
+            <div className="cut-shell-center-column">
+              <div className="cut-shell-center-stage">
                 {renderProgramViewer({ allowSourceToggle: false, hideTransport: true })}
-                <div className="cut-v2-stage-transport-wrap">
-                  <div className="cut-v2-stage-transport" aria-label="Playback Controls">
+                <div className="cut-shell-stage-transport-wrap">
+                  <div className="cut-shell-stage-transport" aria-label="Playback Controls">
                     <button
                       id="cut-prev-cut-btn"
                       type="button"
-                      className="cut-v2-transport-btn"
+                      className="cut-shell-transport-btn"
                       title="Previous Cut / Rewind (↑)"
                       aria-label="Previous cut or rewind"
                       onClick={handlePrevCut}
@@ -5666,7 +5738,7 @@ export default function CutPage() {
                     <button
                       id="cut-skip-back-5s-btn"
                       type="button"
-                      className="cut-v2-transport-btn cut-v2-skip5-btn"
+                      className="cut-shell-transport-btn cut-shell-skip5-btn"
                       title="Back 5 seconds"
                       aria-label="Rewind 5 seconds"
                       onClick={() => {
@@ -5675,12 +5747,12 @@ export default function CutPage() {
                       }}
                     >
                       <RotateCcw size={14} />
-                      <span className="cut-v2-skip5-num">5</span>
+                      <span className="cut-shell-skip5-num">5</span>
                     </button>
                     <button
                       id="cut-stage-play-btn"
                       type="button"
-                      className={`cut-v2-transport-play ${shuttleRate !== 0 ? 'playing' : ''}`}
+                      className={`cut-shell-transport-play ${shuttleRate !== 0 ? 'playing' : ''}`}
                       title={shuttleRate !== 0 ? 'Pause (Space)' : 'Play (Space)'}
                       aria-label={shuttleRate !== 0 ? 'Pause' : 'Play'}
                       onClick={handleTogglePlay}
@@ -5694,7 +5766,7 @@ export default function CutPage() {
                     <button
                       id="cut-skip-fwd-5s-btn"
                       type="button"
-                      className="cut-v2-transport-btn cut-v2-skip5-btn"
+                      className="cut-shell-transport-btn cut-shell-skip5-btn"
                       title="Forward 5 seconds"
                       aria-label="Forward 5 seconds"
                       onClick={() => {
@@ -5703,12 +5775,12 @@ export default function CutPage() {
                       }}
                     >
                       <RotateCw size={14} />
-                      <span className="cut-v2-skip5-num">5</span>
+                      <span className="cut-shell-skip5-num">5</span>
                     </button>
                     <button
                       id="cut-next-cut-btn"
                       type="button"
-                      className="cut-v2-transport-btn"
+                      className="cut-shell-transport-btn"
                       title="Next Cut / Forward (↓)"
                       aria-label="Next cut or forward"
                       onClick={handleNextCut}

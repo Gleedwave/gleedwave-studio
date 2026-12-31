@@ -128,7 +128,7 @@ export function ExportVideoModal({
   return (
     <div
       id="cut-export-modal"
-      className="cut-modal-backdrop cut-v2-export-backdrop"
+      className="cut-modal-backdrop cut-shell-export-backdrop"
       role="dialog"
       aria-modal="true"
       aria-label="Export Video"
@@ -136,10 +136,10 @@ export function ExportVideoModal({
         if (!isBusy) onClose();
       }}
     >
-      <div className="cut-v2-export-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="cut-v2-export-head">
-          <div className="cut-v2-export-title">
-            <span className="cut-v2-export-icon">
+      <div className="cut-shell-export-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="cut-shell-export-head">
+          <div className="cut-shell-export-title">
+            <span className="cut-shell-export-icon">
               <Rocket size={15} />
             </span>
             <div>
@@ -164,9 +164,9 @@ export function ExportVideoModal({
           </button>
         </div>
 
-        <div className="cut-v2-export-body">
+        <div className="cut-shell-export-body">
           {/* Summary strip */}
-          <div className="cut-v2-export-summary">
+          <div className="cut-shell-export-summary">
             <span>
               <Film size={12} /> {dims.width}×{dims.height} · {aspectRatio}
             </span>
@@ -175,7 +175,7 @@ export function ExportVideoModal({
             <span
               id="cut-export-engine-badge"
               data-engine={resolvedEngine}
-              className={`cut-v2-engine-pill ${resolvedEngine === 'webcodecs' ? 'hw' : 'fallback'}`}
+              className={`cut-shell-engine-pill ${resolvedEngine === 'webcodecs' ? 'hw' : 'fallback'}`}
               title={
                 resolvedEngine === 'webcodecs'
                   ? 'Hardware-accelerated WebCodecs + MediaBunny pipeline (automatic FFmpeg.wasm fallback if unsupported)'
@@ -185,15 +185,15 @@ export function ExportVideoModal({
               {resolvedEngine === 'webcodecs' ? <Zap size={11} /> : <Cpu size={11} />}
               <span>{engineLabel}</span>
             </span>
-            <span className="cut-v2-coep-pill">
+            <span className="cut-shell-coep-pill">
               <ShieldCheck size={11} /> {isolated ? 'COOP/COEP Isolated' : 'Single-Thread'}
             </span>
           </div>
 
           {/* Resolution */}
-          <div className="cut-v2-export-field">
+          <div className="cut-shell-export-field">
             <label>Resolution</label>
-            <div className="cut-v2-seg-grid cols-3" role="radiogroup" aria-label="Export Resolution">
+            <div className="cut-shell-seg-grid cols-3" role="radiogroup" aria-label="Export Resolution">
               {RES_OPTIONS.map((r) => (
                 <button
                   key={r.id}
@@ -201,7 +201,7 @@ export function ExportVideoModal({
                   type="button"
                   role="radio"
                   aria-checked={currentRes === r.id}
-                  className={`cut-v2-opt-btn ${currentRes === r.id ? 'active' : ''}`}
+                  className={`cut-shell-opt-btn ${currentRes === r.id ? 'active' : ''}`}
                   disabled={isBusy}
                   onClick={() => patchSettings({ resolutionTier: r.id })}
                 >
@@ -213,10 +213,10 @@ export function ExportVideoModal({
           </div>
 
           {/* Frame Rate & Format */}
-          <div className="cut-v2-export-two-col">
-            <div className="cut-v2-export-field">
+          <div className="cut-shell-export-two-col">
+            <div className="cut-shell-export-field">
               <label>Frame Rate (FPS)</label>
-              <div className="cut-v2-seg-grid cols-3" role="radiogroup" aria-label="Frame Rate">
+              <div className="cut-shell-seg-grid cols-3" role="radiogroup" aria-label="Frame Rate">
                 {FPS_OPTIONS.map((fps) => (
                   <button
                     key={fps}
@@ -224,7 +224,7 @@ export function ExportVideoModal({
                     type="button"
                     role="radio"
                     aria-checked={currentFps === fps}
-                    className={`cut-v2-opt-btn compact ${currentFps === fps ? 'active' : ''}`}
+                    className={`cut-shell-opt-btn compact ${currentFps === fps ? 'active' : ''}`}
                     disabled={isBusy}
                     onClick={() => patchSettings({ fps })}
                   >
@@ -234,9 +234,9 @@ export function ExportVideoModal({
               </div>
             </div>
 
-            <div className="cut-v2-export-field">
+            <div className="cut-shell-export-field">
               <label>Format</label>
-              <div className="cut-v2-seg-grid cols-2" role="radiogroup" aria-label="Format">
+              <div className="cut-shell-seg-grid cols-2" role="radiogroup" aria-label="Format">
                 {FORMAT_OPTIONS.map((fmt) => (
                   <button
                     key={fmt.id}
@@ -244,7 +244,7 @@ export function ExportVideoModal({
                     type="button"
                     role="radio"
                     aria-checked={currentFormat === fmt.id}
-                    className={`cut-v2-opt-btn compact ${currentFormat === fmt.id ? 'active' : ''}`}
+                    className={`cut-shell-opt-btn compact ${currentFormat === fmt.id ? 'active' : ''}`}
                     disabled={isBusy}
                     onClick={() =>
                       patchSettings({
@@ -261,9 +261,9 @@ export function ExportVideoModal({
           </div>
 
           {/* Quality */}
-          <div className="cut-v2-export-field">
+          <div className="cut-shell-export-field">
             <label>Quality</label>
-            <div className="cut-v2-seg-grid cols-4" role="radiogroup" aria-label="Export Quality">
+            <div className="cut-shell-seg-grid cols-4" role="radiogroup" aria-label="Export Quality">
               {QUALITY_OPTIONS.map((q) => (
                 <button
                   key={q.id}
@@ -271,7 +271,7 @@ export function ExportVideoModal({
                   type="button"
                   role="radio"
                   aria-checked={currentQuality === q.id}
-                  className={`cut-v2-opt-btn compact ${currentQuality === q.id ? 'active' : ''}`}
+                  className={`cut-shell-opt-btn compact ${currentQuality === q.id ? 'active' : ''}`}
                   disabled={isBusy}
                   onClick={() =>
                     patchSettings({
@@ -289,8 +289,8 @@ export function ExportVideoModal({
 
           {/* Live Progress Bar */}
           {(isBusy || pct > 0 || latestExport?.outputUrl) && (
-            <div className="cut-v2-export-progress-card">
-              <div className="cut-v2-export-progress-head">
+            <div className="cut-shell-export-progress-card">
+              <div className="cut-shell-export-progress-head">
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                   {isBusy ? (
                     <Loader2 size={13} className="spin" color="#7C5CFF" />
@@ -304,23 +304,23 @@ export function ExportVideoModal({
                 </span>
               </div>
               <div
-                className="cut-v2-progress-track"
+                className="cut-shell-progress-track"
                 role="progressbar"
                 aria-valuenow={pct}
                 aria-valuemin={0}
                 aria-valuemax={100}
               >
-                <div className="cut-v2-progress-fill" style={{ width: `${pct}%` }} />
+                <div className="cut-shell-progress-fill" style={{ width: `${pct}%` }} />
               </div>
               {latestExport?.outputUrl && !isBusy && (
-                <div className="cut-v2-export-done-row">
+                <div className="cut-shell-export-done-row">
                   <span className="mono">
                     {latestExport.outputName} · {fmtBytes(latestExport.outputBytes ?? 0)}
                   </span>
                   <a
                     href={latestExport.outputUrl}
                     download={latestExport.outputName || `${projectName || 'cut-export'}.${currentFormat}`}
-                    className="cut-v2-download-link"
+                    className="cut-shell-download-link"
                   >
                     <Download size={12} /> Download
                   </a>
@@ -330,12 +330,12 @@ export function ExportVideoModal({
           )}
         </div>
 
-        <div className="cut-v2-export-foot">
+        <div className="cut-shell-export-foot">
           {isBusy && onCancelRender ? (
             <button
               id="cut-export-cancel-btn"
               type="button"
-              className="cut-v2-share-btn"
+              className="cut-shell-share-btn"
               onClick={onCancelRender}
             >
               <XCircle size={13} /> Cancel Render
@@ -343,7 +343,7 @@ export function ExportVideoModal({
           ) : (
             <button
               type="button"
-              className="cut-v2-share-btn"
+              className="cut-shell-share-btn"
               onClick={onClose}
             >
               Close
@@ -352,7 +352,7 @@ export function ExportVideoModal({
           <button
             id="cut-export-start-btn"
             type="button"
-            className="cut-v2-export-pill"
+            className="cut-shell-export-pill"
             disabled={isBusy}
             onClick={onRenderImmediate}
           >

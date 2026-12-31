@@ -482,7 +482,7 @@ export function RecordPanel({
 
       {/* Options */}
       <div className="cut-record-options">
-        <label className="cut-v2-toggle-row">
+        <label className="cut-shell-toggle-row">
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             {includeMic ? <Mic size={14} /> : <MicOff size={14} />}
             <span>Microphone Audio</span>
@@ -495,7 +495,7 @@ export function RecordPanel({
             onChange={(e) => setIncludeMic(e.target.checked)}
           />
         </label>
-        <label className="cut-v2-toggle-row">
+        <label className="cut-shell-toggle-row">
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <Timer size={14} />
             <span>3s Countdown</span>
@@ -508,7 +508,7 @@ export function RecordPanel({
             onChange={(e) => setUseCountdown(e.target.checked)}
           />
         </label>
-        <label className="cut-v2-toggle-row">
+        <label className="cut-shell-toggle-row">
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <Plus size={14} />
             <span>Auto-drop onto timeline</span>
@@ -561,7 +561,7 @@ export function RecordPanel({
             <button
               id="cut-record-pause-btn"
               type="button"
-              className="cut-v2-action-btn"
+              className="cut-shell-action-btn"
               onClick={handleTogglePause}
             >
               {phase === 'paused' ? <Play size={14} /> : <Pause size={14} />}
@@ -591,7 +591,7 @@ export function RecordPanel({
             {!addedToTimeline && (
               <button
                 type="button"
-                className="cut-v2-action-btn"
+                className="cut-shell-action-btn"
                 onClick={() => {
                   onAddRecordedAssetToTimeline(savedAsset);
                   setAddedToTimeline(true);
