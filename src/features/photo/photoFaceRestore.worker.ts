@@ -251,27 +251,62 @@ async function tryGetOnnxSession(
     self.postMessage({
       type: 'progress',
       id,
-      message: 'Checking neural face recovery model...',
+      message: 'Preparing Face Recovery AI (one-time)...',
     } satisfies FaceRestoreProgressEvent);
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
     try {
-      const resp = await fetch(modelUrl, { mode: 'cors', signal: controller.signal });
-      clearTimeout(timer);
+      const resp = await fetch(modelUrl, { mode: 'cors' });
       if (!resp.ok) {
         unavailableModelUrls.add(modelUrl);
         return null;
       }
-      const buf = await resp.arrayBuffer();
-      if (buf.byteLength < 1024) {
+      const total = Number(resp.headers.get('content-length') || 0);
+      if (resp.body && total > 0) {
+        const reader = resp.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let received = 0;
+        let lastPct = -1;
+        while (true) {
+          if (cancelledIds.has(id)) {
+            await reader.cancel().catch(() => {});
+            return null;
+          }
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) {
+            chunks.push(value);
+            received += value.byteLength;
+            const pct = Math.min(99, Math.round((received / total) * 100));
+            if (pct !== lastPct && (pct % 5 === 0 || pct >= 95)) {
+              lastPct = pct;
+              self.postMessage({
+                type: 'progress',
+                id,
+                message: `Downloading Face Recovery AI (${pct}%)...`,
+              } satisfies FaceRestoreProgressEvent);
+            }
+          }
+        }
+        bytes = new Uint8Array(received);
+        let offset = 0;
+        for (const c of chunks) {
+          bytes.set(c, offset);
+          offset += c.byteLength;
+        }
+      } else {
+        const buf = await resp.arrayBuffer();
+        if (buf.byteLength < 1024) {
+          unavailableModelUrls.add(modelUrl);
+          return null;
+        }
+        bytes = new Uint8Array(buf);
+      }
+      if (bytes.byteLength < 1024) {
         unavailableModelUrls.add(modelUrl);
         return null;
       }
-      bytes = new Uint8Array(buf);
       void idbPutBytes(`model::${modelUrl}`, bytes);
     } catch {
-      clearTimeout(timer);
       unavailableModelUrls.add(modelUrl);
       return null;
     }
