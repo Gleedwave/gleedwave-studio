@@ -99,6 +99,40 @@ export const RELIGHT_COLOR_PRESETS: RelightColorPreset[] = [
   { id: 'neon-cyan', label: 'Cyan', hex: '#22d3ee' },
 ];
 
+export interface FaceRestoreState {
+  enabled: boolean;
+  /** Recovery strength 0..100 (default 65) */
+  strength: number;
+  /** Eye & feature detail crispness 0..100 (default 40) */
+  eyeCrispness: number;
+  /** Number of detected faces in active photo */
+  detectedFaces: number;
+}
+
+export const DEFAULT_FACE_RESTORE: FaceRestoreState = {
+  enabled: false,
+  strength: 65,
+  eyeCrispness: 40,
+  detectedFaces: 0,
+};
+
+export interface AiDenoiseState {
+  enabled: boolean;
+  /** Luminance & overall denoise strength 0..100 (default 50) */
+  strength: number;
+  /** Edge & fine detail preservation 0..100 (default 50) */
+  preserveDetail: number;
+  /** Chroma / color noise reduction 0..100 (default 60) */
+  colorNoise: number;
+}
+
+export const DEFAULT_AI_DENOISE: AiDenoiseState = {
+  enabled: false,
+  strength: 50,
+  preserveDetail: 50,
+  colorNoise: 60,
+};
+
 export interface RetouchBrushSettings {
   size: number; // 2..200 px
   hardness: number; // 0..100 %

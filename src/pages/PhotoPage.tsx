@@ -65,10 +65,12 @@ import {
 } from '../components/photo/PhotoImportModal';
 import {
   DEFAULT_ADJUSTMENTS,
+  DEFAULT_AI_DENOISE,
   DEFAULT_BACKGROUND_GRADIENT,
   DEFAULT_COPY_SETTINGS_MASK,
   DEFAULT_DEPTH_RELIGHT,
   DEFAULT_DOCUMENT_BORDER,
+  DEFAULT_FACE_RESTORE,
   DEFAULT_LENS_BLUR,
   DEFAULT_LOCAL_MASK_ADJUSTMENTS,
   DEFAULT_POINT_COLOR,
@@ -80,6 +82,7 @@ import {
   isNeutralAdjustments,
   type ActiveLutState,
   type AdjustmentLayer,
+  type AiDenoiseState,
   type ColorAdjustments,
   type CopiedPhotoEdits,
   type CopySettingsMask,
@@ -88,6 +91,7 @@ import {
   type DepthRelightState,
   type DocumentBorderConfig,
   type ExportMime,
+  type FaceRestoreState,
   type FilmstripFilter,
   type FilmstripPhotoItem,
   type FrameMaskKind,
@@ -713,6 +717,65 @@ export default function PhotoPage() {
     }
     return depthSessionState.relightRendererPromise;
   }, [depthSessionState]);
+
+  // AI Face Recovery (MediaPipe FaceLandmarker + ONNX/fallback) state & lazy loader
+  const [faceRestore, setFaceRestore] = useState<FaceRestoreState>(DEFAULT_FACE_RESTORE);
+  const [faceRestoreStatus, setFaceRestoreStatus] = useState<string | null>(null);
+  const [faceRestoreBusy, setFaceRestoreBusy] = useState(false);
+  const [faceRestorePreview, setFaceRestorePreview] = useState<{
+    layerId: string;
+    canvas: HTMLCanvasElement;
+    tick: number;
+  } | null>(null);
+  const [faceRestoreSession] = useState(() => ({
+    mod: null as typeof import('../features/photo/faceRestoreClient') | null,
+    loadPromise: null as Promise<typeof import('../features/photo/faceRestoreClient')> | null,
+  }));
+  const faceRestoreAbortRef = useRef<AbortController | null>(null);
+  const faceRestoreSourceCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const faceRestoreLayerIdRef = useRef<string | null>(null);
+  const faceRestoreImageKeyRef = useRef<string | null>(null);
+  const faceRestoreTimerRef = useRef<number | null>(null);
+
+  const loadFaceRestoreClient = useCallback(async () => {
+    if (faceRestoreSession.mod) return faceRestoreSession.mod;
+    if (!faceRestoreSession.loadPromise) {
+      faceRestoreSession.loadPromise = import('../features/photo/faceRestoreClient').then((mod) => {
+        faceRestoreSession.mod = mod;
+        return mod;
+      });
+    }
+    return faceRestoreSession.loadPromise;
+  }, [faceRestoreSession]);
+
+  // AI Denoise (tiled ONNX + YCbCr bilateral fallback) state & lazy loader
+  const [aiDenoise, setAiDenoise] = useState<AiDenoiseState>(DEFAULT_AI_DENOISE);
+  const [aiDenoiseStatus, setAiDenoiseStatus] = useState<string | null>(null);
+  const [aiDenoiseBusy, setAiDenoiseBusy] = useState(false);
+  const [aiDenoisePreview, setAiDenoisePreview] = useState<{
+    layerId: string;
+    canvas: HTMLCanvasElement;
+    tick: number;
+  } | null>(null);
+  const [denoiseSession] = useState(() => ({
+    mod: null as typeof import('../features/photo/denoiseClient') | null,
+    loadPromise: null as Promise<typeof import('../features/photo/denoiseClient')> | null,
+  }));
+  const denoiseAbortRef = useRef<AbortController | null>(null);
+  const denoiseSourceCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const denoiseLayerIdRef = useRef<string | null>(null);
+  const denoiseTimerRef = useRef<number | null>(null);
+
+  const loadDenoiseClient = useCallback(async () => {
+    if (denoiseSession.mod) return denoiseSession.mod;
+    if (!denoiseSession.loadPromise) {
+      denoiseSession.loadPromise = import('../features/photo/denoiseClient').then((mod) => {
+        denoiseSession.mod = mod;
+        return mod;
+      });
+    }
+    return denoiseSession.loadPromise;
+  }, [denoiseSession]);
 
   // AI Upscale (SPAN ONNX 2x / 4x) state & lazy loader
   const [upscaleScale, setUpscaleScale] = useState<2 | 4>(2);
@@ -2365,6 +2428,387 @@ export default function PhotoPage() {
     setDepthRelight((cur) => ({ ...cur, enabled: false }));
     showToast('3D Relight applied.');
   }, [depthRelight, depthSessionState, handleUpdateLayer, showToast]);
+
+  // Reset active Face Recovery & AI Denoise previews when switching photos or layers
+  useEffect(() => {
+    if (faceRestoreTimerRef.current) {
+      window.clearTimeout(faceRestoreTimerRef.current);
+      faceRestoreTimerRef.current = null;
+    }
+    faceRestoreAbortRef.current?.abort();
+    faceRestoreAbortRef.current = null;
+    faceRestoreSourceCanvasRef.current = null;
+    faceRestoreLayerIdRef.current = null;
+    faceRestoreImageKeyRef.current = null;
+    setFaceRestorePreview(null);
+    setFaceRestoreStatus(null);
+    setFaceRestoreBusy(false);
+    setFaceRestore((cur) =>
+      cur.enabled || cur.detectedFaces > 0 ? { ...cur, enabled: false, detectedFaces: 0 } : cur,
+    );
+
+    if (denoiseTimerRef.current) {
+      window.clearTimeout(denoiseTimerRef.current);
+      denoiseTimerRef.current = null;
+    }
+    denoiseAbortRef.current?.abort();
+    denoiseAbortRef.current = null;
+    denoiseSession.mod?.cancelPendingDenoiseRequests();
+    denoiseSourceCanvasRef.current = null;
+    denoiseLayerIdRef.current = null;
+    setAiDenoisePreview(null);
+    setAiDenoiseStatus(null);
+    setAiDenoiseBusy(false);
+    setAiDenoise((cur) => (cur.enabled ? { ...cur, enabled: false } : cur));
+  }, [activePhotoId, denoiseSession, targetImageLayer?.id]);
+
+  const runFaceRestorePreview = useCallback(
+    async (cfg: FaceRestoreState, srcCanvas: HTMLCanvasElement, layerId: string, imageKey: string) => {
+      faceRestoreAbortRef.current?.abort();
+      const controller = new AbortController();
+      faceRestoreAbortRef.current = controller;
+      setFaceRestoreBusy(true);
+      try {
+        const client = await loadFaceRestoreClient();
+        if (controller.signal.aborted) return;
+        const res = await client.runFaceRecovery(srcCanvas, imageKey, {
+          strength: cfg.strength,
+          eyeCrispness: cfg.eyeCrispness,
+          maxDimension: 1280,
+          signal: controller.signal,
+          onStatus: (msg) => {
+            if (!controller.signal.aborted) setFaceRestoreStatus(msg);
+          },
+        });
+        if (controller.signal.aborted) return;
+        setFaceRestore((cur) => ({ ...cur, detectedFaces: res.detectedFaces }));
+        if (res.detectedFaces === 0) {
+          setFaceRestorePreview(null);
+          setFaceRestoreStatus('No faces detected in this photo');
+        } else {
+          setFaceRestorePreview({ layerId, canvas: res.canvas, tick: Date.now() });
+          setFaceRestoreStatus(res.usedFallback ? client.FACE_RESTORE_FALLBACK_NOTE : null);
+        }
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+        console.error('Face Recovery failed:', err);
+        setFaceRestoreStatus(err instanceof Error ? err.message : 'Face Recovery failed.');
+      } finally {
+        if (!controller.signal.aborted) {
+          setFaceRestoreBusy(false);
+        }
+      }
+    },
+    [loadFaceRestoreClient],
+  );
+
+  const handleToggleFaceRestore = useCallback(
+    async (enabled: boolean) => {
+      if (!enabled) {
+        if (faceRestoreTimerRef.current) {
+          window.clearTimeout(faceRestoreTimerRef.current);
+          faceRestoreTimerRef.current = null;
+        }
+        faceRestoreAbortRef.current?.abort();
+        faceRestoreAbortRef.current = null;
+        setFaceRestore((cur) => ({ ...cur, enabled: false }));
+        setFaceRestorePreview(null);
+        setFaceRestoreStatus(null);
+        setFaceRestoreBusy(false);
+        return;
+      }
+      if (!targetImageLayer) return;
+
+      // Turn off competing live previews cleanly
+      setLensBlur((cur) => (cur.enabled ? { ...cur, enabled: false } : cur));
+      setLensBlurPreview(null);
+      setDepthRelight((cur) => (cur.enabled ? { ...cur, enabled: false } : cur));
+      setDepthRelightPreview(null);
+      setAiDenoise((cur) => (cur.enabled ? { ...cur, enabled: false } : cur));
+      setAiDenoisePreview(null);
+
+      const nextCfg: FaceRestoreState = { ...faceRestore, enabled: true };
+      setFaceRestore(nextCfg);
+      setFaceRestoreBusy(true);
+      setFaceRestoreStatus('Detecting faces...');
+
+      try {
+        const srcSig = `${targetImageLayer.src.length}:${targetImageLayer.src.slice(0, 48)}:${targetImageLayer.src.slice(-48)}`;
+        const imageKey = `${targetImageLayer.id}:${srcSig}`;
+        let srcCanvas = faceRestoreSourceCanvasRef.current;
+        if (!srcCanvas || faceRestoreImageKeyRef.current !== imageKey) {
+          const img = await loadHtmlImage(targetImageLayer.src);
+          srcCanvas = document.createElement('canvas');
+          srcCanvas.width = img.naturalWidth || img.width || targetImageLayer.naturalWidth || 1;
+          srcCanvas.height = img.naturalHeight || img.height || targetImageLayer.naturalHeight || 1;
+          const sctx = srcCanvas.getContext('2d');
+          if (!sctx) throw new Error('Canvas 2D context unavailable for Face Recovery.');
+          sctx.drawImage(img, 0, 0, srcCanvas.width, srcCanvas.height);
+          faceRestoreSourceCanvasRef.current = srcCanvas;
+          faceRestoreLayerIdRef.current = targetImageLayer.id;
+          faceRestoreImageKeyRef.current = imageKey;
+        }
+        await runFaceRestorePreview(nextCfg, srcCanvas, targetImageLayer.id, imageKey);
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+        console.error('Face Recovery init failed:', err);
+        setFaceRestore((cur) => ({ ...cur, enabled: false }));
+        setFaceRestoreStatus(null);
+        setFaceRestoreBusy(false);
+        showToast(err instanceof Error ? err.message : 'Face Recovery failed.');
+      }
+    },
+    [faceRestore, runFaceRestorePreview, showToast, targetImageLayer],
+  );
+
+  const handleUpdateFaceRestore = useCallback(
+    (patch: Partial<FaceRestoreState>) => {
+      setFaceRestore((cur) => {
+        const next = { ...cur, ...patch };
+        if (
+          next.enabled &&
+          faceRestoreSourceCanvasRef.current &&
+          faceRestoreLayerIdRef.current &&
+          faceRestoreImageKeyRef.current
+        ) {
+          const src = faceRestoreSourceCanvasRef.current;
+          const lid = faceRestoreLayerIdRef.current;
+          const key = faceRestoreImageKeyRef.current;
+          if (faceRestoreTimerRef.current) window.clearTimeout(faceRestoreTimerRef.current);
+          faceRestoreTimerRef.current = window.setTimeout(() => {
+            void runFaceRestorePreview(next, src, lid, key);
+          }, 120);
+        }
+        return next;
+      });
+    },
+    [runFaceRestorePreview],
+  );
+
+  const handleResetFaceRestore = useCallback(() => {
+    const resetCfg: FaceRestoreState = {
+      ...DEFAULT_FACE_RESTORE,
+      enabled: faceRestore.enabled,
+      detectedFaces: faceRestore.detectedFaces,
+    };
+    setFaceRestore(resetCfg);
+    if (
+      resetCfg.enabled &&
+      faceRestoreSourceCanvasRef.current &&
+      faceRestoreLayerIdRef.current &&
+      faceRestoreImageKeyRef.current
+    ) {
+      void runFaceRestorePreview(
+        resetCfg,
+        faceRestoreSourceCanvasRef.current,
+        faceRestoreLayerIdRef.current,
+        faceRestoreImageKeyRef.current,
+      );
+    }
+  }, [faceRestore.detectedFaces, faceRestore.enabled, runFaceRestorePreview]);
+
+  const handleApplyFaceRestore = useCallback(async () => {
+    const srcCanvas = faceRestoreSourceCanvasRef.current;
+    const layerId = faceRestoreLayerIdRef.current;
+    const imageKey = faceRestoreImageKeyRef.current;
+    if (!srcCanvas || !layerId || !imageKey) return;
+    setFaceRestoreBusy(true);
+    setFaceRestoreStatus('Applying face recovery...');
+    try {
+      const client = await loadFaceRestoreClient();
+      const res = await client.runFaceRecovery(srcCanvas, imageKey, {
+        strength: faceRestore.strength,
+        eyeCrispness: faceRestore.eyeCrispness,
+        maxDimension: 2560,
+      });
+      if (res.detectedFaces === 0) {
+        setFaceRestoreStatus('No faces detected in this photo');
+        setFaceRestoreBusy(false);
+        return;
+      }
+      const dataUrl = res.canvas.toDataURL('image/png');
+      handleUpdateLayer(layerId, { src: dataUrl }, true);
+      faceRestoreSourceCanvasRef.current = null;
+      faceRestoreLayerIdRef.current = null;
+      faceRestoreImageKeyRef.current = null;
+      setFaceRestorePreview(null);
+      setFaceRestoreStatus(null);
+      setFaceRestore((cur) => ({ ...cur, enabled: false, detectedFaces: 0 }));
+      showToast('Face Recovery applied.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Face Recovery apply failed.');
+    } finally {
+      setFaceRestoreBusy(false);
+    }
+  }, [faceRestore.eyeCrispness, faceRestore.strength, handleUpdateLayer, loadFaceRestoreClient, showToast]);
+
+  const runAiDenoisePreview = useCallback(
+    async (cfg: AiDenoiseState, srcCanvas: HTMLCanvasElement, layerId: string) => {
+      denoiseAbortRef.current?.abort();
+      const controller = new AbortController();
+      denoiseAbortRef.current = controller;
+      setAiDenoiseBusy(true);
+      setAiDenoiseStatus('Denoising...');
+      try {
+        const client = await loadDenoiseClient();
+        if (controller.signal.aborted) return;
+        const res = await client.runAiDenoise(srcCanvas, {
+          strength: cfg.strength,
+          preserveDetail: cfg.preserveDetail,
+          colorNoise: cfg.colorNoise,
+          maxDimension: 1280,
+          signal: controller.signal,
+          onProgress: (_pct, msg) => {
+            if (!controller.signal.aborted) setAiDenoiseStatus(msg);
+          },
+        });
+        if (controller.signal.aborted) return;
+        setAiDenoisePreview({ layerId, canvas: res.canvas, tick: Date.now() });
+        setAiDenoiseStatus(res.usedFallback ? client.DENOISE_FALLBACK_NOTE : null);
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+        console.error('AI Denoise failed:', err);
+        setAiDenoiseStatus(err instanceof Error ? err.message : 'AI Denoise failed.');
+      } finally {
+        if (!controller.signal.aborted) {
+          setAiDenoiseBusy(false);
+        }
+      }
+    },
+    [loadDenoiseClient],
+  );
+
+  const handleToggleAiDenoise = useCallback(
+    async (enabled: boolean) => {
+      if (!enabled) {
+        if (denoiseTimerRef.current) {
+          window.clearTimeout(denoiseTimerRef.current);
+          denoiseTimerRef.current = null;
+        }
+        denoiseAbortRef.current?.abort();
+        denoiseAbortRef.current = null;
+        denoiseSession.mod?.cancelPendingDenoiseRequests();
+        setAiDenoise((cur) => ({ ...cur, enabled: false }));
+        setAiDenoisePreview(null);
+        setAiDenoiseStatus(null);
+        setAiDenoiseBusy(false);
+        return;
+      }
+      if (!targetImageLayer) return;
+
+      // Turn off competing live previews cleanly
+      setLensBlur((cur) => (cur.enabled ? { ...cur, enabled: false } : cur));
+      setLensBlurPreview(null);
+      setDepthRelight((cur) => (cur.enabled ? { ...cur, enabled: false } : cur));
+      setDepthRelightPreview(null);
+      setFaceRestore((cur) => (cur.enabled ? { ...cur, enabled: false } : cur));
+      setFaceRestorePreview(null);
+
+      const nextCfg: AiDenoiseState = { ...aiDenoise, enabled: true };
+      setAiDenoise(nextCfg);
+      setAiDenoiseBusy(true);
+      setAiDenoiseStatus('Preparing AI Denoise...');
+
+      try {
+        const img = await loadHtmlImage(targetImageLayer.src);
+        const srcCanvas = document.createElement('canvas');
+        srcCanvas.width = img.naturalWidth || img.width || targetImageLayer.naturalWidth || 1;
+        srcCanvas.height = img.naturalHeight || img.height || targetImageLayer.naturalHeight || 1;
+        const sctx = srcCanvas.getContext('2d');
+        if (!sctx) throw new Error('Canvas 2D context unavailable for AI Denoise.');
+        sctx.drawImage(img, 0, 0, srcCanvas.width, srcCanvas.height);
+        denoiseSourceCanvasRef.current = srcCanvas;
+        denoiseLayerIdRef.current = targetImageLayer.id;
+        await runAiDenoisePreview(nextCfg, srcCanvas, targetImageLayer.id);
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+        console.error('AI Denoise init failed:', err);
+        setAiDenoise((cur) => ({ ...cur, enabled: false }));
+        setAiDenoiseStatus(null);
+        setAiDenoiseBusy(false);
+        showToast(err instanceof Error ? err.message : 'AI Denoise failed.');
+      }
+    },
+    [aiDenoise, denoiseSession, runAiDenoisePreview, showToast, targetImageLayer],
+  );
+
+  const handleCancelAiDenoise = useCallback(() => {
+    if (denoiseTimerRef.current) {
+      window.clearTimeout(denoiseTimerRef.current);
+      denoiseTimerRef.current = null;
+    }
+    denoiseAbortRef.current?.abort();
+    denoiseAbortRef.current = null;
+    denoiseSession.mod?.cancelPendingDenoiseRequests();
+    setAiDenoiseBusy(false);
+    setAiDenoiseStatus('Denoise cancelled');
+  }, [denoiseSession]);
+
+  const handleUpdateAiDenoise = useCallback(
+    (patch: Partial<AiDenoiseState>) => {
+      setAiDenoise((cur) => {
+        const next = { ...cur, ...patch };
+        if (next.enabled && denoiseSourceCanvasRef.current && denoiseLayerIdRef.current) {
+          const src = denoiseSourceCanvasRef.current;
+          const lid = denoiseLayerIdRef.current;
+          if (denoiseTimerRef.current) window.clearTimeout(denoiseTimerRef.current);
+          denoiseTimerRef.current = window.setTimeout(() => {
+            void runAiDenoisePreview(next, src, lid);
+          }, 150);
+        }
+        return next;
+      });
+    },
+    [runAiDenoisePreview],
+  );
+
+  const handleResetAiDenoise = useCallback(() => {
+    const resetCfg: AiDenoiseState = { ...DEFAULT_AI_DENOISE, enabled: aiDenoise.enabled };
+    setAiDenoise(resetCfg);
+    if (resetCfg.enabled && denoiseSourceCanvasRef.current && denoiseLayerIdRef.current) {
+      void runAiDenoisePreview(resetCfg, denoiseSourceCanvasRef.current, denoiseLayerIdRef.current);
+    }
+  }, [aiDenoise.enabled, runAiDenoisePreview]);
+
+  const handleApplyAiDenoise = useCallback(async () => {
+    const srcCanvas = denoiseSourceCanvasRef.current;
+    const layerId = denoiseLayerIdRef.current;
+    if (!srcCanvas || !layerId) return;
+    denoiseAbortRef.current?.abort();
+    const controller = new AbortController();
+    denoiseAbortRef.current = controller;
+    setAiDenoiseBusy(true);
+    setAiDenoiseStatus('Applying AI Denoise...');
+    try {
+      const client = await loadDenoiseClient();
+      const res = await client.runAiDenoise(srcCanvas, {
+        strength: aiDenoise.strength,
+        preserveDetail: aiDenoise.preserveDetail,
+        colorNoise: aiDenoise.colorNoise,
+        maxDimension: 2560,
+        signal: controller.signal,
+        onProgress: (_pct, msg) => {
+          if (!controller.signal.aborted) setAiDenoiseStatus(msg);
+        },
+      });
+      if (controller.signal.aborted) return;
+      const dataUrl = res.canvas.toDataURL('image/png');
+      handleUpdateLayer(layerId, { src: dataUrl }, true);
+      denoiseSourceCanvasRef.current = null;
+      denoiseLayerIdRef.current = null;
+      setAiDenoisePreview(null);
+      setAiDenoiseStatus(null);
+      setAiDenoise((cur) => ({ ...cur, enabled: false }));
+      showToast('AI Denoise applied.');
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return;
+      showToast(err instanceof Error ? err.message : 'AI Denoise apply failed.');
+    } finally {
+      if (!controller.signal.aborted) {
+        setAiDenoiseBusy(false);
+      }
+    }
+  }, [aiDenoise.colorNoise, aiDenoise.preserveDetail, aiDenoise.strength, handleUpdateLayer, loadDenoiseClient, showToast]);
 
   const handleCancelUpscale = useCallback(() => {
     upscaleAbortRef.current?.abort();
@@ -5601,6 +6045,8 @@ export default function PhotoPage() {
       depthRelight={depthRelight}
       depthRelightPreview={depthRelightPreview}
       onMoveRelightPin={(nx, ny) => handleUpdateDepthRelight({ lightX: nx, lightY: ny })}
+      faceRestorePreview={faceRestorePreview}
+      aiDenoisePreview={aiDenoisePreview}
       brushSettings={brushSettings}
       cloneSourcePickMode={cloneSourcePickMode}
       onCloneSourcePicked={() => {
@@ -5765,6 +6211,21 @@ export default function PhotoPage() {
           onUpdateDepthRelight={handleUpdateDepthRelight}
           onApplyDepthRelight={handleApplyDepthRelight}
           onResetDepthRelight={handleResetDepthRelight}
+          faceRestore={faceRestore}
+          faceRestoreStatus={faceRestoreStatus}
+          faceRestoreBusy={faceRestoreBusy}
+          onToggleFaceRestore={(enabled) => void handleToggleFaceRestore(enabled)}
+          onUpdateFaceRestore={handleUpdateFaceRestore}
+          onApplyFaceRestore={() => void handleApplyFaceRestore()}
+          onResetFaceRestore={handleResetFaceRestore}
+          aiDenoise={aiDenoise}
+          aiDenoiseStatus={aiDenoiseStatus}
+          aiDenoiseBusy={aiDenoiseBusy}
+          onToggleAiDenoise={(enabled) => void handleToggleAiDenoise(enabled)}
+          onUpdateAiDenoise={handleUpdateAiDenoise}
+          onApplyAiDenoise={() => void handleApplyAiDenoise()}
+          onResetAiDenoise={handleResetAiDenoise}
+          onCancelAiDenoise={handleCancelAiDenoise}
           upscaleScale={upscaleScale}
           upscaleStatus={upscaleStatus}
           upscaleBusy={upscaleBusy}
@@ -5961,6 +6422,21 @@ export default function PhotoPage() {
           onUpdateDepthRelight={handleUpdateDepthRelight}
           onApplyDepthRelight={handleApplyDepthRelight}
           onResetDepthRelight={handleResetDepthRelight}
+          faceRestore={faceRestore}
+          faceRestoreStatus={faceRestoreStatus}
+          faceRestoreBusy={faceRestoreBusy}
+          onToggleFaceRestore={(enabled) => void handleToggleFaceRestore(enabled)}
+          onUpdateFaceRestore={handleUpdateFaceRestore}
+          onApplyFaceRestore={() => void handleApplyFaceRestore()}
+          onResetFaceRestore={handleResetFaceRestore}
+          aiDenoise={aiDenoise}
+          aiDenoiseStatus={aiDenoiseStatus}
+          aiDenoiseBusy={aiDenoiseBusy}
+          onToggleAiDenoise={(enabled) => void handleToggleAiDenoise(enabled)}
+          onUpdateAiDenoise={handleUpdateAiDenoise}
+          onApplyAiDenoise={() => void handleApplyAiDenoise()}
+          onResetAiDenoise={handleResetAiDenoise}
+          onCancelAiDenoise={handleCancelAiDenoise}
           upscaleScale={upscaleScale}
           upscaleStatus={upscaleStatus}
           upscaleBusy={upscaleBusy}

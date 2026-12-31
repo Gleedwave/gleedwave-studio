@@ -104,13 +104,16 @@ import type { KonvaViewportMetrics } from './KonvaStage';
 import {
   createDefaultHslMixer,
   DEFAULT_ADJUSTMENTS,
+  DEFAULT_AI_DENOISE,
   DEFAULT_COPY_SETTINGS_MASK,
   DEFAULT_DEPTH_RELIGHT,
+  DEFAULT_FACE_RESTORE,
   DEFAULT_POINT_COLOR,
   DEFAULT_SKIN_SMOOTH,
   HSL_CHANNELS,
   RELIGHT_COLOR_PRESETS,
   WHITE_BALANCE_PRESETS,
+  type AiDenoiseState,
   type BackgroundGradientConfig,
   type ColorAdjustments,
   type CopySettingsMask,
@@ -118,6 +121,7 @@ import {
   type CropRect,
   type DepthRelightState,
   type ExportMime,
+  type FaceRestoreState,
   type FilmstripPhotoItem,
   type HslChannel,
   type ImageLayer,
@@ -340,6 +344,21 @@ export interface DesktopPhotoWorkspaceProps {
   onUpdateDepthRelight?: (patch: Partial<DepthRelightState>) => void;
   onApplyDepthRelight?: () => void;
   onResetDepthRelight?: () => void;
+  faceRestore?: FaceRestoreState;
+  faceRestoreStatus?: string | null;
+  faceRestoreBusy?: boolean;
+  onToggleFaceRestore?: (enabled: boolean) => void;
+  onUpdateFaceRestore?: (patch: Partial<FaceRestoreState>) => void;
+  onApplyFaceRestore?: () => void;
+  onResetFaceRestore?: () => void;
+  aiDenoise?: AiDenoiseState;
+  aiDenoiseStatus?: string | null;
+  aiDenoiseBusy?: boolean;
+  onToggleAiDenoise?: (enabled: boolean) => void;
+  onUpdateAiDenoise?: (patch: Partial<AiDenoiseState>) => void;
+  onApplyAiDenoise?: () => void;
+  onResetAiDenoise?: () => void;
+  onCancelAiDenoise?: () => void;
   upscaleScale?: 2 | 4;
   upscaleStatus?: string | null;
   upscaleBusy?: boolean;
@@ -636,6 +655,21 @@ export function DesktopPhotoWorkspace({
   onUpdateDepthRelight,
   onApplyDepthRelight,
   onResetDepthRelight,
+  faceRestore = DEFAULT_FACE_RESTORE,
+  faceRestoreStatus = null,
+  faceRestoreBusy = false,
+  onToggleFaceRestore,
+  onUpdateFaceRestore,
+  onApplyFaceRestore,
+  onResetFaceRestore,
+  aiDenoise = DEFAULT_AI_DENOISE,
+  aiDenoiseStatus = null,
+  aiDenoiseBusy = false,
+  onToggleAiDenoise,
+  onUpdateAiDenoise,
+  onApplyAiDenoise,
+  onResetAiDenoise,
+  onCancelAiDenoise,
   upscaleScale: aiUpscaleScale = 2,
   upscaleStatus = null,
   upscaleBusy = false,
@@ -3872,6 +3906,8 @@ export function DesktopPhotoWorkspace({
                       objectRemovalStatus ||
                       lensBlurStatus ||
                       depthRelightStatus ||
+                      faceRestoreStatus ||
+                      aiDenoiseStatus ||
                       expandStatus ||
                       bgRemovalStatus ||
                       skyReplaceStatus ||
@@ -4600,6 +4636,283 @@ export function DesktopPhotoWorkspace({
                             data-testid="relight-status"
                           >
                             {depthRelightStatus ?? ''}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* Row 4c: AI Face Recovery (reuses MediaPipe FaceLandmarker) */}
+                {onToggleFaceRestore && (() => {
+                  const isOpen = faceRestore.enabled || Boolean(faceRestoreStatus);
+                  return (
+                    <div
+                      className={`dp-topaz-row ${isOpen ? 'expanded' : ''}`}
+                      data-testid="topaz-row-face-restore"
+                    >
+                      <div className="dp-topaz-row-head">
+                        <button
+                          type="button"
+                          className="dp-topaz-row-label"
+                          disabled={!targetImageLayer || faceRestoreBusy}
+                          onClick={() => onToggleFaceRestore(!faceRestore.enabled)}
+                        >
+                          <Smile size={13} className="dp-topaz-icon dp-icon-ai" />
+                          <span>Face Recovery</span>
+                          {faceRestore.enabled && (
+                            <span
+                              className="dp-face-count-badge mono"
+                              data-testid="face-restore-count"
+                            >
+                              {faceRestore.detectedFaces}{' '}
+                              {faceRestore.detectedFaces === 1 ? 'face' : 'faces'}
+                            </span>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={faceRestore.enabled}
+                          disabled={!targetImageLayer || faceRestoreBusy}
+                          className={`dp-topaz-switch ${faceRestore.enabled ? 'on' : ''}`}
+                          onClick={() => onToggleFaceRestore(!faceRestore.enabled)}
+                          aria-label="Toggle Face Recovery"
+                          data-testid="topaz-face-restore-toggle"
+                        />
+                      </div>
+                      {isOpen && (
+                        <div className="dp-topaz-row-body" data-testid="desktop-face-restore-card">
+                          <div className="dp-slider-row">
+                            <div className="dp-slider-head">
+                              <span className="dp-slider-label">Strength</span>
+                              <span className="dp-slider-val mono">
+                                {Math.round(faceRestore.strength)}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={100}
+                              value={faceRestore.strength}
+                              disabled={faceRestoreBusy}
+                              onDoubleClick={() =>
+                                onUpdateFaceRestore?.({ strength: DEFAULT_FACE_RESTORE.strength })
+                              }
+                              onChange={(e) =>
+                                onUpdateFaceRestore?.({ strength: Number(e.target.value) })
+                              }
+                              className="dp-range"
+                              data-testid="face-restore-strength-slider"
+                              style={{ '--dp-pct': `${faceRestore.strength}%` } as React.CSSProperties}
+                            />
+                          </div>
+                          <div className="dp-slider-row">
+                            <div className="dp-slider-head">
+                              <span className="dp-slider-label">Eye &amp; Detail Crispness</span>
+                              <span className="dp-slider-val mono">
+                                {Math.round(faceRestore.eyeCrispness)}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={100}
+                              value={faceRestore.eyeCrispness}
+                              disabled={faceRestoreBusy}
+                              onDoubleClick={() =>
+                                onUpdateFaceRestore?.({
+                                  eyeCrispness: DEFAULT_FACE_RESTORE.eyeCrispness,
+                                })
+                              }
+                              onChange={(e) =>
+                                onUpdateFaceRestore?.({ eyeCrispness: Number(e.target.value) })
+                              }
+                              className="dp-range"
+                              data-testid="face-restore-eye-slider"
+                              style={
+                                { '--dp-pct': `${faceRestore.eyeCrispness}%` } as React.CSSProperties
+                              }
+                            />
+                          </div>
+                          <div className="dp-pill-group full">
+                            <button
+                              type="button"
+                              className="dp-pill-btn"
+                              disabled={faceRestoreBusy}
+                              onClick={onResetFaceRestore}
+                            >
+                              <RotateCcw size={12} /> Reset
+                            </button>
+                            <button
+                              type="button"
+                              className="dp-pill-btn active"
+                              disabled={faceRestoreBusy || faceRestore.detectedFaces === 0}
+                              onClick={onApplyFaceRestore}
+                              data-testid="face-restore-apply-btn"
+                            >
+                              <Check size={12} /> Apply
+                            </button>
+                          </div>
+                          <div
+                            className="dp-ai-status-slot"
+                            role="status"
+                            aria-live="polite"
+                            data-testid="face-restore-status"
+                          >
+                            {faceRestoreStatus ?? ''}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* Row 4d: AI Denoise (tiled ONNX + YCbCr bilateral fallback) */}
+                {onToggleAiDenoise && (() => {
+                  const isOpen = aiDenoise.enabled || Boolean(aiDenoiseStatus);
+                  return (
+                    <div
+                      className={`dp-topaz-row ${isOpen ? 'expanded' : ''}`}
+                      data-testid="topaz-row-denoise"
+                    >
+                      <div className="dp-topaz-row-head">
+                        <button
+                          type="button"
+                          className="dp-topaz-row-label"
+                          disabled={!targetImageLayer}
+                          onClick={() => onToggleAiDenoise(!aiDenoise.enabled)}
+                        >
+                          <Sparkles size={13} className="dp-topaz-icon dp-icon-ai" />
+                          <span>AI Denoise</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={aiDenoise.enabled}
+                          disabled={!targetImageLayer}
+                          className={`dp-topaz-switch ${aiDenoise.enabled ? 'on' : ''}`}
+                          onClick={() => onToggleAiDenoise(!aiDenoise.enabled)}
+                          aria-label="Toggle AI Denoise"
+                          data-testid="topaz-denoise-toggle"
+                        />
+                      </div>
+                      {isOpen && (
+                        <div className="dp-topaz-row-body" data-testid="desktop-denoise-card">
+                          <div className="dp-slider-row">
+                            <div className="dp-slider-head">
+                              <span className="dp-slider-label">Strength</span>
+                              <span className="dp-slider-val mono">
+                                {Math.round(aiDenoise.strength)}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={100}
+                              value={aiDenoise.strength}
+                              onDoubleClick={() =>
+                                onUpdateAiDenoise?.({ strength: DEFAULT_AI_DENOISE.strength })
+                              }
+                              onChange={(e) =>
+                                onUpdateAiDenoise?.({ strength: Number(e.target.value) })
+                              }
+                              className="dp-range"
+                              data-testid="denoise-strength-slider"
+                              style={{ '--dp-pct': `${aiDenoise.strength}%` } as React.CSSProperties}
+                            />
+                          </div>
+                          <div className="dp-slider-row">
+                            <div className="dp-slider-head">
+                              <span className="dp-slider-label">Preserve Detail</span>
+                              <span className="dp-slider-val mono">
+                                {Math.round(aiDenoise.preserveDetail)}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={100}
+                              value={aiDenoise.preserveDetail}
+                              onDoubleClick={() =>
+                                onUpdateAiDenoise?.({
+                                  preserveDetail: DEFAULT_AI_DENOISE.preserveDetail,
+                                })
+                              }
+                              onChange={(e) =>
+                                onUpdateAiDenoise?.({ preserveDetail: Number(e.target.value) })
+                              }
+                              className="dp-range"
+                              data-testid="denoise-detail-slider"
+                              style={
+                                { '--dp-pct': `${aiDenoise.preserveDetail}%` } as React.CSSProperties
+                              }
+                            />
+                          </div>
+                          <div className="dp-slider-row">
+                            <div className="dp-slider-head">
+                              <span className="dp-slider-label">Color Noise (Chroma)</span>
+                              <span className="dp-slider-val mono">
+                                {Math.round(aiDenoise.colorNoise)}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={100}
+                              value={aiDenoise.colorNoise}
+                              onDoubleClick={() =>
+                                onUpdateAiDenoise?.({
+                                  colorNoise: DEFAULT_AI_DENOISE.colorNoise,
+                                })
+                              }
+                              onChange={(e) =>
+                                onUpdateAiDenoise?.({ colorNoise: Number(e.target.value) })
+                              }
+                              className="dp-range"
+                              data-testid="denoise-chroma-slider"
+                              style={
+                                { '--dp-pct': `${aiDenoise.colorNoise}%` } as React.CSSProperties
+                              }
+                            />
+                          </div>
+                          <div className="dp-pill-group full">
+                            {aiDenoiseBusy && onCancelAiDenoise ? (
+                              <button
+                                type="button"
+                                className="dp-pill-btn"
+                                onClick={onCancelAiDenoise}
+                                data-testid="denoise-cancel-btn"
+                              >
+                                <X size={12} /> Cancel
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="dp-pill-btn"
+                                disabled={aiDenoiseBusy}
+                                onClick={onResetAiDenoise}
+                              >
+                                <RotateCcw size={12} /> Reset
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="dp-pill-btn active"
+                              disabled={aiDenoiseBusy}
+                              onClick={onApplyAiDenoise}
+                              data-testid="denoise-apply-btn"
+                            >
+                              <Check size={12} /> Apply
+                            </button>
+                          </div>
+                          <div
+                            className="dp-ai-status-slot"
+                            role="status"
+                            aria-live="polite"
+                            data-testid="denoise-status"
+                          >
+                            {aiDenoiseStatus ?? ''}
                           </div>
                         </div>
                       )}

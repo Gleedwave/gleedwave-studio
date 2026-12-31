@@ -82,6 +82,10 @@ import {
   DEFAULT_DEPTH_RELIGHT,
   RELIGHT_COLOR_PRESETS,
   type DepthRelightState,
+  DEFAULT_FACE_RESTORE,
+  type FaceRestoreState,
+  DEFAULT_AI_DENOISE,
+  type AiDenoiseState,
   type ObjectRemovalMode,
   type PhotoLayer,
   type PhotoLocalMask,
@@ -303,6 +307,21 @@ export interface MobilePhotoWorkspaceProps {
   onUpdateDepthRelight?: (patch: Partial<DepthRelightState>) => void;
   onApplyDepthRelight?: () => void;
   onResetDepthRelight?: () => void;
+  faceRestore?: FaceRestoreState;
+  faceRestoreStatus?: string | null;
+  faceRestoreBusy?: boolean;
+  onToggleFaceRestore?: (enabled: boolean) => void;
+  onUpdateFaceRestore?: (patch: Partial<FaceRestoreState>) => void;
+  onApplyFaceRestore?: () => void;
+  onResetFaceRestore?: () => void;
+  aiDenoise?: AiDenoiseState;
+  aiDenoiseStatus?: string | null;
+  aiDenoiseBusy?: boolean;
+  onToggleAiDenoise?: (enabled: boolean) => void;
+  onUpdateAiDenoise?: (patch: Partial<AiDenoiseState>) => void;
+  onApplyAiDenoise?: () => void;
+  onResetAiDenoise?: () => void;
+  onCancelAiDenoise?: () => void;
   upscaleScale?: 2 | 4;
   upscaleStatus?: string | null;
   upscaleBusy?: boolean;
@@ -437,6 +456,21 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
     onUpdateDepthRelight,
     onApplyDepthRelight,
     onResetDepthRelight,
+    faceRestore = DEFAULT_FACE_RESTORE,
+    faceRestoreStatus = null,
+    faceRestoreBusy = false,
+    onToggleFaceRestore,
+    onUpdateFaceRestore,
+    onApplyFaceRestore,
+    onResetFaceRestore,
+    aiDenoise = DEFAULT_AI_DENOISE,
+    aiDenoiseStatus = null,
+    aiDenoiseBusy = false,
+    onToggleAiDenoise,
+    onUpdateAiDenoise,
+    onApplyAiDenoise,
+    onResetAiDenoise,
+    onCancelAiDenoise,
     upscaleScale = 2,
     upscaleStatus = null,
     upscaleBusy = false,
@@ -479,15 +513,19 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
   // Per-category active sub-tools
   const [lightSub, setLightSub] = useState<string>('exposure');
   const [colorSub, setColorSub] = useState<string>('temperature');
-  const [effectsMode, setEffectsMode] = useState<'standard' | 'creative' | 'lens-blur' | 'relight'>(
-    'standard',
-  );
+  const [effectsMode, setEffectsMode] = useState<
+    'standard' | 'creative' | 'lens-blur' | 'relight' | 'face-restore' | 'denoise'
+  >('standard');
   const [lensBlurParam, setLensBlurParam] = useState<
     'blurStrength' | 'focusDistance' | 'focusRange'
   >('blurStrength');
   const [relightParam, setRelightParam] = useState<
     'intensity' | 'lightDepth' | 'radius' | 'ambientBalance'
   >('intensity');
+  const [faceRestoreParam, setFaceRestoreParam] = useState<'strength' | 'eyeCrispness'>('strength');
+  const [denoiseParam, setDenoiseParam] = useState<'strength' | 'preserveDetail' | 'colorNoise'>(
+    'strength',
+  );
   const [effectsSub, setEffectsSub] = useState<string>('texture');
   const [creativeSub, setCreativeSub] = useState<string>('blur');
   const [detailSub, setDetailSub] = useState<string>('sharpen');
@@ -1394,6 +1432,210 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
         );
       }
 
+      if (effectsMode === 'face-restore' && onToggleFaceRestore) {
+        const label = faceRestoreParam === 'strength' ? 'Strength' : 'Eye Crispness';
+        const val =
+          faceRestoreParam === 'strength' ? faceRestore.strength : faceRestore.eyeCrispness;
+        const defVal =
+          faceRestoreParam === 'strength'
+            ? DEFAULT_FACE_RESTORE.strength
+            : DEFAULT_FACE_RESTORE.eyeCrispness;
+        return (
+          <section
+            className="lr-m-context-strip"
+            data-testid="mobile-context-strip"
+            data-category="face-restore"
+            aria-label="Face Recovery"
+          >
+            <div className="lr-m-status-slot" role="status" aria-live="polite">
+              {faceRestoreStatus ??
+                (faceRestore.enabled
+                  ? `${faceRestore.detectedFaces} ${faceRestore.detectedFaces === 1 ? 'face' : 'faces'} detected`
+                  : '')}
+            </div>
+            <MobilePhotoSlider
+              id={`photo-mobile-slider-face-${faceRestoreParam}`}
+              label={label}
+              value={val}
+              min={0}
+              max={100}
+              step={1}
+              defaultValue={defVal}
+              disabled={!targetImageLayer || faceRestoreBusy || !faceRestore.enabled}
+              onChange={(v) => onUpdateFaceRestore?.({ [faceRestoreParam]: v })}
+            />
+            <div className="lr-m-chip-scroll">
+              <button
+                type="button"
+                className="lr-m-sub-chip"
+                onClick={() => setEffectsMode('standard')}
+              >
+                <span>Back</span>
+              </button>
+              <button
+                type="button"
+                className={`lr-m-sub-chip is-toggle ${faceRestore.enabled ? 'active' : ''}`}
+                disabled={!targetImageLayer || faceRestoreBusy}
+                onClick={() => onToggleFaceRestore(!faceRestore.enabled)}
+              >
+                {faceRestore.enabled ? 'On' : 'Off'}
+              </button>
+              <button
+                type="button"
+                className={`lr-m-sub-chip ${faceRestoreParam === 'strength' ? 'active' : ''}`}
+                onClick={() => setFaceRestoreParam('strength')}
+              >
+                <span>Strength</span>
+              </button>
+              <button
+                type="button"
+                className={`lr-m-sub-chip ${faceRestoreParam === 'eyeCrispness' ? 'active' : ''}`}
+                onClick={() => setFaceRestoreParam('eyeCrispness')}
+              >
+                <span>Eyes</span>
+              </button>
+              {faceRestore.enabled && (
+                <>
+                  <button
+                    type="button"
+                    className="lr-m-sub-chip"
+                    disabled={faceRestoreBusy}
+                    onClick={onResetFaceRestore}
+                  >
+                    <RotateCcw size={12} />
+                    <span>Reset</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="lr-m-sub-chip active"
+                    disabled={faceRestoreBusy || faceRestore.detectedFaces === 0}
+                    onClick={onApplyFaceRestore}
+                  >
+                    <Check size={12} />
+                    <span>Apply</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </section>
+        );
+      }
+
+      if (effectsMode === 'denoise' && onToggleAiDenoise) {
+        const label =
+          denoiseParam === 'strength'
+            ? 'Strength'
+            : denoiseParam === 'preserveDetail'
+              ? 'Detail'
+              : 'Chroma';
+        const val =
+          denoiseParam === 'strength'
+            ? aiDenoise.strength
+            : denoiseParam === 'preserveDetail'
+              ? aiDenoise.preserveDetail
+              : aiDenoise.colorNoise;
+        const defVal =
+          denoiseParam === 'strength'
+            ? DEFAULT_AI_DENOISE.strength
+            : denoiseParam === 'preserveDetail'
+              ? DEFAULT_AI_DENOISE.preserveDetail
+              : DEFAULT_AI_DENOISE.colorNoise;
+        return (
+          <section
+            className="lr-m-context-strip"
+            data-testid="mobile-context-strip"
+            data-category="denoise"
+            aria-label="AI Denoise"
+          >
+            <div className="lr-m-status-slot" role="status" aria-live="polite">
+              {aiDenoiseStatus ?? ''}
+            </div>
+            <MobilePhotoSlider
+              id={`photo-mobile-slider-denoise-${denoiseParam}`}
+              label={label}
+              value={val}
+              min={0}
+              max={100}
+              step={1}
+              defaultValue={defVal}
+              disabled={!targetImageLayer || !aiDenoise.enabled}
+              onChange={(v) => onUpdateAiDenoise?.({ [denoiseParam]: v })}
+            />
+            <div className="lr-m-chip-scroll">
+              <button
+                type="button"
+                className="lr-m-sub-chip"
+                onClick={() => setEffectsMode('standard')}
+              >
+                <span>Back</span>
+              </button>
+              <button
+                type="button"
+                className={`lr-m-sub-chip is-toggle ${aiDenoise.enabled ? 'active' : ''}`}
+                disabled={!targetImageLayer}
+                onClick={() => onToggleAiDenoise(!aiDenoise.enabled)}
+              >
+                {aiDenoise.enabled ? 'On' : 'Off'}
+              </button>
+              <button
+                type="button"
+                className={`lr-m-sub-chip ${denoiseParam === 'strength' ? 'active' : ''}`}
+                onClick={() => setDenoiseParam('strength')}
+              >
+                <span>Strength</span>
+              </button>
+              <button
+                type="button"
+                className={`lr-m-sub-chip ${denoiseParam === 'preserveDetail' ? 'active' : ''}`}
+                onClick={() => setDenoiseParam('preserveDetail')}
+              >
+                <span>Detail</span>
+              </button>
+              <button
+                type="button"
+                className={`lr-m-sub-chip ${denoiseParam === 'colorNoise' ? 'active' : ''}`}
+                onClick={() => setDenoiseParam('colorNoise')}
+              >
+                <span>Chroma</span>
+              </button>
+              {aiDenoiseBusy && onCancelAiDenoise ? (
+                <button
+                  type="button"
+                  className="lr-m-sub-chip"
+                  onClick={onCancelAiDenoise}
+                >
+                  <X size={12} />
+                  <span>Cancel</span>
+                </button>
+              ) : (
+                aiDenoise.enabled && (
+                  <>
+                    <button
+                      type="button"
+                      className="lr-m-sub-chip"
+                      disabled={aiDenoiseBusy}
+                      onClick={onResetAiDenoise}
+                    >
+                      <RotateCcw size={12} />
+                      <span>Reset</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="lr-m-sub-chip active"
+                      disabled={aiDenoiseBusy}
+                      onClick={onApplyAiDenoise}
+                    >
+                      <Check size={12} />
+                      <span>Apply</span>
+                    </button>
+                  </>
+                )
+              )}
+            </div>
+          </section>
+        );
+      }
+
       const activeList = effectsMode === 'creative' ? CREATIVE_PARAMS : EFFECTS_PARAMS;
       const activeKey = effectsMode === 'creative' ? creativeSub : effectsSub;
       return (
@@ -1437,6 +1679,40 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
                 <Sun size={12} />
                 <span>3D Relight</span>
                 {depthRelight.enabled && <i className="lr-m-chip-dot" aria-hidden="true" />}
+              </button>
+            )}
+            {onToggleFaceRestore && (
+              <button
+                id="photo-mobile-sub-face-restore"
+                type="button"
+                className={`lr-m-sub-chip is-toggle ${faceRestore.enabled ? 'active' : ''}`}
+                onClick={() => {
+                  setEffectsMode('face-restore');
+                  if (!faceRestore.enabled && targetImageLayer) {
+                    onToggleFaceRestore(true);
+                  }
+                }}
+              >
+                <Sparkles size={12} />
+                <span>Face</span>
+                {faceRestore.enabled && <i className="lr-m-chip-dot" aria-hidden="true" />}
+              </button>
+            )}
+            {onToggleAiDenoise && (
+              <button
+                id="photo-mobile-sub-denoise"
+                type="button"
+                className={`lr-m-sub-chip is-toggle ${aiDenoise.enabled ? 'active' : ''}`}
+                onClick={() => {
+                  setEffectsMode('denoise');
+                  if (!aiDenoise.enabled && targetImageLayer) {
+                    onToggleAiDenoise(true);
+                  }
+                }}
+              >
+                <Sparkles size={12} />
+                <span>Denoise</span>
+                {aiDenoise.enabled && <i className="lr-m-chip-dot" aria-hidden="true" />}
               </button>
             )}
             <button

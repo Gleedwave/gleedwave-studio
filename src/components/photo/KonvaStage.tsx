@@ -142,6 +142,8 @@ interface KonvaStageProps {
   } | null;
   depthRelightPreview?: { layerId: string; canvas: HTMLCanvasElement; tick: number } | null;
   onMoveRelightPin?: (normalizedX: number, normalizedY: number) => void;
+  faceRestorePreview?: { layerId: string; canvas: HTMLCanvasElement; tick: number } | null;
+  aiDenoisePreview?: { layerId: string; canvas: HTMLCanvasElement; tick: number } | null;
   brushSettings: RetouchBrushSettings;
   cloneSourcePickMode: boolean;
   onCloneSourcePicked: () => void;
@@ -723,6 +725,8 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
     depthRelight = null,
     depthRelightPreview = null,
     onMoveRelightPin,
+    faceRestorePreview = null,
+    aiDenoisePreview = null,
     brushSettings,
     cloneSourcePickMode,
     onCloneSourcePicked,
@@ -2227,11 +2231,15 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
                 liveRetouchCanvas={
                   liveRetouchState?.layerId === layer.id
                     ? liveRetouchState.canvas
-                    : depthRelightPreview?.layerId === layer.id
-                      ? depthRelightPreview.canvas
-                      : lensBlurPreview?.layerId === layer.id
-                        ? lensBlurPreview.canvas
-                        : null
+                    : faceRestorePreview?.layerId === layer.id
+                      ? faceRestorePreview.canvas
+                      : aiDenoisePreview?.layerId === layer.id
+                        ? aiDenoisePreview.canvas
+                        : depthRelightPreview?.layerId === layer.id
+                          ? depthRelightPreview.canvas
+                          : lensBlurPreview?.layerId === layer.id
+                            ? lensBlurPreview.canvas
+                            : null
                 }
                 straightenDeg={
                   targetImageLayer?.id === layer.id ? straightenPreviewDeg : 0

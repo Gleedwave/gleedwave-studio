@@ -392,6 +392,81 @@ async function runFaceLandmarks(
   }
 }
 
+export interface DetectedFaceRegion {
+  /** Normalized bounding box 0..1 */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** Roll angle in radians from left-to-right eye vector */
+  rollRad: number;
+  /** Normalized eye centers 0..1 for targeted eye crispness */
+  leftEye: { x: number; y: number; r: number };
+  rightEye: { x: number; y: number; r: number };
+}
+
+/**
+ * Reuse the cached MediaPipe FaceLandmarker to return aligned face crop boxes
+ * and eye centers for AI Face Recovery (zero duplicate model loads).
+ */
+export async function detectFaceLandmarksForRecovery(
+  source: HTMLImageElement | HTMLCanvasElement,
+  photoKey: string,
+  onStatus?: (msg: string) => void,
+): Promise<{ faces: DetectedFaceRegion[]; backend: 'GPU' | 'CPU' }> {
+  const cached = await runFaceLandmarks(source, photoKey, onStatus);
+  const faces: DetectedFaceRegion[] = [];
+
+  for (const lms of cached.faces) {
+    if (!lms.length) continue;
+    let minX = 1;
+    let maxX = 0;
+    let minY = 1;
+    let maxY = 0;
+    for (const pt of lms) {
+      if (pt.x < minX) minX = pt.x;
+      if (pt.x > maxX) maxX = pt.x;
+      if (pt.y < minY) minY = pt.y;
+      if (pt.y > maxY) maxY = pt.y;
+    }
+    const bw = Math.max(0.02, maxX - minX);
+    const bh = Math.max(0.02, maxY - minY);
+    // Expand box around face oval (include forehead, chin, and ears like GFPGAN/CodeFormer)
+    const padX = bw * 0.28;
+    const padTop = bh * 0.36;
+    const padBottom = bh * 0.22;
+    const x0 = Math.max(0, minX - padX);
+    const y0 = Math.max(0, minY - padTop);
+    const x1 = Math.min(1, maxX + padX);
+    const y1 = Math.min(1, maxY + padBottom);
+
+    // Compute eye centers from MediaPipe eye corner landmarks (33/133 = left, 362/263 = right)
+    const leA = lms[33] ?? lms[0];
+    const leB = lms[133] ?? lms[0];
+    const reA = lms[362] ?? lms[0];
+    const reB = lms[263] ?? lms[0];
+    const leftEyeX = (leA.x + leB.x) * 0.5;
+    const leftEyeY = (leA.y + leB.y) * 0.5;
+    const rightEyeX = (reA.x + reB.x) * 0.5;
+    const rightEyeY = (reA.y + reB.y) * 0.5;
+    const leftEyeR = Math.max(0.012, Math.hypot(leB.x - leA.x, leB.y - leA.y) * 0.72);
+    const rightEyeR = Math.max(0.012, Math.hypot(reB.x - reA.x, reB.y - reA.y) * 0.72);
+    const rollRad = Math.atan2(rightEyeY - leftEyeY, Math.max(1e-4, rightEyeX - leftEyeX));
+
+    faces.push({
+      x: x0,
+      y: y0,
+      w: Math.max(0.02, x1 - x0),
+      h: Math.max(0.02, y1 - y0),
+      rollRad,
+      leftEye: { x: leftEyeX, y: leftEyeY, r: leftEyeR },
+      rightEye: { x: rightEyeX, y: rightEyeY, r: rightEyeR },
+    });
+  }
+
+  return { faces, backend: cached.backend };
+}
+
 /**
  * Rasterize polygon contours from normalized FaceLandmarker landmarks into an AlphaMaskGrid.
  */
