@@ -30,17 +30,25 @@ import type {
   Keyframe,
   TimelineState,
   TrackId,
+  TrackKind,
   Transform,
 } from '../cut-v2/core/schema.ts';
 import {
   AddEffectLayerCommand,
+  AddTrackCommand,
   CommandStack,
   DuplicateClipCommand,
+  DuplicateMultipleClipsCommand,
   LinkClipsCommand,
   MoveClipCommand,
+  MoveMultipleClipsCommand,
   RemoveClipCommand,
   RemoveEffectLayerCommand,
+  RemoveMultipleClipsCommand,
+  RemoveTrackCommand,
   ReorderTrackCommand,
+  SetVideoDenoiseCommand,
+  SetVoiceDenoiseCommand,
   SlipClipCommand,
   SplitClipCommand,
   TrimClipCommand,
@@ -48,7 +56,7 @@ import {
   UpdateEffectLayerCommand,
   createProTimelineState,
 } from '../cut-v2/core/commands.ts';
-import type { TimelineCommand } from '../cut-v2/core/commands.ts';
+import type { ClipSelectionRef, TimelineCommand } from '../cut-v2/core/commands.ts';
 import {
   EFFECT_LAYER_PRESET_LABELS,
   createDefaultEffectConfig,
@@ -59,7 +67,7 @@ import { DEFAULT_CHROMA_KEY } from '../cut-v2/compositor/chromaKey.ts';
 import type { ChromaKeyParams } from '../cut-v2/compositor/chromaKey.ts';
 import { applyMask } from '../cut-v2/compositor/masks.ts';
 import type { MaskParams, MaskShape } from '../cut-v2/compositor/masks.ts';
-import { createWebGLRenderer } from '../cut-v2/compositor/webglRenderer.ts';
+import { DEFAULT_VIDEO_DENOISE, createWebGLRenderer } from '../cut-v2/compositor/webglRenderer.ts';
 import type { VideoFrameRenderer } from '../cut-v2/compositor/webglRenderer.ts';
 import { parseCubeLut } from '../cut-v2/color/lutParser.ts';
 import type { ParsedLut } from '../cut-v2/color/lutParser.ts';
@@ -74,6 +82,11 @@ import {
   updateAudioStrip,
 } from '../cut-v2/audio/channelStrip.ts';
 import type { AudioStrip, ChannelStripNodes } from '../cut-v2/audio/channelStrip.ts';
+import {
+  DEFAULT_VOICE_DENOISE,
+  createVoiceDenoiseEngine,
+} from '../cut-v2/audio/voiceDenoise.ts';
+import type { VoiceDenoiseEngine, VoiceDenoiseStatus } from '../cut-v2/audio/voiceDenoise.ts';
 import {
   LOUDNESS_TARGETS,
   computeTargetGainDb,
@@ -101,6 +114,14 @@ import {
   evaluateTitleAnimation,
 } from '../cut-v2/graphics/titleTemplates.ts';
 import type { TitlePresetId } from '../cut-v2/graphics/titleTemplates.ts';
+import {
+  BUILTIN_LUTS,
+  SAMPLE_STOCK_MEDIA,
+  buildScenicThumbUrl,
+  drawSampleStockScene,
+  synthesizeSampleAudioPcm,
+} from '../cut-v2/media/sampleLibrary.ts';
+import type { SampleSceneId } from '../cut-v2/media/sampleLibrary.ts';
 import { ScopesCanvas } from '../cut-v2/ui/ScopesCanvas.tsx';
 import { WaveformCanvas } from '../cut-v2/ui/WaveformCanvas.tsx';
 import { ExportDialog } from '../cut-v2/ui/ExportDialog.tsx';
@@ -115,50 +136,6 @@ type MaskShapeType = MaskShape['type'];
 const DEMO_DURATION_MS = 10_000;
 const PREVIEW_W = 960;
 const PREVIEW_H = 540;
-
-const BUILTIN_LUTS: Record<string, { label: string; cube: string | null }> = {
-  none: { label: 'None (Bypass)', cube: null },
-  tealOrange: {
-    label: 'Teal & Orange',
-    cube: [
-      'TITLE "Teal & Orange"',
-      'LUT_3D_SIZE 2',
-      '0.00 0.04 0.08',
-      '0.98 0.44 0.14',
-      '0.04 0.88 0.84',
-      '1.00 0.96 0.82',
-      '0.06 0.24 0.88',
-      '0.92 0.48 0.72',
-      '0.18 0.92 0.98',
-      '1.00 0.99 0.95',
-    ].join('\n'),
-  },
-  warmFilm: {
-    label: 'Warm Film',
-    cube: [
-      'TITLE "Warm Film"',
-      'LUT_1D_SIZE 3',
-      '0.02 0.01 0.00',
-      '0.56 0.50 0.43',
-      '1.00 0.96 0.89',
-    ].join('\n'),
-  },
-  monoPunch: {
-    label: 'Punchy B&W',
-    cube: [
-      'TITLE "Punchy B&W"',
-      'LUT_3D_SIZE 2',
-      '0.00 0.00 0.00',
-      '0.24 0.24 0.24',
-      '0.74 0.74 0.74',
-      '0.95 0.95 0.95',
-      '0.08 0.08 0.08',
-      '0.32 0.32 0.32',
-      '0.82 0.82 0.82',
-      '1.00 1.00 1.00',
-    ].join('\n'),
-  },
-};
 
 const DEFAULT_SRT = [
   '1',
@@ -292,10 +269,18 @@ export function CutV2Page() {
   const audioCtxRef = useRef<AudioContext | null>(null);
   const stripNodesRef = useRef<ChannelStripNodes | null>(null);
   const whisperAdapterRef = useRef<WhisperWorkerAdapter | null>(null);
+  const voiceDenoiseEngineRef = useRef<VoiceDenoiseEngine | null>(null);
   const commandStackRef = useRef<CommandStack>(new CommandStack());
   const playheadMsRef = useRef(1200);
 
   const [rendererBackend, setRendererBackend] = useState<'webgl2' | 'canvas2d'>('canvas2d');
+  const [voiceDenoiseStatus, setVoiceDenoiseStatus] = useState<VoiceDenoiseStatus>({
+    state: 'idle',
+    engine: 'idle',
+    progress: 0,
+    message: 'Off',
+  });
+  const [cleanedAudioPcm, setCleanedAudioPcm] = useState<Float32Array | null>(null);
   const [autoCaptionRunning, setAutoCaptionRunning] = useState(false);
   const [autoCaptionProgress, setAutoCaptionProgress] = useState<WhisperProgressEvent | null>(null);
   const [autoCaptionNotice, setAutoCaptionNotice] = useState<string | null>(null);
@@ -319,6 +304,9 @@ export function CutV2Page() {
     trackId: 'V1',
     clipId: 'v1-main-1',
   });
+  const [selectedClips, setSelectedClips] = useState<ClipSelectionRef[]>([
+    { trackId: 'V1', clipId: 'v1-main-1' },
+  ]);
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
 
@@ -336,35 +324,46 @@ export function CutV2Page() {
   const toggleSection = (key: string) =>
     setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
 
-  // Media Pool & playback state
+  // Media Pool & playback state (every clip has a real scenic or waveform thumbnail — zero blank boxes)
   const [mediaKind, setMediaKind] = useState<'demo' | 'video' | 'image'>('demo');
-  const [mediaName, setMediaName] = useState('Studio Demo Clip');
+  const [activeSampleScene, setActiveSampleScene] = useState<SampleSceneId | null>('alpine-drone');
+  const [mediaName, setMediaName] = useState('Alpine Ridge Drone 4K.mp4');
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
-  const [activeMediaId, setActiveMediaId] = useState<string>('demo-main');
-  const [mediaPool, setMediaPool] = useState<MediaPoolItem[]>([
-    {
-      id: 'demo-main',
-      name: 'Studio Demo Clip',
-      kind: 'video',
-      bin: 'master',
-      durationMs: DEMO_DURATION_MS,
+  const [activeMediaId, setActiveMediaId] = useState<string>('stock-alpine-drone');
+  const [mediaPool, setMediaPool] = useState<MediaPoolItem[]>(() => [
+    ...SAMPLE_STOCK_MEDIA.map((s) => ({
+      id: s.id,
+      name: s.name,
+      kind: s.kind,
+      bin: s.bin,
+      durationMs: s.durationMs,
       url: null,
-    },
+      thumbnailUrl: s.thumbnailUrl,
+      subtitle: s.subtitle,
+      sceneId: s.sceneId,
+      audioKind: s.audioKind,
+    })),
     {
       id: 'demo-broll',
-      name: 'City Roam Overlay.mp4',
+      name: 'City Dusk B-Roll.mp4',
       kind: 'video',
       bin: 'broll',
       durationMs: 4800,
       url: null,
+      sceneId: 'coastal-highway',
+      subtitle: 'B-Roll · Urban · CC0',
+      thumbnailUrl: buildScenicThumbUrl('#1e1b4b', '#818cf8', '#f472b6', '#312e81', '#0f172a', '#1e293b', 190, 52),
     },
     {
-      id: 'demo-audio',
-      name: 'Stereo Bed 48kHz.wav',
-      kind: 'audio',
-      bin: 'audio',
-      durationMs: DEMO_DURATION_MS,
+      id: 'demo-interview',
+      name: 'Studio Interview A-Cam.mp4',
+      kind: 'video',
+      bin: 'interviews',
+      durationMs: 10_000,
       url: null,
+      sceneId: 'golden-sunset',
+      subtitle: 'Studio · Talking Head',
+      thumbnailUrl: buildScenicThumbUrl('#27272a', '#71717a', '#fbbf24', '#3f3f46', '#18181b', '#09090b', 160, 56),
     },
   ]);
   const [durationMs, setDurationMs] = useState(DEMO_DURATION_MS);
@@ -552,30 +551,74 @@ export function CutV2Page() {
   const captionCues = useMemo(() => parseCaptions(captionsText), [captionsText]);
   const activeCue = useMemo(() => getActiveCue(captionCues, playheadMs), [captionCues, playheadMs]);
 
+  const videoDenoise = timelineState.videoDenoise ?? DEFAULT_VIDEO_DENOISE;
+  const voiceDenoise = timelineState.voiceDenoise ?? DEFAULT_VOICE_DENOISE;
+  const activeAudioPcm =
+    voiceDenoise.enabled && cleanedAudioPcm && cleanedAudioPcm.length > 0
+      ? cleanedAudioPcm
+      : audioPcm;
+
   const waveform = useMemo(
-    () => extractWaveformPeaks(audioPcm, { bucketCount: 180 }),
-    [audioPcm]
+    () => extractWaveformPeaks(activeAudioPcm, { bucketCount: 180 }),
+    [activeAudioPcm]
   );
 
-  const loudness = useMemo(() => measureLoudness(audioPcm, 48_000), [audioPcm]);
+  const loudness = useMemo(() => measureLoudness(activeAudioPcm, 48_000), [activeAudioPcm]);
+
+  // Lazily initialize DeepFilterNet3 (with automatic Web Audio DSP fallback) only when Clean Voice is enabled
+  useEffect(() => {
+    if (!voiceDenoise.enabled) {
+      setCleanedAudioPcm(null);
+      return;
+    }
+
+    let cancelled = false;
+    if (!voiceDenoiseEngineRef.current) {
+      voiceDenoiseEngineRef.current = createVoiceDenoiseEngine();
+    }
+    const engine = voiceDenoiseEngineRef.current;
+
+    void (async () => {
+      await engine.ensureLoaded((nextStatus) => {
+        if (!cancelled) setVoiceDenoiseStatus(nextStatus);
+      });
+      if (cancelled || audioPcm.length === 0) return;
+      const cleaned = await engine.processPcm(audioPcm, 48_000, voiceDenoise.strength);
+      if (!cancelled) {
+        setCleanedAudioPcm(cleaned);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [voiceDenoise.enabled, voiceDenoise.strength, audioPcm]);
 
   // Sync Web Audio channel strip whenever parameters change (created lazily on demand)
   const ensureAudioStripNodes = useCallback(() => {
     if (stripNodesRef.current) return stripNodesRef.current;
     if (typeof window === 'undefined' || typeof window.AudioContext !== 'function') return null;
     const ctx = new window.AudioContext();
-    const nodes = createChannelStrip(ctx, audioStrip);
+    const nodes = createChannelStrip(ctx, {
+      ...audioStrip,
+      cleanVoiceEnabled: voiceDenoise.enabled,
+      cleanVoiceStrength: voiceDenoise.strength,
+    });
     nodes.output.connect(ctx.destination);
     audioCtxRef.current = ctx;
     stripNodesRef.current = nodes;
     return nodes;
-  }, [audioStrip]);
+  }, [audioStrip, voiceDenoise.enabled, voiceDenoise.strength]);
 
   useEffect(() => {
     if (stripNodesRef.current) {
-      updateAudioStrip(stripNodesRef.current, audioStrip);
+      updateAudioStrip(stripNodesRef.current, {
+        ...audioStrip,
+        cleanVoiceEnabled: voiceDenoise.enabled,
+        cleanVoiceStrength: voiceDenoise.strength,
+      });
     }
-  }, [audioStrip]);
+  }, [audioStrip, voiceDenoise.enabled, voiceDenoise.strength]);
 
   useEffect(() => {
     return () => {
@@ -590,6 +633,10 @@ export function CutV2Page() {
       if (whisperAdapterRef.current) {
         whisperAdapterRef.current.terminate();
         whisperAdapterRef.current = null;
+      }
+      if (voiceDenoiseEngineRef.current) {
+        voiceDenoiseEngineRef.current.dispose();
+        voiceDenoiseEngineRef.current = null;
       }
     };
   }, []);
@@ -625,8 +672,25 @@ export function CutV2Page() {
     []
   );
 
-  // Command stack operations (matched by actual trackId + clipId, never hardcoded to V1)
+  // Command stack operations (supports both single clip and multi-select batch operations)
+  const handleSelectAll = useCallback(() => {
+    const all: ClipSelectionRef[] = [];
+    for (const track of timelineState.tracks) {
+      for (const clip of track.clips) {
+        all.push({ trackId: track.id, clipId: clip.id });
+      }
+    }
+    setSelectedClips(all);
+    setSelectedClip(all[0] ?? null);
+  }, [timelineState.tracks]);
+
   const handleDeleteSelectedClip = useCallback(() => {
+    if (selectedClips.length > 1) {
+      runTimelineCommand(new RemoveMultipleClipsCommand(selectedClips));
+      setSelectedClips([]);
+      setSelectedClip(null);
+      return;
+    }
     if (!selectedClip) return;
     const { trackId, clipId } = selectedClip;
     const track = timelineState.tracks.find((t) => t.id === trackId);
@@ -635,8 +699,9 @@ export function CutV2Page() {
     } else {
       runTimelineCommand(new RemoveClipCommand(trackId, clipId));
     }
+    setSelectedClips([]);
     setSelectedClip(null);
-  }, [selectedClip, timelineState.tracks, runTimelineCommand]);
+  }, [selectedClip, selectedClips, timelineState.tracks, runTimelineCommand]);
 
   const handleSplitSelectedClip = useCallback(() => {
     if (!selectedClip) return;
@@ -661,12 +726,41 @@ export function CutV2Page() {
   );
 
   const handleDuplicateSelectedClip = useCallback(() => {
+    const suffix = Date.now().toString(36);
+    if (selectedClips.length > 1) {
+      const cmd = new DuplicateMultipleClipsCommand(selectedClips, suffix);
+      runTimelineCommand(cmd);
+      return;
+    }
     if (!selectedClip) return;
     const { trackId, clipId } = selectedClip;
-    const newId = `${clipId}-dup-${Date.now().toString(36)}`;
+    const newId = `${clipId}-dup-${suffix}`;
     runTimelineCommand(new DuplicateClipCommand(trackId, clipId, newId));
     setSelectedClip({ trackId, clipId: newId });
-  }, [selectedClip, runTimelineCommand]);
+    setSelectedClips([{ trackId, clipId: newId }]);
+  }, [selectedClip, selectedClips, runTimelineCommand]);
+
+  const handleMoveMultipleClips = useCallback(
+    (deltaMs: number) => {
+      if (selectedClips.length < 2) return;
+      runTimelineCommand(new MoveMultipleClipsCommand(selectedClips, deltaMs));
+    },
+    [selectedClips, runTimelineCommand]
+  );
+
+  const handleAddTrack = useCallback(
+    (kind: TrackKind) => {
+      runTimelineCommand(new AddTrackCommand(kind));
+    },
+    [runTimelineCommand]
+  );
+
+  const handleRemoveTrack = useCallback(
+    (trackId: TrackId) => {
+      runTimelineCommand(new RemoveTrackCommand(trackId));
+    },
+    [runTimelineCommand]
+  );
 
   const handleToggleLinkSelected = useCallback(() => {
     if (!selectedClip) {
@@ -766,7 +860,7 @@ export function CutV2Page() {
   }, []);
 
   const handleAddEffectLayer = useCallback(
-    (preset: EffectLayerPreset = 'colorGrade') => {
+    (preset: EffectLayerPreset = 'colorGrade', customName?: string) => {
       const fxId = `fx-${Date.now().toString(36)}`;
       const start = Math.max(0, Math.min(durationMs - 1000, Math.round(playheadMsRef.current)));
       const dur = Math.min(
@@ -776,13 +870,14 @@ export function CutV2Page() {
       const clip = {
         id: fxId,
         trackId: 'V3' as const,
-        name: EFFECT_LAYER_PRESET_LABELS[preset],
+        name: customName ?? EFFECT_LAYER_PRESET_LABELS[preset],
         startMs: start,
         durationMs: dur,
         effect: createDefaultEffectConfig(preset),
       };
       runTimelineCommand(new AddEffectLayerCommand(clip, 'V3'));
       setSelectedClip({ trackId: 'V3', clipId: fxId });
+      setSelectedClips([{ trackId: 'V3', clipId: fxId }]);
       setInspectorTab('vfx');
     },
     [durationMs, runTimelineCommand]
@@ -793,6 +888,9 @@ export function CutV2Page() {
       runTimelineCommand(new RemoveEffectLayerCommand(trackId, clipId));
       setSelectedClip((prev) =>
         prev && prev.trackId === trackId && prev.clipId === clipId ? null : prev
+      );
+      setSelectedClips((prev) =>
+        prev.filter((r) => !(r.trackId === trackId && r.clipId === clipId))
       );
     },
     [runTimelineCommand]
@@ -808,13 +906,11 @@ export function CutV2Page() {
   const handleSelectClip = useCallback((selection: { trackId: TrackId; clipId: string } | null) => {
     setSelectedClip(selection);
     if (!selection) return;
-    if (selection.trackId === 'V3' || selection.trackId === 'V2') setInspectorTab('vfx');
-    else if (selection.trackId === 'V1') setInspectorTab('video');
-    else if (
-      selection.trackId === 'A1' ||
-      selection.trackId === 'A2' ||
-      selection.trackId === 'A3'
-    ) {
+    if (selection.trackId.startsWith('FX') || selection.trackId === 'V3' || selection.trackId === 'V2') {
+      setInspectorTab('vfx');
+    } else if (selection.trackId.startsWith('V')) {
+      setInspectorTab('video');
+    } else if (selection.trackId.startsWith('A')) {
       setInspectorTab('audio');
     }
   }, []);
@@ -823,6 +919,7 @@ export function CutV2Page() {
     if (!commandStackRef.current.canUndo()) return;
     setTimelineState((prev) => commandStackRef.current.undo(prev));
     setSelectedClip(null);
+    setSelectedClips([]);
     syncHistoryFlags();
   }, [syncHistoryFlags]);
 
@@ -830,6 +927,7 @@ export function CutV2Page() {
     if (!commandStackRef.current.canRedo()) return;
     setTimelineState((prev) => commandStackRef.current.redo(prev));
     setSelectedClip(null);
+    setSelectedClips([]);
     syncHistoryFlags();
   }, [syncHistoryFlags]);
 
@@ -848,6 +946,11 @@ export function CutV2Page() {
       }
 
       const key = e.key.toLowerCase();
+      if ((e.metaKey || e.ctrlKey) && key === 'a') {
+        e.preventDefault();
+        handleSelectAll();
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && key === 'z') {
         e.preventDefault();
         if (e.shiftKey) {
@@ -866,7 +969,7 @@ export function CutV2Page() {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
       if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (selectedClip) {
+        if (selectedClip || selectedClips.length > 0) {
           e.preventDefault();
           handleDeleteSelectedClip();
         }
@@ -886,7 +989,16 @@ export function CutV2Page() {
       document.removeEventListener('fullscreenchange', onFsChange);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [toggleFullscreen, isFullscreen, selectedClip, handleDeleteSelectedClip, handleUndo, handleRedo]);
+  }, [
+    toggleFullscreen,
+    isFullscreen,
+    selectedClip,
+    selectedClips.length,
+    handleDeleteSelectedClip,
+    handleSelectAll,
+    handleUndo,
+    handleRedo,
+  ]);
 
   // Playback loop
   useEffect(() => {
@@ -1020,6 +1132,8 @@ export function CutV2Page() {
         imageRef.current.naturalWidth || PREVIEW_W,
         imageRef.current.naturalHeight || PREVIEW_H
       );
+    } else if (activeSampleScene) {
+      drawSampleStockScene(srcCtx, PREVIEW_W, PREVIEW_H, playheadMs, activeSampleScene);
     } else {
       drawProceduralDemoFrame(srcCtx, PREVIEW_W, PREVIEW_H, playheadMs);
     }
@@ -1048,11 +1162,12 @@ export function CutV2Page() {
       srcCtx.putImageData(stagedFrame, 0, 0);
     }
 
-    // Single-pass GPU render: Chroma Key -> SDF Mask -> Exposure -> WB/Tint -> LGG -> Saturation -> 3D LUT
+    // Single-pass GPU render: Bilateral/Chroma Denoise -> Chroma Key -> SDF Mask -> Exposure -> WB/Tint -> LGG -> Saturation -> 3D LUT
     renderer.render(srcCanvas, {
       grade: effectiveGrade,
       chromaKey: effectiveChromaKey,
       mask: maskEnabled && !isPolygonMask ? maskParams : null,
+      videoDenoise,
     });
 
     // Downsample rendered output for live scopes without full-res readback
@@ -1080,6 +1195,7 @@ export function CutV2Page() {
   }, [
     playheadMs,
     mediaKind,
+    activeSampleScene,
     videoFrameTick,
     previewFit,
     baseTransform,
@@ -1088,6 +1204,7 @@ export function CutV2Page() {
     effectiveBlurPx,
     effectiveGrade,
     effectiveChromaKey,
+    videoDenoise,
     maskEnabled,
     maskShapeType,
     maskParams,
@@ -1334,13 +1451,17 @@ export function CutV2Page() {
       bin: 'master',
       durationMs: initialDur,
       url,
+      thumbnailUrl: buildScenicThumbUrl('#1e293b', '#334155', '#60a5fa', '#0f172a', '#09090b', '#18181b'),
+      subtitle: 'User Media',
     };
     setMediaPool((prev) => [newItem, ...prev]);
     syncImportedClipToV1(file.name, initialDur, undefined, { clearDemoAudio: true });
     setSelectedClip({ trackId: 'V1', clipId: 'v1-main-1' });
+    setSelectedClips([{ trackId: 'V1', clipId: 'v1-main-1' }]);
 
     if (isVideo) {
       setMediaKind('video');
+      setActiveSampleScene(null);
       // Decode real audio stream via Web Audio API; if present, link V1 + A1 with real waveform
       void extractRealAudioFromFile(file).then((decoded) => {
         if (!decoded) return;
@@ -1353,6 +1474,7 @@ export function CutV2Page() {
       });
     } else if (isImage) {
       setMediaKind('image');
+      setActiveSampleScene(null);
       setDurationMs(DEMO_DURATION_MS);
       setInPointMs(0);
       setOutPointMs(DEMO_DURATION_MS);
@@ -1375,18 +1497,58 @@ export function CutV2Page() {
   const handleSelectMediaPoolItem = (item: MediaPoolItem) => {
     setActiveMediaId(item.id);
     if (item.kind === 'audio') {
-      setSelectedClip({ trackId: 'A1', clipId: 'a1-stereo-1' });
+      const pcm = synthesizeSampleAudioPcm(item.audioKind ?? 'ambient-pad', item.durationMs / 1000, 48_000);
+      setAudioPcm(pcm);
+      setHasAudio(true);
+      const newClipId = `aud-${Date.now().toString(36)}`;
+      setTimelineState((prev) => ({
+        ...prev,
+        tracks: prev.tracks.map((t) =>
+          t.id === 'A1'
+            ? {
+                ...t,
+                clips: [
+                  {
+                    id: newClipId,
+                    trackId: 'A1',
+                    name: item.name,
+                    startMs: 0,
+                    durationMs: item.durationMs,
+                    sourceDurationMs: item.durationMs,
+                  },
+                ],
+              }
+            : t
+        ),
+      }));
+      setSelectedClip({ trackId: 'A1', clipId: newClipId });
+      setSelectedClips([{ trackId: 'A1', clipId: newClipId }]);
       setInspectorTab('audio');
       return;
     }
     if (!item.url) {
       setMediaKind('demo');
+      setActiveSampleScene(item.sceneId ?? 'alpine-drone');
       setMediaName(item.name);
-      syncImportedClipToV1(item.name, item.durationMs, item.thumbnailUrl);
+      setProjectTitle(item.name.replace(/\.[^.]+$/, '') || 'My Sequence');
+      setDurationMs(item.durationMs);
+      setInPointMs(0);
+      setOutPointMs(item.durationMs);
+      setPlayheadMs(0);
+      // Sync matching ambient nature audio cleanly on A1 linked with V1
+      const pcm = synthesizeSampleAudioPcm('mountain-wind', item.durationMs / 1000, 48_000);
+      setAudioPcm(pcm);
+      setHasAudio(true);
+      syncImportedClipToV1(item.name, item.durationMs, item.thumbnailUrl, {
+        clearDemoAudio: true,
+        linkedAudio: true,
+      });
       setSelectedClip({ trackId: 'V1', clipId: 'v1-main-1' });
+      setSelectedClips([{ trackId: 'V1', clipId: 'v1-main-1' }]);
       return;
     }
     resetForCleanUserMedia();
+    setActiveSampleScene(null);
     setMediaUrl(item.url);
     setMediaName(item.name);
     setMediaKind(item.kind === 'image' ? 'image' : 'video');
@@ -1396,6 +1558,7 @@ export function CutV2Page() {
     setPlayheadMs(0);
     syncImportedClipToV1(item.name, item.durationMs, item.thumbnailUrl);
     setSelectedClip({ trackId: 'V1', clipId: 'v1-main-1' });
+    setSelectedClips([{ trackId: 'V1', clipId: 'v1-main-1' }]);
     setVideoFrameTick((t) => t + 1);
   };
 
@@ -1456,15 +1619,24 @@ export function CutV2Page() {
 
     try {
       let pcm16k: Float32Array;
-      if (mediaKind === 'video' && mediaUrl) {
+      if (voiceDenoise.enabled && cleanedAudioPcm && cleanedAudioPcm.length > 0) {
+        pcm16k = resampleMonoPcm(cleanedAudioPcm, 48_000);
+      } else if (mediaKind === 'video' && mediaUrl) {
         try {
           pcm16k = await extractMono16kPcmFromUrl(mediaUrl);
+          if (voiceDenoise.enabled && voiceDenoiseEngineRef.current) {
+            pcm16k = await voiceDenoiseEngineRef.current.processPcm(
+              pcm16k,
+              16_000,
+              voiceDenoise.strength
+            );
+          }
         } catch {
-          // Fallback to demo PCM if uploaded video has no audio track
-          pcm16k = resampleMonoPcm(audioPcm, 48_000);
+          // Fallback to active PCM if uploaded video has no audio track
+          pcm16k = resampleMonoPcm(activeAudioPcm, 48_000);
         }
       } else {
-        pcm16k = resampleMonoPcm(audioPcm, 48_000);
+        pcm16k = resampleMonoPcm(activeAudioPcm, 48_000);
       }
 
       if (!whisperAdapterRef.current) {
@@ -1509,7 +1681,6 @@ export function CutV2Page() {
       ref={rootRef}
       className="cutv2-root"
       style={{
-        minHeight: '100vh',
         background: '#09090b',
         color: '#f8fafc',
         display: 'flex',
@@ -1523,6 +1694,9 @@ export function CutV2Page() {
           --nle-panel: #111113;
           --nle-control: #171717;
           --nle-border: #27272a;
+          height: 100vh;
+          max-height: 100vh;
+          overflow: hidden;
         }
         .cutv2-header {
           height: 44px;
@@ -1541,6 +1715,7 @@ export function CutV2Page() {
           display: grid;
           grid-template-columns: auto minmax(0, 1fr) 316px;
           min-height: 0;
+          overflow: hidden;
           background: #09090b;
         }
         .cutv2-left-collapsed {
@@ -1771,6 +1946,11 @@ export function CutV2Page() {
           font-variant-numeric: tabular-nums;
         }
         @media (max-width: 1199px) {
+          .cutv2-root {
+            height: auto;
+            max-height: none;
+            overflow: visible;
+          }
           .cutv2-header {
             grid-template-columns: minmax(0, 1fr) auto;
           }
@@ -1779,10 +1959,12 @@ export function CutV2Page() {
           }
           .cutv2-main {
             grid-template-columns: auto minmax(0, 1fr);
+            overflow: visible;
           }
           .cutv2-left-column {
             width: 214px;
             min-width: 214px;
+            max-height: 480px;
           }
           .cutv2-sub-nav {
             width: 78px;
@@ -2073,12 +2255,13 @@ export function CutV2Page() {
           mediaPool={mediaPool}
           activeMediaId={activeMediaId}
           onSelectMediaItem={handleSelectMediaPoolItem}
+          onAddMediaToTimeline={handleSelectMediaPoolItem}
           onLoadMedia={() => fileInputRef.current?.click()}
-          onAddEffectLayer={(preset) => handleAddEffectLayer(preset)}
-          onApplyTitlePreset={(preset) => {
+          onAddEffectLayer={(preset, customName) => handleAddEffectLayer(preset, customName)}
+          onApplyTitlePreset={(preset, customLabel) => {
             setTitlePreset(preset);
             setTitleEnabled(true);
-            if (!titleText) setTitleText('Title Card');
+            setTitleText(customLabel ?? (titleText || 'Title Card'));
             setInspectorTab('graphics');
           }}
           onSelectLutPreset={(id) => {
@@ -2379,6 +2562,7 @@ export function CutV2Page() {
             fps={projectSettings.fps}
             mediaName={mediaName}
             selectedClip={selectedClip}
+            selectedClips={selectedClips}
             snapEnabled={snapEnabled}
             timelineZoom={timelineZoom}
             timelineHeight={timelineHeight}
@@ -2408,6 +2592,11 @@ export function CutV2Page() {
             onToggleTrackLock={handleToggleTrackLock}
             onChangeZoom={setTimelineZoom}
             onSelectClip={handleSelectClip}
+            onSelectClips={setSelectedClips}
+            onSelectAll={handleSelectAll}
+            onMoveMultipleClips={handleMoveMultipleClips}
+            onAddTrack={handleAddTrack}
+            onRemoveTrack={handleRemoveTrack}
             onScrub={handleScrub}
             onSplitSelected={handleSplitSelectedClip}
             onSplitClipAt={handleSplitClipAt}
@@ -3295,6 +3484,79 @@ export function CutV2Page() {
                   </div>
                 ))}
 
+                {/* Real-Time Video Denoise (Single-Pass WebGL2 Bilateral / Chroma) */}
+                <div
+                  data-testid="video-denoise-section"
+                  style={{
+                    borderTop: '1px solid #27272a',
+                    paddingTop: 10,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                    <span style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                      Detail · Video Denoise
+                    </span>
+                    <label
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 5,
+                        fontSize: 11,
+                        color: videoDenoise.chromaOnly ? '#93c5fd' : '#a1a1aa',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        data-testid="video-denoise-chroma-only"
+                        checked={videoDenoise.chromaOnly}
+                        onChange={(e) =>
+                          runTimelineCommand(
+                            new SetVideoDenoiseCommand({
+                              strength: videoDenoise.strength,
+                              chromaOnly: e.target.checked,
+                            })
+                          )
+                        }
+                      />
+                      Chroma Only
+                    </label>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+                      <span style={{ color: '#cbd5e1' }}>Video Denoise</span>
+                      <span
+                        className="cutv2-mono"
+                        data-testid="video-denoise-value"
+                        style={{ color: videoDenoise.strength > 0 ? '#93c5fd' : '#94a3b8' }}
+                      >
+                        {videoDenoise.strength}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Video Denoise"
+                      data-testid="video-denoise-slider"
+                      min={0}
+                      max={100}
+                      step={1}
+                      value={videoDenoise.strength}
+                      onChange={(e) =>
+                        runTimelineCommand(
+                          new SetVideoDenoiseCommand({
+                            strength: Number(e.target.value),
+                            chromaOnly: videoDenoise.chromaOnly,
+                          })
+                        )
+                      }
+                      style={{ accentColor: '#2563eb' }}
+                    />
+                  </div>
+                </div>
+
                 <div style={{ borderTop: '1px solid #27272a', paddingTop: 12 }}>
                   <ScopesCanvas scopes={scopes} />
                 </div>
@@ -3397,6 +3659,133 @@ export function CutV2Page() {
                       >
                         {audioStrip.muted ? 'Muted' : 'Mute'}
                       </button>
+                    </div>
+                  </div>
+
+                  {/* AI Voice Noise Cancellation ("Clean Voice") */}
+                  <div
+                    data-testid="clean-voice-section"
+                    style={{
+                      background: '#09090b',
+                      border: '1px solid',
+                      borderColor: voiceDenoise.enabled ? 'rgba(37, 99, 235, 0.55)' : '#27272a',
+                      borderRadius: 8,
+                      padding: '8px 10px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 7,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                      <label
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          fontSize: 12,
+                          fontWeight: 600,
+                          color: voiceDenoise.enabled ? '#f8fafc' : '#cbd5e1',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          data-testid="clean-voice-toggle"
+                          checked={voiceDenoise.enabled}
+                          onChange={(e) => {
+                            ensureAudioStripNodes();
+                            runTimelineCommand(
+                              new SetVoiceDenoiseCommand({
+                                enabled: e.target.checked,
+                                strength: voiceDenoise.strength,
+                              })
+                            );
+                          }}
+                        />
+                        Clean Voice
+                      </label>
+
+                      {voiceDenoise.enabled && (
+                        <span
+                          data-testid="clean-voice-status"
+                          style={{
+                            fontSize: 10,
+                            fontWeight: 600,
+                            padding: '1px 6px',
+                            borderRadius: 4,
+                            border: '1px solid #27272a',
+                            background:
+                              voiceDenoiseStatus.state === 'ready'
+                                ? 'rgba(16, 185, 129, 0.14)'
+                                : voiceDenoiseStatus.state === 'loading'
+                                  ? 'rgba(37, 99, 235, 0.16)'
+                                  : 'rgba(245, 158, 11, 0.14)',
+                            color:
+                              voiceDenoiseStatus.state === 'ready'
+                                ? '#6ee7b7'
+                                : voiceDenoiseStatus.state === 'loading'
+                                  ? '#93c5fd'
+                                  : '#fcd34d',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {voiceDenoiseStatus.state === 'loading'
+                            ? `Loading ${voiceDenoiseStatus.progress}%`
+                            : voiceDenoiseStatus.engine === 'deepfilternet3'
+                              ? 'DeepFilterNet3'
+                              : 'Fallback DSP'}
+                        </span>
+                      )}
+                    </div>
+
+                    {voiceDenoise.enabled && voiceDenoiseStatus.state === 'loading' && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        <span style={{ fontSize: 10.5, color: '#94a3b8' }}>
+                          {voiceDenoiseStatus.message}
+                        </span>
+                        <div style={{ height: 4, borderRadius: 999, background: '#171717', overflow: 'hidden' }}>
+                          <div
+                            style={{
+                              width: `${voiceDenoiseStatus.progress}%`,
+                              height: '100%',
+                              background: '#2563eb',
+                              transition: 'width 120ms linear',
+                            }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5 }}>
+                        <span style={{ color: '#a1a1aa' }}>Strength</span>
+                        <span
+                          className="cutv2-mono"
+                          data-testid="clean-voice-strength-value"
+                          style={{ color: voiceDenoise.enabled ? '#93c5fd' : '#71717a' }}
+                        >
+                          {voiceDenoise.strength}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label="Clean Voice Strength"
+                        data-testid="clean-voice-strength"
+                        min={0}
+                        max={100}
+                        step={1}
+                        value={voiceDenoise.strength}
+                        onChange={(e) => {
+                          ensureAudioStripNodes();
+                          runTimelineCommand(
+                            new SetVoiceDenoiseCommand({
+                              enabled: voiceDenoise.enabled,
+                              strength: Number(e.target.value),
+                            })
+                          );
+                        }}
+                        style={{ accentColor: '#2563eb' }}
+                      />
                     </div>
                   </div>
 
@@ -3697,6 +4086,11 @@ export function CutV2Page() {
           inPointMs,
           outPointMs,
           captions: captionCues,
+          videoDenoise,
+          voiceDenoise: {
+            ...voiceDenoise,
+            engine: voiceDenoiseStatus.engine,
+          },
         }}
       />
     </div>

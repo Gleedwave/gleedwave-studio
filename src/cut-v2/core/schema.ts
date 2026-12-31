@@ -30,7 +30,7 @@ export interface Transform {
   keyframes?: TransformKeyframes;
 }
 
-export type TrackId = 'V3' | 'V2' | 'V1' | 'A1' | 'A2' | 'A3' | `FX${number}`;
+export type TrackId = `V${number}` | `A${number}` | `FX${number}`;
 
 export type TrackKind = 'video' | 'audio' | 'fx';
 
@@ -80,6 +80,21 @@ export interface TimelineTrack {
   clips: TimelineClip[];
 }
 
+export interface VideoDenoiseSettings {
+  /** Denoise strength in [0, 100] (0 = off / bypassed). */
+  strength: number;
+  /** When true, only filters Cb/Cr chroma channels while preserving sharp luma detail. */
+  chromaOnly: boolean;
+}
+
+export interface VoiceDenoiseSettings {
+  enabled: boolean;
+  /** Noise reduction wet/dry strength in [0, 100] (default 75). */
+  strength: number;
+}
+
 export interface TimelineState {
   tracks: TimelineTrack[];
+  videoDenoise?: VideoDenoiseSettings;
+  voiceDenoise?: VoiceDenoiseSettings;
 }

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Folder,
   Sparkles,
@@ -6,20 +6,28 @@ import {
   Plus,
   ChevronLeft,
   ChevronRight,
-  Film,
   Music,
-  Image as ImageIcon,
   Wand2,
   Sliders,
   Layers,
   Type,
   Droplets,
+  Search,
+  Mountain,
+  Volume2,
 } from 'lucide-react';
 import type { EffectLayerPreset } from '../core/schema.ts';
-import { TITLE_PRESETS } from '../graphics/titleTemplates.ts';
 import type { TitlePresetId } from '../graphics/titleTemplates.ts';
+import {
+  AUDIO_TRANSITIONS_CATALOG,
+  BUILTIN_LUTS,
+  EFFECTS_GENERATORS_CATALOG,
+  TITLES_CATALOG,
+  VIDEO_TRANSITIONS_CATALOG,
+} from '../media/sampleLibrary.ts';
+import type { SampleAudioKind, SampleSceneId, ToolboxItem } from '../media/sampleLibrary.ts';
 
-export type MediaBinId = 'master' | 'broll' | 'audio' | 'interviews';
+export type MediaBinId = 'master' | 'stock' | 'audio' | 'broll' | 'interviews';
 
 export interface MediaPoolItem {
   id: string;
@@ -28,16 +36,18 @@ export interface MediaPoolItem {
   bin: MediaBinId;
   durationMs: number;
   url: string | null;
-  thumbnailUrl?: string;
+  thumbnailUrl: string;
+  subtitle?: string;
+  sceneId?: SampleSceneId;
+  audioKind?: SampleAudioKind;
 }
 
 type EffectsCategoryId =
+  | 'filters'
   | 'videoTransitions'
   | 'audioTransitions'
-  | 'filters'
-  | 'effects'
   | 'titles'
-  | 'generators';
+  | 'effects';
 
 interface ProLeftPanelsProps {
   collapsed: boolean;
@@ -45,26 +55,27 @@ interface ProLeftPanelsProps {
   mediaPool: MediaPoolItem[];
   activeMediaId: string;
   onSelectMediaItem: (item: MediaPoolItem) => void;
+  onAddMediaToTimeline?: (item: MediaPoolItem) => void;
   onLoadMedia: () => void;
-  onAddEffectLayer: (preset: EffectLayerPreset) => void;
-  onApplyTitlePreset: (preset: TitlePresetId) => void;
+  onAddEffectLayer: (preset: EffectLayerPreset, customName?: string) => void;
+  onApplyTitlePreset: (preset: TitlePresetId, customLabel?: string) => void;
   onSelectLutPreset: (id: string) => void;
 }
 
 const BINS: ReadonlyArray<{ id: MediaBinId; label: string }> = [
   { id: 'master', label: 'Master' },
+  { id: 'stock', label: 'Nature / Drone' },
+  { id: 'audio', label: 'Sample Audio' },
   { id: 'broll', label: 'B-Roll' },
-  { id: 'audio', label: 'Audio' },
   { id: 'interviews', label: 'Interviews' },
 ];
 
 const FX_CATEGORIES: ReadonlyArray<{ id: EffectsCategoryId; label: string }> = [
-  { id: 'videoTransitions', label: 'Video Transitions' },
-  { id: 'audioTransitions', label: 'Audio Transitions' },
-  { id: 'filters', label: 'Filters' },
-  { id: 'effects', label: 'Effects' },
-  { id: 'titles', label: 'Titles' },
-  { id: 'generators', label: 'Generators' },
+  { id: 'filters', label: 'LUTs / Filters' },
+  { id: 'videoTransitions', label: 'Video Trans.' },
+  { id: 'audioTransitions', label: 'Audio Trans.' },
+  { id: 'titles', label: 'Titles / Text' },
+  { id: 'effects', label: 'Effects / Gen' },
 ];
 
 function formatDurationShort(ms: number): string {
@@ -80,14 +91,60 @@ export function ProLeftPanels({
   mediaPool,
   activeMediaId,
   onSelectMediaItem,
+  onAddMediaToTimeline,
   onLoadMedia,
   onAddEffectLayer,
   onApplyTitlePreset,
   onSelectLutPreset,
 }: ProLeftPanelsProps) {
   const [activeBin, setActiveBin] = useState<MediaBinId>('master');
-  const [activeCategory, setActiveCategory] = useState<EffectsCategoryId>('effects');
+  const [activeCategory, setActiveCategory] = useState<EffectsCategoryId>('filters');
   const [thumbSize, setThumbSize] = useState<'M' | 'L'>('L');
+  const [mediaQuery, setMediaQuery] = useState('');
+  const [fxQuery, setFxQuery] = useState('');
+
+  const lutItems = useMemo<ToolboxItem[]>(
+    () =>
+      Object.values(BUILTIN_LUTS).map((l) => ({
+        id: `lut-${l.id}`,
+        label: l.label,
+        tag: l.tag,
+        lutId: l.id,
+      })),
+    []
+  );
+
+  const visibleMedia = useMemo(() => {
+    const q = mediaQuery.trim().toLowerCase();
+    return mediaPool.filter((m) => {
+      if (activeBin !== 'master' && m.bin !== activeBin) return false;
+      if (!q) return true;
+      return (
+        m.name.toLowerCase().includes(q) ||
+        (m.subtitle?.toLowerCase().includes(q) ?? false) ||
+        m.kind.toLowerCase().includes(q)
+      );
+    });
+  }, [mediaPool, activeBin, mediaQuery]);
+
+  const visibleFxItems = useMemo(() => {
+    const q = fxQuery.trim().toLowerCase();
+    const list: readonly ToolboxItem[] =
+      activeCategory === 'filters'
+        ? lutItems
+        : activeCategory === 'videoTransitions'
+          ? VIDEO_TRANSITIONS_CATALOG
+          : activeCategory === 'audioTransitions'
+            ? AUDIO_TRANSITIONS_CATALOG
+            : activeCategory === 'titles'
+              ? TITLES_CATALOG
+              : EFFECTS_GENERATORS_CATALOG;
+    if (!q) return list;
+    return list.filter(
+      (item) =>
+        item.label.toLowerCase().includes(q) || item.tag.toLowerCase().includes(q)
+    );
+  }, [activeCategory, fxQuery, lutItems]);
 
   if (collapsed) {
     return (
@@ -99,7 +156,7 @@ export function ProLeftPanels({
           onClick={onToggleCollapse}
           title="Expand Media Pool & Effects Library"
           aria-label="Expand Media Pool & Effects Library"
-          style={{ width: 28, height: 28, padding: 0 }}
+          style={{ width: 28, height: 28, padding: 0, color: '#e4e4e7' }}
         >
           <ChevronRight size={14} />
         </button>
@@ -107,11 +164,24 @@ export function ProLeftPanels({
     );
   }
 
-  const visibleMedia =
-    activeBin === 'master' ? mediaPool : mediaPool.filter((m) => m.bin === activeBin);
+  const handleApplyItem = (item: ToolboxItem) => {
+    if (item.lutId) {
+      onSelectLutPreset(item.lutId);
+      return;
+    }
+    if (item.titlePreset) {
+      onApplyTitlePreset(item.titlePreset, item.label);
+      return;
+    }
+    onAddEffectLayer(item.preset ?? 'colorGrade', item.label);
+  };
 
   return (
-    <aside className="cutv2-left-column" data-testid="pro-left-column" aria-label="Media Pool and Effects Library">
+    <aside
+      className="cutv2-left-column"
+      data-testid="pro-left-column"
+      aria-label="Media Pool and Effects Library"
+    >
       {/* TOP-LEFT: Media Pool */}
       <section className="cutv2-media-pool" data-testid="media-pool-panel">
         <div className="cutv2-panel-header">
@@ -122,7 +192,7 @@ export function ProLeftPanels({
               style={{
                 display: 'inline-flex',
                 borderRadius: 4,
-                border: '1px solid #27272a',
+                border: '1px solid #3f3f46',
                 overflow: 'hidden',
               }}
             >
@@ -138,8 +208,8 @@ export function ProLeftPanels({
                     minWidth: 20,
                     padding: '0 5px',
                     border: 'none',
-                    background: thumbSize === sz ? '#2563eb' : '#171717',
-                    color: thumbSize === sz ? '#ffffff' : '#a1a1aa',
+                    background: thumbSize === sz ? '#2563eb' : '#18181b',
+                    color: thumbSize === sz ? '#ffffff' : '#e4e4e7',
                     fontSize: 9.5,
                     fontWeight: 700,
                     cursor: 'pointer',
@@ -155,9 +225,16 @@ export function ProLeftPanels({
               data-testid="media-pool-load-btn"
               onClick={onLoadMedia}
               title="Load Media from device"
-              style={{ height: 22, padding: '0 7px', fontSize: 10.5, gap: 4 }}
+              style={{
+                height: 22,
+                padding: '0 7px',
+                fontSize: 10.5,
+                gap: 4,
+                borderColor: '#3f3f46',
+                color: '#e4e4e7',
+              }}
             >
-              <Upload size={11} /> Load Media
+              <Upload size={11} /> Load
             </button>
             <button
               type="button"
@@ -166,11 +243,42 @@ export function ProLeftPanels({
               onClick={onToggleCollapse}
               title="Collapse left panels"
               aria-label="Collapse left panels"
-              style={{ height: 22, minWidth: 22, padding: 0 }}
+              style={{ height: 22, minWidth: 22, padding: 0, color: '#e4e4e7' }}
             >
               <ChevronLeft size={12} />
             </button>
           </div>
+        </div>
+
+        {/* Media Pool Search Bar */}
+        <div
+          style={{
+            padding: '5px 8px',
+            borderBottom: '1px solid #27272a',
+            background: '#0d0d10',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+            flexShrink: 0,
+          }}
+        >
+          <Search size={11} style={{ color: '#a1a1aa', flexShrink: 0 }} />
+          <input
+            type="text"
+            data-testid="media-pool-search"
+            aria-label="Search media pool"
+            value={mediaQuery}
+            onChange={(e) => setMediaQuery(e.target.value)}
+            placeholder="Search clips, nature, audio…"
+            style={{
+              width: '100%',
+              background: 'transparent',
+              border: 'none',
+              outline: 'none',
+              color: '#f4f4f5',
+              fontSize: 11,
+            }}
+          />
         </div>
 
         <div className="cutv2-split-body">
@@ -183,24 +291,22 @@ export function ProLeftPanels({
                   key={bin.id}
                   type="button"
                   role="tab"
+                  data-media-bin={bin.id}
                   aria-selected={active}
                   onClick={() => setActiveBin(bin.id)}
                   className={`cutv2-sub-nav-item ${active ? 'active' : ''}`}
                 >
-                  <Folder size={11} style={{ flexShrink: 0, color: active ? '#93c5fd' : '#71717a' }} />
+                  {bin.id === 'stock' ? (
+                    <Mountain size={11} style={{ flexShrink: 0, color: active ? '#60a5fa' : '#a1a1aa' }} />
+                  ) : bin.id === 'audio' ? (
+                    <Volume2 size={11} style={{ flexShrink: 0, color: active ? '#34d399' : '#a1a1aa' }} />
+                  ) : (
+                    <Folder size={11} style={{ flexShrink: 0, color: active ? '#60a5fa' : '#a1a1aa' }} />
+                  )}
                   <span>{bin.label}</span>
                 </button>
               );
             })}
-            <div style={{ fontSize: 9.5, color: '#52525b', textTransform: 'uppercase', padding: '8px 6px 2px', fontWeight: 600 }}>
-              Smart Bins
-            </div>
-            <div className="cutv2-sub-nav-item" style={{ cursor: 'default', opacity: 0.7 }}>
-              <span>Timelines</span>
-            </div>
-            <div className="cutv2-sub-nav-item" style={{ cursor: 'default', opacity: 0.7 }}>
-              <span>Keywords</span>
-            </div>
           </div>
 
           {/* Large 16:9 Visual Thumbnail Grid */}
@@ -217,11 +323,18 @@ export function ProLeftPanels({
             {visibleMedia.map((item) => {
               const isSelected = item.id === activeMediaId;
               return (
-                <button
+                <div
                   key={item.id}
-                  type="button"
                   data-media-item={item.id}
                   onClick={() => onSelectMediaItem(item)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onSelectMediaItem(item);
+                    }
+                  }}
                   title={`${item.name} (${formatDurationShort(item.durationMs)})`}
                   style={{
                     display: 'flex',
@@ -246,28 +359,14 @@ export function ProLeftPanels({
                       minHeight: thumbSize === 'L' ? 112 : 64,
                       borderRadius: 4,
                       overflow: 'hidden',
-                      background:
-                        item.kind === 'audio'
-                          ? 'linear-gradient(135deg, #064e3b, #0f172a)'
-                          : 'linear-gradient(135deg, #1e293b, #09090b)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
+                      background: '#09090b',
                     }}
                   >
-                    {item.thumbnailUrl ? (
-                      <img
-                        src={item.thumbnailUrl}
-                        alt={item.name}
-                        style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-                      />
-                    ) : item.kind === 'audio' ? (
-                      <Music size={thumbSize === 'L' ? 22 : 15} style={{ color: '#6ee7b7' }} />
-                    ) : item.kind === 'image' ? (
-                      <ImageIcon size={thumbSize === 'L' ? 22 : 15} style={{ color: '#93c5fd' }} />
-                    ) : (
-                      <Film size={thumbSize === 'L' ? 22 : 15} style={{ color: '#93c5fd' }} />
-                    )}
+                    <img
+                      src={item.thumbnailUrl}
+                      alt={item.name}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                    />
                     <span
                       className="cutv2-mono"
                       style={{
@@ -284,32 +383,103 @@ export function ProLeftPanels({
                     >
                       {formatDurationShort(item.durationMs)}
                     </span>
+                    <button
+                      type="button"
+                      data-testid={`media-add-${item.id}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (onAddMediaToTimeline) onAddMediaToTimeline(item);
+                        else onSelectMediaItem(item);
+                      }}
+                      title={`Add ${item.name} to timeline`}
+                      aria-label={`Add ${item.name} to timeline`}
+                      style={{
+                        position: 'absolute',
+                        top: 4,
+                        right: 4,
+                        width: 20,
+                        height: 20,
+                        borderRadius: 4,
+                        border: '1px solid rgba(59, 130, 246, 0.7)',
+                        background: 'rgba(9, 9, 11, 0.82)',
+                        color: '#93c5fd',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        cursor: 'pointer',
+                        padding: 0,
+                      }}
+                    >
+                      <Plus size={11} />
+                    </button>
                   </div>
-                  <span
-                    style={{
-                      fontSize: thumbSize === 'L' ? 11 : 9.5,
-                      fontWeight: 500,
-                      color: '#e4e4e7',
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      width: '100%',
-                      padding: '0 2px',
-                    }}
-                  >
-                    {item.name}
-                  </span>
-                </button>
+                  <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, padding: '0 2px' }}>
+                    <span
+                      style={{
+                        fontSize: thumbSize === 'L' ? 11 : 9.5,
+                        fontWeight: 500,
+                        color: '#f4f4f5',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                      }}
+                    >
+                      {item.name}
+                    </span>
+                    {thumbSize === 'L' && item.subtitle && (
+                      <span style={{ fontSize: 9.5, color: '#a1a1aa' }}>{item.subtitle}</span>
+                    )}
+                  </div>
+                </div>
               );
             })}
+            {visibleMedia.length === 0 && (
+              <div style={{ fontSize: 11, color: '#71717a', padding: '12px 6px', textAlign: 'center' }}>
+                No matching clips
+              </div>
+            )}
           </div>
         </div>
       </section>
 
-      {/* BOTTOM-LEFT: Effects Library / Toolbox */}
+      {/* BOTTOM-LEFT: DaVinci-Style Effects Library / Toolbox */}
       <section className="cutv2-effects-library" data-testid="effects-library-panel">
         <div className="cutv2-panel-header">
           <span className="cutv2-panel-title">Effects Library / Toolbox</span>
+          <span className="cutv2-mono" style={{ fontSize: 9.5, color: '#a1a1aa' }}>
+            {visibleFxItems.length}
+          </span>
+        </div>
+
+        {/* Toolbox Search Bar */}
+        <div
+          style={{
+            padding: '5px 8px',
+            borderBottom: '1px solid #27272a',
+            background: '#0d0d10',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+            flexShrink: 0,
+          }}
+        >
+          <Search size={11} style={{ color: '#a1a1aa', flexShrink: 0 }} />
+          <input
+            type="text"
+            data-testid="effects-library-search"
+            aria-label="Search effects library"
+            value={fxQuery}
+            onChange={(e) => setFxQuery(e.target.value)}
+            placeholder="Search LUTs, transitions, titles…"
+            style={{
+              width: '100%',
+              background: 'transparent',
+              border: 'none',
+              outline: 'none',
+              color: '#f4f4f5',
+              fontSize: 11,
+            }}
+          />
         </div>
 
         <div className="cutv2-split-body">
@@ -333,124 +503,72 @@ export function ProLeftPanels({
             })}
           </div>
 
-          {/* Category Items */}
-          <div className="cutv2-fx-list">
-            {activeCategory === 'videoTransitions' && (
-              <>
-                {(['Cross Dissolve', 'Blur Dissolve', 'Dip to Color', 'Iris Wipe', 'Smooth Cut'] as const).map(
-                  (name) => (
-                    <button
-                      key={name}
-                      type="button"
-                      className="cutv2-fx-item"
-                      onClick={() => onAddEffectLayer(name === 'Blur Dissolve' ? 'blur' : 'vignette')}
-                    >
-                      <Layers size={11} style={{ color: '#93c5fd', flexShrink: 0 }} />
-                      <span>{name}</span>
-                    </button>
-                  )
-                )}
-              </>
-            )}
-
-            {activeCategory === 'audioTransitions' && (
-              <>
-                {(['Constant Power', 'Constant Gain', 'Crossfade +0dB'] as const).map((name) => (
-                  <button
-                    key={name}
-                    type="button"
-                    className="cutv2-fx-item"
-                    onClick={() => onAddEffectLayer('empty')}
-                  >
-                    <Music size={11} style={{ color: '#6ee7b7', flexShrink: 0 }} />
-                    <span>{name}</span>
-                  </button>
-                ))}
-              </>
-            )}
-
-            {activeCategory === 'filters' && (
-              <>
-                {(
-                  [
-                    ['tealOrange', 'Teal & Orange (.cube)'],
-                    ['warmFilm', 'Warm Film (.cube)'],
-                    ['monoPunch', 'Punchy B&W (.cube)'],
-                    ['none', 'Reset LUT (Bypass)'],
-                  ] as const
-                ).map(([id, label]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    className="cutv2-fx-item"
-                    onClick={() => onSelectLutPreset(id)}
-                  >
-                    <Wand2 size={11} style={{ color: '#c084fc', flexShrink: 0 }} />
-                    <span>{label}</span>
-                  </button>
-                ))}
-              </>
-            )}
-
-            {activeCategory === 'effects' && (
-              <>
-                {(
-                  [
-                    ['colorGrade', 'Color Grade & Vignette', Sliders],
-                    ['vignette', 'Cinematic Vignette', Sparkles],
-                    ['blur', 'Gaussian Blur', Droplets],
-                    ['chromaKey', 'Chroma Key Overlay', Layers],
-                    ['lut', 'Film .cube LUT Layer', Wand2],
-                  ] as const
-                ).map(([preset, label, Icon]) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    className="cutv2-fx-item"
-                    onClick={() => onAddEffectLayer(preset)}
-                  >
-                    <Icon size={11} style={{ color: '#c084fc', flexShrink: 0 }} />
-                    <span>{label}</span>
-                  </button>
-                ))}
-              </>
-            )}
-
-            {activeCategory === 'titles' && (
-              <>
-                {(Object.keys(TITLE_PRESETS) as TitlePresetId[]).map((presetId) => (
-                  <button
-                    key={presetId}
-                    type="button"
-                    className="cutv2-fx-item"
-                    onClick={() => onApplyTitlePreset(presetId)}
-                  >
-                    <Type size={11} style={{ color: '#93c5fd', flexShrink: 0 }} />
-                    <span>{TITLE_PRESETS[presetId].label}</span>
-                  </button>
-                ))}
-              </>
-            )}
-
-            {activeCategory === 'generators' && (
-              <>
+          {/* Category Items with Icons, Tags & One-Click Apply */}
+          <div className="cutv2-fx-list" data-testid="effects-library-list">
+            {visibleFxItems.map((item) => {
+              const Icon =
+                activeCategory === 'filters'
+                  ? Wand2
+                  : activeCategory === 'videoTransitions'
+                    ? Layers
+                    : activeCategory === 'audioTransitions'
+                      ? Music
+                      : activeCategory === 'titles'
+                        ? Type
+                        : item.preset === 'blur'
+                          ? Droplets
+                          : item.preset === 'vignette'
+                            ? Sparkles
+                            : Sliders;
+              const iconColor =
+                activeCategory === 'filters'
+                  ? '#c084fc'
+                  : activeCategory === 'videoTransitions'
+                    ? '#60a5fa'
+                    : activeCategory === 'audioTransitions'
+                      ? '#34d399'
+                      : activeCategory === 'titles'
+                        ? '#93c5fd'
+                        : '#d8b4fe';
+              return (
                 <button
+                  key={item.id}
                   type="button"
+                  data-toolbox-item={item.id}
                   className="cutv2-fx-item"
-                  onClick={() => onAddEffectLayer('empty')}
+                  onClick={() => handleApplyItem(item)}
+                  title={`Apply ${item.label}`}
+                  style={{
+                    justifyContent: 'space-between',
+                    color: '#e4e4e7',
+                  }}
                 >
-                  <Plus size={11} style={{ color: '#c084fc', flexShrink: 0 }} />
-                  <span>Adjustment Effect Layer</span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0, overflow: 'hidden' }}>
+                    <Icon size={11} style={{ color: iconColor, flexShrink: 0 }} />
+                    <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {item.label}
+                    </span>
+                  </span>
+                  <span
+                    style={{
+                      fontSize: 9,
+                      padding: '1px 4px',
+                      borderRadius: 3,
+                      background: '#09090b',
+                      border: '1px solid #27272a',
+                      color: '#a1a1aa',
+                      flexShrink: 0,
+                    }}
+                  >
+                    {item.tag}
+                  </span>
                 </button>
-                <button
-                  type="button"
-                  className="cutv2-fx-item"
-                  onClick={() => onAddEffectLayer('vignette')}
-                >
-                  <Sparkles size={11} style={{ color: '#c084fc', flexShrink: 0 }} />
-                  <span>Cinematic Matte Overlay</span>
-                </button>
-              </>
+              );
+            })}
+            {visibleFxItems.length === 0 && (
+              <div style={{ fontSize: 11, color: '#71717a', padding: '12px 6px', textAlign: 'center' }}>
+                No matching items
+              </div>
             )}
           </div>
         </div>
@@ -478,7 +596,7 @@ export function ProLeftPanels({
               borderRadius: 5,
               border: '1px solid rgba(168, 85, 247, 0.55)',
               background: 'rgba(147, 51, 234, 0.2)',
-              color: '#e9d5ff',
+              color: '#f3e8ff',
               fontSize: 11,
               fontWeight: 600,
               cursor: 'pointer',

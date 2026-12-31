@@ -16,10 +16,23 @@ export type VideoFrameSource =
   | HTMLImageElement
   | HTMLCanvasElement;
 
+export interface VideoDenoiseParams {
+  /** Denoise strength in [0, 100] (0 = off / zero extra taps). */
+  strength: number;
+  /** When true, only filters chroma (Cb/Cr) while preserving sharp luma detail. */
+  chromaOnly: boolean;
+}
+
+export const DEFAULT_VIDEO_DENOISE: Readonly<VideoDenoiseParams> = {
+  strength: 0,
+  chromaOnly: false,
+};
+
 export interface RenderFrameOptions {
   grade?: ColorGrade;
   chromaKey?: ChromaKeyParams;
   mask?: MaskParams | null;
+  videoDenoise?: VideoDenoiseParams;
 }
 
 export interface WebGLRendererOptions {
@@ -37,6 +50,9 @@ export interface VideoFrameRenderer {
 
 export interface PackedRenderUniforms {
   resolution: [number, number];
+  // Real-time edge-preserving bilateral / chroma denoise
+  denoiseStrength: number;
+  denoiseChromaOnly: 0 | 1;
   // Chroma key
   chromaEnabled: number;
   keyCbCr: [number, number];
@@ -107,7 +123,8 @@ void main() {
 
 /**
  * Single-pass GLSL ES 3.00 fragment shader executing in strict order:
- * Chroma Key (YCbCr + despill) -> SDF Mask (rect/ellipse + feather/invert/opacity)
+ * Edge-Preserving Bilateral / Chroma Denoise (bypassed at 0)
+ * -> Chroma Key (YCbCr + despill) -> SDF Mask (rect/ellipse + feather/invert/opacity)
  * -> Exposure -> WB/Tint -> Lift/Gamma/Gain -> Rec.709 Saturation -> 3D .cube LUT blend.
  */
 export const FRAGMENT_SHADER_SOURCE = `#version 300 es
@@ -120,6 +137,10 @@ out vec4 outColor;
 uniform sampler2D uFrameTex;
 uniform sampler3D uLutTex;
 uniform vec2 uResolution;
+
+// 0. Real-Time Video Denoise (edge-preserving bilateral / chroma-only)
+uniform float uDenoiseStrength;
+uniform int uDenoiseChromaOnly;
 
 // 1. Chroma Key
 uniform int uChromaEnabled;
@@ -171,10 +192,81 @@ float sdfEllipse(vec2 p, vec2 c, vec2 r) {
   return (k0 * (k0 - 1.0)) / k1;
 }
 
+vec3 rgbToYCbCr709(vec3 c) {
+  float y  =  0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+  float cb = -0.1146 * c.r - 0.3854 * c.g + 0.5000 * c.b;
+  float cr =  0.5000 * c.r - 0.4542 * c.g - 0.0458 * c.b;
+  return vec3(y, cb, cr);
+}
+
+vec3 yCbCr709ToRgb(vec3 ycc) {
+  float y = ycc.x;
+  float cb = ycc.y;
+  float cr = ycc.z;
+  float r = y + 1.5748 * cr;
+  float g = y - 0.1873 * cb - 0.4681 * cr;
+  float b = y + 1.8556 * cb;
+  return clamp(vec3(r, g, b), 0.0, 1.0);
+}
+
+vec3 applyBilateralDenoise(vec3 centerRgb, vec2 uv, vec2 texelSize, float strength, int chromaOnly) {
+  float stepScale = mix(1.0, 1.75, strength);
+  float sigmaR = mix(0.035, 0.22, strength);
+  float invTwoSigmaR2 = 1.0 / max(2.0 * sigmaR * sigmaR, 1e-5);
+
+  if (chromaOnly == 1) {
+    vec3 centerYcc = rgbToYCbCr709(centerRgb);
+    vec2 sumChroma = centerYcc.yz;
+    float sumWeight = 1.0;
+
+    for (int dy = -1; dy <= 1; dy++) {
+      for (int dx = -1; dx <= 1; dx++) {
+        if (dx == 0 && dy == 0) continue;
+        vec2 offset = vec2(float(dx), float(dy)) * texelSize * stepScale;
+        vec3 nRgb = texture(uFrameTex, clamp(uv + offset, vec2(0.0), vec2(1.0))).rgb;
+        vec3 nYcc = rgbToYCbCr709(nRgb);
+        float spatialW = (dx != 0 && dy != 0) ? 0.5 : 0.75;
+        // Edge-preserving luma + chroma range weight
+        float lumaDiff = nYcc.x - centerYcc.x;
+        float chromaDiff = length(nYcc.yz - centerYcc.yz);
+        float rangeW = exp(-(lumaDiff * lumaDiff * 2.5 + chromaDiff * chromaDiff) * invTwoSigmaR2);
+        float w = spatialW * rangeW;
+        sumChroma += nYcc.yz * w;
+        sumWeight += w;
+      }
+    }
+    vec2 cleanChroma = mix(centerYcc.yz, sumChroma / max(sumWeight, 1e-5), strength);
+    return yCbCr709ToRgb(vec3(centerYcc.x, cleanChroma));
+  }
+
+  vec3 sumRgb = centerRgb;
+  float sumWeight = 1.0;
+  for (int dy = -1; dy <= 1; dy++) {
+    for (int dx = -1; dx <= 1; dx++) {
+      if (dx == 0 && dy == 0) continue;
+      vec2 offset = vec2(float(dx), float(dy)) * texelSize * stepScale;
+      vec3 nRgb = texture(uFrameTex, clamp(uv + offset, vec2(0.0), vec2(1.0))).rgb;
+      float spatialW = (dx != 0 && dy != 0) ? 0.5 : 0.75;
+      vec3 diff = nRgb - centerRgb;
+      float rangeW = exp(-dot(diff, diff) * invTwoSigmaR2);
+      float w = spatialW * rangeW;
+      sumRgb += nRgb * w;
+      sumWeight += w;
+    }
+  }
+  return mix(centerRgb, sumRgb / max(sumWeight, 1e-5), strength);
+}
+
 void main() {
   vec4 texel = texture(uFrameTex, vUv);
   vec3 rgb = texel.rgb;
   float alpha = texel.a;
+
+  // 0. Real-Time Edge-Preserving Bilateral / Chroma Denoise (zero extra taps when 0)
+  if (uDenoiseStrength > 0.001) {
+    vec2 texelSize = 1.0 / max(uResolution, vec2(1.0));
+    rgb = applyBilateralDenoise(rgb, vUv, texelSize, uDenoiseStrength, uDenoiseChromaOnly);
+  }
 
   // 1. Chroma Key (Rec. 709 YCbCr distance + dominant-channel despill)
   if (uChromaEnabled == 1) {
@@ -400,8 +492,14 @@ export function packRenderUniforms(
   const lutDomainMin: Vec3 = lut && lut.type === '3d' ? lut.domainMin : [0, 0, 0];
   const lutDomainMax: Vec3 = lut && lut.type === '3d' ? lut.domainMax : [1, 1, 1];
 
+  const dn = params.videoDenoise ?? DEFAULT_VIDEO_DENOISE;
+  const denoiseStrength = clamp01((Number.isFinite(dn.strength) ? dn.strength : 0) / 100);
+  const denoiseChromaOnly: 0 | 1 = dn.chromaOnly ? 1 : 0;
+
   return {
     resolution: [w, h],
+    denoiseStrength,
+    denoiseChromaOnly,
     chromaEnabled: ck.enabled ? 1 : 0,
     keyCbCr: [keyCb, keyCr],
     chromaSimilarity: Math.max(0, ck.similarity),
@@ -645,6 +743,8 @@ export function createWebGLRenderer(
     uFrameTex: gl.getUniformLocation(program, 'uFrameTex'),
     uLutTex: gl.getUniformLocation(program, 'uLutTex'),
     uResolution: gl.getUniformLocation(program, 'uResolution'),
+    uDenoiseStrength: gl.getUniformLocation(program, 'uDenoiseStrength'),
+    uDenoiseChromaOnly: gl.getUniformLocation(program, 'uDenoiseChromaOnly'),
     uChromaEnabled: gl.getUniformLocation(program, 'uChromaEnabled'),
     uKeyCbCr: gl.getUniformLocation(program, 'uKeyCbCr'),
     uChromaSimilarity: gl.getUniformLocation(program, 'uChromaSimilarity'),
@@ -749,6 +849,8 @@ export function createWebGLRenderer(
       gl.useProgram(program);
 
       gl.uniform2f(loc.uResolution, u.resolution[0], u.resolution[1]);
+      gl.uniform1f(loc.uDenoiseStrength, u.denoiseStrength);
+      gl.uniform1i(loc.uDenoiseChromaOnly, u.denoiseChromaOnly);
       gl.uniform1i(loc.uChromaEnabled, u.chromaEnabled);
       gl.uniform2f(loc.uKeyCbCr, u.keyCbCr[0], u.keyCbCr[1]);
       gl.uniform1f(loc.uChromaSimilarity, u.chromaSimilarity);

@@ -1,4 +1,4 @@
-import type { TimeMs } from '../core/schema.ts';
+import type { TimeMs, VideoDenoiseSettings, VoiceDenoiseSettings } from '../core/schema.ts';
 import { clampCuesToDuration, shiftCues } from '../graphics/captions.ts';
 import type { CaptionCue } from '../graphics/captions.ts';
 import { estimateFileSizeBytes } from './exportPresets.ts';
@@ -14,6 +14,8 @@ export interface ExportProjectSummary {
   inPointMs?: TimeMs | null;
   outPointMs?: TimeMs | null;
   captions?: readonly CaptionCue[];
+  videoDenoise?: VideoDenoiseSettings;
+  voiceDenoise?: VoiceDenoiseSettings & { engine?: string };
 }
 
 export interface ExportPlanOptions {
@@ -59,6 +61,8 @@ export interface ExportPlan {
   readonly captions: CaptionCue[];
   readonly normalizeAudio: boolean;
   readonly targetLufs: number;
+  readonly videoDenoise: { uDenoiseStrength: number; uDenoiseChromaOnly: 0 | 1 };
+  readonly voiceDenoise: { enabled: boolean; strength: number; engine?: string };
   readonly estimatedBytes: number;
 }
 
@@ -157,6 +161,18 @@ export function buildExportPlan(
   };
   const estimatedBytes = estimateFileSizeBytes(effectivePreset, durationSec);
 
+  const rawVideoDenoise = project.videoDenoise ?? { strength: 0, chromaOnly: false };
+  const videoDenoise = {
+    uDenoiseStrength: clampRange(rawVideoDenoise.strength, 0, 100) / 100,
+    uDenoiseChromaOnly: (rawVideoDenoise.chromaOnly ? 1 : 0) as 0 | 1,
+  };
+  const rawVoiceDenoise = project.voiceDenoise ?? { enabled: false, strength: 75 };
+  const voiceDenoise = {
+    enabled: Boolean(rawVoiceDenoise.enabled),
+    strength: clampRange(rawVoiceDenoise.strength, 0, 100),
+    ...(rawVoiceDenoise.engine ? { engine: rawVoiceDenoise.engine } : {}),
+  };
+
   return {
     preset,
     mode,
@@ -177,6 +193,8 @@ export function buildExportPlan(
     captions,
     normalizeAudio,
     targetLufs,
+    videoDenoise,
+    voiceDenoise,
     estimatedBytes,
   };
 }

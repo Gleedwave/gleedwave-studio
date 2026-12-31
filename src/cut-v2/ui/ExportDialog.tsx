@@ -78,6 +78,8 @@ async function loadPreviewFallbackBackend(): Promise<EncoderBackend> {
           fps: plan.fps,
           durationMs: plan.durationMs,
           targetLufs: plan.targetLufs,
+          videoDenoise: plan.videoDenoise,
+          voiceDenoise: plan.voiceDenoise,
         },
         null,
         2

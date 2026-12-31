@@ -18,6 +18,21 @@ export interface HqRotoPrompt {
   label: 'foreground' | 'background';
 }
 
+export interface HqVideoDenoiseUniforms {
+  /** Normalized strength in [0, 1] matching WebGL2 `uDenoiseStrength`. */
+  uDenoiseStrength: number;
+  /** 1 for chroma-only bilateral denoise, 0 for full RGB edge-preserving bilateral denoise. */
+  uDenoiseChromaOnly: 0 | 1;
+}
+
+export interface HqVoiceDenoiseConfig {
+  enabled: boolean;
+  /** Wet/dry strength in [0, 100]. */
+  strength: number;
+  /** Active engine used during preview ('deepfilternet3' | 'rnnoise-wasm' | 'webaudio-fallback'). */
+  engine?: string;
+}
+
 export interface HqJobRequest {
   jobType: HqJobType;
   sourceUrl: string;
@@ -25,6 +40,8 @@ export interface HqJobRequest {
   scaleFactor?: 2 | 4;
   targetFps?: number;
   rotoPrompts?: HqRotoPrompt[];
+  videoDenoise?: HqVideoDenoiseUniforms;
+  voiceDenoise?: HqVoiceDenoiseConfig;
   idempotencyKey?: string;
   metadata?: Record<string, string | number | boolean>;
 }
@@ -170,6 +187,8 @@ export function createHqWorkerClient(config: HqWorkerClientConfig = {}): HqWorke
         ...(request.scaleFactor !== undefined ? { scaleFactor: request.scaleFactor } : {}),
         ...(request.targetFps !== undefined ? { targetFps: request.targetFps } : {}),
         ...(request.rotoPrompts !== undefined ? { rotoPrompts: request.rotoPrompts } : {}),
+        ...(request.videoDenoise !== undefined ? { videoDenoise: request.videoDenoise } : {}),
+        ...(request.voiceDenoise !== undefined ? { voiceDenoise: request.voiceDenoise } : {}),
         ...(request.idempotencyKey !== undefined ? { idempotencyKey: request.idempotencyKey.trim() } : {}),
         ...(request.metadata !== undefined ? { metadata: request.metadata } : {}),
       };

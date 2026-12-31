@@ -74,6 +74,10 @@ export interface AudioStrip {
   muted: boolean;
   /** Stereo pan position in [-1, 1] (-1 = hard left, 0 = center, +1 = hard right). */
   pan: number;
+  /** Optional Clean Voice noise reduction toggle (default false). */
+  cleanVoiceEnabled?: boolean;
+  /** Optional Clean Voice strength in [0, 100] (default 75). */
+  cleanVoiceStrength?: number;
 }
 
 export const DEFAULT_AUDIO_STRIP: Readonly<AudioStrip> = {
@@ -95,6 +99,8 @@ export const DEFAULT_AUDIO_STRIP: Readonly<AudioStrip> = {
   gainDb: 0,
   muted: false,
   pan: 0,
+  cleanVoiceEnabled: false,
+  cleanVoiceStrength: 75,
 };
 
 export interface ChannelStripNodes {
@@ -203,10 +209,11 @@ export function updateAudioStrip(
   const atTime = options.atTime ?? nodes.context.currentTime;
   const tc = Math.max(0, options.timeConstantSec ?? DEFAULT_SMOOTHING_TC);
 
-  // 1. High-Pass (set to 10 Hz transparent bypass when disabled)
+  // 1. High-Pass (set to 10 Hz transparent bypass when disabled; 85 Hz floor when Clean Voice is active)
+  const cleanVoiceHpHz = strip.cleanVoiceEnabled ? 85 : BYPASS_HIGHPASS_HZ;
   const hpHz = strip.highPassEnabled
-    ? clamp(strip.highPassHz, BYPASS_HIGHPASS_HZ, 1000)
-    : BYPASS_HIGHPASS_HZ;
+    ? Math.max(cleanVoiceHpHz, clamp(strip.highPassHz, BYPASS_HIGHPASS_HZ, 1000))
+    : cleanVoiceHpHz;
   scheduleParam(nodes.highPass.frequency, hpHz, atTime, tc);
 
   // 2. 3-Band EQ

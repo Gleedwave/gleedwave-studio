@@ -6,6 +6,8 @@ import type {
   TimelineTrack,
   TrackId,
   TrackKind,
+  VideoDenoiseSettings,
+  VoiceDenoiseSettings,
 } from './schema.ts';
 
 export interface TimelineCommand {
@@ -1135,5 +1137,404 @@ export function createProTimelineState(durationMs = 10_000): TimelineState {
         ],
       },
     ],
+    videoDenoise: { strength: 0, chromaOnly: false },
+    voiceDenoise: { enabled: false, strength: 75 },
   };
+}
+
+/**
+ * Updates Real-Time Video Denoise settings (strength 0–100, chromaOnly) with Undo/Redo.
+ */
+export class SetVideoDenoiseCommand implements TimelineCommand {
+  readonly label = 'Update Video Denoise';
+  private readonly next: VideoDenoiseSettings;
+  private prev: VideoDenoiseSettings | null = null;
+
+  constructor(next: VideoDenoiseSettings) {
+    this.next = {
+      strength: Math.max(0, Math.min(100, Math.round(next.strength))),
+      chromaOnly: Boolean(next.chromaOnly),
+    };
+  }
+
+  execute(state: TimelineState): TimelineState {
+    if (!this.prev) {
+      this.prev = state.videoDenoise
+        ? { ...state.videoDenoise }
+        : { strength: 0, chromaOnly: false };
+    }
+    return {
+      ...state,
+      videoDenoise: { ...this.next },
+    };
+  }
+
+  undo(state: TimelineState): TimelineState {
+    if (!this.prev) return state;
+    return {
+      ...state,
+      videoDenoise: { ...this.prev },
+    };
+  }
+}
+
+/**
+ * Updates AI Voice Noise Cancellation ("Clean Voice") toggle & strength with Undo/Redo.
+ */
+export class SetVoiceDenoiseCommand implements TimelineCommand {
+  readonly label = 'Update Clean Voice';
+  private readonly next: VoiceDenoiseSettings;
+  private prev: VoiceDenoiseSettings | null = null;
+
+  constructor(next: VoiceDenoiseSettings) {
+    this.next = {
+      enabled: Boolean(next.enabled),
+      strength: Math.max(0, Math.min(100, Math.round(next.strength))),
+    };
+  }
+
+  execute(state: TimelineState): TimelineState {
+    if (!this.prev) {
+      this.prev = state.voiceDenoise
+        ? { ...state.voiceDenoise }
+        : { enabled: false, strength: 75 };
+    }
+    return {
+      ...state,
+      voiceDenoise: { ...this.next },
+    };
+  }
+
+  undo(state: TimelineState): TimelineState {
+    if (!this.prev) return state;
+    return {
+      ...state,
+      voiceDenoise: { ...this.prev },
+    };
+  }
+}
+
+/**
+ * Dynamically adds a new unlimited Video (Vn), Audio (An), or Effect Layer (FXn) track.
+ * Fully reversible via CommandStack.
+ */
+export class AddTrackCommand implements TimelineCommand {
+  readonly label: string;
+  readonly kind: TrackKind;
+  createdTrackId: TrackId | null = null;
+  private insertedIndex = -1;
+
+  constructor(kind: TrackKind, customLabel?: string) {
+    this.kind = kind;
+    this.label = customLabel ?? `Add ${kind.toUpperCase()} Track`;
+  }
+
+  execute(state: TimelineState): TimelineState {
+    const existingIds = new Set(state.tracks.map((t) => t.id));
+    let nextId: TrackId;
+    let subtitle: string;
+
+    if (this.kind === 'video') {
+      let maxN = 1;
+      for (const t of state.tracks) {
+        const m = /^V(\d+)$/.exec(t.id);
+        if (m) maxN = Math.max(maxN, Number(m[1]));
+      }
+      let n = maxN + 1;
+      while (existingIds.has(`V${n}` as TrackId)) n++;
+      nextId = `V${n}` as TrackId;
+      subtitle = `Video Layer ${n}`;
+    } else if (this.kind === 'audio') {
+      let maxN = 1;
+      for (const t of state.tracks) {
+        const m = /^A(\d+)$/.exec(t.id);
+        if (m) maxN = Math.max(maxN, Number(m[1]));
+      }
+      let n = maxN + 1;
+      while (existingIds.has(`A${n}` as TrackId)) n++;
+      nextId = `A${n}` as TrackId;
+      subtitle = `Audio Track ${n}`;
+    } else {
+      let maxN = 0;
+      for (const t of state.tracks) {
+        const m = /^FX(\d+)$/.exec(t.id);
+        if (m) maxN = Math.max(maxN, Number(m[1]));
+      }
+      let n = maxN + 1;
+      while (existingIds.has(`FX${n}` as TrackId)) n++;
+      nextId = `FX${n}` as TrackId;
+      subtitle = 'Effect Layer';
+    }
+
+    const newTrack: TimelineTrack = {
+      id: nextId,
+      label: nextId,
+      subtitle,
+      kind: this.kind,
+      clips: [],
+    };
+
+    const nextTracks = state.tracks.slice();
+    let insertIdx = nextTracks.length;
+    if (this.kind === 'fx') {
+      insertIdx = 0;
+    } else if (this.kind === 'video') {
+      // Insert directly above the first video track (below any FX tracks)
+      const firstVideoIdx = nextTracks.findIndex((t) => t.kind === 'video');
+      insertIdx = firstVideoIdx >= 0 ? firstVideoIdx : 0;
+    } else {
+      insertIdx = nextTracks.length;
+    }
+
+    nextTracks.splice(insertIdx, 0, newTrack);
+    this.createdTrackId = nextId;
+    this.insertedIndex = insertIdx;
+    return { ...state, tracks: nextTracks };
+  }
+
+  undo(state: TimelineState): TimelineState {
+    if (!this.createdTrackId || this.insertedIndex < 0) return state;
+    return {
+      ...state,
+      tracks: state.tracks.filter((t) => t.id !== this.createdTrackId),
+    };
+  }
+}
+
+/**
+ * Removes an empty extra track (protects core V1 and A1). Fully reversible via CommandStack.
+ */
+export class RemoveTrackCommand implements TimelineCommand {
+  readonly label: string;
+  private readonly trackId: TrackId;
+  private removed: { track: TimelineTrack; index: number } | null = null;
+
+  constructor(trackId: TrackId) {
+    this.trackId = trackId;
+    this.label = `Remove Track ${trackId}`;
+  }
+
+  execute(state: TimelineState): TimelineState {
+    if (this.trackId === 'V1' || this.trackId === 'A1') return state;
+    const idx = state.tracks.findIndex((t) => t.id === this.trackId);
+    if (idx < 0) return state;
+    const track = state.tracks[idx];
+    if (track.clips.length > 0 || track.locked) return state;
+    this.removed = { track, index: idx };
+    const nextTracks = state.tracks.slice();
+    nextTracks.splice(idx, 1);
+    return { ...state, tracks: nextTracks };
+  }
+
+  undo(state: TimelineState): TimelineState {
+    if (!this.removed) return state;
+    if (state.tracks.some((t) => t.id === this.removed!.track.id)) return state;
+    const nextTracks = state.tracks.slice();
+    const insertAt = Math.max(0, Math.min(nextTracks.length, this.removed.index));
+    nextTracks.splice(insertAt, 0, this.removed.track);
+    return { ...state, tracks: nextTracks };
+  }
+}
+
+export interface ClipSelectionRef {
+  trackId: TrackId;
+  clipId: string;
+}
+
+/**
+ * Moves a multi-selection of clips horizontally by `deltaMs` (and optionally shifts
+ * linked clips) as a single atomic CommandStack operation.
+ */
+export class MoveMultipleClipsCommand implements TimelineCommand {
+  readonly label: string;
+  private readonly targets: ClipSelectionRef[];
+  private readonly deltaMs: number;
+  private prevTracks: TimelineTrack[] | null = null;
+
+  constructor(targets: readonly ClipSelectionRef[], deltaMs: number) {
+    this.targets = targets.map((t) => ({ ...t }));
+    this.deltaMs = Math.round(deltaMs);
+    this.label = `Move ${targets.length} clips`;
+  }
+
+  execute(state: TimelineState): TimelineState {
+    if (this.targets.length === 0 || this.deltaMs === 0) return state;
+    if (!this.prevTracks) {
+      this.prevTracks = state.tracks.map((t) => ({
+        ...t,
+        clips: t.clips.map((c) => ({ ...c })),
+      }));
+    }
+
+    const idSet = new Set(this.targets.map((t) => `${t.trackId}:${t.clipId}`));
+    // Also include linked partners of any selected clip
+    const linkedGroups = new Set<string>();
+    for (const track of state.tracks) {
+      for (const clip of track.clips) {
+        if (idSet.has(`${track.id}:${clip.id}`) && clip.linkedGroupId) {
+          linkedGroups.add(clip.linkedGroupId);
+        }
+      }
+    }
+
+    // Clamp delta so no selected clip goes below 0ms
+    let effectiveDelta = this.deltaMs;
+    for (const track of state.tracks) {
+      if (track.locked) continue;
+      for (const clip of track.clips) {
+        const hit =
+          idSet.has(`${track.id}:${clip.id}`) ||
+          (clip.linkedGroupId !== undefined && linkedGroups.has(clip.linkedGroupId));
+        if (hit && clip.startMs + effectiveDelta < 0) {
+          effectiveDelta = Math.max(effectiveDelta, -clip.startMs);
+        }
+      }
+    }
+    if (effectiveDelta === 0) return state;
+
+    return {
+      ...state,
+      tracks: state.tracks.map((track) => {
+        if (track.locked) return track;
+        let changed = false;
+        const clips = track.clips.map((clip) => {
+          const hit =
+            idSet.has(`${track.id}:${clip.id}`) ||
+            (clip.linkedGroupId !== undefined && linkedGroups.has(clip.linkedGroupId));
+          if (!hit) return clip;
+          changed = true;
+          return { ...clip, startMs: Math.max(0, clip.startMs + effectiveDelta) };
+        });
+        return changed ? { ...track, clips } : track;
+      }),
+    };
+  }
+
+  undo(state: TimelineState): TimelineState {
+    if (!this.prevTracks) return state;
+    return { ...state, tracks: this.prevTracks };
+  }
+}
+
+/**
+ * Deletes a multi-selection of clips (including linked partners) atomically with Undo/Redo.
+ */
+export class RemoveMultipleClipsCommand implements TimelineCommand {
+  readonly label: string;
+  private readonly targets: ClipSelectionRef[];
+  private prevTracks: TimelineTrack[] | null = null;
+
+  constructor(targets: readonly ClipSelectionRef[]) {
+    this.targets = targets.map((t) => ({ ...t }));
+    this.label = `Delete ${targets.length} clips`;
+  }
+
+  execute(state: TimelineState): TimelineState {
+    if (this.targets.length === 0) return state;
+    if (!this.prevTracks) {
+      this.prevTracks = state.tracks.map((t) => ({
+        ...t,
+        clips: t.clips.map((c) => ({ ...c })),
+      }));
+    }
+
+    const idSet = new Set(this.targets.map((t) => `${t.trackId}:${t.clipId}`));
+    const linkedGroups = new Set<string>();
+    for (const track of state.tracks) {
+      for (const clip of track.clips) {
+        if (idSet.has(`${track.id}:${clip.id}`) && clip.linkedGroupId) {
+          linkedGroups.add(clip.linkedGroupId);
+        }
+      }
+    }
+
+    return {
+      ...state,
+      tracks: state.tracks
+        .map((track) => {
+          if (track.locked) return track;
+          const nextClips = track.clips.filter(
+            (c) =>
+              !idSet.has(`${track.id}:${c.id}`) &&
+              !(c.linkedGroupId && linkedGroups.has(c.linkedGroupId))
+          );
+          return nextClips.length === track.clips.length ? track : { ...track, clips: nextClips };
+        })
+        // Clean up empty FX tracks if all their FX clips were removed
+        .filter((track) => !(track.kind === 'fx' && track.clips.length === 0)),
+    };
+  }
+
+  undo(state: TimelineState): TimelineState {
+    if (!this.prevTracks) return state;
+    return { ...state, tracks: this.prevTracks };
+  }
+}
+
+/**
+ * Duplicates a multi-selection of clips cleanly right after the selection's rightmost edge.
+ */
+export class DuplicateMultipleClipsCommand implements TimelineCommand {
+  readonly label: string;
+  private readonly targets: ClipSelectionRef[];
+  private readonly idSuffix: string;
+  private prevTracks: TimelineTrack[] | null = null;
+  createdRefs: ClipSelectionRef[] = [];
+
+  constructor(targets: readonly ClipSelectionRef[], idSuffix: string) {
+    this.targets = targets.map((t) => ({ ...t }));
+    this.idSuffix = idSuffix;
+    this.label = `Duplicate ${targets.length} clips`;
+  }
+
+  execute(state: TimelineState): TimelineState {
+    if (this.targets.length === 0) return state;
+    if (!this.prevTracks) {
+      this.prevTracks = state.tracks.map((t) => ({
+        ...t,
+        clips: t.clips.map((c) => ({ ...c })),
+      }));
+    }
+
+    const idSet = new Set(this.targets.map((t) => `${t.trackId}:${t.clipId}`));
+    let minStart = Infinity;
+    let maxEnd = 0;
+    for (const track of state.tracks) {
+      if (track.locked) continue;
+      for (const clip of track.clips) {
+        if (idSet.has(`${track.id}:${clip.id}`)) {
+          minStart = Math.min(minStart, clip.startMs);
+          maxEnd = Math.max(maxEnd, clip.startMs + clip.durationMs);
+        }
+      }
+    }
+    if (!Number.isFinite(minStart)) return state;
+    const shiftMs = Math.max(200, maxEnd - minStart);
+
+    const created: ClipSelectionRef[] = [];
+    const tracks = state.tracks.map((track) => {
+      if (track.locked) return track;
+      const additions: TimelineClip[] = [];
+      for (const clip of track.clips) {
+        if (!idSet.has(`${track.id}:${clip.id}`)) continue;
+        const newId = `${clip.id}-d-${this.idSuffix}`;
+        additions.push({
+          ...clip,
+          id: newId,
+          startMs: clip.startMs + shiftMs,
+          ...(clip.linkedGroupId ? { linkedGroupId: `${clip.linkedGroupId}-d-${this.idSuffix}` } : {}),
+        });
+        created.push({ trackId: track.id, clipId: newId });
+      }
+      return additions.length > 0 ? { ...track, clips: [...track.clips, ...additions] } : track;
+    });
+
+    this.createdRefs = created;
+    return { ...state, tracks };
+  }
+
+  undo(state: TimelineState): TimelineState {
+    if (!this.prevTracks) return state;
+    return { ...state, tracks: this.prevTracks };
+  }
 }
