@@ -3964,5 +3964,66 @@
   color: #71717a;
 }
 
+/* 3D Depth Relight Controls */
+.dp-relight-hint {
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: #a1a1aa;
+  margin-bottom: 6px;
+}
+
+.dp-relight-color-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 6px 0 8px;
+}
+
+.dp-relight-color-label {
+  font-size: 11px;
+  color: #a1a1aa;
+  white-space: nowrap;
+}
+
+.dp-relight-swatches {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: nowrap;
+}
+
+.dp-relight-preset {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
+  padding: 0;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+  flex-shrink: 0;
+}
+
+.dp-relight-preset:hover {
+  transform: scale(1.1);
+}
+
+.dp-relight-preset.active {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 1.5px #4f5ef7;
+}
+
+.dp-relight-color-input {
+  width: 22px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 4px;
+  background: #0d0d10;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+
 
 

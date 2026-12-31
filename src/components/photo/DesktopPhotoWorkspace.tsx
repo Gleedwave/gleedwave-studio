@@ -61,6 +61,7 @@ import {
   SplitSquareHorizontal,
   Square,
   Star,
+  Sun,
   Trash2,
   Undo2,
   Upload,
@@ -104,15 +105,18 @@ import {
   createDefaultHslMixer,
   DEFAULT_ADJUSTMENTS,
   DEFAULT_COPY_SETTINGS_MASK,
+  DEFAULT_DEPTH_RELIGHT,
   DEFAULT_POINT_COLOR,
   DEFAULT_SKIN_SMOOTH,
   HSL_CHANNELS,
+  RELIGHT_COLOR_PRESETS,
   WHITE_BALANCE_PRESETS,
   type BackgroundGradientConfig,
   type ColorAdjustments,
   type CopySettingsMask,
   type CropAspectPreset,
   type CropRect,
+  type DepthRelightState,
   type ExportMime,
   type FilmstripPhotoItem,
   type HslChannel,
@@ -329,6 +333,13 @@ export interface DesktopPhotoWorkspaceProps {
   onUpdateLensBlur?: (patch: Partial<LensBlurState>) => void;
   onApplyLensBlur?: () => void;
   onResetLensBlur?: () => void;
+  depthRelight?: DepthRelightState;
+  depthRelightStatus?: string | null;
+  depthRelightBusy?: boolean;
+  onToggleDepthRelight?: (enabled: boolean) => void;
+  onUpdateDepthRelight?: (patch: Partial<DepthRelightState>) => void;
+  onApplyDepthRelight?: () => void;
+  onResetDepthRelight?: () => void;
   upscaleScale?: 2 | 4;
   upscaleStatus?: string | null;
   upscaleBusy?: boolean;
@@ -618,6 +629,13 @@ export function DesktopPhotoWorkspace({
   onUpdateLensBlur,
   onApplyLensBlur,
   onResetLensBlur,
+  depthRelight = DEFAULT_DEPTH_RELIGHT,
+  depthRelightStatus = null,
+  depthRelightBusy = false,
+  onToggleDepthRelight,
+  onUpdateDepthRelight,
+  onApplyDepthRelight,
+  onResetDepthRelight,
   upscaleScale: aiUpscaleScale = 2,
   upscaleStatus = null,
   upscaleBusy = false,
@@ -3853,6 +3871,7 @@ export function DesktopPhotoWorkspace({
                       upscaleStatus ||
                       objectRemovalStatus ||
                       lensBlurStatus ||
+                      depthRelightStatus ||
                       expandStatus ||
                       bgRemovalStatus ||
                       skyReplaceStatus ||
@@ -4372,6 +4391,215 @@ export function DesktopPhotoWorkspace({
                             data-testid="lens-blur-status"
                           >
                             {lensBlurStatus ?? ''}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* Row 4b: 3D Depth Relight (shares Depth Anything V2 cache with Lens Blur) */}
+                {onToggleDepthRelight && (() => {
+                  const isOpen = depthRelight.enabled || Boolean(depthRelightStatus);
+                  return (
+                    <div
+                      className={`dp-topaz-row ${isOpen ? 'expanded' : ''}`}
+                      data-testid="topaz-row-relight"
+                    >
+                      <div className="dp-topaz-row-head">
+                        <button
+                          type="button"
+                          className="dp-topaz-row-label"
+                          disabled={!targetImageLayer || depthRelightBusy}
+                          onClick={() => onToggleDepthRelight(!depthRelight.enabled)}
+                        >
+                          <Sun size={13} className="dp-topaz-icon dp-icon-ai" />
+                          <span>3D Relight</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={depthRelight.enabled}
+                          disabled={!targetImageLayer || depthRelightBusy}
+                          className={`dp-topaz-switch ${depthRelight.enabled ? 'on' : ''}`}
+                          onClick={() => onToggleDepthRelight(!depthRelight.enabled)}
+                          aria-label="Toggle 3D Relight"
+                          data-testid="topaz-relight-toggle"
+                        />
+                      </div>
+                      {isOpen && (
+                        <div className="dp-topaz-row-body" data-testid="desktop-relight-card">
+                          <div className="dp-relight-hint">
+                            Drag the light pin on the canvas to position the 3D light source
+                          </div>
+                          <div className="dp-slider-row">
+                            <div className="dp-slider-head">
+                              <span className="dp-slider-label">Intensity</span>
+                              <span className="dp-slider-val mono">
+                                {Math.round(depthRelight.intensity)}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={100}
+                              value={depthRelight.intensity}
+                              disabled={depthRelightBusy}
+                              onDoubleClick={() =>
+                                onUpdateDepthRelight?.({ intensity: DEFAULT_DEPTH_RELIGHT.intensity })
+                              }
+                              onChange={(e) =>
+                                onUpdateDepthRelight?.({ intensity: Number(e.target.value) })
+                              }
+                              className="dp-range"
+                              data-testid="relight-intensity-slider"
+                              style={{ '--dp-pct': `${depthRelight.intensity}%` } as React.CSSProperties}
+                            />
+                          </div>
+                          <div className="dp-slider-row">
+                            <div className="dp-slider-head">
+                              <span className="dp-slider-label">Depth Plane</span>
+                              <span className="dp-slider-val mono">
+                                {Math.round(depthRelight.lightDepth)}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={100}
+                              value={depthRelight.lightDepth}
+                              disabled={depthRelightBusy}
+                              onDoubleClick={() =>
+                                onUpdateDepthRelight?.({
+                                  lightDepth: DEFAULT_DEPTH_RELIGHT.lightDepth,
+                                })
+                              }
+                              onChange={(e) =>
+                                onUpdateDepthRelight?.({ lightDepth: Number(e.target.value) })
+                              }
+                              className="dp-range"
+                              data-testid="relight-depth-slider"
+                              style={{ '--dp-pct': `${depthRelight.lightDepth}%` } as React.CSSProperties}
+                            />
+                          </div>
+                          <div className="dp-slider-row">
+                            <div className="dp-slider-head">
+                              <span className="dp-slider-label">Falloff / Radius</span>
+                              <span className="dp-slider-val mono">
+                                {Math.round(depthRelight.radius)}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={10}
+                              max={100}
+                              value={depthRelight.radius}
+                              disabled={depthRelightBusy}
+                              onDoubleClick={() =>
+                                onUpdateDepthRelight?.({ radius: DEFAULT_DEPTH_RELIGHT.radius })
+                              }
+                              onChange={(e) =>
+                                onUpdateDepthRelight?.({ radius: Number(e.target.value) })
+                              }
+                              className="dp-range"
+                              data-testid="relight-radius-slider"
+                              style={
+                                {
+                                  '--dp-pct': `${((depthRelight.radius - 10) / 90) * 100}%`,
+                                } as React.CSSProperties
+                              }
+                            />
+                          </div>
+                          <div className="dp-slider-row">
+                            <div className="dp-slider-head">
+                              <span className="dp-slider-label">Ambient Balance</span>
+                              <span className="dp-slider-val mono">
+                                {depthRelight.ambientBalance > 0 ? '+' : ''}
+                                {Math.round(depthRelight.ambientBalance)}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={-50}
+                              max={50}
+                              value={depthRelight.ambientBalance}
+                              disabled={depthRelightBusy}
+                              onDoubleClick={() =>
+                                onUpdateDepthRelight?.({
+                                  ambientBalance: DEFAULT_DEPTH_RELIGHT.ambientBalance,
+                                })
+                              }
+                              onChange={(e) =>
+                                onUpdateDepthRelight?.({ ambientBalance: Number(e.target.value) })
+                              }
+                              className="dp-range"
+                              data-testid="relight-ambient-slider"
+                              style={
+                                {
+                                  '--dp-pct': `${depthRelight.ambientBalance + 50}%`,
+                                } as React.CSSProperties
+                              }
+                            />
+                          </div>
+                          <div className="dp-relight-color-row">
+                            <span className="dp-relight-color-label">Light Color</span>
+                            <div className="dp-relight-swatches">
+                              {RELIGHT_COLOR_PRESETS.map((preset) => (
+                                <button
+                                  key={preset.id}
+                                  type="button"
+                                  className={`dp-relight-preset ${
+                                    depthRelight.lightColor.toLowerCase() === preset.hex.toLowerCase()
+                                      ? 'active'
+                                      : ''
+                                  }`}
+                                  style={{ backgroundColor: preset.hex }}
+                                  title={preset.label}
+                                  aria-label={`Light color ${preset.label}`}
+                                  disabled={depthRelightBusy}
+                                  data-testid={`relight-color-${preset.id}`}
+                                  onClick={() => onUpdateDepthRelight?.({ lightColor: preset.hex })}
+                                />
+                              ))}
+                              <input
+                                type="color"
+                                className="dp-relight-color-input"
+                                value={depthRelight.lightColor}
+                                disabled={depthRelightBusy}
+                                aria-label="Custom light color"
+                                title="Custom light color"
+                                onChange={(e) =>
+                                  onUpdateDepthRelight?.({ lightColor: e.target.value })
+                                }
+                              />
+                            </div>
+                          </div>
+                          <div className="dp-pill-group full">
+                            <button
+                              type="button"
+                              className="dp-pill-btn"
+                              disabled={depthRelightBusy}
+                              onClick={onResetDepthRelight}
+                            >
+                              <RotateCcw size={12} /> Reset
+                            </button>
+                            <button
+                              type="button"
+                              className="dp-pill-btn active"
+                              disabled={depthRelightBusy}
+                              onClick={onApplyDepthRelight}
+                              data-testid="relight-apply-btn"
+                            >
+                              <Check size={12} /> Apply
+                            </button>
+                          </div>
+                          <div
+                            className="dp-ai-status-slot"
+                            role="status"
+                            aria-live="polite"
+                            data-testid="relight-status"
+                          >
+                            {depthRelightStatus ?? ''}
                           </div>
                         </div>
                       )}

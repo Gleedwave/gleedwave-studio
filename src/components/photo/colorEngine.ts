@@ -401,46 +401,120 @@ export function applyColorGradingToImageData(
     }
   }
 
-  // 4. Texture + Clarity + Sharpen (3x3 unsharp mask)
-  const sharpTotal =
-    (adj.texture ?? 0) * 0.008 +
-    (adj.clarity ?? 0) * 0.012 +
-    (adj.sharpen ?? 0) * 0.022;
+  // 4. Separate High-Frequency Texture, Fine Sharpen, Midtone Clarity & Dark-Channel Dehaze
+  const texAmt = (adj.texture ?? 0) / 100;
+  const clarAmt = (adj.clarity ?? 0) / 100;
+  const sharpAmt = (adj.sharpen ?? 0) * 0.022;
+  const dehazeAmt = (adj.dehaze ?? 0) / 100;
   const sharpenMasking = (adj.sharpenMasking ?? 0) / 100;
-  if (Math.abs(sharpTotal) > 0.001 && width >= 3 && height >= 3) {
+
+  if (
+    (Math.abs(texAmt) > 0.001 ||
+      Math.abs(clarAmt) > 0.001 ||
+      sharpAmt > 0.001 ||
+      Math.abs(dehazeAmt) > 0.001) &&
+    width >= 5 &&
+    height >= 5
+  ) {
     const srcCopy = new Uint8ClampedArray(data);
     const rowStride = width * 4;
+    const midOff = Math.min(5, Math.max(2, Math.floor(Math.min(width, height) / 40)));
     for (let y = 1; y < height - 1; y++) {
       const rowOffset = y * rowStride;
+      const yUp = Math.max(0, y - midOff) * rowStride;
+      const yDn = Math.min(height - 1, y + midOff) * rowStride;
       for (let x = 1; x < width - 1; x++) {
         const i = rowOffset + x * 4;
         if (srcCopy[i + 3] === 0) continue;
-        for (let c = 0; c < 3; c++) {
-          const idx = i + c;
-          const center = srcCopy[idx];
-          const avg =
-            (srcCopy[idx - rowStride - 4] +
-              srcCopy[idx - rowStride] * 2 +
-              srcCopy[idx - rowStride + 4] +
-              srcCopy[idx - 4] * 2 +
-              center * 4 +
-              srcCopy[idx + 4] * 2 +
-              srcCopy[idx + rowStride - 4] +
-              srcCopy[idx + rowStride] * 2 +
-              srcCopy[idx + rowStride + 4]) *
-            0.0625;
-          const diff = center - avg;
-          if (sharpenMasking > 0.01 && Math.abs(diff) < sharpenMasking * 28) continue;
-          data[idx] = clamp255(center + diff * sharpTotal);
+        const xLt = Math.max(0, x - midOff) * 4;
+        const xRt = Math.min(width - 1, x + midOff) * 4;
+
+        // Fine 3x3 average + wider mid-frequency 5-tap average
+        let r = srcCopy[i] / 255;
+        let g = srcCopy[i + 1] / 255;
+        let b = srcCopy[i + 2] / 255;
+
+        if (Math.abs(texAmt) > 0.001 || sharpAmt > 0.001) {
+          const avgR =
+            (srcCopy[i - rowStride] + srcCopy[i + rowStride] + srcCopy[i - 4] + srcCopy[i + 4] + srcCopy[i] * 2) /
+            (6 * 255);
+          const avgG =
+            (srcCopy[i - rowStride + 1] + srcCopy[i + rowStride + 1] + srcCopy[i - 3] + srcCopy[i + 5] + srcCopy[i + 1] * 2) /
+            (6 * 255);
+          const avgB =
+            (srcCopy[i - rowStride + 2] + srcCopy[i + rowStride + 2] + srcCopy[i - 2] + srcCopy[i + 6] + srcCopy[i + 2] * 2) /
+            (6 * 255);
+
+          if (Math.abs(texAmt) > 0.001) {
+            r = clamp01(r + Math.max(-0.18, Math.min(0.18, r - avgR)) * texAmt * 1.45);
+            g = clamp01(g + Math.max(-0.18, Math.min(0.18, g - avgG)) * texAmt * 1.45);
+            b = clamp01(b + Math.max(-0.18, Math.min(0.18, b - avgB)) * texAmt * 1.45);
+          }
+          if (sharpAmt > 0.001) {
+            const dr = r - avgR;
+            const dg = g - avgG;
+            const db = b - avgB;
+            const mag = Math.hypot(dr, dg, db);
+            if (!(sharpenMasking > 0.01 && mag < sharpenMasking * 0.14)) {
+              r = clamp01(r + dr * sharpAmt);
+              g = clamp01(g + dg * sharpAmt);
+              b = clamp01(b + db * sharpAmt);
+            }
+          }
         }
+
+        if (Math.abs(clarAmt) > 0.001 || Math.abs(dehazeAmt) > 0.001) {
+          const blurMidR =
+            (srcCopy[yUp + x * 4] + srcCopy[yDn + x * 4] + srcCopy[rowOffset + xLt] + srcCopy[rowOffset + xRt] + srcCopy[i]) /
+            (5 * 255);
+          const blurMidG =
+            (srcCopy[yUp + x * 4 + 1] + srcCopy[yDn + x * 4 + 1] + srcCopy[rowOffset + xLt + 1] + srcCopy[rowOffset + xRt + 1] + srcCopy[i + 1]) /
+            (5 * 255);
+          const blurMidB =
+            (srcCopy[yUp + x * 4 + 2] + srcCopy[yDn + x * 4 + 2] + srcCopy[rowOffset + xLt + 2] + srcCopy[rowOffset + xRt + 2] + srcCopy[i + 2]) /
+            (5 * 255);
+
+          if (Math.abs(clarAmt) > 0.001) {
+            const lumM = clamp01(0.2126 * r + 0.7152 * g + 0.0722 * b);
+            const midW = 0.2 + 0.8 * clamp01(4 * lumM * (1 - lumM));
+            r = clamp01(r + (r - blurMidR) * clarAmt * 1.15 * midW);
+            g = clamp01(g + (g - blurMidG) * clarAmt * 1.15 * midW);
+            b = clamp01(b + (b - blurMidB) * clarAmt * 1.15 * midW);
+          }
+
+          if (Math.abs(dehazeAmt) > 0.001) {
+            const darkLocal = Math.min(blurMidR, blurMidG, blurMidB);
+            const darkPx = Math.min(r, g, b);
+            const hazeEst = darkLocal * 0.65 + darkPx * 0.35;
+            if (dehazeAmt > 0) {
+              const t = Math.max(0.28, Math.min(1, 1 - dehazeAmt * 0.68 * hazeEst));
+              const recR = (r - 0.92 * (1 - t) * 0.82) / t;
+              const recG = (g - 0.94 * (1 - t) * 0.82) / t;
+              const recB = (b - 0.97 * (1 - t) * 0.82) / t;
+              const lumD = 0.2126 * clamp01(recR) + 0.7152 * clamp01(recG) + 0.0722 * clamp01(recB);
+              const satBoost = 1 + dehazeAmt * 0.18;
+              r = clamp01(lumD + (recR - lumD) * satBoost);
+              g = clamp01(lumD + (recG - lumD) * satBoost);
+              b = clamp01(lumD + (recB - lumD) * satBoost);
+            } else {
+              const mist = Math.max(0, Math.min(0.78, -dehazeAmt * 0.55 * (0.45 + 0.55 * (1 - hazeEst))));
+              r = r + (0.92 - r) * mist;
+              g = g + (0.94 - g) * mist;
+              b = b + (0.97 - b) * mist;
+            }
+          }
+        }
+
+        data[i] = clamp255(Math.round(r * 255));
+        data[i + 1] = clamp255(Math.round(g * 255));
+        data[i + 2] = clamp255(Math.round(b * 255));
       }
     }
   }
 
   const hasExposure = adj.exposure !== 0;
   const expMult = hasExposure ? Math.pow(2, adj.exposure / 20) : 1;
-  const dehazeAmt = (adj.dehaze ?? 0) / 100;
-  const effectiveContrast = adj.contrast + dehazeAmt * 38;
+  const effectiveContrast = adj.contrast;
   const contrastFactor =
     effectiveContrast !== 0
       ? (259 * (effectiveContrast * 1.4 + 255)) /

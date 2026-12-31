@@ -133,6 +133,15 @@ interface KonvaStageProps {
   onConfirmSmartSelectRemoval?: () => void;
   lensBlurPreview?: { layerId: string; canvas: HTMLCanvasElement; tick: number } | null;
   onPickLensFocusPoint?: (normalizedX: number, normalizedY: number) => void;
+  depthRelight?: {
+    enabled: boolean;
+    lightX: number;
+    lightY: number;
+    lightColor: string;
+    radius: number;
+  } | null;
+  depthRelightPreview?: { layerId: string; canvas: HTMLCanvasElement; tick: number } | null;
+  onMoveRelightPin?: (normalizedX: number, normalizedY: number) => void;
   brushSettings: RetouchBrushSettings;
   cloneSourcePickMode: boolean;
   onCloneSourcePicked: () => void;
@@ -711,6 +720,9 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
     onConfirmSmartSelectRemoval,
     lensBlurPreview = null,
     onPickLensFocusPoint,
+    depthRelight = null,
+    depthRelightPreview = null,
+    onMoveRelightPin,
     brushSettings,
     cloneSourcePickMode,
     onCloneSourcePicked,
@@ -2215,9 +2227,11 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
                 liveRetouchCanvas={
                   liveRetouchState?.layerId === layer.id
                     ? liveRetouchState.canvas
-                    : lensBlurPreview?.layerId === layer.id
-                      ? lensBlurPreview.canvas
-                      : null
+                    : depthRelightPreview?.layerId === layer.id
+                      ? depthRelightPreview.canvas
+                      : lensBlurPreview?.layerId === layer.id
+                        ? lensBlurPreview.canvas
+                        : null
                 }
                 straightenDeg={
                   targetImageLayer?.id === layer.id ? straightenPreviewDeg : 0
@@ -2429,6 +2443,101 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
                     stroke="#60a5fa"
                     strokeWidth={1.75 / zoom}
                     dash={[8 / zoom, 5 / zoom]}
+                  />
+                </Group>
+              );
+            })()}
+
+          {/* Interactive 3D Depth Relight Light Source Pin */}
+          {depthRelight?.enabled &&
+            targetImageLayer &&
+            !cropRect && (() => {
+              const pinX = targetImageLayer.x + depthRelight.lightX * targetImageLayer.width;
+              const pinY = targetImageLayer.y + depthRelight.lightY * targetImageLayer.height;
+              const lightCol = depthRelight.lightColor || '#fff5e4';
+              const haloRadius = Math.max(
+                24 / zoom,
+                ((depthRelight.radius / 100) * Math.min(targetImageLayer.width, targetImageLayer.height)) * 0.32,
+              );
+              const coreRadius = 9 / zoom;
+              const ringRadius = 17 / zoom;
+              return (
+                <Group
+                  name="relight-light-pin"
+                  x={pinX}
+                  y={pinY}
+                  draggable
+                  onMouseEnter={(e) => {
+                    const st = e.target.getStage();
+                    if (st) st.container().style.cursor = 'grab';
+                  }}
+                  onMouseLeave={(e) => {
+                    const st = e.target.getStage();
+                    if (st) st.container().style.cursor = '';
+                  }}
+                  onMouseDown={(e) => {
+                    e.cancelBubble = true;
+                  }}
+                  onTouchStart={(e) => {
+                    e.cancelBubble = true;
+                  }}
+                  onDragStart={(e) => {
+                    e.cancelBubble = true;
+                    const st = e.target.getStage();
+                    if (st) st.container().style.cursor = 'grabbing';
+                  }}
+                  onDragMove={(e) => {
+                    e.cancelBubble = true;
+                    if (!onMoveRelightPin) return;
+                    const pos = e.target.position();
+                    const nx = Math.max(
+                      0,
+                      Math.min(1, (pos.x - targetImageLayer.x) / Math.max(1, targetImageLayer.width)),
+                    );
+                    const ny = Math.max(
+                      0,
+                      Math.min(1, (pos.y - targetImageLayer.y) / Math.max(1, targetImageLayer.height)),
+                    );
+                    onMoveRelightPin(nx, ny);
+                  }}
+                  onDragEnd={(e) => {
+                    e.cancelBubble = true;
+                    const st = e.target.getStage();
+                    if (st) st.container().style.cursor = 'grab';
+                  }}
+                >
+                  {/* Soft falloff indicator ring */}
+                  <KonvaCircle
+                    x={0}
+                    y={0}
+                    radius={haloRadius}
+                    stroke={lightCol}
+                    strokeWidth={1.25 / zoom}
+                    dash={[6 / zoom, 5 / zoom]}
+                    opacity={0.55}
+                    listening={false}
+                  />
+                  {/* Warm/cool outer rim glow */}
+                  <KonvaCircle
+                    x={0}
+                    y={0}
+                    radius={ringRadius}
+                    fill={lightCol}
+                    opacity={0.28}
+                    stroke={lightCol}
+                    strokeWidth={1.75 / zoom}
+                  />
+                  {/* Crisp bulb core */}
+                  <KonvaCircle
+                    x={0}
+                    y={0}
+                    radius={coreRadius}
+                    fill="#ffffff"
+                    stroke="#09090b"
+                    strokeWidth={2 / zoom}
+                    shadowColor={lightCol}
+                    shadowBlur={14 / zoom}
+                    shadowOpacity={0.9}
                   />
                 </Group>
               );

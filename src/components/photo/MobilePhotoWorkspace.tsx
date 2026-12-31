@@ -79,6 +79,9 @@ import {
   type LocalMaskKind,
   DEFAULT_LENS_BLUR,
   type LensBlurState,
+  DEFAULT_DEPTH_RELIGHT,
+  RELIGHT_COLOR_PRESETS,
+  type DepthRelightState,
   type ObjectRemovalMode,
   type PhotoLayer,
   type PhotoLocalMask,
@@ -293,6 +296,13 @@ export interface MobilePhotoWorkspaceProps {
   onUpdateLensBlur?: (patch: Partial<LensBlurState>) => void;
   onApplyLensBlur?: () => void;
   onResetLensBlur?: () => void;
+  depthRelight?: DepthRelightState;
+  depthRelightStatus?: string | null;
+  depthRelightBusy?: boolean;
+  onToggleDepthRelight?: (enabled: boolean) => void;
+  onUpdateDepthRelight?: (patch: Partial<DepthRelightState>) => void;
+  onApplyDepthRelight?: () => void;
+  onResetDepthRelight?: () => void;
   upscaleScale?: 2 | 4;
   upscaleStatus?: string | null;
   upscaleBusy?: boolean;
@@ -420,6 +430,13 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
     onUpdateLensBlur,
     onApplyLensBlur,
     onResetLensBlur,
+    depthRelight = DEFAULT_DEPTH_RELIGHT,
+    depthRelightStatus = null,
+    depthRelightBusy = false,
+    onToggleDepthRelight,
+    onUpdateDepthRelight,
+    onApplyDepthRelight,
+    onResetDepthRelight,
     upscaleScale = 2,
     upscaleStatus = null,
     upscaleBusy = false,
@@ -462,10 +479,15 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
   // Per-category active sub-tools
   const [lightSub, setLightSub] = useState<string>('exposure');
   const [colorSub, setColorSub] = useState<string>('temperature');
-  const [effectsMode, setEffectsMode] = useState<'standard' | 'creative' | 'lens-blur'>('standard');
+  const [effectsMode, setEffectsMode] = useState<'standard' | 'creative' | 'lens-blur' | 'relight'>(
+    'standard',
+  );
   const [lensBlurParam, setLensBlurParam] = useState<
     'blurStrength' | 'focusDistance' | 'focusRange'
   >('blurStrength');
+  const [relightParam, setRelightParam] = useState<
+    'intensity' | 'lightDepth' | 'radius' | 'ambientBalance'
+  >('intensity');
   const [effectsSub, setEffectsSub] = useState<string>('texture');
   const [creativeSub, setCreativeSub] = useState<string>('blur');
   const [detailSub, setDetailSub] = useState<string>('sharpen');
@@ -1230,6 +1252,148 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
         );
       }
 
+      if (effectsMode === 'relight' && onToggleDepthRelight) {
+        const relightLabel =
+          relightParam === 'intensity'
+            ? 'Intensity'
+            : relightParam === 'lightDepth'
+              ? 'Depth Plane'
+              : relightParam === 'radius'
+                ? 'Radius'
+                : 'Ambient';
+        const relightVal =
+          relightParam === 'intensity'
+            ? depthRelight.intensity
+            : relightParam === 'lightDepth'
+              ? depthRelight.lightDepth
+              : relightParam === 'radius'
+                ? depthRelight.radius
+                : depthRelight.ambientBalance;
+        const relightMin = relightParam === 'radius' ? 10 : relightParam === 'ambientBalance' ? -50 : 0;
+        const relightMax = relightParam === 'ambientBalance' ? 50 : 100;
+        const relightDefault =
+          relightParam === 'intensity'
+            ? DEFAULT_DEPTH_RELIGHT.intensity
+            : relightParam === 'lightDepth'
+              ? DEFAULT_DEPTH_RELIGHT.lightDepth
+              : relightParam === 'radius'
+                ? DEFAULT_DEPTH_RELIGHT.radius
+                : DEFAULT_DEPTH_RELIGHT.ambientBalance;
+        return (
+          <section
+            className="lr-m-context-strip"
+            data-testid="mobile-context-strip"
+            data-category="relight"
+            aria-label="3D Relight"
+          >
+            <div className="lr-m-status-slot" role="status" aria-live="polite">
+              {depthRelightStatus ?? ''}
+            </div>
+            <MobilePhotoSlider
+              id={`photo-mobile-slider-relight-${relightParam}`}
+              label={relightLabel}
+              value={relightVal}
+              min={relightMin}
+              max={relightMax}
+              step={1}
+              defaultValue={relightDefault}
+              disabled={!targetImageLayer || depthRelightBusy || !depthRelight.enabled}
+              onChange={(v) => onUpdateDepthRelight?.({ [relightParam]: v })}
+            />
+            <div className="lr-m-chip-scroll">
+              <button
+                type="button"
+                className="lr-m-sub-chip"
+                onClick={() => setEffectsMode('standard')}
+              >
+                <span>Back</span>
+              </button>
+              <button
+                type="button"
+                className={`lr-m-sub-chip is-toggle ${depthRelight.enabled ? 'active' : ''}`}
+                disabled={!targetImageLayer || depthRelightBusy}
+                onClick={() => onToggleDepthRelight(!depthRelight.enabled)}
+              >
+                {depthRelight.enabled ? 'On' : 'Off'}
+              </button>
+              <button
+                type="button"
+                className={`lr-m-sub-chip ${relightParam === 'intensity' ? 'active' : ''}`}
+                onClick={() => setRelightParam('intensity')}
+              >
+                <span>Intensity</span>
+              </button>
+              <button
+                type="button"
+                className={`lr-m-sub-chip ${relightParam === 'lightDepth' ? 'active' : ''}`}
+                onClick={() => setRelightParam('lightDepth')}
+              >
+                <span>Depth</span>
+              </button>
+              <button
+                type="button"
+                className={`lr-m-sub-chip ${relightParam === 'radius' ? 'active' : ''}`}
+                onClick={() => setRelightParam('radius')}
+              >
+                <span>Radius</span>
+              </button>
+              <button
+                type="button"
+                className={`lr-m-sub-chip ${relightParam === 'ambientBalance' ? 'active' : ''}`}
+                onClick={() => setRelightParam('ambientBalance')}
+              >
+                <span>Ambient</span>
+              </button>
+              {RELIGHT_COLOR_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  className={`lr-m-sub-chip ${
+                    depthRelight.lightColor.toLowerCase() === preset.hex.toLowerCase() ? 'active' : ''
+                  }`}
+                  disabled={!depthRelight.enabled || depthRelightBusy}
+                  onClick={() => onUpdateDepthRelight?.({ lightColor: preset.hex })}
+                >
+                  <span
+                    style={{
+                      width: 10,
+                      height: 10,
+                      borderRadius: 999,
+                      backgroundColor: preset.hex,
+                      border: '1px solid rgba(255,255,255,0.35)',
+                      display: 'inline-block',
+                    }}
+                  />
+                  <span>{preset.label}</span>
+                </button>
+              ))}
+              {depthRelight.enabled && (
+                <>
+                  <button
+                    type="button"
+                    className="lr-m-sub-chip"
+                    disabled={depthRelightBusy}
+                    onClick={onResetDepthRelight}
+                  >
+                    <RotateCcw size={12} />
+                    <span>Reset</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="lr-m-sub-chip active"
+                    disabled={depthRelightBusy}
+                    onClick={onApplyDepthRelight}
+                  >
+                    <Check size={12} />
+                    <span>Apply</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </section>
+        );
+      }
+
       const activeList = effectsMode === 'creative' ? CREATIVE_PARAMS : EFFECTS_PARAMS;
       const activeKey = effectsMode === 'creative' ? creativeSub : effectsSub;
       return (
@@ -1256,6 +1420,23 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
                 <Sparkles size={12} />
                 <span>Lens Blur</span>
                 {lensBlur.enabled && <i className="lr-m-chip-dot" aria-hidden="true" />}
+              </button>
+            )}
+            {onToggleDepthRelight && (
+              <button
+                id="photo-mobile-sub-relight"
+                type="button"
+                className={`lr-m-sub-chip is-toggle ${depthRelight.enabled ? 'active' : ''}`}
+                onClick={() => {
+                  setEffectsMode('relight');
+                  if (!depthRelight.enabled && targetImageLayer) {
+                    onToggleDepthRelight(true);
+                  }
+                }}
+              >
+                <Sun size={12} />
+                <span>3D Relight</span>
+                {depthRelight.enabled && <i className="lr-m-chip-dot" aria-hidden="true" />}
               </button>
             )}
             <button

@@ -67,6 +67,7 @@ import {
   DEFAULT_ADJUSTMENTS,
   DEFAULT_BACKGROUND_GRADIENT,
   DEFAULT_COPY_SETTINGS_MASK,
+  DEFAULT_DEPTH_RELIGHT,
   DEFAULT_DOCUMENT_BORDER,
   DEFAULT_LENS_BLUR,
   DEFAULT_LOCAL_MASK_ADJUSTMENTS,
@@ -84,6 +85,7 @@ import {
   type CopySettingsMask,
   type CropAspectPreset,
   type CropRect,
+  type DepthRelightState,
   type DocumentBorderConfig,
   type ExportMime,
   type FilmstripFilter,
@@ -637,7 +639,7 @@ export default function PhotoPage() {
     return lamaSessionState.loadPromise;
   }, [lamaSessionState]);
 
-  // AI Lens Blur (Depth Anything V2 Small) state & lazy loader
+  // AI Lens Blur & 3D Depth Relight (shared Depth Anything V2 Small) state & lazy loader
   const [lensBlur, setLensBlur] = useState<LensBlurState>(DEFAULT_LENS_BLUR);
   const [lensBlurStatus, setLensBlurStatus] = useState<string | null>(null);
   const [lensBlurBusy, setLensBlurBusy] = useState(false);
@@ -646,12 +648,23 @@ export default function PhotoPage() {
     canvas: HTMLCanvasElement;
     tick: number;
   } | null>(null);
+  const [depthRelight, setDepthRelight] = useState<DepthRelightState>(DEFAULT_DEPTH_RELIGHT);
+  const [depthRelightStatus, setDepthRelightStatus] = useState<string | null>(null);
+  const [depthRelightBusy, setDepthRelightBusy] = useState(false);
+  const [depthRelightPreview, setDepthRelightPreview] = useState<{
+    layerId: string;
+    canvas: HTMLCanvasElement;
+    tick: number;
+  } | null>(null);
+  const depthRelightPreviewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [depthSessionState] = useState(() => ({
     loaded: false,
     mod: null as typeof import('../features/photo/depthWebClient') | null,
     loadPromise: null as Promise<typeof import('../features/photo/depthWebClient')> | null,
     renderer: null as typeof import('../features/photo/lensBlurRenderer') | null,
     rendererPromise: null as Promise<typeof import('../features/photo/lensBlurRenderer')> | null,
+    relightRenderer: null as typeof import('../features/photo/depthRelight') | null,
+    relightRendererPromise: null as Promise<typeof import('../features/photo/depthRelight')> | null,
   }));
   const depthAbortRef = useRef<AbortController | null>(null);
   const lensBlurSourceCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -686,6 +699,19 @@ export default function PhotoPage() {
       );
     }
     return depthSessionState.rendererPromise;
+  }, [depthSessionState]);
+
+  const loadDepthRelightRenderer = useCallback(async () => {
+    if (depthSessionState.relightRenderer) return depthSessionState.relightRenderer;
+    if (!depthSessionState.relightRendererPromise) {
+      depthSessionState.relightRendererPromise = import('../features/photo/depthRelight').then(
+        (mod) => {
+          depthSessionState.relightRenderer = mod;
+          return mod;
+        },
+      );
+    }
+    return depthSessionState.relightRendererPromise;
   }, [depthSessionState]);
 
   // AI Upscale (SPAN ONNX 2x / 4x) state & lazy loader
@@ -1869,7 +1895,7 @@ export default function PhotoPage() {
     state.layers,
   ]);
 
-  // Reset active Lens Blur preview when switching photos or layers
+  // Reset active Lens Blur & 3D Depth Relight previews when switching photos or layers
   useEffect(() => {
     depthAbortRef.current?.abort();
     depthAbortRef.current = null;
@@ -1880,6 +1906,10 @@ export default function PhotoPage() {
     setLensBlurStatus(null);
     setLensBlurBusy(false);
     setLensBlur((cur) => (cur.enabled ? { ...cur, enabled: false } : cur));
+    setDepthRelightPreview(null);
+    setDepthRelightStatus(null);
+    setDepthRelightBusy(false);
+    setDepthRelight((cur) => (cur.enabled ? { ...cur, enabled: false } : cur));
   }, [activePhotoId, targetImageLayer?.id]);
 
   const renderLensBlurPreviewFromCache = useCallback(
@@ -1907,6 +1937,28 @@ export default function PhotoPage() {
     [depthSessionState],
   );
 
+  const renderDepthRelightPreviewFromCache = useCallback(
+    (nextCfg: DepthRelightState) => {
+      const sourceCanvas = lensBlurSourceCanvasRef.current;
+      const depthMap = lensBlurDepthRef.current;
+      const layerId = lensBlurLayerIdRef.current;
+      const renderer = depthSessionState.relightRenderer;
+      if (!nextCfg.enabled || !sourceCanvas || !depthMap || !layerId || !renderer) {
+        setDepthRelightPreview(null);
+        return;
+      }
+      const previewCanvas = renderer.renderDepthRelightCanvas(
+        sourceCanvas,
+        depthMap,
+        nextCfg,
+        { maxDimension: 1280, reuseCanvas: depthRelightPreviewCanvasRef.current },
+      );
+      depthRelightPreviewCanvasRef.current = previewCanvas;
+      setDepthRelightPreview({ layerId, canvas: previewCanvas, tick: Date.now() });
+    },
+    [depthSessionState],
+  );
+
   const handleToggleLensBlur = useCallback(
     async (enabled: boolean) => {
       if (!enabled) {
@@ -1921,18 +1973,59 @@ export default function PhotoPage() {
       }
       if (!targetImageLayer) return;
 
+      // Turn off active 3D Relight preview cleanly while preserving shared depth cache
+      setDepthRelight((cur) => (cur.enabled ? { ...cur, enabled: false } : cur));
+      setDepthRelightPreview(null);
+      setDepthRelightStatus(null);
+      setDepthRelightBusy(false);
+
       depthAbortRef.current?.abort();
       const controller = new AbortController();
       depthAbortRef.current = controller;
 
+      const srcSig = `${targetImageLayer.src.length}:${targetImageLayer.src.slice(0, 48)}:${targetImageLayer.src.slice(-48)}`;
+      const imageKey = `${targetImageLayer.id}:${srcSig}`;
+      const cachedDepth =
+        lensBlurDepthRef.current?.imageKey === imageKey &&
+        lensBlurLayerIdRef.current === targetImageLayer.id &&
+        lensBlurSourceCanvasRef.current
+          ? lensBlurDepthRef.current
+          : null;
+
       const nextCfg: LensBlurState = { ...lensBlur, enabled: true };
       setLensBlur(nextCfg);
-      setLensBlurBusy(true);
+      setLensBlurBusy(!cachedDepth);
       setLensBlurStatus(
-        depthSessionState.loaded ? 'Analyzing depth...' : 'Preparing lens blur (one-time)...',
+        cachedDepth
+          ? null
+          : depthSessionState.loaded
+            ? 'Analyzing depth...'
+            : 'Preparing lens blur (one-time)...',
       );
 
       try {
+        if (cachedDepth && lensBlurSourceCanvasRef.current) {
+          const renderer = await loadLensBlurRenderer();
+          if (controller.signal.aborted) return;
+          const previewCanvas = renderer.renderLensBlurCanvas(
+            lensBlurSourceCanvasRef.current,
+            cachedDepth,
+            {
+              blurStrength: nextCfg.blurStrength,
+              focusDistance: nextCfg.focusDistance,
+              focusRange: nextCfg.focusRange,
+            },
+            { maxDimension: 1080 },
+          );
+          setLensBlurPreview({
+            layerId: targetImageLayer.id,
+            canvas: previewCanvas,
+            tick: Date.now(),
+          });
+          setLensBlurBusy(false);
+          return;
+        }
+
         const [depthClient, renderer, img] = await Promise.all([
           loadDepthClient(),
           loadLensBlurRenderer(),
@@ -1946,9 +2039,6 @@ export default function PhotoPage() {
         const sctx = srcCanvas.getContext('2d');
         if (!sctx) throw new Error('Canvas 2D context unavailable for Lens Blur.');
         sctx.drawImage(img, 0, 0, srcCanvas.width, srcCanvas.height);
-
-        const srcSig = `${targetImageLayer.src.length}:${targetImageLayer.src.slice(0, 48)}:${targetImageLayer.src.slice(-48)}`;
-        const imageKey = `${targetImageLayer.id}:${srcSig}`;
 
         let depthRes: { depth: Float32Array; width: number; height: number; backend: string };
         try {
@@ -2085,6 +2175,196 @@ export default function PhotoPage() {
       renderLensBlurPreviewFromCache(resetCfg);
     }
   }, [lensBlur.enabled, renderLensBlurPreviewFromCache]);
+
+  const handleToggleDepthRelight = useCallback(
+    async (enabled: boolean) => {
+      if (!enabled) {
+        depthAbortRef.current?.abort();
+        depthAbortRef.current = null;
+        setDepthRelight((cur) => ({ ...cur, enabled: false }));
+        setDepthRelightPreview(null);
+        setDepthRelightStatus(null);
+        setDepthRelightBusy(false);
+        return;
+      }
+      if (!targetImageLayer) return;
+
+      // Turn off active Lens Blur preview cleanly while preserving shared depth cache
+      setLensBlur((cur) => (cur.enabled ? { ...cur, enabled: false } : cur));
+      setLensBlurPreview(null);
+      setLensBlurStatus(null);
+      setLensBlurBusy(false);
+      setActiveTool((cur) => (cur === 'lens-focus-picker' ? 'select' : cur));
+
+      depthAbortRef.current?.abort();
+      const controller = new AbortController();
+      depthAbortRef.current = controller;
+
+      const srcSig = `${targetImageLayer.src.length}:${targetImageLayer.src.slice(0, 48)}:${targetImageLayer.src.slice(-48)}`;
+      const imageKey = `${targetImageLayer.id}:${srcSig}`;
+      const cachedDepth =
+        lensBlurDepthRef.current?.imageKey === imageKey &&
+        lensBlurLayerIdRef.current === targetImageLayer.id &&
+        lensBlurSourceCanvasRef.current
+          ? lensBlurDepthRef.current
+          : null;
+
+      const nextCfg: DepthRelightState = { ...depthRelight, enabled: true };
+      setDepthRelight(nextCfg);
+      setDepthRelightBusy(!cachedDepth);
+      setDepthRelightStatus(
+        cachedDepth
+          ? null
+          : depthSessionState.loaded
+            ? 'Analyzing 3D Depth...'
+            : 'Analyzing 3D Depth...',
+      );
+
+      try {
+        if (cachedDepth && lensBlurSourceCanvasRef.current) {
+          const renderer = await loadDepthRelightRenderer();
+          if (controller.signal.aborted) return;
+          const previewCanvas = renderer.renderDepthRelightCanvas(
+            lensBlurSourceCanvasRef.current,
+            cachedDepth,
+            nextCfg,
+            { maxDimension: 1280, reuseCanvas: depthRelightPreviewCanvasRef.current },
+          );
+          depthRelightPreviewCanvasRef.current = previewCanvas;
+          setDepthRelightPreview({
+            layerId: targetImageLayer.id,
+            canvas: previewCanvas,
+            tick: Date.now(),
+          });
+          setDepthRelightBusy(false);
+          return;
+        }
+
+        const [depthClient, renderer, img] = await Promise.all([
+          loadDepthClient(),
+          loadDepthRelightRenderer(),
+          loadHtmlImage(targetImageLayer.src),
+        ]);
+        if (controller.signal.aborted) return;
+
+        const srcCanvas = document.createElement('canvas');
+        srcCanvas.width = img.naturalWidth || img.width || targetImageLayer.naturalWidth || 1;
+        srcCanvas.height = img.naturalHeight || img.height || targetImageLayer.naturalHeight || 1;
+        const sctx = srcCanvas.getContext('2d');
+        if (!sctx) throw new Error('Canvas 2D context unavailable for 3D Relight.');
+        sctx.drawImage(img, 0, 0, srcCanvas.width, srcCanvas.height);
+
+        let depthRes: { depth: Float32Array; width: number; height: number; backend: string };
+        try {
+          const est = await depthClient.estimateDepthMap(
+            srcCanvas,
+            imageKey,
+            (p) => {
+              if (controller.signal.aborted) return;
+              setDepthRelightStatus(p.message);
+              if (p.backend) {
+                setActiveAiBackend(`Depth V2 · ${p.backend.toUpperCase()}`);
+              }
+            },
+            { signal: controller.signal },
+          );
+          if (controller.signal.aborted) return;
+          depthRes = est;
+          setDepthRelightStatus(null);
+        } catch (depthErr) {
+          if (depthErr instanceof Error && depthErr.name === 'AbortError') return;
+          console.warn('Depth Anything V2 unavailable, falling back to radial depth:', depthErr);
+          depthRes = depthClient.buildFallbackRadialDepthMap(srcCanvas.width, srcCanvas.height);
+          setDepthRelightStatus('Depth AI offline — studio fallback');
+        }
+
+        lensBlurSourceCanvasRef.current = srcCanvas;
+        lensBlurLayerIdRef.current = targetImageLayer.id;
+        lensBlurDepthRef.current = {
+          depth: depthRes.depth,
+          width: depthRes.width,
+          height: depthRes.height,
+          imageKey,
+        };
+
+        const previewCanvas = renderer.renderDepthRelightCanvas(
+          srcCanvas,
+          depthRes,
+          nextCfg,
+          { maxDimension: 1280, reuseCanvas: depthRelightPreviewCanvasRef.current },
+        );
+        depthRelightPreviewCanvasRef.current = previewCanvas;
+        setDepthRelightPreview({
+          layerId: targetImageLayer.id,
+          canvas: previewCanvas,
+          tick: Date.now(),
+        });
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+        console.error('3D Depth Relight failed:', err);
+        setDepthRelight((cur) => ({ ...cur, enabled: false }));
+        setDepthRelightStatus(null);
+        showToast(err instanceof Error ? err.message : '3D Relight failed.');
+      } finally {
+        if (!controller.signal.aborted) {
+          setDepthRelightBusy(false);
+        }
+      }
+    },
+    [
+      depthRelight,
+      depthSessionState.loaded,
+      loadDepthClient,
+      loadDepthRelightRenderer,
+      showToast,
+      targetImageLayer,
+    ],
+  );
+
+  const handleUpdateDepthRelight = useCallback(
+    (patch: Partial<DepthRelightState>) => {
+      setDepthRelight((cur) => {
+        const next = { ...cur, ...patch };
+        if (next.enabled) {
+          renderDepthRelightPreviewFromCache(next);
+        }
+        return next;
+      });
+    },
+    [renderDepthRelightPreviewFromCache],
+  );
+
+  const handleResetDepthRelight = useCallback(() => {
+    const resetCfg: DepthRelightState = {
+      ...DEFAULT_DEPTH_RELIGHT,
+      enabled: depthRelight.enabled,
+    };
+    setDepthRelight(resetCfg);
+    if (resetCfg.enabled) {
+      renderDepthRelightPreviewFromCache(resetCfg);
+    }
+  }, [depthRelight.enabled, renderDepthRelightPreviewFromCache]);
+
+  const handleApplyDepthRelight = useCallback(() => {
+    const sourceCanvas = lensBlurSourceCanvasRef.current;
+    const depthMap = lensBlurDepthRef.current;
+    const layerId = lensBlurLayerIdRef.current;
+    const renderer = depthSessionState.relightRenderer;
+    if (!sourceCanvas || !depthMap || !layerId || !renderer) return;
+
+    const fullResCanvas = renderer.renderDepthRelightCanvas(sourceCanvas, depthMap, depthRelight, {
+      maxDimension: 2560,
+    });
+    const dataUrl = fullResCanvas.toDataURL('image/png');
+    handleUpdateLayer(layerId, { src: dataUrl }, true);
+    lensBlurSourceCanvasRef.current = null;
+    lensBlurLayerIdRef.current = null;
+    lensBlurDepthRef.current = null;
+    setDepthRelightPreview(null);
+    setDepthRelightStatus(null);
+    setDepthRelight((cur) => ({ ...cur, enabled: false }));
+    showToast('3D Relight applied.');
+  }, [depthRelight, depthSessionState, handleUpdateLayer, showToast]);
 
   const handleCancelUpscale = useCallback(() => {
     upscaleAbortRef.current?.abort();
@@ -5318,6 +5598,9 @@ export default function PhotoPage() {
       onConfirmSmartSelectRemoval={() => void handleConfirmSmartSelectRemoval()}
       lensBlurPreview={lensBlurPreview}
       onPickLensFocusPoint={handlePickLensFocusPoint}
+      depthRelight={depthRelight}
+      depthRelightPreview={depthRelightPreview}
+      onMoveRelightPin={(nx, ny) => handleUpdateDepthRelight({ lightX: nx, lightY: ny })}
       brushSettings={brushSettings}
       cloneSourcePickMode={cloneSourcePickMode}
       onCloneSourcePicked={() => {
@@ -5475,6 +5758,13 @@ export default function PhotoPage() {
           onUpdateLensBlur={handleUpdateLensBlur}
           onApplyLensBlur={handleApplyLensBlur}
           onResetLensBlur={handleResetLensBlur}
+          depthRelight={depthRelight}
+          depthRelightStatus={depthRelightStatus}
+          depthRelightBusy={depthRelightBusy}
+          onToggleDepthRelight={(enabled) => void handleToggleDepthRelight(enabled)}
+          onUpdateDepthRelight={handleUpdateDepthRelight}
+          onApplyDepthRelight={handleApplyDepthRelight}
+          onResetDepthRelight={handleResetDepthRelight}
           upscaleScale={upscaleScale}
           upscaleStatus={upscaleStatus}
           upscaleBusy={upscaleBusy}
@@ -5664,6 +5954,13 @@ export default function PhotoPage() {
           onUpdateLensBlur={handleUpdateLensBlur}
           onApplyLensBlur={handleApplyLensBlur}
           onResetLensBlur={handleResetLensBlur}
+          depthRelight={depthRelight}
+          depthRelightStatus={depthRelightStatus}
+          depthRelightBusy={depthRelightBusy}
+          onToggleDepthRelight={(enabled) => void handleToggleDepthRelight(enabled)}
+          onUpdateDepthRelight={handleUpdateDepthRelight}
+          onApplyDepthRelight={handleApplyDepthRelight}
+          onResetDepthRelight={handleResetDepthRelight}
           upscaleScale={upscaleScale}
           upscaleStatus={upscaleStatus}
           upscaleBusy={upscaleBusy}

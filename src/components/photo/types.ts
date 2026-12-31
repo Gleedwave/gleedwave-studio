@@ -55,6 +55,50 @@ export const DEFAULT_LENS_BLUR: LensBlurState = {
   focusPoint: null,
 };
 
+export interface DepthRelightState {
+  enabled: boolean;
+  /** Normalized horizontal light position 0..1 */
+  lightX: number;
+  /** Normalized vertical light position 0..1 */
+  lightY: number;
+  /** Light depth plane 0 (background) .. 100 (foreground) */
+  lightDepth: number;
+  /** Light intensity 0..100 */
+  intensity: number;
+  /** Falloff / radius 10..100 */
+  radius: number;
+  /** Hex light color */
+  lightColor: string;
+  /** Ambient balance -50..+50 (dims or lifts unlit regions) */
+  ambientBalance: number;
+}
+
+export const DEFAULT_DEPTH_RELIGHT: DepthRelightState = {
+  enabled: false,
+  lightX: 0.34,
+  lightY: 0.28,
+  lightDepth: 72,
+  intensity: 62,
+  radius: 56,
+  lightColor: '#fff5e4',
+  ambientBalance: -15,
+};
+
+export interface RelightColorPreset {
+  id: string;
+  label: string;
+  hex: string;
+}
+
+export const RELIGHT_COLOR_PRESETS: RelightColorPreset[] = [
+  { id: 'neutral', label: 'Neutral', hex: '#ffffff' },
+  { id: 'golden', label: 'Golden Sun', hex: '#ffb347' },
+  { id: 'cool-rim', label: 'Cool Rim', hex: '#60a5fa' },
+  { id: 'softbox', label: 'Softbox', hex: '#fff5e4' },
+  { id: 'neon-magenta', label: 'Magenta', hex: '#f43f8e' },
+  { id: 'neon-cyan', label: 'Cyan', hex: '#22d3ee' },
+];
+
 export interface RetouchBrushSettings {
   size: number; // 2..200 px
   hardness: number; // 0..100 %

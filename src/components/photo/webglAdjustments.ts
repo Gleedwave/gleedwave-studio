@@ -288,12 +288,11 @@ void main() {
     rgb = acc / 9.0;
   }
 
-  // 3. Noise Reduction, Color NR & Texture / Clarity / Sharpen (3x3 neighborhood)
+  // 3. Noise Reduction, Color NR, Fine Sharpen & High-Frequency Texture (small kernel)
   if (
     u_noiseReduction > 0.001 ||
     u_colorNoiseReduction > 0.001 ||
     abs(u_texture) > 0.001 ||
-    abs(u_clarity) > 0.001 ||
     u_sharpen > 0.001
   ) {
     vec2 rad = u_texelSize * max(1.0, u_sharpenRadius);
@@ -301,37 +300,79 @@ void main() {
     vec3 n2 = texture(u_image, uv + vec2(rad.x, 0.0)).rgb;
     vec3 n3 = texture(u_image, uv + vec2(0.0, -rad.y)).rgb;
     vec3 n4 = texture(u_image, uv + vec2(0.0, rad.y)).rgb;
-    vec3 avg = (n1 + n2 + n3 + n4 + rgb * 2.0) / 6.0;
+    vec3 avgFine = (n1 + n2 + n3 + n4 + rgb * 2.0) / 6.0;
 
     if (u_noiseReduction > 0.001) {
-      float edge = 1.0 - smoothstep(0.02, 0.22, length(rgb - avg));
-      rgb = mix(rgb, avg, u_noiseReduction * 0.72 * edge);
+      float edge = 1.0 - smoothstep(0.02, 0.22, length(rgb - avgFine));
+      rgb = mix(rgb, avgFine, u_noiseReduction * 0.72 * edge);
     }
 
     if (u_colorNoiseReduction > 0.001) {
       float lumC = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
-      float lumA = dot(avg, vec3(0.2126, 0.7152, 0.0722));
-      vec3 chromaSmooth = avg - vec3(lumA) + vec3(lumC);
+      float lumA = dot(avgFine, vec3(0.2126, 0.7152, 0.0722));
+      vec3 chromaSmooth = avgFine - vec3(lumA) + vec3(lumC);
       rgb = mix(rgb, chromaSmooth, u_colorNoiseReduction * 0.78);
     }
 
-    float detailBoost = 0.75 + u_sharpenDetail * 0.55;
-    float sharpAmt = u_texture * 0.85 + u_clarity * 1.15 + u_sharpen * 2.1 * detailBoost;
-    if (abs(sharpAmt) > 0.001) {
-      vec3 diff = rgb - avg;
+    // Texture: high-frequency micro-contrast with halo-free edge clamping
+    if (abs(u_texture) > 0.001) {
+      vec3 texDiff = clamp(rgb - avgFine, vec3(-0.18), vec3(0.18));
+      rgb = clamp(rgb + texDiff * u_texture * 1.45, 0.0, 1.0);
+    }
+
+    // Fine Sharpen
+    if (u_sharpen > 0.001) {
+      float detailBoost = 0.75 + u_sharpenDetail * 0.55;
+      vec3 diff = rgb - avgFine;
       float edgeMask = u_sharpenMasking > 0.005 ? smoothstep(u_sharpenMasking * 0.14, u_sharpenMasking * 0.14 + 0.06, length(diff)) : 1.0;
-      rgb = rgb + diff * sharpAmt * edgeMask;
+      rgb = rgb + diff * (u_sharpen * 2.1 * detailBoost) * edgeMask;
+    }
+  }
+
+  // 3b. Mid-Frequency Local Contrast (Clarity) & Localized Dark-Channel Dehaze (wider kernel)
+  if (abs(u_clarity) > 0.001 || abs(u_dehaze) > 0.001) {
+    vec2 midRad = u_texelSize * 5.5;
+    vec2 diagRad = midRad * 0.7071;
+    vec3 m1 = texture(u_image, clamp(uv + vec2(-midRad.x, 0.0), 0.0, 1.0)).rgb;
+    vec3 m2 = texture(u_image, clamp(uv + vec2(midRad.x, 0.0), 0.0, 1.0)).rgb;
+    vec3 m3 = texture(u_image, clamp(uv + vec2(0.0, -midRad.y), 0.0, 1.0)).rgb;
+    vec3 m4 = texture(u_image, clamp(uv + vec2(0.0, midRad.y), 0.0, 1.0)).rgb;
+    vec3 m5 = texture(u_image, clamp(uv + vec2(-diagRad.x, -diagRad.y), 0.0, 1.0)).rgb;
+    vec3 m6 = texture(u_image, clamp(uv + vec2(diagRad.x, -diagRad.y), 0.0, 1.0)).rgb;
+    vec3 m7 = texture(u_image, clamp(uv + vec2(-diagRad.x, diagRad.y), 0.0, 1.0)).rgb;
+    vec3 m8 = texture(u_image, clamp(uv + vec2(diagRad.x, diagRad.y), 0.0, 1.0)).rgb;
+    vec3 blurMid = (m1 + m2 + m3 + m4 + m5 + m6 + m7 + m8 + rgb) / 9.0;
+
+    // Clarity: midtone-weighted local contrast (preserves deep shadows & bright highlights)
+    if (abs(u_clarity) > 0.001) {
+      float lumM = clamp(dot(rgb, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+      float midWeight = clamp(4.0 * lumM * (1.0 - lumM), 0.0, 1.0);
+      vec3 midDiff = rgb - blurMid;
+      rgb = clamp(rgb + midDiff * u_clarity * 1.15 * (0.2 + 0.8 * midWeight), 0.0, 1.0);
+    }
+
+    // Dehaze: localized dark-channel atmospheric transmission recovery / mist veil
+    if (abs(u_dehaze) > 0.001) {
+      float darkLocal = min(min(blurMid.r, blurMid.g), blurMid.b);
+      float darkPx = min(min(rgb.r, rgb.g), rgb.b);
+      float hazeEst = mix(darkLocal, darkPx, 0.35);
+      vec3 airlight = vec3(0.92, 0.94, 0.97);
+      if (u_dehaze > 0.0) {
+        float t = clamp(1.0 - u_dehaze * 0.68 * hazeEst, 0.28, 1.0);
+        vec3 recovered = (rgb - airlight * (1.0 - t) * 0.82) / t;
+        // Subtle saturation recovery in dehazed regions
+        float lumD = dot(clamp(recovered, 0.0, 1.0), vec3(0.2126, 0.7152, 0.0722));
+        rgb = clamp(mix(vec3(lumD), recovered, 1.0 + u_dehaze * 0.18), 0.0, 1.0);
+      } else {
+        float mist = clamp(-u_dehaze * 0.55 * (0.45 + 0.55 * (1.0 - hazeEst)), 0.0, 0.78);
+        rgb = mix(rgb, airlight, mist);
+      }
     }
   }
 
   // 4. Exposure (-5.00 to +5.00 EV mapped from u_exposure in -1..1 -> exp2(u_exposure * 5.0))
   if (abs(u_exposure) > 0.0001) {
     rgb *= exp2(u_exposure * 5.0);
-  }
-
-  // 5. Dehaze
-  if (abs(u_dehaze) > 0.0001) {
-    rgb -= u_dehaze * 0.06;
   }
 
   // 6. White Balance (Temperature & Tint)
@@ -356,10 +397,9 @@ void main() {
     rgb += u_blacks * 0.25 * (1.0 - smoothstep(0.0, 0.3, luma));
   }
 
-  // 8. Contrast (+ Dehaze contrast boost)
-  float effContrast = u_contrast + u_dehaze * 0.38;
-  if (abs(effContrast) > 0.0001) {
-    float c = effContrast * 1.35;
+  // 8. Contrast
+  if (abs(u_contrast) > 0.0001) {
+    float c = u_contrast * 1.35;
     float factor = (1.0 + c) / max(0.05, 1.0 - c * 0.55);
     rgb = (rgb - 0.5) * factor + 0.5;
   }
