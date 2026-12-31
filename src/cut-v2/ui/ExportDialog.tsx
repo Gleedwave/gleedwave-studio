@@ -243,6 +243,50 @@ export function ExportDialog({ open, onClose, project }: ExportDialogProps) {
 
         {/* Body */}
         <div style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {/* Quick Export Presets (1080p / 4K / Social 9:16) */}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 11, fontWeight: 600, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+              Quick Presets
+            </span>
+            <div style={{ display: 'flex', gap: 6 }}>
+              {(
+                [
+                  ['youtube1080p', '1080p'],
+                  ['youtube4k', '4K'],
+                  ['reels9x16', 'Social 9:16'],
+                ] as const
+              ).map(([id, shortLabel]) => {
+                const active = presetId === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    data-testid={`export-quick-${id}`}
+                    disabled={isRunning}
+                    onClick={() => {
+                      setPresetId(id);
+                      setTargetLufs(EXPORT_PRESETS[id].defaultTargetLufs);
+                    }}
+                    style={{
+                      height: 26,
+                      padding: '0 10px',
+                      borderRadius: 6,
+                      border: '1px solid',
+                      borderColor: active ? '#3b82f6' : '#27272a',
+                      background: active ? 'rgba(37, 99, 235, 0.24)' : '#09090b',
+                      color: active ? '#93c5fd' : '#e4e4e7',
+                      fontSize: 11.5,
+                      fontWeight: 600,
+                      cursor: isRunning ? 'not-allowed' : 'pointer',
+                    }}
+                  >
+                    {shortLabel}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Preset Grid */}
           <div>
             <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 8 }}>

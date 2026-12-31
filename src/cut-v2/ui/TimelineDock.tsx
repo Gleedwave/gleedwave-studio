@@ -6,7 +6,6 @@ import {
   Trash2,
   Magnet,
   Lock,
-  Unlock,
   Plus,
   ZoomIn,
   ZoomOut,
@@ -26,19 +25,43 @@ import {
   CheckSquare,
   X,
   ChevronsUpDown,
+  Settings,
+  Film,
+  Music,
+  Subtitles,
+  VolumeX,
+  Headphones,
 } from 'lucide-react';
-import type { TimelineClip, TimelineState, TimelineTrack, TrackId, TrackKind } from '../core/schema.ts';
+import type {
+  CutDragPayload,
+  Keyframe,
+  TimelineClip,
+  TimelineState,
+  TimelineTrack,
+  TrackHeightPreset,
+  TrackId,
+  TrackKind,
+} from '../core/schema.ts';
 import {
   MIN_CLIP_DURATION_MS,
   areTracksCompatible,
   snapTimeMs,
 } from '../core/commands.ts';
-import type { ClipSelectionRef } from '../core/commands.ts';
+import type { ClipSelectionRef, TrackSettingsPatch } from '../core/commands.ts';
 import { WaveformCanvas } from './WaveformCanvas.tsx';
 import type { WaveformPeaks } from '../audio/waveforms.ts';
-import type { Keyframe } from '../core/schema.ts';
+import { clearActiveCutDragPayload, readCutDragPayload } from './dragDrop.ts';
 
 export type TimelineToolMode = 'select' | 'blade' | 'trim' | 'slip';
+
+const TRACK_COLOR_SWATCHES: readonly { label: string; color: string }[] = [
+  { label: 'Blue', color: '#3b82f6' },
+  { label: 'Purple', color: '#a855f7' },
+  { label: 'Emerald', color: '#10b981' },
+  { label: 'Amber', color: '#f59e0b' },
+  { label: 'Rose', color: '#f43f5e' },
+  { label: 'Cyan', color: '#06b6d4' },
+];
 
 interface TimelineDockProps {
   timelineState: TimelineState;
@@ -48,6 +71,8 @@ interface TimelineDockProps {
   mediaName: string;
   selectedClip: { trackId: TrackId; clipId: string } | null;
   selectedClips?: ClipSelectionRef[];
+  activeTool?: TimelineToolMode;
+  onChangeTool?: (tool: TimelineToolMode) => void;
   snapEnabled: boolean;
   timelineZoom: number;
   timelineHeight: number;
@@ -65,7 +90,10 @@ interface TimelineDockProps {
   onSelectAll?: () => void;
   onMoveMultipleClips?: (deltaMs: number) => void;
   onAddTrack?: (kind: TrackKind) => void;
-  onRemoveTrack?: (trackId: TrackId) => void;
+  onRemoveTrack?: (trackId: TrackId, force?: boolean) => void;
+  onUpdateTrackSettings?: (trackId: TrackId, patch: TrackSettingsPatch) => void;
+  onDropItem?: (payload: CutDragPayload, targetTrackId: TrackId, dropTimeMs: number) => void;
+  onDropExternalFiles?: (files: FileList, targetTrackId?: TrackId, dropTimeMs?: number) => void;
   onScrub: (ms: number) => void;
   onSplitSelected: () => void;
   onSplitClipAt?: (trackId: TrackId, clipId: string, splitMs: number) => void;
@@ -74,6 +102,8 @@ interface TimelineDockProps {
   onToggleLinkSelected?: () => void;
   onAddMarker?: () => void;
   onDeleteSelected: () => void;
+  onRippleDeleteSelected?: () => void;
+  onFreezeFrameSelected?: () => void;
   onAddKeyframe: () => void;
   onAddEffectLayer: () => void;
   onDeleteEffectLayer: (trackId: TrackId, clipId: string) => void;
@@ -116,6 +146,8 @@ interface MarqueeBox {
   startY: number;
   curX: number;
   curY: number;
+  additive: boolean;
+  baseSelection: ClipSelectionRef[];
 }
 
 function formatOffsetTimecode(deltaMs: number, fps = 30): string {
@@ -139,7 +171,15 @@ function formatRulerTick(ms: number, fps = 30): string {
   return `${pad(mins)}:${pad(secs)}:${pad(frames)}`;
 }
 
+function presetToHeight(preset: TrackHeightPreset): number {
+  if (preset === 'compact') return 34;
+  if (preset === 'large') return 88;
+  return 48;
+}
+
 function defaultTrackHeight(track: TimelineTrack): number {
+  if (track.heightPreset) return presetToHeight(track.heightPreset);
+  if (track.kind === 'subtitle') return 36;
   if (track.kind === 'fx') return 40;
   if (track.id === 'V1') return 48;
   if (track.id === 'A1') return 42;
@@ -154,6 +194,8 @@ export function TimelineDock({
   mediaName,
   selectedClip,
   selectedClips = [],
+  activeTool: controlledTool,
+  onChangeTool,
   snapEnabled,
   timelineZoom,
   timelineHeight,
@@ -172,6 +214,9 @@ export function TimelineDock({
   onMoveMultipleClips,
   onAddTrack,
   onRemoveTrack,
+  onUpdateTrackSettings,
+  onDropItem,
+  onDropExternalFiles,
   onScrub,
   onSplitSelected,
   onSplitClipAt,
@@ -180,8 +225,6 @@ export function TimelineDock({
   onToggleLinkSelected,
   onAddMarker,
   onDeleteSelected,
-  onAddKeyframe,
-  onAddEffectLayer,
   onDeleteEffectLayer,
   onMoveClip,
   onTrimClip,
@@ -190,7 +233,15 @@ export function TimelineDock({
   const lanesContentRef = useRef<HTMLDivElement | null>(null);
   const trackRowRefs = useRef<Map<TrackId, HTMLDivElement>>(new Map());
   const clipElRefs = useRef<Map<string, HTMLDivElement>>(new Map());
-  const [activeTool, setActiveTool] = useState<TimelineToolMode>('select');
+  const [internalTool, setInternalTool] = useState<TimelineToolMode>('select');
+  const activeTool = controlledTool ?? internalTool;
+  const setActiveTool = useCallback(
+    (next: TimelineToolMode) => {
+      setInternalTool(next);
+      onChangeTool?.(next);
+    },
+    [onChangeTool]
+  );
   const [trackHeights, setTrackHeights] = useState<Record<string, number>>({});
   const [dragState, setDragState] = useState<ActiveDrag | null>(null);
   const dragSessionRef = useRef<ActiveDrag | null>(null);
@@ -198,6 +249,14 @@ export function TimelineDock({
   const [scrubbingRuler, setScrubbingRuler] = useState(false);
   const [marquee, setMarquee] = useState<MarqueeBox | null>(null);
   const marqueeRef = useRef<MarqueeBox | null>(null);
+  const [dropIndicator, setDropIndicator] = useState<{
+    trackId: TrackId;
+    timeMs: number;
+  } | null>(null);
+  const [addTrackMenuOpen, setAddTrackMenuOpen] = useState(false);
+  const [trackSettingsId, setTrackSettingsId] = useState<TrackId | null>(null);
+  const [confirmDeleteTrackId, setConfirmDeleteTrackId] = useState<TrackId | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
 
   // Normalized selection set (supports single click, Shift+Click, Select All, and marquee)
   const effectiveSelectedSet = useMemo(() => {
@@ -266,15 +325,66 @@ export function TimelineDock({
     setTrackHeights(next);
   };
 
-  // Rubber-band marquee drag on empty timeline lane space
+  // Helper to compute clips intersecting a marquee rectangle
+  const computeMarqueeHits = useCallback(
+    (box: MarqueeBox): ClipSelectionRef[] => {
+      const el = lanesContentRef.current;
+      if (!el) return box.additive ? box.baseSelection : [];
+      const left = Math.min(box.startX, box.curX);
+      const right = Math.max(box.startX, box.curX);
+      const top = Math.min(box.startY, box.curY);
+      const bottom = Math.max(box.startY, box.curY);
+      const containerRect = el.getBoundingClientRect();
+      const map = new Map<string, ClipSelectionRef>();
+      if (box.additive) {
+        for (const b of box.baseSelection) {
+          map.set(`${b.trackId}:${b.clipId}`, b);
+        }
+      }
+      for (const [key, clipNode] of clipElRefs.current.entries()) {
+        const cr = clipNode.getBoundingClientRect();
+        const cLeft = cr.left - containerRect.left;
+        const cRight = cr.right - containerRect.left;
+        const cTop = cr.top - containerRect.top;
+        const cBottom = cr.bottom - containerRect.top;
+        const overlaps = cLeft <= right && cRight >= left && cTop <= bottom && cBottom >= top;
+        if (overlaps) {
+          const colonIdx = key.indexOf(':');
+          if (colonIdx > 0) {
+            map.set(key, {
+              trackId: key.slice(0, colonIdx) as TrackId,
+              clipId: key.slice(colonIdx + 1),
+            });
+          }
+        }
+      }
+      return Array.from(map.values());
+    },
+    []
+  );
+
+  // Rubber-band marquee drag on empty timeline lane space (Select tool active)
   const handleLanesBackgroundPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || activeTool !== 'select') return;
     const el = lanesContentRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
-    const box: MarqueeBox = { startX: x, startY: y, curX: x, curY: y };
+    const baseSelection: ClipSelectionRef[] = e.shiftKey
+      ? Array.from(effectiveSelectedSet).map((k) => {
+          const idx = k.indexOf(':');
+          return { trackId: k.slice(0, idx) as TrackId, clipId: k.slice(idx + 1) };
+        })
+      : [];
+    const box: MarqueeBox = {
+      startX: x,
+      startY: y,
+      curX: x,
+      curY: y,
+      additive: e.shiftKey,
+      baseSelection,
+    };
     marqueeRef.current = box;
     setMarquee(box);
     if (!e.shiftKey) {
@@ -299,38 +409,25 @@ export function TimelineDock({
       };
       marqueeRef.current = next;
       setMarquee(next);
+      // Real-time live highlight of intersecting clips while dragging
+      if (
+        Math.abs(next.curX - next.startX) >= 4 ||
+        Math.abs(next.curY - next.startY) >= 4
+      ) {
+        const hits = computeMarqueeHits(next);
+        onSelectClips?.(hits);
+        onSelectClip(hits[0] ?? null);
+      }
     };
     const onUp = () => {
-      const el = lanesContentRef.current;
       const box = marqueeRef.current;
       marqueeRef.current = null;
       setMarquee(null);
-      if (!el || !box) return;
-      const left = Math.min(box.startX, box.curX);
-      const right = Math.max(box.startX, box.curX);
-      const top = Math.min(box.startY, box.curY);
-      const bottom = Math.max(box.startY, box.curY);
-      if (right - left < 6 && bottom - top < 6) return;
-
-      const containerRect = el.getBoundingClientRect();
-      const hits: ClipSelectionRef[] = [];
-      for (const [key, clipNode] of clipElRefs.current.entries()) {
-        const cr = clipNode.getBoundingClientRect();
-        const cLeft = cr.left - containerRect.left;
-        const cRight = cr.right - containerRect.left;
-        const cTop = cr.top - containerRect.top;
-        const cBottom = cr.bottom - containerRect.top;
-        const overlaps = cLeft <= right && cRight >= left && cTop <= bottom && cBottom >= top;
-        if (overlaps) {
-          const colonIdx = key.indexOf(':');
-          if (colonIdx > 0) {
-            hits.push({
-              trackId: key.slice(0, colonIdx) as TrackId,
-              clipId: key.slice(colonIdx + 1),
-            });
-          }
-        }
-      }
+      if (!box) return;
+      const dx = Math.abs(box.curX - box.startX);
+      const dy = Math.abs(box.curY - box.startY);
+      if (dx < 4 && dy < 4) return;
+      const hits = computeMarqueeHits(box);
       if (hits.length > 0) {
         onSelectClips?.(hits);
         onSelectClip(hits[0]);
@@ -344,7 +441,7 @@ export function TimelineDock({
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
     };
-  }, [isMarqueeActive, onSelectClips, onSelectClip]);
+  }, [isMarqueeActive, computeMarqueeHits, onSelectClips, onSelectClip]);
 
   const beginTrackHeightResize = (e: React.PointerEvent, track: TimelineTrack) => {
     e.preventDefault();
@@ -772,473 +869,943 @@ export function TimelineDock({
       {/* Bottom Split: Left Timeline Column + Optional Right Audio Mixer */}
       <div style={{ flex: 1, minHeight: 0, display: 'flex', minWidth: 0 }}>
         <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-          {/* High-Contrast Grouped Pro NLE Timeline Toolbar */}
-          <div
-            data-testid="timeline-toolbar"
-            style={{
-              height: 36,
-              padding: '0 8px',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              flexWrap: 'nowrap',
-              overflowX: 'auto',
-              gap: 6,
-              borderTop: '1px solid #1f1f23',
-              borderBottom: '1px solid #27272a',
-              background: '#111113',
-              flexShrink: 0,
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 3, flexWrap: 'nowrap', flexShrink: 0 }}>
-              {/* GROUP 1: TOOLS (Select, Blade, Trim, Slip, Dup, Delete, All) */}
-              <button
-                type="button"
-                className="cutv2-icon-btn"
-                data-tool="select"
-                aria-pressed={activeTool === 'select'}
-                onClick={() => setActiveTool('select')}
-                title="Select / Move Tool (V)"
+          {/* 3-Zone Pro NLE Timeline Toolbar: Left (Add/Settings) | Center (Icon-Only Edit Tools) | Right (Zoom) */}
+          <div style={{ position: 'relative', flexShrink: 0, zIndex: 25 }}>
+            <div
+              data-testid="timeline-toolbar"
+              style={{
+                height: 40,
+                padding: '0 8px',
+                display: 'grid',
+                gridTemplateColumns: 'auto 1fr auto',
+                alignItems: 'center',
+                gap: 8,
+                borderTop: '1px solid #1f1f23',
+                borderBottom: '1px solid #27272a',
+                background: '#111113',
+              }}
+            >
+              {/* LEFT ZONE: + Add Track/Layer Menu & Track Settings Gear */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                <button
+                  type="button"
+                  className="cutv2-icon-btn"
+                  data-testid="toolbar-add-track-menu"
+                  aria-expanded={addTrackMenuOpen}
+                  onClick={() => {
+                    setAddTrackMenuOpen((v) => !v);
+                    setTrackSettingsId(null);
+                    setConfirmDeleteTrackId(null);
+                  }}
+                  title="Add Track / Layer (+ Video, + Audio, + FX, + Subtitle)"
+                  aria-label="Add Track or Layer"
+                  style={{
+                    width: 32,
+                    minWidth: 32,
+                    height: 32,
+                    flexShrink: 0,
+                    padding: 0,
+                    borderColor: addTrackMenuOpen ? '#3b82f6' : '#3f3f46',
+                    background: addTrackMenuOpen ? 'rgba(37, 99, 235, 0.24)' : '#18181b',
+                    color: addTrackMenuOpen ? '#60a5fa' : '#e4e4e7',
+                  }}
+                >
+                  <Plus size={15} />
+                </button>
+                <button
+                  type="button"
+                  className="cutv2-icon-btn"
+                  data-testid="toolbar-track-settings"
+                  aria-expanded={trackSettingsId !== null}
+                  onClick={() => {
+                    if (trackSettingsId !== null) {
+                      setTrackSettingsId(null);
+                      setConfirmDeleteTrackId(null);
+                      return;
+                    }
+                    const fallbackId =
+                      selectedClip?.trackId ?? timelineState.tracks[0]?.id ?? null;
+                    if (fallbackId) {
+                      const tr = timelineState.tracks.find((t) => t.id === fallbackId);
+                      setRenameDraft(tr?.subtitle ?? '');
+                      setTrackSettingsId(fallbackId);
+                      setAddTrackMenuOpen(false);
+                      setConfirmDeleteTrackId(null);
+                    }
+                  }}
+                  title="Track / Layer Settings (Rename, Color, Height, Mute, Solo, Lock, Delete)"
+                  aria-label="Track and Layer Settings"
+                  style={{
+                    width: 32,
+                    minWidth: 32,
+                    height: 32,
+                    flexShrink: 0,
+                    padding: 0,
+                    borderColor: trackSettingsId !== null ? '#3b82f6' : '#3f3f46',
+                    background: trackSettingsId !== null ? 'rgba(37, 99, 235, 0.24)' : '#18181b',
+                    color: trackSettingsId !== null ? '#60a5fa' : '#e4e4e7',
+                  }}
+                >
+                  <Settings size={14} />
+                </button>
+              </div>
+
+              {/* CENTER ZONE: Crisp 32×32 Icon-Only Edit Tools */}
+              <div
+                data-testid="timeline-center-tools"
                 style={{
-                  height: 24,
-                  padding: '0 6px',
-                  gap: 4,
-                  fontSize: 10.5,
-                  fontWeight: 600,
-                  borderColor: activeTool === 'select' ? '#3b82f6' : '#3f3f46',
-                  background: activeTool === 'select' ? 'rgba(37, 99, 235, 0.24)' : '#18181b',
-                  color: activeTool === 'select' ? '#60a5fa' : '#e4e4e7',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'safe center',
+                  gap: 2,
+                  minWidth: 0,
+                  overflowX: 'auto',
                 }}
               >
-                <MousePointer2 size={11} /> Select
-              </button>
-              <button
-                type="button"
-                className="cutv2-icon-btn"
-                data-tool="blade"
-                aria-pressed={activeTool === 'blade'}
-                onClick={() => {
-                  if (activeTool === 'blade' && selectedClip) {
-                    onSplitSelected();
-                  } else {
-                    setActiveTool('blade');
+                <button
+                  type="button"
+                  className="cutv2-icon-btn"
+                  data-tool="select"
+                  aria-pressed={activeTool === 'select'}
+                  onClick={() => setActiveTool('select')}
+                  title="Select / Marquee Tool (A / V)"
+                  aria-label="Select Tool (A / V)"
+                  style={{
+                    width: 32,
+                    minWidth: 32,
+                    height: 32,
+                    flexShrink: 0,
+                    padding: 0,
+                    borderColor: activeTool === 'select' ? '#3b82f6' : '#3f3f46',
+                    background: activeTool === 'select' ? 'rgba(37, 99, 235, 0.26)' : '#18181b',
+                    color: activeTool === 'select' ? '#60a5fa' : '#e4e4e7',
+                  }}
+                >
+                  <MousePointer2 size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="cutv2-icon-btn"
+                  data-tool="trim"
+                  aria-pressed={activeTool === 'trim'}
+                  onClick={() => setActiveTool('trim')}
+                  title="Trim Tool (T)"
+                  aria-label="Trim Tool (T)"
+                  style={{
+                    width: 32,
+                    minWidth: 32,
+                    height: 32,
+                    flexShrink: 0,
+                    padding: 0,
+                    borderColor: activeTool === 'trim' ? '#3b82f6' : '#3f3f46',
+                    background: activeTool === 'trim' ? 'rgba(37, 99, 235, 0.26)' : '#18181b',
+                    color: activeTool === 'trim' ? '#60a5fa' : '#e4e4e7',
+                  }}
+                >
+                  <SlidersHorizontal size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="cutv2-icon-btn"
+                  data-tool="blade"
+                  aria-pressed={activeTool === 'blade'}
+                  onClick={() => {
+                    if (activeTool === 'blade' && selectedClip) {
+                      onSplitSelected();
+                    } else {
+                      setActiveTool('blade');
+                    }
+                  }}
+                  title="Blade / Split Tool (B · Ctrl+B to split at playhead)"
+                  aria-label="Blade Tool (B)"
+                  style={{
+                    width: 32,
+                    minWidth: 32,
+                    height: 32,
+                    flexShrink: 0,
+                    padding: 0,
+                    borderColor: activeTool === 'blade' ? '#3b82f6' : '#3f3f46',
+                    background: activeTool === 'blade' ? 'rgba(37, 99, 235, 0.26)' : '#18181b',
+                    color: activeTool === 'blade' ? '#60a5fa' : '#e4e4e7',
+                  }}
+                >
+                  <Scissors size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="cutv2-icon-btn"
+                  data-tool="slip"
+                  aria-pressed={activeTool === 'slip'}
+                  onClick={() => setActiveTool('slip')}
+                  title="Slip Tool (Y)"
+                  aria-label="Slip Tool (Y)"
+                  style={{
+                    width: 32,
+                    minWidth: 32,
+                    height: 32,
+                    flexShrink: 0,
+                    padding: 0,
+                    borderColor: activeTool === 'slip' ? '#3b82f6' : '#3f3f46',
+                    background: activeTool === 'slip' ? 'rgba(37, 99, 235, 0.26)' : '#18181b',
+                    color: activeTool === 'slip' ? '#60a5fa' : '#e4e4e7',
+                  }}
+                >
+                  <MoveHorizontal size={14} />
+                </button>
+
+                <span style={{ width: 1, height: 18, background: '#3f3f46', margin: '0 2px', flexShrink: 0 }} />
+
+                <button
+                  type="button"
+                  className="cutv2-icon-btn"
+                  data-testid="toolbar-duplicate-btn"
+                  onClick={onDuplicateSelected}
+                  disabled={!hasSelection || !onDuplicateSelected}
+                  title="Duplicate Selected Clip(s) (Ctrl+D)"
+                  aria-label="Duplicate (Ctrl+D)"
+                  style={{
+                    width: 32,
+                    minWidth: 32,
+                    height: 32,
+                    flexShrink: 0,
+                    padding: 0,
+                    borderColor: '#3f3f46',
+                    background: '#18181b',
+                    color: '#e4e4e7',
+                    opacity: !hasSelection || !onDuplicateSelected ? 0.4 : 1,
+                  }}
+                >
+                  <Copy size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="cutv2-icon-btn"
+                  data-testid="toolbar-delete-btn"
+                  onClick={onDeleteSelected}
+                  disabled={!hasSelection}
+                  title="Delete Selected Clip(s) (Del · Shift+Del for Ripple Delete)"
+                  aria-label="Delete (Del)"
+                  style={{
+                    width: 32,
+                    minWidth: 32,
+                    height: 32,
+                    flexShrink: 0,
+                    padding: 0,
+                    borderColor: hasSelection ? 'rgba(239, 68, 68, 0.55)' : '#3f3f46',
+                    background: hasSelection ? 'rgba(239, 68, 68, 0.14)' : '#18181b',
+                    color: hasSelection ? '#fca5a5' : '#e4e4e7',
+                    opacity: !hasSelection ? 0.4 : 1,
+                  }}
+                >
+                  <Trash2 size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="cutv2-icon-btn"
+                  data-testid="toolbar-select-all"
+                  onClick={onSelectAll}
+                  disabled={!onSelectAll}
+                  title="Select All Clips (Ctrl+A)"
+                  aria-label="Select All (Ctrl+A)"
+                  style={{
+                    width: 32,
+                    minWidth: 32,
+                    height: 32,
+                    flexShrink: 0,
+                    padding: 0,
+                    borderColor: isMultiSelect ? '#3b82f6' : '#3f3f46',
+                    background: isMultiSelect ? 'rgba(37, 99, 235, 0.26)' : '#18181b',
+                    color: isMultiSelect ? '#60a5fa' : '#e4e4e7',
+                    opacity: !onSelectAll ? 0.4 : 1,
+                  }}
+                >
+                  <CheckSquare size={14} />
+                </button>
+
+                <span style={{ width: 1, height: 18, background: '#3f3f46', margin: '0 2px', flexShrink: 0 }} />
+
+                <button
+                  type="button"
+                  className="cutv2-icon-btn"
+                  data-testid="toolbar-link-toggle"
+                  aria-pressed={isSelectedLinked}
+                  disabled={!onToggleLinkSelected}
+                  onClick={onToggleLinkSelected}
+                  title={
+                    isSelectedLinked
+                      ? 'Unlink Video & Audio (Ctrl+Alt+L)'
+                      : 'Link Video & Audio (Ctrl+Alt+L)'
                   }
-                }}
-                title="Blade / Split Tool (click clip to cut, or click again to split at playhead)"
-                style={{
-                  height: 24,
-                  padding: '0 6px',
-                  gap: 4,
-                  fontSize: 10.5,
-                  fontWeight: 600,
-                  borderColor: activeTool === 'blade' ? '#3b82f6' : '#3f3f46',
-                  background: activeTool === 'blade' ? 'rgba(37, 99, 235, 0.24)' : '#18181b',
-                  color: activeTool === 'blade' ? '#60a5fa' : '#e4e4e7',
-                }}
-              >
-                <Scissors size={11} /> Blade
-              </button>
-              <button
-                type="button"
-                className="cutv2-icon-btn"
-                data-tool="trim"
-                aria-pressed={activeTool === 'trim'}
-                onClick={() => setActiveTool('trim')}
-                title="Trim Tool (drag clip edges to trim or extend)"
-                style={{
-                  height: 24,
-                  padding: '0 6px',
-                  gap: 4,
-                  fontSize: 10.5,
-                  fontWeight: 600,
-                  borderColor: activeTool === 'trim' ? '#3b82f6' : '#3f3f46',
-                  background: activeTool === 'trim' ? 'rgba(37, 99, 235, 0.24)' : '#18181b',
-                  color: activeTool === 'trim' ? '#60a5fa' : '#e4e4e7',
-                }}
-              >
-                <SlidersHorizontal size={11} /> Trim
-              </button>
-              <button
-                type="button"
-                className="cutv2-icon-btn"
-                data-tool="slip"
-                aria-pressed={activeTool === 'slip'}
-                onClick={() => setActiveTool('slip')}
-                title="Slip Tool (slide source in/out inside clip duration)"
-                style={{
-                  height: 24,
-                  padding: '0 6px',
-                  gap: 4,
-                  fontSize: 10.5,
-                  fontWeight: 600,
-                  borderColor: activeTool === 'slip' ? '#3b82f6' : '#3f3f46',
-                  background: activeTool === 'slip' ? 'rgba(37, 99, 235, 0.24)' : '#18181b',
-                  color: activeTool === 'slip' ? '#60a5fa' : '#e4e4e7',
-                }}
-              >
-                <MoveHorizontal size={11} /> Slip
-              </button>
-              <button
-                type="button"
-                className="cutv2-icon-btn"
-                data-testid="toolbar-duplicate-btn"
-                onClick={onDuplicateSelected}
-                disabled={!hasSelection || !onDuplicateSelected}
-                title={hasSelection ? 'Duplicate selected clip(s)' : 'Select a clip first to duplicate'}
-                style={{
-                  height: 24,
-                  padding: '0 6px',
-                  gap: 4,
-                  fontSize: 10.5,
-                  fontWeight: 600,
-                  borderColor: '#3f3f46',
-                  background: '#18181b',
-                  color: '#e4e4e7',
-                  opacity: !hasSelection || !onDuplicateSelected ? 0.4 : 1,
-                }}
-              >
-                <Copy size={11} /> Dup
-              </button>
-              <button
-                type="button"
-                className="cutv2-icon-btn"
-                data-testid="toolbar-delete-btn"
-                onClick={onDeleteSelected}
-                disabled={!hasSelection}
-                title={hasSelection ? 'Delete selected clip(s) (Delete / Backspace)' : 'Select a clip first to delete'}
-                style={{
-                  height: 24,
-                  padding: '0 6px',
-                  gap: 4,
-                  fontSize: 10.5,
-                  fontWeight: 600,
-                  borderColor: hasSelection ? 'rgba(239, 68, 68, 0.55)' : '#3f3f46',
-                  background: hasSelection ? 'rgba(239, 68, 68, 0.14)' : '#18181b',
-                  color: hasSelection ? '#fca5a5' : '#e4e4e7',
-                  opacity: !hasSelection ? 0.4 : 1,
-                }}
-              >
-                <Trash2 size={11} /> Delete
-              </button>
-              <button
-                type="button"
-                className="cutv2-icon-btn"
-                data-testid="toolbar-select-all"
-                onClick={onSelectAll}
-                disabled={!onSelectAll}
-                title="Select All Clips (Ctrl/Cmd+A)"
-                style={{
-                  height: 24,
-                  padding: '0 6px',
-                  gap: 4,
-                  fontSize: 10.5,
-                  fontWeight: 600,
-                  borderColor: isMultiSelect ? '#3b82f6' : '#3f3f46',
-                  background: isMultiSelect ? 'rgba(37, 99, 235, 0.24)' : '#18181b',
-                  color: isMultiSelect ? '#60a5fa' : '#e4e4e7',
-                  opacity: !onSelectAll ? 0.4 : 1,
-                }}
-              >
-                <CheckSquare size={11} /> All
-              </button>
+                  aria-label={isSelectedLinked ? 'Unlink Clips' : 'Link Clips'}
+                  style={{
+                    width: 32,
+                    minWidth: 32,
+                    height: 32,
+                    flexShrink: 0,
+                    padding: 0,
+                    borderColor: isSelectedLinked ? '#3b82f6' : '#3f3f46',
+                    background: isSelectedLinked ? 'rgba(37, 99, 235, 0.24)' : '#18181b',
+                    color: isSelectedLinked ? '#60a5fa' : '#e4e4e7',
+                    opacity: !onToggleLinkSelected ? 0.4 : 1,
+                  }}
+                >
+                  {isSelectedLinked ? <Link2 size={14} /> : <Unlink2 size={14} />}
+                </button>
+                <button
+                  type="button"
+                  className="cutv2-icon-btn"
+                  data-testid="toolbar-snap-toggle"
+                  aria-pressed={snapEnabled}
+                  onClick={onToggleSnap}
+                  title={snapEnabled ? 'Snapping On (S)' : 'Snapping Off (S)'}
+                  aria-label="Toggle Snapping (S)"
+                  style={{
+                    width: 32,
+                    minWidth: 32,
+                    height: 32,
+                    flexShrink: 0,
+                    padding: 0,
+                    borderColor: snapEnabled ? '#3b82f6' : '#3f3f46',
+                    background: snapEnabled ? 'rgba(37, 99, 235, 0.24)' : '#18181b',
+                    color: snapEnabled ? '#60a5fa' : '#e4e4e7',
+                  }}
+                >
+                  <Magnet size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="cutv2-icon-btn"
+                  data-testid="toolbar-add-marker"
+                  onClick={onAddMarker}
+                  disabled={!onAddMarker}
+                  title="Add Marker at Playhead (M)"
+                  aria-label="Add Marker (M)"
+                  style={{
+                    width: 32,
+                    minWidth: 32,
+                    height: 32,
+                    flexShrink: 0,
+                    padding: 0,
+                    borderColor: '#3f3f46',
+                    background: '#18181b',
+                    color: '#e4e4e7',
+                    opacity: !onAddMarker ? 0.4 : 1,
+                  }}
+                >
+                  <Bookmark size={14} />
+                </button>
+              </div>
 
-              <span style={{ width: 1, height: 16, background: '#3f3f46', margin: '0 3px', flexShrink: 0 }} />
-
-              {/* GROUP 2: MODES (Link/Unlink, Snap, Lock, Marker) */}
-              <button
-                type="button"
-                className="cutv2-icon-btn"
-                data-testid="toolbar-link-toggle"
-                aria-pressed={isSelectedLinked}
-                disabled={!onToggleLinkSelected}
-                onClick={onToggleLinkSelected}
-                title={
-                  isSelectedLinked
-                    ? 'Unlink selected video & audio clips'
-                    : 'Link video & audio clips together'
-                }
-                style={{
-                  height: 24,
-                  padding: '0 6px',
-                  gap: 4,
-                  fontSize: 10.5,
-                  fontWeight: 600,
-                  borderColor: isSelectedLinked ? '#3b82f6' : '#3f3f46',
-                  background: isSelectedLinked ? 'rgba(37, 99, 235, 0.22)' : '#18181b',
-                  color: isSelectedLinked ? '#60a5fa' : '#e4e4e7',
-                  opacity: !onToggleLinkSelected ? 0.4 : 1,
-                }}
-              >
-                {isSelectedLinked ? <Link2 size={11} /> : <Unlink2 size={11} />}
-                {isSelectedLinked ? 'Linked' : 'Unlinked'}
-              </button>
-              <button
-                type="button"
-                className="cutv2-icon-btn"
-                aria-pressed={snapEnabled}
-                onClick={onToggleSnap}
-                title={snapEnabled ? 'Snap enabled' : 'Snap disabled'}
-                style={{
-                  height: 24,
-                  padding: '0 6px',
-                  gap: 4,
-                  fontSize: 10.5,
-                  fontWeight: 600,
-                  borderColor: snapEnabled ? '#3b82f6' : '#3f3f46',
-                  background: snapEnabled ? 'rgba(37, 99, 235, 0.22)' : '#18181b',
-                  color: snapEnabled ? '#60a5fa' : '#e4e4e7',
-                }}
-              >
-                <Magnet size={11} /> Snap
-              </button>
-              <button
-                type="button"
-                className="cutv2-icon-btn"
-                disabled={!selectedClip}
-                onClick={() => {
-                  if (selectedClip) onToggleTrackLock(selectedClip.trackId);
-                }}
-                title={selectedClip ? 'Toggle Lock on selected track' : 'Select a clip to lock its track'}
-                style={{
-                  height: 24,
-                  padding: '0 6px',
-                  gap: 4,
-                  fontSize: 10.5,
-                  fontWeight: 600,
-                  borderColor: '#3f3f46',
-                  background: '#18181b',
-                  color: '#e4e4e7',
-                  opacity: !selectedClip ? 0.4 : 1,
-                }}
-              >
-                {selectedClip && timelineState.tracks.find((t) => t.id === selectedClip.trackId)?.locked ? (
-                  <Lock size={11} />
-                ) : (
-                  <Unlock size={11} />
-                )}
-                Lock
-              </button>
-              <button
-                type="button"
-                className="cutv2-icon-btn"
-                data-testid="toolbar-add-marker"
-                onClick={onAddMarker}
-                disabled={!onAddMarker}
-                title="Add timeline marker at playhead"
-                style={{
-                  height: 24,
-                  padding: '0 6px',
-                  gap: 4,
-                  fontSize: 10.5,
-                  fontWeight: 600,
-                  borderColor: '#3f3f46',
-                  background: '#18181b',
-                  color: '#e4e4e7',
-                  opacity: !onAddMarker ? 0.4 : 1,
-                }}
-              >
-                <Bookmark size={11} /> Marker
-              </button>
-
-              <span style={{ width: 1, height: 16, background: '#3f3f46', margin: '0 3px', flexShrink: 0 }} />
-
-              {/* GROUP 3: ADD (+ V, + A, + FX, + Keyframe) */}
-              <button
-                type="button"
-                className="cutv2-icon-btn"
-                data-testid="toolbar-add-video-track"
-                onClick={() => onAddTrack?.('video')}
-                disabled={!onAddTrack}
-                title="Add a new Video Track (V3, V4...)"
-                style={{
-                  height: 24,
-                  padding: '0 6px',
-                  gap: 3,
-                  fontSize: 10.5,
-                  fontWeight: 600,
-                  borderColor: 'rgba(59, 130, 246, 0.55)',
-                  background: 'rgba(37, 99, 235, 0.14)',
-                  color: '#bfdbfe',
-                  opacity: !onAddTrack ? 0.4 : 1,
-                }}
-              >
-                <Plus size={10} /> V
-              </button>
-              <button
-                type="button"
-                className="cutv2-icon-btn"
-                data-testid="toolbar-add-audio-track"
-                onClick={() => onAddTrack?.('audio')}
-                disabled={!onAddTrack}
-                title="Add a new Audio Track (A4, A5...)"
-                style={{
-                  height: 24,
-                  padding: '0 6px',
-                  gap: 3,
-                  fontSize: 10.5,
-                  fontWeight: 600,
-                  borderColor: 'rgba(16, 185, 129, 0.55)',
-                  background: 'rgba(16, 185, 129, 0.14)',
-                  color: '#a7f3d0',
-                  opacity: !onAddTrack ? 0.4 : 1,
-                }}
-              >
-                <Plus size={10} /> A
-              </button>
-              <button
-                type="button"
-                className="cutv2-icon-btn"
-                data-testid="toolbar-add-fx-layer"
-                onClick={onAddEffectLayer}
-                title="Add a non-destructive Effect Layer above video tracks"
-                style={{
-                  height: 24,
-                  padding: '0 6px',
-                  gap: 3,
-                  fontSize: 10.5,
-                  fontWeight: 600,
-                  borderColor: 'rgba(168, 85, 247, 0.6)',
-                  background: 'rgba(147, 51, 234, 0.2)',
-                  color: '#f3e8ff',
-                }}
-              >
-                <Sparkles size={11} /> + FX
-              </button>
-              <button
-                type="button"
-                className="cutv2-icon-btn"
-                onClick={onAddKeyframe}
-                title="Add scale keyframe at playhead"
-                style={{
-                  height: 24,
-                  padding: '0 6px',
-                  gap: 3,
-                  fontSize: 10.5,
-                  fontWeight: 600,
-                  borderColor: '#3f3f46',
-                  background: '#18181b',
-                  color: '#e4e4e7',
-                }}
-              >
-                <Plus size={10} /> Keyframe
-              </button>
+              {/* RIGHT ZONE: Expand/Collapse Track Heights + Zoom (-, slider, +, Fit) */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+                <button
+                  type="button"
+                  className="cutv2-icon-btn"
+                  data-testid="toolbar-expand-all-tracks"
+                  onClick={expandAllTracks}
+                  title="Expand All Track Heights"
+                  aria-label="Expand all tracks"
+                  style={{
+                    width: 24,
+                    minWidth: 24,
+                    height: 24,
+                    padding: 0,
+                    borderColor: '#3f3f46',
+                    background: '#18181b',
+                    color: '#e4e4e7',
+                  }}
+                >
+                  <ChevronsUpDown size={11} />
+                </button>
+                <button
+                  type="button"
+                  className="cutv2-icon-btn"
+                  data-testid="toolbar-collapse-all-tracks"
+                  onClick={collapseAllTracks}
+                  title="Collapse All Track Heights"
+                  aria-label="Collapse all tracks"
+                  style={{
+                    width: 24,
+                    minWidth: 24,
+                    height: 24,
+                    padding: 0,
+                    borderColor: '#3f3f46',
+                    background: '#18181b',
+                    color: '#e4e4e7',
+                  }}
+                >
+                  <Minimize2 size={11} />
+                </button>
+                <button
+                  type="button"
+                  className="cutv2-icon-btn"
+                  data-testid="toolbar-zoom-out"
+                  aria-label="Zoom out timeline"
+                  title="Zoom Out (-)"
+                  disabled={timelineZoom <= 1}
+                  onClick={() => onChangeZoom(Math.max(1, Number((timelineZoom - 0.5).toFixed(1))))}
+                  style={{
+                    width: 24,
+                    minWidth: 24,
+                    height: 24,
+                    padding: 0,
+                    borderColor: '#3f3f46',
+                    background: '#18181b',
+                    color: '#e4e4e7',
+                    opacity: timelineZoom <= 1 ? 0.4 : 1,
+                  }}
+                >
+                  <ZoomOut size={11} />
+                </button>
+                <input
+                  type="range"
+                  aria-label="Timeline zoom"
+                  data-testid="toolbar-zoom-slider"
+                  min={1}
+                  max={3}
+                  step={0.1}
+                  value={timelineZoom}
+                  onChange={(e) => onChangeZoom(Number(e.target.value))}
+                  style={{ width: 42, accentColor: '#3b82f6', cursor: 'pointer' }}
+                />
+                <button
+                  type="button"
+                  className="cutv2-icon-btn"
+                  data-testid="toolbar-zoom-in"
+                  aria-label="Zoom in timeline"
+                  title="Zoom In (+)"
+                  disabled={timelineZoom >= 3}
+                  onClick={() => onChangeZoom(Math.min(3, Number((timelineZoom + 0.5).toFixed(1))))}
+                  style={{
+                    width: 24,
+                    minWidth: 24,
+                    height: 24,
+                    padding: 0,
+                    borderColor: '#3f3f46',
+                    background: '#18181b',
+                    color: '#e4e4e7',
+                    opacity: timelineZoom >= 3 ? 0.4 : 1,
+                  }}
+                >
+                  <ZoomIn size={11} />
+                </button>
+                <button
+                  type="button"
+                  className="cutv2-icon-btn"
+                  data-testid="toolbar-zoom-fit"
+                  onClick={() => onChangeZoom(1)}
+                  title="Fit Timeline to View (100%)"
+                  style={{
+                    height: 24,
+                    padding: '0 6px',
+                    fontSize: 10,
+                    fontWeight: 600,
+                    borderColor: '#3f3f46',
+                    background: '#18181b',
+                    color: '#e4e4e7',
+                  }}
+                >
+                  Fit
+                </button>
+              </div>
             </div>
 
-            {/* GROUP 4: VIEW (Expand All, Collapse All, -, zoom slider, +, Fit) */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 3, flexShrink: 0 }}>
-              <span style={{ width: 1, height: 16, background: '#3f3f46', margin: '0 2px', flexShrink: 0 }} />
-              <button
-                type="button"
-                className="cutv2-icon-btn"
-                data-testid="toolbar-expand-all-tracks"
-                onClick={expandAllTracks}
-                title="Expand all track heights"
-                aria-label="Expand all tracks"
+            {/* DaVinci Resolve–Style + Add Track / Layer Dropdown */}
+            {addTrackMenuOpen && (
+              <div
+                data-testid="add-track-dropdown"
+                role="menu"
                 style={{
-                  height: 24,
-                  minWidth: 24,
-                  padding: '0 5px',
-                  borderColor: '#3f3f46',
-                  background: '#18181b',
-                  color: '#e4e4e7',
+                  position: 'absolute',
+                  left: 8,
+                  top: 42,
+                  width: 220,
+                  background: '#141417',
+                  border: '1px solid #3f3f46',
+                  borderRadius: 8,
+                  padding: 6,
+                  boxShadow: '0 14px 36px rgba(0,0,0,0.65)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 3,
+                  zIndex: 40,
                 }}
               >
-                <ChevronsUpDown size={11} />
-              </button>
-              <button
-                type="button"
-                className="cutv2-icon-btn"
-                data-testid="toolbar-collapse-all-tracks"
-                onClick={collapseAllTracks}
-                title="Collapse all track heights"
-                aria-label="Collapse all tracks"
-                style={{
-                  height: 24,
-                  minWidth: 24,
-                  padding: '0 5px',
-                  borderColor: '#3f3f46',
-                  background: '#18181b',
-                  color: '#e4e4e7',
-                }}
-              >
-                <Minimize2 size={11} />
-              </button>
-              <button
-                type="button"
-                className="cutv2-icon-btn"
-                data-testid="toolbar-zoom-out"
-                aria-label="Zoom out timeline"
-                title="Zoom out timeline"
-                disabled={timelineZoom <= 1}
-                onClick={() => onChangeZoom(Math.max(1, Number((timelineZoom - 0.5).toFixed(1))))}
-                style={{
-                  height: 24,
-                  minWidth: 22,
-                  padding: 0,
-                  borderColor: '#3f3f46',
-                  background: '#18181b',
-                  color: '#e4e4e7',
-                  opacity: timelineZoom <= 1 ? 0.4 : 1,
-                }}
-              >
-                <ZoomOut size={11} />
-              </button>
-              <input
-                type="range"
-                aria-label="Timeline zoom"
-                data-testid="toolbar-zoom-slider"
-                min={1}
-                max={3}
-                step={0.1}
-                value={timelineZoom}
-                onChange={(e) => onChangeZoom(Number(e.target.value))}
-                style={{ width: 44, accentColor: '#3b82f6', cursor: 'pointer' }}
-              />
-              <span
-                className="cutv2-mono"
-                style={{ fontSize: 10, color: '#e4e4e7', minWidth: 30, textAlign: 'center' }}
-              >
-                {Math.round(timelineZoom * 100)}%
-              </span>
-              <button
-                type="button"
-                className="cutv2-icon-btn"
-                data-testid="toolbar-zoom-in"
-                aria-label="Zoom in timeline"
-                title="Zoom in timeline"
-                disabled={timelineZoom >= 3}
-                onClick={() => onChangeZoom(Math.min(3, Number((timelineZoom + 0.5).toFixed(1))))}
-                style={{
-                  height: 24,
-                  minWidth: 22,
-                  padding: 0,
-                  borderColor: '#3f3f46',
-                  background: '#18181b',
-                  color: '#e4e4e7',
-                  opacity: timelineZoom >= 3 ? 0.4 : 1,
-                }}
-              >
-                <ZoomIn size={11} />
-              </button>
-              <button
-                type="button"
-                className="cutv2-icon-btn"
-                data-testid="toolbar-zoom-fit"
-                onClick={() => onChangeZoom(1)}
-                title="Fit full timeline to view (100%)"
-                style={{
-                  height: 24,
-                  padding: '0 6px',
-                  fontSize: 10.5,
-                  fontWeight: 600,
-                  borderColor: '#3f3f46',
-                  background: '#18181b',
-                  color: '#e4e4e7',
-                }}
-              >
-                Fit
-              </button>
-            </div>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '2px 6px 5px',
+                    borderBottom: '1px solid #27272a',
+                    marginBottom: 2,
+                  }}
+                >
+                  <span style={{ fontSize: 10, fontWeight: 700, color: '#a1a1aa', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                    Add Track / Layer
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setAddTrackMenuOpen(false)}
+                    aria-label="Close Add Track menu"
+                    style={{ background: 'transparent', border: 'none', color: '#a1a1aa', cursor: 'pointer', padding: 2 }}
+                  >
+                    <X size={11} />
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="menu-add-video-track"
+                  onClick={() => {
+                    onAddTrack?.('video');
+                    setAddTrackMenuOpen(false);
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '6px 8px',
+                    borderRadius: 5,
+                    border: 'none',
+                    background: 'transparent',
+                    color: '#e4e4e7',
+                    fontSize: 11.5,
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                  }}
+                >
+                  <Film size={13} style={{ color: '#60a5fa' }} /> Video Track (+ V)
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="menu-add-audio-track"
+                  onClick={() => {
+                    onAddTrack?.('audio');
+                    setAddTrackMenuOpen(false);
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '6px 8px',
+                    borderRadius: 5,
+                    border: 'none',
+                    background: 'transparent',
+                    color: '#e4e4e7',
+                    fontSize: 11.5,
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                  }}
+                >
+                  <Music size={13} style={{ color: '#34d399' }} /> Audio Track (+ A)
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="menu-add-fx-track"
+                  onClick={() => {
+                    onAddTrack?.('fx');
+                    setAddTrackMenuOpen(false);
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '6px 8px',
+                    borderRadius: 5,
+                    border: 'none',
+                    background: 'transparent',
+                    color: '#e4e4e7',
+                    fontSize: 11.5,
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                  }}
+                >
+                  <Sparkles size={13} style={{ color: '#c084fc' }} /> Effect / Adjustment (+ FX)
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="menu-add-subtitle-track"
+                  onClick={() => {
+                    onAddTrack?.('subtitle');
+                    setAddTrackMenuOpen(false);
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '6px 8px',
+                    borderRadius: 5,
+                    border: 'none',
+                    background: 'transparent',
+                    color: '#e4e4e7',
+                    fontSize: 11.5,
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                  }}
+                >
+                  <Subtitles size={13} style={{ color: '#fbbf24' }} /> Subtitle / Caption (+ Sub)
+                </button>
+              </div>
+            )}
+
+            {/* DaVinci Resolve–Style Track / Layer Settings Popover */}
+            {trackSettingsId && (() => {
+              const targetTrack = timelineState.tracks.find((t) => t.id === trackSettingsId);
+              if (!targetTrack) return null;
+              const targetIdx = timelineState.tracks.findIndex((t) => t.id === targetTrack.id);
+              const canUp =
+                targetIdx > 0 && timelineState.tracks[targetIdx - 1].kind === targetTrack.kind;
+              const canDown =
+                targetIdx < timelineState.tracks.length - 1 &&
+                timelineState.tracks[targetIdx + 1].kind === targetTrack.kind;
+              const canDelete = targetTrack.id !== 'V1' && targetTrack.id !== 'A1';
+              const needsConfirm =
+                targetTrack.clips.length > 0 && confirmDeleteTrackId !== targetTrack.id;
+
+              return (
+                <div
+                  data-testid="track-settings-menu"
+                  role="dialog"
+                  aria-label={`Track settings for ${targetTrack.id}`}
+                  style={{
+                    position: 'absolute',
+                    left: 44,
+                    top: 42,
+                    width: 276,
+                    background: '#141417',
+                    border: '1px solid #3f3f46',
+                    borderRadius: 8,
+                    padding: 10,
+                    boxShadow: '0 16px 40px rgba(0,0,0,0.72)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                    zIndex: 45,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <span style={{ fontSize: 11, fontWeight: 700, color: '#f4f4f5' }}>
+                        Track Settings
+                      </span>
+                      <select
+                        data-testid="track-settings-selector"
+                        aria-label="Select track to configure"
+                        value={targetTrack.id}
+                        onChange={(e) => {
+                          const nextId = e.target.value as TrackId;
+                          const nextTr = timelineState.tracks.find((t) => t.id === nextId);
+                          setTrackSettingsId(nextId);
+                          setRenameDraft(nextTr?.subtitle ?? '');
+                          setConfirmDeleteTrackId(null);
+                        }}
+                        style={{
+                          background: '#09090b',
+                          border: '1px solid #3f3f46',
+                          borderRadius: 4,
+                          color: '#e4e4e7',
+                          fontSize: 10.5,
+                          padding: '2px 5px',
+                        }}
+                      >
+                        {timelineState.tracks.map((tr) => (
+                          <option key={tr.id} value={tr.id}>
+                            {tr.id} · {tr.subtitle}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTrackSettingsId(null);
+                        setConfirmDeleteTrackId(null);
+                      }}
+                      aria-label="Close Track Settings"
+                      style={{ background: 'transparent', border: 'none', color: '#a1a1aa', cursor: 'pointer', padding: 2 }}
+                    >
+                      <X size={12} />
+                    </button>
+                  </div>
+
+                  {/* Rename Track */}
+                  <div style={{ display: 'flex', gap: 4 }}>
+                    <input
+                      type="text"
+                      data-testid="track-settings-rename-input"
+                      aria-label="Track name"
+                      value={renameDraft}
+                      onChange={(e) => setRenameDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && renameDraft.trim()) {
+                          onUpdateTrackSettings?.(targetTrack.id, { subtitle: renameDraft.trim() });
+                        }
+                      }}
+                      placeholder="Track name..."
+                      style={{
+                        flex: 1,
+                        height: 25,
+                        padding: '0 7px',
+                        borderRadius: 4,
+                        border: '1px solid #3f3f46',
+                        background: '#09090b',
+                        color: '#f4f4f5',
+                        fontSize: 11,
+                      }}
+                    />
+                    <button
+                      type="button"
+                      data-testid="track-settings-rename-save"
+                      onClick={() => {
+                        if (renameDraft.trim()) {
+                          onUpdateTrackSettings?.(targetTrack.id, { subtitle: renameDraft.trim() });
+                        }
+                      }}
+                      style={{
+                        height: 25,
+                        padding: '0 8px',
+                        borderRadius: 4,
+                        border: '1px solid #3b82f6',
+                        background: 'rgba(37, 99, 235, 0.24)',
+                        color: '#bfdbfe',
+                        fontSize: 10.5,
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Rename
+                    </button>
+                  </div>
+
+                  {/* Color Tag Swatches */}
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <span style={{ fontSize: 10.5, color: '#a1a1aa' }}>Color Tag</span>
+                    <div style={{ display: 'flex', gap: 5 }}>
+                      {TRACK_COLOR_SWATCHES.map((sw) => (
+                        <button
+                          key={sw.color}
+                          type="button"
+                          data-testid={`track-color-${sw.label.toLowerCase()}`}
+                          title={sw.label}
+                          aria-label={`Set track color ${sw.label}`}
+                          onClick={() =>
+                            onUpdateTrackSettings?.(targetTrack.id, { colorTag: sw.color })
+                          }
+                          style={{
+                            width: 16,
+                            height: 16,
+                            borderRadius: '50%',
+                            background: sw.color,
+                            border:
+                              targetTrack.colorTag === sw.color
+                                ? '2px solid #ffffff'
+                                : '1px solid rgba(255,255,255,0.2)',
+                            cursor: 'pointer',
+                            padding: 0,
+                          }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Height Preset */}
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <span style={{ fontSize: 10.5, color: '#a1a1aa' }}>Height</span>
+                    <div style={{ display: 'inline-flex', gap: 3 }}>
+                      {(['compact', 'normal', 'large'] as const).map((preset) => {
+                        const active = (targetTrack.heightPreset ?? 'normal') === preset;
+                        return (
+                          <button
+                            key={preset}
+                            type="button"
+                            data-testid={`track-height-${preset}`}
+                            onClick={() => {
+                              onUpdateTrackSettings?.(targetTrack.id, { heightPreset: preset });
+                              setTrackHeights((prev) => ({
+                                ...prev,
+                                [targetTrack.id]: presetToHeight(preset),
+                              }));
+                            }}
+                            style={{
+                              height: 22,
+                              padding: '0 7px',
+                              borderRadius: 4,
+                              border: '1px solid',
+                              borderColor: active ? '#3b82f6' : '#3f3f46',
+                              background: active ? 'rgba(37, 99, 235, 0.24)' : '#18181b',
+                              color: active ? '#93c5fd' : '#e4e4e7',
+                              fontSize: 10,
+                              fontWeight: 600,
+                              textTransform: 'capitalize',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {preset}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Toggle Grid: Auto-Select, Mute, Solo, Lock */}
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+                    <button
+                      type="button"
+                      data-testid="track-toggle-autoselect"
+                      onClick={() =>
+                        onUpdateTrackSettings?.(targetTrack.id, {
+                          autoSelect: targetTrack.autoSelect === false,
+                        })
+                      }
+                      style={{
+                        height: 24,
+                        borderRadius: 4,
+                        border: '1px solid',
+                        borderColor: targetTrack.autoSelect !== false ? '#3b82f6' : '#3f3f46',
+                        background:
+                          targetTrack.autoSelect !== false ? 'rgba(37, 99, 235, 0.2)' : '#18181b',
+                        color: targetTrack.autoSelect !== false ? '#93c5fd' : '#a1a1aa',
+                        fontSize: 10.5,
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Auto-Select: {targetTrack.autoSelect !== false ? 'On' : 'Off'}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="track-toggle-mute"
+                      onClick={() =>
+                        onUpdateTrackSettings?.(targetTrack.id, { muted: !targetTrack.muted })
+                      }
+                      style={{
+                        height: 24,
+                        borderRadius: 4,
+                        border: '1px solid',
+                        borderColor: targetTrack.muted ? '#ef4444' : '#3f3f46',
+                        background: targetTrack.muted ? 'rgba(239, 68, 68, 0.2)' : '#18181b',
+                        color: targetTrack.muted ? '#fca5a5' : '#e4e4e7',
+                        fontSize: 10.5,
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {targetTrack.muted ? 'Muted / Off' : 'Mute / Disable'}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="track-toggle-solo"
+                      onClick={() =>
+                        onUpdateTrackSettings?.(targetTrack.id, { solo: !targetTrack.solo })
+                      }
+                      style={{
+                        height: 24,
+                        borderRadius: 4,
+                        border: '1px solid',
+                        borderColor: targetTrack.solo ? '#eab308' : '#3f3f46',
+                        background: targetTrack.solo ? 'rgba(234, 179, 8, 0.2)' : '#18181b',
+                        color: targetTrack.solo ? '#fde047' : '#e4e4e7',
+                        fontSize: 10.5,
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {targetTrack.solo ? 'Solo Active' : 'Solo'}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="track-toggle-lock"
+                      onClick={() => onToggleTrackLock(targetTrack.id)}
+                      style={{
+                        height: 24,
+                        borderRadius: 4,
+                        border: '1px solid',
+                        borderColor: targetTrack.locked ? '#f59e0b' : '#3f3f46',
+                        background: targetTrack.locked ? 'rgba(245, 158, 11, 0.2)' : '#18181b',
+                        color: targetTrack.locked ? '#fcd34d' : '#e4e4e7',
+                        fontSize: 10.5,
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {targetTrack.locked ? 'Locked' : 'Lock Track'}
+                    </button>
+                  </div>
+
+                  {/* Move Up / Down & Delete Track */}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, paddingTop: 4, borderTop: '1px solid #27272a' }}>
+                    <button
+                      type="button"
+                      disabled={!canUp}
+                      onClick={() => onReorderTrack(targetTrack.id, 'up')}
+                      style={{
+                        flex: 1,
+                        height: 24,
+                        borderRadius: 4,
+                        border: '1px solid #3f3f46',
+                        background: '#18181b',
+                        color: canUp ? '#e4e4e7' : '#52525b',
+                        fontSize: 10.5,
+                        cursor: canUp ? 'pointer' : 'not-allowed',
+                      }}
+                    >
+                      Move Up
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canDown}
+                      onClick={() => onReorderTrack(targetTrack.id, 'down')}
+                      style={{
+                        flex: 1,
+                        height: 24,
+                        borderRadius: 4,
+                        border: '1px solid #3f3f46',
+                        background: '#18181b',
+                        color: canDown ? '#e4e4e7' : '#52525b',
+                        fontSize: 10.5,
+                        cursor: canDown ? 'pointer' : 'not-allowed',
+                      }}
+                    >
+                      Move Down
+                    </button>
+                    {canDelete && onRemoveTrack && (
+                      <button
+                        type="button"
+                        data-testid="track-settings-delete-btn"
+                        disabled={Boolean(targetTrack.locked)}
+                        onClick={() => {
+                          if (needsConfirm) {
+                            setConfirmDeleteTrackId(targetTrack.id);
+                            return;
+                          }
+                          onRemoveTrack(targetTrack.id, true);
+                          setTrackSettingsId(null);
+                          setConfirmDeleteTrackId(null);
+                        }}
+                        style={{
+                          height: 24,
+                          padding: '0 8px',
+                          borderRadius: 4,
+                          border: '1px solid rgba(239, 68, 68, 0.6)',
+                          background: 'rgba(239, 68, 68, 0.2)',
+                          color: '#fca5a5',
+                          fontSize: 10.5,
+                          fontWeight: 600,
+                          cursor: targetTrack.locked ? 'not-allowed' : 'pointer',
+                          opacity: targetTrack.locked ? 0.4 : 1,
+                        }}
+                      >
+                        {confirmDeleteTrackId === targetTrack.id ? 'Confirm?' : 'Delete'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
 
           {/* Scrollable Multi-Track Body (Headers flex-shrink: 0 + Ruler/Lanes) */}
@@ -1288,15 +1855,18 @@ export function TimelineDock({
             const rowHeight = getTrackHeight(track);
             const isExpanded = rowHeight > baseHeight + 12;
             const badgeColor =
-              track.kind === 'fx'
-                ? '#c084fc'
-                : track.id === 'V2'
-                  ? '#c4b5fd'
-                  : track.id === 'V1'
-                    ? '#93c5fd'
-                    : track.id === 'A1'
-                      ? '#6ee7b7'
-                      : '#7dd3fc';
+              track.colorTag ??
+              (track.kind === 'subtitle'
+                ? '#fbbf24'
+                : track.kind === 'fx'
+                  ? '#c084fc'
+                  : track.id === 'V2'
+                    ? '#c4b5fd'
+                    : track.id === 'V1'
+                      ? '#93c5fd'
+                      : track.id === 'A1'
+                        ? '#6ee7b7'
+                        : '#7dd3fc');
             const canMoveUp =
               idx > 0 && timelineState.tracks[idx - 1].kind === track.kind;
             const canMoveDown =
@@ -1307,13 +1877,29 @@ export function TimelineDock({
               <div
                 key={track.id}
                 data-track-header={track.id}
+                data-track-locked={track.locked ? 'true' : 'false'}
+                data-track-muted={track.muted ? 'true' : 'false'}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setRenameDraft(track.subtitle);
+                  setTrackSettingsId(track.id);
+                  setAddTrackMenuOpen(false);
+                  setConfirmDeleteTrackId(null);
+                }}
+                title="Right-click for Track Settings"
                 style={{
                   position: 'relative',
                   height: rowHeight,
                   flexShrink: 0,
                   padding: '0 6px 0 9px',
                   borderBottom: '1px solid #27272a',
-                  background: track.kind === 'fx' ? 'rgba(147, 51, 234, 0.1)' : '#111113',
+                  borderLeft: `3px solid ${track.colorTag ?? (track.kind === 'fx' ? '#a855f7' : track.kind === 'subtitle' ? '#f59e0b' : 'transparent')}`,
+                  background:
+                    track.kind === 'fx'
+                      ? 'rgba(147, 51, 234, 0.1)'
+                      : track.kind === 'subtitle'
+                        ? 'rgba(245, 158, 11, 0.08)'
+                        : '#111113',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
@@ -1322,13 +1908,29 @@ export function TimelineDock({
                 }}
               >
                 <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, flex: 1 }}>
-                  <span style={{ fontSize: 11, fontWeight: 600, color: badgeColor, lineHeight: 1.2 }}>
-                    {track.label}
-                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                    <span style={{ fontSize: 11, fontWeight: 600, color: badgeColor, lineHeight: 1.2 }}>
+                      {track.label}
+                    </span>
+                    {track.muted && (
+                      <VolumeX size={9} style={{ color: '#f87171', flexShrink: 0 }} aria-label="Muted" />
+                    )}
+                    {track.solo && (
+                      <Headphones size={9} style={{ color: '#facc15', flexShrink: 0 }} aria-label="Solo" />
+                    )}
+                    {track.locked && (
+                      <Lock size={9} style={{ color: '#fbbf24', flexShrink: 0 }} aria-label="Locked" />
+                    )}
+                  </div>
                   <span
                     style={{
                       fontSize: 9.5,
-                      color: track.kind === 'fx' ? '#d8b4fe' : '#71717a',
+                      color:
+                        track.kind === 'fx'
+                          ? '#d8b4fe'
+                          : track.kind === 'subtitle'
+                            ? '#fde68a'
+                            : '#71717a',
                       lineHeight: 1.2,
                       whiteSpace: 'nowrap',
                       overflow: 'hidden',
@@ -1543,41 +2145,49 @@ export function TimelineDock({
             {/* Track Lanes (all flex-shrink: 0) */}
             {timelineState.tracks.map((track) => {
               const rowHeight = getTrackHeight(track);
+              const isHtml5DropTarget = dropIndicator?.trackId === track.id;
               const isDropTarget =
-                dragState?.mode === 'move' &&
-                dragState.targetTrackId === track.id &&
-                dragState.sourceTrackId !== track.id;
+                isHtml5DropTarget ||
+                (dragState?.mode === 'move' &&
+                  dragState.targetTrackId === track.id &&
+                  dragState.sourceTrackId !== track.id);
 
               const clipBg =
-                track.kind === 'fx'
-                  ? 'rgba(147, 51, 234, 0.28)'
-                  : track.id === 'V2'
-                    ? 'rgba(139, 92, 246, 0.16)'
-                    : track.id === 'V1'
-                      ? 'rgba(37, 99, 235, 0.18)'
-                      : track.id === 'A1'
-                        ? 'rgba(16, 185, 129, 0.14)'
-                        : 'rgba(14, 165, 233, 0.14)';
+                track.kind === 'subtitle'
+                  ? 'rgba(245, 158, 11, 0.22)'
+                  : track.kind === 'fx'
+                    ? 'rgba(147, 51, 234, 0.28)'
+                    : track.id === 'V2'
+                      ? 'rgba(139, 92, 246, 0.16)'
+                      : track.id === 'V1'
+                        ? 'rgba(37, 99, 235, 0.18)'
+                        : track.id === 'A1'
+                          ? 'rgba(16, 185, 129, 0.14)'
+                          : 'rgba(14, 165, 233, 0.14)';
               const clipBorder =
-                track.kind === 'fx'
-                  ? 'rgba(192, 132, 252, 0.65)'
-                  : track.id === 'V2'
-                    ? 'rgba(167, 139, 250, 0.35)'
-                    : track.id === 'V1'
-                      ? 'rgba(96, 165, 250, 0.35)'
-                      : track.id === 'A1'
-                        ? 'rgba(52, 211, 153, 0.32)'
-                        : 'rgba(56, 189, 248, 0.32)';
+                track.kind === 'subtitle'
+                  ? 'rgba(251, 191, 36, 0.55)'
+                  : track.kind === 'fx'
+                    ? 'rgba(192, 132, 252, 0.65)'
+                    : track.id === 'V2'
+                      ? 'rgba(167, 139, 250, 0.35)'
+                      : track.id === 'V1'
+                        ? 'rgba(96, 165, 250, 0.35)'
+                        : track.id === 'A1'
+                          ? 'rgba(52, 211, 153, 0.32)'
+                          : 'rgba(56, 189, 248, 0.32)';
               const clipText =
-                track.kind === 'fx'
-                  ? '#f3e8ff'
-                  : track.id === 'V2'
-                    ? '#ddd6fe'
-                    : track.id === 'V1'
-                      ? '#dbeafe'
-                      : track.id === 'A1'
-                        ? '#d1fae5'
-                        : '#e0f2fe';
+                track.kind === 'subtitle'
+                  ? '#fef3c7'
+                  : track.kind === 'fx'
+                    ? '#f3e8ff'
+                    : track.id === 'V2'
+                      ? '#ddd6fe'
+                      : track.id === 'V1'
+                        ? '#dbeafe'
+                        : track.id === 'A1'
+                          ? '#d1fae5'
+                          : '#e0f2fe';
 
               return (
                 <div
@@ -1588,16 +2198,64 @@ export function TimelineDock({
                   }}
                   data-track-id={track.id}
                   data-track-kind={track.kind}
+                  data-drop-active={isHtml5DropTarget ? 'true' : 'false'}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'copy';
+                    let dropMs = clientXToMs(e.clientX);
+                    if (snapEnabled) {
+                      dropMs = snapTimeMs(dropMs, collectSnapTargets(''), 180).snappedMs;
+                    }
+                    if (
+                      !dropIndicator ||
+                      dropIndicator.trackId !== track.id ||
+                      Math.abs(dropIndicator.timeMs - dropMs) > 20
+                    ) {
+                      setDropIndicator({ trackId: track.id, timeMs: dropMs });
+                    }
+                  }}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                      setDropIndicator((cur) => (cur?.trackId === track.id ? null : cur));
+                    }
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    let dropMs = clientXToMs(e.clientX);
+                    if (snapEnabled) {
+                      dropMs = snapTimeMs(dropMs, collectSnapTargets(''), 180).snappedMs;
+                    }
+                    setDropIndicator(null);
+                    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                      onDropExternalFiles?.(e.dataTransfer.files, track.id, dropMs);
+                      clearActiveCutDragPayload();
+                      return;
+                    }
+                    const payload = readCutDragPayload(e.dataTransfer);
+                    clearActiveCutDragPayload();
+                    if (payload && onDropItem) {
+                      onDropItem(payload, track.id, dropMs);
+                    }
+                  }}
                   style={{
                     position: 'relative',
                     height: rowHeight,
                     flexShrink: 0,
                     borderBottom: '1px solid #27272a',
-                    background: isDropTarget
-                      ? 'rgba(37, 99, 235, 0.14)'
-                      : track.kind === 'fx'
-                        ? 'rgba(147, 51, 234, 0.08)'
-                        : 'transparent',
+                    background: isHtml5DropTarget
+                      ? track.kind === 'fx'
+                        ? 'rgba(168, 85, 247, 0.24)'
+                        : 'rgba(59, 130, 246, 0.2)'
+                      : isDropTarget
+                        ? 'rgba(37, 99, 235, 0.14)'
+                        : track.kind === 'fx'
+                          ? 'rgba(147, 51, 234, 0.08)'
+                          : track.kind === 'subtitle'
+                            ? 'rgba(245, 158, 11, 0.05)'
+                            : 'transparent',
+                    boxShadow: isHtml5DropTarget
+                      ? 'inset 0 0 0 1.5px rgba(96, 165, 250, 0.85)'
+                      : undefined,
                     boxSizing: 'border-box',
                     overflow: 'visible',
                   }}
@@ -1845,6 +2503,73 @@ export function TimelineDock({
                               }}
                             >
                               {track.kind === 'audio' ? 'Loop' : 'Hold'}
+                            </span>
+                          )}
+                          {((clip.speed !== undefined && clip.speed !== 1) || clip.reversed) && (
+                            <span
+                              data-testid={`clip-speed-badge-${clip.id}`}
+                              className="cutv2-mono"
+                              style={{
+                                fontSize: 9,
+                                padding: '0 4px',
+                                borderRadius: 3,
+                                background: 'rgba(59, 130, 246, 0.28)',
+                                border: '1px solid rgba(96, 165, 250, 0.5)',
+                                color: '#bfdbfe',
+                                flexShrink: 0,
+                              }}
+                            >
+                              {clip.speed ?? 1}x{clip.reversed ? ' REV' : ''}
+                            </span>
+                          )}
+                          {clip.freezeFrameMs !== undefined && (
+                            <span
+                              data-testid={`clip-freeze-badge-${clip.id}`}
+                              style={{
+                                fontSize: 9,
+                                padding: '0 4px',
+                                borderRadius: 3,
+                                background: 'rgba(6, 182, 212, 0.26)',
+                                border: '1px solid rgba(34, 211, 238, 0.55)',
+                                color: '#cffafe',
+                                flexShrink: 0,
+                              }}
+                            >
+                              FREEZE
+                            </span>
+                          )}
+                          {clip.transitionIn && (
+                            <span
+                              data-testid={`clip-trans-in-${clip.id}`}
+                              title={`Transition In: ${clip.transitionIn.label} (${clip.transitionIn.durationMs}ms)`}
+                              style={{
+                                fontSize: 8.5,
+                                padding: '0 4px',
+                                borderRadius: 3,
+                                background: 'rgba(168, 85, 247, 0.3)',
+                                border: '1px solid rgba(192, 132, 252, 0.55)',
+                                color: '#f3e8ff',
+                                flexShrink: 0,
+                              }}
+                            >
+                              ◧ {clip.transitionIn.label}
+                            </span>
+                          )}
+                          {clip.transitionOut && (
+                            <span
+                              data-testid={`clip-trans-out-${clip.id}`}
+                              title={`Transition Out: ${clip.transitionOut.label} (${clip.transitionOut.durationMs}ms)`}
+                              style={{
+                                fontSize: 8.5,
+                                padding: '0 4px',
+                                borderRadius: 3,
+                                background: 'rgba(168, 85, 247, 0.3)',
+                                border: '1px solid rgba(192, 132, 252, 0.55)',
+                                color: '#f3e8ff',
+                                flexShrink: 0,
+                              }}
+                            >
+                              {clip.transitionOut.label} ◨
                             </span>
                           )}
                           {isBeingSlipped && dragState && (
@@ -2142,6 +2867,42 @@ export function TimelineDock({
                   zIndex: 6,
                 }}
               />
+            )}
+
+            {/* HTML5 Drag-and-Drop Vertical Drop-Time Indicator */}
+            {dropIndicator && timelineSpanMs > 0 && (
+              <div
+                data-testid="timeline-drop-indicator"
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  bottom: 0,
+                  left: `${Math.min(100, Math.max(0, (dropIndicator.timeMs / timelineSpanMs) * 100))}%`,
+                  width: 2,
+                  background: '#60a5fa',
+                  pointerEvents: 'none',
+                  zIndex: 11,
+                }}
+              >
+                <span
+                  className="cutv2-mono"
+                  style={{
+                    position: 'absolute',
+                    top: 2,
+                    left: 6,
+                    padding: '1px 5px',
+                    borderRadius: 4,
+                    background: '#09090b',
+                    border: '1px solid #3b82f6',
+                    color: '#bfdbfe',
+                    fontSize: 9.5,
+                    fontWeight: 600,
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  Drop @ {formatRulerTick(dropIndicator.timeMs, fps)}
+                </span>
+              </div>
             )}
 
             {/* Crisp Vertical Playhead Line with Scrubbable Top Handle */}

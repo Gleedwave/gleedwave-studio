@@ -1,9 +1,11 @@
 import type {
+  ClipTransition,
   EffectLayerConfig,
   TimeMs,
   TimelineClip,
   TimelineState,
   TimelineTrack,
+  TrackHeightPreset,
   TrackId,
   TrackKind,
   VideoDenoiseSettings,
@@ -1254,6 +1256,16 @@ export class AddTrackCommand implements TimelineCommand {
       while (existingIds.has(`A${n}` as TrackId)) n++;
       nextId = `A${n}` as TrackId;
       subtitle = `Audio Track ${n}`;
+    } else if (this.kind === 'subtitle') {
+      let maxN = 0;
+      for (const t of state.tracks) {
+        const m = /^SUB(\d+)$/.exec(t.id);
+        if (m) maxN = Math.max(maxN, Number(m[1]));
+      }
+      let n = maxN + 1;
+      while (existingIds.has(`SUB${n}` as TrackId)) n++;
+      nextId = `SUB${n}` as TrackId;
+      subtitle = `Subtitle / Captions ${n}`;
     } else {
       let maxN = 0;
       for (const t of state.tracks) {
@@ -1271,15 +1283,19 @@ export class AddTrackCommand implements TimelineCommand {
       label: nextId,
       subtitle,
       kind: this.kind,
+      autoSelect: true,
       clips: [],
     };
 
     const nextTracks = state.tracks.slice();
     let insertIdx = nextTracks.length;
-    if (this.kind === 'fx') {
+    if (this.kind === 'subtitle') {
       insertIdx = 0;
+    } else if (this.kind === 'fx') {
+      const firstNonSubIdx = nextTracks.findIndex((t) => t.kind !== 'subtitle');
+      insertIdx = firstNonSubIdx >= 0 ? firstNonSubIdx : nextTracks.length;
     } else if (this.kind === 'video') {
-      // Insert directly above the first video track (below any FX tracks)
+      // Insert directly above the first video track (below any subtitle/FX tracks)
       const firstVideoIdx = nextTracks.findIndex((t) => t.kind === 'video');
       insertIdx = firstVideoIdx >= 0 ? firstVideoIdx : 0;
     } else {
@@ -1302,15 +1318,19 @@ export class AddTrackCommand implements TimelineCommand {
 }
 
 /**
- * Removes an empty extra track (protects core V1 and A1). Fully reversible via CommandStack.
+ * Removes an extra track (protects core V1 and A1). By default requires an empty
+ * track; pass `force = true` after UI confirmation to delete a non-empty track.
+ * Fully reversible via CommandStack.
  */
 export class RemoveTrackCommand implements TimelineCommand {
   readonly label: string;
   private readonly trackId: TrackId;
+  private readonly force: boolean;
   private removed: { track: TimelineTrack; index: number } | null = null;
 
-  constructor(trackId: TrackId) {
+  constructor(trackId: TrackId, force = false) {
     this.trackId = trackId;
+    this.force = force;
     this.label = `Remove Track ${trackId}`;
   }
 
@@ -1319,8 +1339,12 @@ export class RemoveTrackCommand implements TimelineCommand {
     const idx = state.tracks.findIndex((t) => t.id === this.trackId);
     if (idx < 0) return state;
     const track = state.tracks[idx];
-    if (track.clips.length > 0 || track.locked) return state;
-    this.removed = { track, index: idx };
+    if (track.locked) return state;
+    if (!this.force && track.clips.length > 0) return state;
+    this.removed = {
+      track: { ...track, clips: track.clips.map((c) => ({ ...c })) },
+      index: idx,
+    };
     const nextTracks = state.tracks.slice();
     nextTracks.splice(idx, 1);
     return { ...state, tracks: nextTracks };
@@ -1536,5 +1560,374 @@ export class DuplicateMultipleClipsCommand implements TimelineCommand {
   undo(state: TimelineState): TimelineState {
     if (!this.prevTracks) return state;
     return { ...state, tracks: this.prevTracks };
+  }
+}
+
+export interface TrackSettingsPatch {
+  label?: string;
+  subtitle?: string;
+  colorTag?: string;
+  heightPreset?: TrackHeightPreset;
+  autoSelect?: boolean;
+  muted?: boolean;
+  solo?: boolean;
+  locked?: boolean;
+}
+
+/**
+ * Updates DaVinci Resolve–style track settings (rename, color tag, height preset,
+ * auto-track selector, mute, solo, lock) with Undo/Redo support.
+ */
+export class UpdateTrackSettingsCommand implements TimelineCommand {
+  readonly label: string;
+  private readonly trackId: TrackId;
+  private readonly patch: TrackSettingsPatch;
+  private prevSnapshot: TrackSettingsPatch | null = null;
+
+  constructor(trackId: TrackId, patch: TrackSettingsPatch) {
+    this.trackId = trackId;
+    this.patch = { ...patch };
+    this.label = `Update Track ${trackId} Settings`;
+  }
+
+  execute(state: TimelineState): TimelineState {
+    return updateTrack(state, this.trackId, (track) => {
+      if (!this.prevSnapshot) {
+        this.prevSnapshot = {
+          label: track.label,
+          subtitle: track.subtitle,
+          colorTag: track.colorTag,
+          heightPreset: track.heightPreset,
+          autoSelect: track.autoSelect,
+          muted: track.muted,
+          solo: track.solo,
+          locked: track.locked,
+        };
+      }
+      return { ...track, ...this.patch };
+    });
+  }
+
+  undo(state: TimelineState): TimelineState {
+    const prev = this.prevSnapshot;
+    if (!prev) return state;
+    return updateTrack(state, this.trackId, (track) => ({
+      ...track,
+      label: prev.label ?? track.label,
+      subtitle: prev.subtitle ?? track.subtitle,
+      colorTag: prev.colorTag,
+      heightPreset: prev.heightPreset,
+      autoSelect: prev.autoSelect,
+      muted: prev.muted,
+      solo: prev.solo,
+      locked: prev.locked,
+    }));
+  }
+}
+
+/**
+ * Updates clip playback speed (0.25x–4x) and/or reverse state, adjusting clip
+ * duration proportionally while preserving Undo/Redo.
+ */
+export class SetClipSpeedCommand implements TimelineCommand {
+  readonly label: string;
+  private readonly trackId: TrackId;
+  private readonly clipId: string;
+  private readonly nextSpeed: number;
+  private readonly nextReversed: boolean;
+  private prevSnapshot: {
+    speed?: number;
+    reversed?: boolean;
+    durationMs: TimeMs;
+  } | null = null;
+
+  constructor(trackId: TrackId, clipId: string, speed: number, reversed = false) {
+    this.trackId = trackId;
+    this.clipId = clipId;
+    this.nextSpeed = Math.max(0.25, Math.min(4, Number(speed.toFixed(2))));
+    this.nextReversed = reversed;
+    this.label = `Retime clip ${clipId} (${this.nextSpeed}x${reversed ? ' Rev' : ''})`;
+  }
+
+  execute(state: TimelineState): TimelineState {
+    return updateTrack(state, this.trackId, (track) => {
+      if (track.locked) return track;
+      const target = track.clips.find((c) => c.id === this.clipId);
+      if (!target) return track;
+      const curSpeed = target.speed ?? 1;
+      const curRev = Boolean(target.reversed);
+      if (curSpeed === this.nextSpeed && curRev === this.nextReversed) return track;
+
+      if (!this.prevSnapshot) {
+        this.prevSnapshot = {
+          speed: target.speed,
+          reversed: target.reversed,
+          durationMs: target.durationMs,
+        };
+      }
+      const nextDurationMs = Math.max(
+        MIN_CLIP_DURATION_MS,
+        Math.round(target.durationMs * (curSpeed / this.nextSpeed))
+      );
+      return {
+        ...track,
+        clips: track.clips.map((c) =>
+          c.id === this.clipId
+            ? {
+                ...c,
+                speed: this.nextSpeed,
+                reversed: this.nextReversed,
+                durationMs: nextDurationMs,
+              }
+            : c
+        ),
+      };
+    });
+  }
+
+  undo(state: TimelineState): TimelineState {
+    const prev = this.prevSnapshot;
+    if (!prev) return state;
+    return updateTrack(state, this.trackId, (track) => ({
+      ...track,
+      clips: track.clips.map((c) =>
+        c.id === this.clipId
+          ? {
+              ...c,
+              speed: prev.speed,
+              reversed: prev.reversed,
+              durationMs: prev.durationMs,
+            }
+          : c
+      ),
+    }));
+  }
+}
+
+/**
+ * Inserts a Freeze Frame hold clip at `atMs` on `trackId` (splitting the clip if
+ * `atMs` is inside it, and shifting subsequent clips forward by `holdDurationMs`).
+ * Fully reversible via CommandStack.
+ */
+export class FreezeFrameCommand implements TimelineCommand {
+  readonly label: string;
+  private readonly trackId: TrackId;
+  private readonly clipId: string;
+  private readonly atMs: TimeMs;
+  private readonly freezeClipId: string;
+  private readonly holdDurationMs: TimeMs;
+  private prevClips: TimelineClip[] | null = null;
+
+  constructor(
+    trackId: TrackId,
+    clipId: string,
+    atMs: TimeMs,
+    freezeClipId: string,
+    holdDurationMs = 2000
+  ) {
+    this.trackId = trackId;
+    this.clipId = clipId;
+    this.atMs = Math.max(0, Math.round(atMs));
+    this.freezeClipId = freezeClipId;
+    this.holdDurationMs = Math.max(MIN_CLIP_DURATION_MS, Math.round(holdDurationMs));
+    this.label = `Freeze Frame on ${trackId}`;
+  }
+
+  execute(state: TimelineState): TimelineState {
+    return updateTrack(state, this.trackId, (track) => {
+      if (track.locked) return track;
+      const target = track.clips.find((c) => c.id === this.clipId);
+      if (!target) return track;
+      if (!this.prevClips) {
+        this.prevClips = track.clips.map((c) => ({ ...c }));
+      }
+      const clipEnd = target.startMs + target.durationMs;
+      const holdPoint = Math.max(target.startMs, Math.min(clipEnd, this.atMs));
+      const frameSourceMs = (target.sourceOffsetMs ?? 0) + (holdPoint - target.startMs);
+      const freezeClip: TimelineClip = {
+        id: this.freezeClipId,
+        trackId: this.trackId,
+        name: `${target.name} (Freeze)`,
+        startMs: holdPoint,
+        durationMs: this.holdDurationMs,
+        sourceOffsetMs: frameSourceMs,
+        freezeFrameMs: frameSourceMs,
+        thumbnails: target.thumbnails,
+      };
+
+      const nextClips: TimelineClip[] = [];
+      for (const c of track.clips) {
+        if (c.id !== this.clipId) {
+          if (c.startMs >= holdPoint) {
+            nextClips.push({ ...c, startMs: c.startMs + this.holdDurationMs });
+          } else {
+            nextClips.push(c);
+          }
+          continue;
+        }
+        const leftDur = holdPoint - c.startMs;
+        const rightDur = clipEnd - holdPoint;
+        if (leftDur >= MIN_CLIP_DURATION_MS && rightDur >= MIN_CLIP_DURATION_MS) {
+          nextClips.push(
+            { ...c, durationMs: leftDur },
+            freezeClip,
+            {
+              ...c,
+              id: `${c.id}-postfreeze`,
+              startMs: holdPoint + this.holdDurationMs,
+              durationMs: rightDur,
+              sourceOffsetMs: frameSourceMs,
+            }
+          );
+        } else {
+          // Insert freeze frame right after clip end
+          const insertAt = clipEnd;
+          nextClips.push(c, { ...freezeClip, startMs: insertAt });
+        }
+      }
+      return {
+        ...track,
+        clips: nextClips.sort((a, b) => a.startMs - b.startMs),
+      };
+    });
+  }
+
+  undo(state: TimelineState): TimelineState {
+    if (!this.prevClips) return state;
+    const restore = this.prevClips;
+    return updateTrack(state, this.trackId, (track) => ({
+      ...track,
+      clips: restore,
+    }));
+  }
+}
+
+/**
+ * Ripple-deletes a clip (and linked partner if any), closing the resulting gap
+ * on the affected track(s) by shifting all subsequent clips left by `clip.durationMs`.
+ * Fully reversible via CommandStack.
+ */
+export class RippleDeleteClipCommand implements TimelineCommand {
+  readonly label: string;
+  private readonly trackId: TrackId;
+  private readonly clipId: string;
+  private prevTracks: TimelineTrack[] | null = null;
+
+  constructor(trackId: TrackId, clipId: string) {
+    this.trackId = trackId;
+    this.clipId = clipId;
+    this.label = `Ripple Delete ${clipId}`;
+  }
+
+  execute(state: TimelineState): TimelineState {
+    const primaryTrack = state.tracks.find((t) => t.id === this.trackId);
+    if (!primaryTrack || primaryTrack.locked) return state;
+    const target = primaryTrack.clips.find((c) => c.id === this.clipId);
+    if (!target) return state;
+
+    if (!this.prevTracks) {
+      this.prevTracks = state.tracks.map((t) => ({
+        ...t,
+        clips: t.clips.map((c) => ({ ...c })),
+      }));
+    }
+
+    const groupId = target.linkedGroupId;
+    const tracks = state.tracks.map((track) => {
+      if (track.locked) return track;
+      const toRemove = track.clips.filter(
+        (c) =>
+          (track.id === this.trackId && c.id === this.clipId) ||
+          Boolean(groupId && c.linkedGroupId === groupId)
+      );
+      if (toRemove.length === 0) return track;
+
+      const removedEnd = Math.max(...toRemove.map((c) => c.startMs + c.durationMs));
+      const removedSpan = Math.max(...toRemove.map((c) => c.durationMs));
+      const removeIds = new Set(toRemove.map((c) => c.id));
+
+      const nextClips = track.clips
+        .filter((c) => !removeIds.has(c.id))
+        .map((c) =>
+          c.startMs >= removedEnd - 1
+            ? { ...c, startMs: Math.max(0, c.startMs - removedSpan) }
+            : c
+        )
+        .sort((a, b) => a.startMs - b.startMs);
+
+      return { ...track, clips: nextClips };
+    });
+
+    return { ...state, tracks };
+  }
+
+  undo(state: TimelineState): TimelineState {
+    if (!this.prevTracks) return state;
+    return { ...state, tracks: this.prevTracks };
+  }
+}
+
+/**
+ * Applies a Video or Audio Transition non-destructively to the `in` or `out`
+ * edge of a clip, with full Undo/Redo support.
+ */
+export class ApplyClipTransitionCommand implements TimelineCommand {
+  readonly label: string;
+  private readonly trackId: TrackId;
+  private readonly clipId: string;
+  private readonly edge: 'in' | 'out';
+  private readonly transition: ClipTransition | undefined;
+  private prevTransition: ClipTransition | undefined;
+  private captured = false;
+
+  constructor(
+    trackId: TrackId,
+    clipId: string,
+    edge: 'in' | 'out',
+    transition: ClipTransition | undefined
+  ) {
+    this.trackId = trackId;
+    this.clipId = clipId;
+    this.edge = edge;
+    this.transition = transition ? { ...transition } : undefined;
+    this.label = transition
+      ? `Apply ${transition.label} (${edge}) on ${clipId}`
+      : `Clear ${edge} transition on ${clipId}`;
+  }
+
+  execute(state: TimelineState): TimelineState {
+    return updateTrack(state, this.trackId, (track) => {
+      if (track.locked) return track;
+      const target = track.clips.find((c) => c.id === this.clipId);
+      if (!target) return track;
+      if (!this.captured) {
+        this.prevTransition = this.edge === 'in' ? target.transitionIn : target.transitionOut;
+        this.captured = true;
+      }
+      return {
+        ...track,
+        clips: track.clips.map((c) =>
+          c.id === this.clipId
+            ? this.edge === 'in'
+              ? { ...c, transitionIn: this.transition }
+              : { ...c, transitionOut: this.transition }
+            : c
+        ),
+      };
+    });
+  }
+
+  undo(state: TimelineState): TimelineState {
+    if (!this.captured) return state;
+    return updateTrack(state, this.trackId, (track) => ({
+      ...track,
+      clips: track.clips.map((c) =>
+        c.id === this.clipId
+          ? this.edge === 'in'
+            ? { ...c, transitionIn: this.prevTransition }
+            : { ...c, transitionOut: this.prevTransition }
+          : c
+      ),
+    }));
   }
 }

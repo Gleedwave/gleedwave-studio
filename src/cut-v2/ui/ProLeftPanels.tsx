@@ -16,7 +16,7 @@ import {
   Mountain,
   Volume2,
 } from 'lucide-react';
-import type { EffectLayerPreset } from '../core/schema.ts';
+import type { CutDragKind, EffectLayerPreset } from '../core/schema.ts';
 import type { TitlePresetId } from '../graphics/titleTemplates.ts';
 import {
   AUDIO_TRANSITIONS_CATALOG,
@@ -26,6 +26,7 @@ import {
   VIDEO_TRANSITIONS_CATALOG,
 } from '../media/sampleLibrary.ts';
 import type { SampleAudioKind, SampleSceneId, ToolboxItem } from '../media/sampleLibrary.ts';
+import { clearActiveCutDragPayload, writeCutDragPayload } from './dragDrop.ts';
 
 export type MediaBinId = 'master' | 'stock' | 'audio' | 'broll' | 'interviews';
 
@@ -57,6 +58,7 @@ interface ProLeftPanelsProps {
   onSelectMediaItem: (item: MediaPoolItem) => void;
   onAddMediaToTimeline?: (item: MediaPoolItem) => void;
   onLoadMedia: () => void;
+  onDropExternalFiles?: (files: FileList) => void;
   onAddEffectLayer: (preset: EffectLayerPreset, customName?: string) => void;
   onApplyTitlePreset: (preset: TitlePresetId, customLabel?: string) => void;
   onSelectLutPreset: (id: string) => void;
@@ -93,6 +95,7 @@ export function ProLeftPanels({
   onSelectMediaItem,
   onAddMediaToTimeline,
   onLoadMedia,
+  onDropExternalFiles,
   onAddEffectLayer,
   onApplyTitlePreset,
   onSelectLutPreset,
@@ -102,6 +105,7 @@ export function ProLeftPanels({
   const [thumbSize, setThumbSize] = useState<'M' | 'L'>('L');
   const [mediaQuery, setMediaQuery] = useState('');
   const [fxQuery, setFxQuery] = useState('');
+  const [mediaFileDropHover, setMediaFileDropHover] = useState(false);
 
   const lutItems = useMemo<ToolboxItem[]>(
     () =>
@@ -183,7 +187,33 @@ export function ProLeftPanels({
       aria-label="Media Pool and Effects Library"
     >
       {/* TOP-LEFT: Media Pool */}
-      <section className="cutv2-media-pool" data-testid="media-pool-panel">
+      <section
+        className="cutv2-media-pool"
+        data-testid="media-pool-panel"
+        onDragOver={(e) => {
+          if (e.dataTransfer.types.includes('Files')) {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'copy';
+            if (!mediaFileDropHover) setMediaFileDropHover(true);
+          }
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setMediaFileDropHover(false);
+          }
+        }}
+        onDrop={(e) => {
+          setMediaFileDropHover(false);
+          if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+            e.preventDefault();
+            onDropExternalFiles?.(e.dataTransfer.files);
+          }
+        }}
+        style={{
+          outline: mediaFileDropHover ? '2px dashed #60a5fa' : undefined,
+          outlineOffset: -2,
+        }}
+      >
         <div className="cutv2-panel-header">
           <span className="cutv2-panel-title">Media Pool</span>
           <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -322,10 +352,36 @@ export function ProLeftPanels({
           >
             {visibleMedia.map((item) => {
               const isSelected = item.id === activeMediaId;
+              const dragKind: CutDragKind =
+                item.kind === 'audio'
+                  ? 'media-audio'
+                  : item.kind === 'image'
+                    ? 'media-image'
+                    : 'media-video';
               return (
                 <div
                   key={item.id}
                   data-media-item={item.id}
+                  draggable
+                  onDragStart={(e) => {
+                    writeCutDragPayload(e.dataTransfer, {
+                      kind: dragKind,
+                      id: item.id,
+                      payload: {
+                        id: item.id,
+                        name: item.name,
+                        kind: item.kind,
+                        bin: item.bin,
+                        durationMs: item.durationMs,
+                        url: item.url,
+                        thumbnailUrl: item.thumbnailUrl,
+                        subtitle: item.subtitle,
+                        sceneId: item.sceneId,
+                        audioKind: item.audioKind,
+                      },
+                    });
+                  }}
+                  onDragEnd={() => clearActiveCutDragPayload()}
                   onClick={() => onSelectMediaItem(item)}
                   role="button"
                   tabIndex={0}
@@ -335,7 +391,7 @@ export function ProLeftPanels({
                       onSelectMediaItem(item);
                     }
                   }}
-                  title={`${item.name} (${formatDurationShort(item.durationMs)})`}
+                  title={`${item.name} (${formatDurationShort(item.durationMs)}) — Drag to timeline or click`}
                   style={{
                     display: 'flex',
                     flexDirection: 'column',
@@ -345,7 +401,7 @@ export function ProLeftPanels({
                     border: '1px solid',
                     borderColor: isSelected ? '#3b82f6' : '#27272a',
                     background: isSelected ? 'rgba(37, 99, 235, 0.16)' : '#171717',
-                    cursor: 'pointer',
+                    cursor: 'grab',
                     textAlign: 'left',
                     minWidth: 0,
                   }}
@@ -530,17 +586,45 @@ export function ProLeftPanels({
                       : activeCategory === 'titles'
                         ? '#93c5fd'
                         : '#d8b4fe';
+              const dragKind: CutDragKind =
+                activeCategory === 'filters'
+                  ? 'lut'
+                  : activeCategory === 'videoTransitions'
+                    ? 'video-transition'
+                    : activeCategory === 'audioTransitions'
+                      ? 'audio-transition'
+                      : activeCategory === 'titles'
+                        ? 'title'
+                        : 'effect';
               return (
                 <button
                   key={item.id}
                   type="button"
+                  draggable
                   data-toolbox-item={item.id}
+                  data-drag-kind={dragKind}
                   className="cutv2-fx-item"
+                  onDragStart={(e) => {
+                    writeCutDragPayload(e.dataTransfer, {
+                      kind: dragKind,
+                      id: item.id,
+                      payload: {
+                        id: item.id,
+                        label: item.label,
+                        tag: item.tag,
+                        lutId: item.lutId,
+                        preset: item.preset,
+                        titlePreset: item.titlePreset,
+                      },
+                    });
+                  }}
+                  onDragEnd={() => clearActiveCutDragPayload()}
                   onClick={() => handleApplyItem(item)}
-                  title={`Apply ${item.label}`}
+                  title={`Apply or drag ${item.label} to timeline`}
                   style={{
                     justifyContent: 'space-between',
                     color: '#e4e4e7',
+                    cursor: 'grab',
                   }}
                 >
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0, overflow: 'hidden' }}>

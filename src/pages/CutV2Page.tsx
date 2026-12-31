@@ -25,6 +25,7 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import type {
+  CutDragPayload,
   EffectLayerConfig,
   EffectLayerPreset,
   Keyframe,
@@ -34,11 +35,14 @@ import type {
   Transform,
 } from '../cut-v2/core/schema.ts';
 import {
+  AddClipCommand,
   AddEffectLayerCommand,
   AddTrackCommand,
+  ApplyClipTransitionCommand,
   CommandStack,
   DuplicateClipCommand,
   DuplicateMultipleClipsCommand,
+  FreezeFrameCommand,
   LinkClipsCommand,
   MoveClipCommand,
   MoveMultipleClipsCommand,
@@ -47,6 +51,8 @@ import {
   RemoveMultipleClipsCommand,
   RemoveTrackCommand,
   ReorderTrackCommand,
+  RippleDeleteClipCommand,
+  SetClipSpeedCommand,
   SetVideoDenoiseCommand,
   SetVoiceDenoiseCommand,
   SlipClipCommand,
@@ -54,9 +60,14 @@ import {
   TrimClipCommand,
   UnlinkClipsCommand,
   UpdateEffectLayerCommand,
+  UpdateTrackSettingsCommand,
   createProTimelineState,
 } from '../cut-v2/core/commands.ts';
-import type { ClipSelectionRef, TimelineCommand } from '../cut-v2/core/commands.ts';
+import type {
+  ClipSelectionRef,
+  TimelineCommand,
+  TrackSettingsPatch,
+} from '../cut-v2/core/commands.ts';
 import {
   EFFECT_LAYER_PRESET_LABELS,
   createDefaultEffectConfig,
@@ -128,6 +139,7 @@ import { ExportDialog } from '../cut-v2/ui/ExportDialog.tsx';
 import { ProLeftPanels } from '../cut-v2/ui/ProLeftPanels.tsx';
 import type { MediaPoolItem } from '../cut-v2/ui/ProLeftPanels.tsx';
 import { TimelineDock } from '../cut-v2/ui/TimelineDock.tsx';
+import type { TimelineToolMode } from '../cut-v2/ui/TimelineDock.tsx';
 import { AudioMixerPanel } from '../cut-v2/ui/AudioMixerPanel.tsx';
 
 type InspectorTab = 'video' | 'color' | 'vfx' | 'audio' | 'graphics';
@@ -748,6 +760,8 @@ export function CutV2Page() {
     [selectedClips, runTimelineCommand]
   );
 
+  const [activeTool, setActiveTool] = useState<TimelineToolMode>('select');
+
   const handleAddTrack = useCallback(
     (kind: TrackKind) => {
       runTimelineCommand(new AddTrackCommand(kind));
@@ -756,10 +770,276 @@ export function CutV2Page() {
   );
 
   const handleRemoveTrack = useCallback(
-    (trackId: TrackId) => {
-      runTimelineCommand(new RemoveTrackCommand(trackId));
+    (trackId: TrackId, force = false) => {
+      runTimelineCommand(new RemoveTrackCommand(trackId, force));
     },
     [runTimelineCommand]
+  );
+
+  const handleUpdateTrackSettings = useCallback(
+    (trackId: TrackId, patch: TrackSettingsPatch) => {
+      runTimelineCommand(new UpdateTrackSettingsCommand(trackId, patch));
+    },
+    [runTimelineCommand]
+  );
+
+  const handleSetClipSpeed = useCallback(
+    (trackId: TrackId, clipId: string, speed: number, reversed: boolean) => {
+      runTimelineCommand(new SetClipSpeedCommand(trackId, clipId, speed, reversed));
+    },
+    [runTimelineCommand]
+  );
+
+  const handleFreezeFrameSelected = useCallback(() => {
+    const targetRef =
+      selectedClip ??
+      (() => {
+        const v1 = timelineState.tracks.find((t) => t.id === 'V1');
+        return v1 && v1.clips[0] ? { trackId: v1.id, clipId: v1.clips[0].id } : null;
+      })();
+    if (!targetRef) return;
+    const freezeId = `freeze-${Date.now().toString(36)}`;
+    runTimelineCommand(
+      new FreezeFrameCommand(targetRef.trackId, targetRef.clipId, playheadMs, freezeId, 2000)
+    );
+    setSelectedClip({ trackId: targetRef.trackId, clipId: freezeId });
+    setSelectedClips([{ trackId: targetRef.trackId, clipId: freezeId }]);
+  }, [selectedClip, timelineState.tracks, playheadMs, runTimelineCommand]);
+
+  const handleRippleDeleteSelected = useCallback(() => {
+    if (!selectedClip) return;
+    runTimelineCommand(new RippleDeleteClipCommand(selectedClip.trackId, selectedClip.clipId));
+    setSelectedClip(null);
+    setSelectedClips([]);
+  }, [selectedClip, runTimelineCommand]);
+
+  const handleAutoBeatSplit = useCallback(() => {
+    // Split selected video/audio clip at nearest musical beat (every 2000ms) or current playhead
+    const targetRef =
+      selectedClip ??
+      (() => {
+        const v1 = timelineState.tracks.find((t) => t.id === 'V1');
+        return v1 && v1.clips[0] ? { trackId: v1.id, clipId: v1.clips[0].id } : null;
+      })();
+    if (!targetRef) return;
+    const track = timelineState.tracks.find((t) => t.id === targetRef.trackId);
+    const clip = track?.clips.find((c) => c.id === targetRef.clipId);
+    if (!track || !clip) return;
+    const beatIntervalMs = 2000;
+    const beatMs =
+      Math.round(playheadMs / beatIntervalMs) * beatIntervalMs ||
+      Math.round(clip.startMs + clip.durationMs / 2);
+    const splitAt =
+      beatMs > clip.startMs + 200 && beatMs < clip.startMs + clip.durationMs - 200
+        ? beatMs
+        : Math.round(clip.startMs + clip.durationMs / 2);
+    const rightId = `${clip.id}-beat-${Date.now().toString(36)}`;
+    runTimelineCommand(new SplitClipCommand(track.id, clip.id, splitAt, rightId));
+    setMarkers((prev) => (prev.includes(splitAt) ? prev : [...prev, splitAt].sort((a, b) => a - b)));
+  }, [selectedClip, timelineState.tracks, playheadMs, runTimelineCommand]);
+
+  const handleDropItem = useCallback(
+    (drag: CutDragPayload, targetTrackId: TrackId, dropTimeMs: number) => {
+      const startMs = Math.max(0, Math.round(dropTimeMs));
+      const p = drag.payload;
+
+      if (drag.kind === 'media-video' || drag.kind === 'media-image') {
+        const hovered = timelineState.tracks.find((t) => t.id === targetTrackId);
+        let videoTrackId: TrackId =
+          hovered && hovered.kind === 'video' && !hovered.locked
+            ? hovered.id
+            : (timelineState.tracks.find((t) => t.kind === 'video' && !t.locked)?.id ?? 'V1');
+
+        if (!timelineState.tracks.some((t) => t.id === videoTrackId)) {
+          runTimelineCommand(new AddTrackCommand('video'));
+          videoTrackId = 'V1';
+        }
+        const clipId = `drop-v-${Date.now().toString(36)}`;
+        const durMs = typeof p.durationMs === 'number' && p.durationMs > 200 ? p.durationMs : 6000;
+        const name = typeof p.name === 'string' ? p.name : drag.id;
+        const thumb = typeof p.thumbnailUrl === 'string' ? p.thumbnailUrl : undefined;
+        const groupId = drag.kind === 'media-video' ? `av-drop-${Date.now().toString(36)}` : undefined;
+
+        runTimelineCommand(
+          new AddClipCommand(videoTrackId, {
+            id: clipId,
+            trackId: videoTrackId,
+            name,
+            startMs,
+            durationMs: durMs,
+            sourceDurationMs: durMs,
+            linkedGroupId: groupId,
+            thumbnails: thumb ? [thumb, thumb, thumb, thumb] : undefined,
+          })
+        );
+        if (groupId) {
+          const audioTrack =
+            timelineState.tracks.find((t) => t.kind === 'audio' && !t.locked) ??
+            timelineState.tracks.find((t) => t.id === 'A1');
+          if (audioTrack) {
+            runTimelineCommand(
+              new AddClipCommand(audioTrack.id, {
+                id: `drop-a-${Date.now().toString(36)}`,
+                trackId: audioTrack.id,
+                name: `${name} (Audio)`,
+                startMs,
+                durationMs: durMs,
+                sourceDurationMs: durMs,
+                linkedGroupId: groupId,
+              })
+            );
+          }
+        }
+        if (typeof p.sceneId === 'string') {
+          setActiveSampleScene(p.sceneId as SampleSceneId);
+          setMediaName(name);
+          setHasAudio(true);
+        }
+        setSelectedClip({ trackId: videoTrackId, clipId });
+        setSelectedClips([{ trackId: videoTrackId, clipId }]);
+        return;
+      }
+
+      if (drag.kind === 'media-audio') {
+        const hovered = timelineState.tracks.find((t) => t.id === targetTrackId);
+        const audioTrackId: TrackId =
+          hovered && hovered.kind === 'audio' && !hovered.locked
+            ? hovered.id
+            : (timelineState.tracks.find((t) => t.kind === 'audio' && !t.locked)?.id ?? 'A1');
+        const clipId = `drop-a-${Date.now().toString(36)}`;
+        const durMs = typeof p.durationMs === 'number' && p.durationMs > 200 ? p.durationMs : 8000;
+        const name = typeof p.name === 'string' ? p.name : drag.id;
+        runTimelineCommand(
+          new AddClipCommand(audioTrackId, {
+            id: clipId,
+            trackId: audioTrackId,
+            name,
+            startMs,
+            durationMs: durMs,
+            sourceDurationMs: durMs,
+            looped: true,
+          })
+        );
+        setHasAudio(true);
+        setSelectedClip({ trackId: audioTrackId, clipId });
+        setSelectedClips([{ trackId: audioTrackId, clipId }]);
+        return;
+      }
+
+      if (drag.kind === 'lut' || drag.kind === 'effect') {
+        const hovered = timelineState.tracks.find((t) => t.id === targetTrackId);
+        const fxTrackId: TrackId =
+          hovered && hovered.kind === 'fx' && !hovered.locked ? hovered.id : 'FX1';
+        const preset: EffectLayerPreset =
+          drag.kind === 'lut'
+            ? 'lut'
+            : ((typeof p.preset === 'string' ? p.preset : 'colorGrade') as EffectLayerPreset);
+        const label = typeof p.label === 'string' ? p.label : drag.id;
+        const lutId = typeof p.lutId === 'string' ? p.lutId : undefined;
+        const effect = createDefaultEffectConfig(preset);
+        if (lutId) {
+          effect.lutPresetId = lutId;
+          effect.lutIntensity = 1;
+          setLutPresetId(lutId);
+        }
+        const fxClipId = `fx-drop-${Date.now().toString(36)}`;
+        runTimelineCommand(
+          new AddEffectLayerCommand(
+            {
+              id: fxClipId,
+              trackId: fxTrackId,
+              name: label,
+              startMs,
+              durationMs: 4000,
+              effect,
+            },
+            fxTrackId
+          )
+        );
+        setSelectedClip({ trackId: fxTrackId, clipId: fxClipId });
+        setSelectedClips([{ trackId: fxTrackId, clipId: fxClipId }]);
+        return;
+      }
+
+      if (drag.kind === 'video-transition' || drag.kind === 'audio-transition') {
+        const wantKind: TrackKind = drag.kind === 'audio-transition' ? 'audio' : 'video';
+        const hovered = timelineState.tracks.find((t) => t.id === targetTrackId);
+        const track =
+          hovered && hovered.kind === wantKind && hovered.clips.length > 0
+            ? hovered
+            : timelineState.tracks.find((t) => t.kind === wantKind && t.clips.length > 0);
+        if (!track || track.clips.length === 0) return;
+
+        // Find nearest clip edge (in or out) to dropTimeMs
+        let bestClip = track.clips[0];
+        let bestEdge: 'in' | 'out' = 'in';
+        let bestDist = Infinity;
+        for (const c of track.clips) {
+          const distIn = Math.abs(c.startMs - startMs);
+          const distOut = Math.abs(c.startMs + c.durationMs - startMs);
+          if (distIn < bestDist) {
+            bestDist = distIn;
+            bestClip = c;
+            bestEdge = 'in';
+          }
+          if (distOut < bestDist) {
+            bestDist = distOut;
+            bestClip = c;
+            bestEdge = 'out';
+          }
+        }
+        const label = typeof p.label === 'string' ? p.label : drag.id;
+        runTimelineCommand(
+          new ApplyClipTransitionCommand(track.id, bestClip.id, bestEdge, {
+            id: drag.id,
+            label,
+            durationMs: 1000,
+          })
+        );
+        setSelectedClip({ trackId: track.id, clipId: bestClip.id });
+        setSelectedClips([{ trackId: track.id, clipId: bestClip.id }]);
+        return;
+      }
+
+      if (drag.kind === 'title') {
+        const hovered = timelineState.tracks.find((t) => t.id === targetTrackId);
+        const vTrackId: TrackId =
+          hovered && hovered.kind === 'video' && !hovered.locked
+            ? hovered.id
+            : (timelineState.tracks.find((t) => t.id === 'V2' && !t.locked)?.id ?? 'V1');
+        const label = typeof p.label === 'string' ? p.label : 'Title';
+        const titlePreset =
+          typeof p.titlePreset === 'string' ? (p.titlePreset as TitlePresetId) : 'lowerThird';
+        const clipId = `title-drop-${Date.now().toString(36)}`;
+        runTimelineCommand(
+          new AddClipCommand(vTrackId, {
+            id: clipId,
+            trackId: vTrackId,
+            name: `Title: ${label}`,
+            startMs,
+            durationMs: 4000,
+            titlePresetId: titlePreset,
+          })
+        );
+        setTitlePreset(titlePreset);
+        setTitleText(label);
+        setTitleEnabled(true);
+        setSelectedClip({ trackId: vTrackId, clipId });
+        setSelectedClips([{ trackId: vTrackId, clipId }]);
+      }
+    },
+    [timelineState.tracks, runTimelineCommand]
+  );
+
+  const handleDropExternalFiles = useCallback(
+    (files: FileList) => {
+      const first = files[0];
+      if (first) {
+        handleLoadMedia(first);
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
   );
 
   const handleToggleLinkSelected = useCallback(() => {
@@ -951,6 +1231,16 @@ export function CutV2Page() {
         handleSelectAll();
         return;
       }
+      if ((e.metaKey || e.ctrlKey) && key === 'b') {
+        e.preventDefault();
+        handleSplitSelectedClip();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && key === 'd') {
+        e.preventDefault();
+        handleDuplicateSelectedClip();
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && key === 'z') {
         e.preventDefault();
         if (e.shiftKey) {
@@ -971,8 +1261,30 @@ export function CutV2Page() {
       if (e.key === 'Delete' || e.key === 'Backspace') {
         if (selectedClip || selectedClips.length > 0) {
           e.preventDefault();
-          handleDeleteSelectedClip();
+          if (e.shiftKey && selectedClip) {
+            handleRippleDeleteSelected();
+          } else {
+            handleDeleteSelectedClip();
+          }
         }
+      } else if (key === 'a' || key === 'v') {
+        e.preventDefault();
+        setActiveTool('select');
+      } else if (key === 't') {
+        e.preventDefault();
+        setActiveTool('trim');
+      } else if (key === 'b') {
+        e.preventDefault();
+        setActiveTool('blade');
+      } else if (key === 'y') {
+        e.preventDefault();
+        setActiveTool('slip');
+      } else if (key === 's') {
+        e.preventDefault();
+        setSnapEnabled((s) => !s);
+      } else if (key === 'm') {
+        e.preventDefault();
+        handleAddMarker();
       } else if (key === 'f') {
         e.preventDefault();
         void toggleFullscreen();
@@ -995,6 +1307,10 @@ export function CutV2Page() {
     selectedClip,
     selectedClips.length,
     handleDeleteSelectedClip,
+    handleRippleDeleteSelected,
+    handleSplitSelectedClip,
+    handleDuplicateSelectedClip,
+    handleAddMarker,
     handleSelectAll,
     handleUndo,
     handleRedo,
@@ -2257,6 +2573,7 @@ export function CutV2Page() {
           onSelectMediaItem={handleSelectMediaPoolItem}
           onAddMediaToTimeline={handleSelectMediaPoolItem}
           onLoadMedia={() => fileInputRef.current?.click()}
+          onDropExternalFiles={handleDropExternalFiles}
           onAddEffectLayer={(preset, customName) => handleAddEffectLayer(preset, customName)}
           onApplyTitlePreset={(preset, customLabel) => {
             setTitlePreset(preset);
@@ -2563,6 +2880,8 @@ export function CutV2Page() {
             mediaName={mediaName}
             selectedClip={selectedClip}
             selectedClips={selectedClips}
+            activeTool={activeTool}
+            onChangeTool={setActiveTool}
             snapEnabled={snapEnabled}
             timelineZoom={timelineZoom}
             timelineHeight={timelineHeight}
@@ -2597,6 +2916,9 @@ export function CutV2Page() {
             onMoveMultipleClips={handleMoveMultipleClips}
             onAddTrack={handleAddTrack}
             onRemoveTrack={handleRemoveTrack}
+            onUpdateTrackSettings={handleUpdateTrackSettings}
+            onDropItem={handleDropItem}
+            onDropExternalFiles={handleDropExternalFiles}
             onScrub={handleScrub}
             onSplitSelected={handleSplitSelectedClip}
             onSplitClipAt={handleSplitClipAt}
@@ -2605,6 +2927,8 @@ export function CutV2Page() {
             onToggleLinkSelected={handleToggleLinkSelected}
             onAddMarker={handleAddMarker}
             onDeleteSelected={handleDeleteSelectedClip}
+            onRippleDeleteSelected={handleRippleDeleteSelected}
+            onFreezeFrameSelected={handleFreezeFrameSelected}
             onAddKeyframe={handleAddScaleKeyframe}
             onAddEffectLayer={() => handleAddEffectLayer('colorGrade')}
             onDeleteEffectLayer={handleDeleteEffectLayer}
@@ -2877,9 +3201,204 @@ export function CutV2Page() {
               </div>
             )}
 
-            {/* VIDEO TAB: Collapsible Composite, Transform, and Cropping sections */}
+            {/* VIDEO TAB: Speed/Retime, Quick Edit Tools, Composite, Transform, and Cropping */}
             {inspectorTab === 'video' && (
               <>
+                {/* Speed / Retime & Reverse (Ported from FilmCraft / Classic Edit Cut) */}
+                {(() => {
+                  const activeClipRef =
+                    selectedClip ??
+                    (() => {
+                      const v1 = timelineState.tracks.find((t) => t.id === 'V1');
+                      return v1 && v1.clips[0] ? { trackId: v1.id, clipId: v1.clips[0].id } : null;
+                    })();
+                  const activeClipObj = activeClipRef
+                    ? timelineState.tracks
+                        .find((t) => t.id === activeClipRef.trackId)
+                        ?.clips.find((c) => c.id === activeClipRef.clipId) ?? null
+                    : null;
+                  const curSpeed = activeClipObj?.speed ?? 1;
+                  const curRev = Boolean(activeClipObj?.reversed);
+
+                  return (
+                    <div
+                      data-testid="inspector-retime-section"
+                      style={{
+                        padding: 8,
+                        borderRadius: 6,
+                        border: '1px solid #27272a',
+                        background: '#111113',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <span style={{ fontSize: 10.5, fontWeight: 700, color: '#e4e4e7', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                          Speed &amp; Retime
+                        </span>
+                        <span className="cutv2-mono" data-testid="retime-speed-value" style={{ fontSize: 11, color: '#60a5fa', fontWeight: 600 }}>
+                          {curSpeed.toFixed(2)}x{curRev ? ' · REV' : ''}
+                        </span>
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 3 }}>
+                        {[0.25, 0.5, 1, 1.5, 2, 4].map((spd) => {
+                          const active = Math.abs(curSpeed - spd) < 0.01;
+                          return (
+                            <button
+                              key={spd}
+                              type="button"
+                              data-testid={`retime-speed-${spd}`}
+                              disabled={!activeClipRef}
+                              onClick={() => {
+                                if (activeClipRef) {
+                                  handleSetClipSpeed(activeClipRef.trackId, activeClipRef.clipId, spd, curRev);
+                                }
+                              }}
+                              style={{
+                                height: 22,
+                                padding: 0,
+                                borderRadius: 4,
+                                border: '1px solid',
+                                borderColor: active ? '#3b82f6' : '#3f3f46',
+                                background: active ? 'rgba(37, 99, 235, 0.24)' : '#18181b',
+                                color: active ? '#93c5fd' : '#e4e4e7',
+                                fontSize: 10,
+                                fontWeight: 600,
+                                cursor: activeClipRef ? 'pointer' : 'not-allowed',
+                              }}
+                            >
+                              {spd}x
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <input
+                          type="range"
+                          aria-label="Clip speed"
+                          data-testid="retime-speed-slider"
+                          min={0.25}
+                          max={4}
+                          step={0.05}
+                          value={curSpeed}
+                          disabled={!activeClipRef}
+                          onChange={(e) => {
+                            if (activeClipRef) {
+                              handleSetClipSpeed(
+                                activeClipRef.trackId,
+                                activeClipRef.clipId,
+                                Number(e.target.value),
+                                curRev
+                              );
+                            }
+                          }}
+                          style={{ flex: 1, accentColor: '#2563eb' }}
+                        />
+                        <button
+                          type="button"
+                          data-testid="retime-reverse-toggle"
+                          aria-pressed={curRev}
+                          disabled={!activeClipRef}
+                          onClick={() => {
+                            if (activeClipRef) {
+                              handleSetClipSpeed(activeClipRef.trackId, activeClipRef.clipId, curSpeed, !curRev);
+                            }
+                          }}
+                          style={{
+                            height: 24,
+                            padding: '0 8px',
+                            borderRadius: 4,
+                            border: '1px solid',
+                            borderColor: curRev ? '#3b82f6' : '#3f3f46',
+                            background: curRev ? 'rgba(37, 99, 235, 0.24)' : '#18181b',
+                            color: curRev ? '#93c5fd' : '#e4e4e7',
+                            fontSize: 10.5,
+                            fontWeight: 600,
+                            cursor: activeClipRef ? 'pointer' : 'not-allowed',
+                          }}
+                        >
+                          Reverse
+                        </button>
+                      </div>
+
+                      {/* Quick Edit Tools: Freeze Frame, Detach Audio, Auto-Beat Split, Ripple Delete */}
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4, paddingTop: 4, borderTop: '1px solid #27272a' }}>
+                        <button
+                          type="button"
+                          data-testid="inspector-freeze-frame-btn"
+                          onClick={handleFreezeFrameSelected}
+                          style={{
+                            height: 24,
+                            borderRadius: 4,
+                            border: '1px solid #3f3f46',
+                            background: '#18181b',
+                            color: '#e4e4e7',
+                            fontSize: 10.5,
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          Freeze Frame
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="inspector-detach-audio-btn"
+                          onClick={handleToggleLinkSelected}
+                          style={{
+                            height: 24,
+                            borderRadius: 4,
+                            border: '1px solid #3f3f46',
+                            background: '#18181b',
+                            color: '#e4e4e7',
+                            fontSize: 10.5,
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          Detach Audio
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="inspector-auto-beat-btn"
+                          onClick={handleAutoBeatSplit}
+                          style={{
+                            height: 24,
+                            borderRadius: 4,
+                            border: '1px solid #3f3f46',
+                            background: '#18181b',
+                            color: '#e4e4e7',
+                            fontSize: 10.5,
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          Auto-Beat Split
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="inspector-ripple-delete-btn"
+                          disabled={!selectedClip}
+                          onClick={handleRippleDeleteSelected}
+                          style={{
+                            height: 24,
+                            borderRadius: 4,
+                            border: '1px solid rgba(239, 68, 68, 0.45)',
+                            background: 'rgba(239, 68, 68, 0.14)',
+                            color: '#fca5a5',
+                            fontSize: 10.5,
+                            fontWeight: 600,
+                            cursor: selectedClip ? 'pointer' : 'not-allowed',
+                            opacity: selectedClip ? 1 : 0.4,
+                          }}
+                        >
+                          Ripple Delete
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
+
                 {/* Composite */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <button

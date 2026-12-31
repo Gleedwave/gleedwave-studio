@@ -30,9 +30,35 @@ export interface Transform {
   keyframes?: TransformKeyframes;
 }
 
-export type TrackId = `V${number}` | `A${number}` | `FX${number}`;
+export type TrackId = `V${number}` | `A${number}` | `FX${number}` | `SUB${number}`;
 
-export type TrackKind = 'video' | 'audio' | 'fx';
+export type TrackKind = 'video' | 'audio' | 'fx' | 'subtitle';
+
+export type TrackHeightPreset = 'compact' | 'normal' | 'large';
+
+export const CUT_DND_MIME = 'application/x-gleedwave-cut';
+
+export type CutDragKind =
+  | 'media-video'
+  | 'media-audio'
+  | 'media-image'
+  | 'lut'
+  | 'video-transition'
+  | 'audio-transition'
+  | 'title'
+  | 'effect';
+
+export interface CutDragPayload {
+  kind: CutDragKind;
+  id: string;
+  payload: Record<string, unknown>;
+}
+
+export interface ClipTransition {
+  id: string;
+  label: string;
+  durationMs: TimeMs;
+}
 
 export type EffectLayerPreset =
   | 'colorGrade'
@@ -66,6 +92,13 @@ export interface TimelineClip {
   sourceDurationMs?: TimeMs;
   linkedGroupId?: string;
   looped?: boolean;
+  speed?: number;
+  reversed?: boolean;
+  freezeFrameMs?: TimeMs;
+  transitionIn?: ClipTransition;
+  transitionOut?: ClipTransition;
+  titlePresetId?: string;
+  subtitleText?: string;
   effect?: EffectLayerConfig;
   thumbnails?: string[];
 }
@@ -76,7 +109,11 @@ export interface TimelineTrack {
   subtitle: string;
   kind: TrackKind;
   muted?: boolean;
+  solo?: boolean;
   locked?: boolean;
+  autoSelect?: boolean;
+  colorTag?: string;
+  heightPreset?: TrackHeightPreset;
   clips: TimelineClip[];
 }
 
