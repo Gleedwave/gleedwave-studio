@@ -58,6 +58,8 @@ import {
   EyeOff,
   Copy,
   Users,
+  Shapes,
+  Stamp,
 } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { updateStudioPrefs, useStudioPrefs } from '../utils/studioTheme';
@@ -105,13 +107,19 @@ import {
   loadAddedPackIds,
   saveAddedPackIds,
   type ExcalidrawLibraryPackMeta,
+  type NormalizedExcalidrawLibraryItem,
 } from '../board/excalidrawLibraryClient';
 import {
   fetchPracticeSheetDataUrl,
   type PracticeSheetMeta,
 } from '../board/boardPracticeClient';
 import { BoardPropertiesPanel } from '../board/BoardPropertiesPanel';
-import { BoardLibraryDrawer } from '../board/BoardLibraryDrawer';
+import {
+  BoardLibraryDrawer,
+  getBoardDragPayload,
+  setBoardDragPayload,
+  type BoardLibraryDrawerMode,
+} from '../board/BoardLibraryDrawer';
 import { BoardShortcutsModal } from '../board/BoardShortcutsModal';
 import {
   BoardMermaidPanel,
@@ -122,6 +130,16 @@ import {
   parseSharedBoardFromHash,
   type SharedBoardSnapshot,
 } from '../board/boardShare';
+import {
+  hydrateBoardFontsFromElements,
+  injectBoardFontsIntoSvg,
+  resolveBoardFontFamilyName,
+} from '../board/boardFonts';
+import {
+  getCreativeStampById,
+  type CreativeStampBrush,
+  type StampDynamicsSettings,
+} from '../lib/creativeStampBrushes';
 import '../board/boardBrush.css';
 import '../board/boardExcalidraw.css';
 
@@ -267,6 +285,8 @@ export default function BoardPage() {
   const [moreToolsOpen, setMoreToolsOpen] = useState(false);
   const [imageMenuOpen, setImageMenuOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [libraryDrawerMode, setLibraryDrawerMode] =
+    useState<BoardLibraryDrawerMode>('catalog');
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [stockPickerOpen, setStockPickerOpen] = useState(false);
   const [textPanelOpen, setTextPanelOpen] = useState(false);
@@ -303,7 +323,7 @@ export default function BoardPage() {
     [activeKit.accentColor, activeKit.name, activeKit.primaryColor, activeKit.secondaryColor],
   );
 
-  // Procreate-Style Brush Engine State
+  // Procreate-Style Brush & Creative Stamp Engine State
   const [customBrushes, setCustomBrushes] = useState<BrushPreset[]>(() =>
     loadCustomBrushes(),
   );
@@ -327,6 +347,16 @@ export default function BoardPage() {
   const [brushSize, setBrushSize] = useState(14);
   const [brushOpacity, setBrushOpacity] = useState(90);
   const [brushColor, setBrushColor] = useState('#1e1e1e');
+  const [activeStampId, setActiveStampId] = useState<string | null>(null);
+  const [stampSettings, setStampSettings] = useState<StampDynamicsSettings>({
+    mode: 'scatter',
+    size: 96,
+    opacity: 90,
+    color: '#1e293b',
+    angle: 0,
+    scatter: 55,
+    rotationJitter: 25,
+  });
   const [paintCanUndo, setPaintCanUndo] = useState(false);
   const [paintCanRedo, setPaintCanRedo] = useState(false);
 
@@ -335,6 +365,10 @@ export default function BoardPage() {
   const selectedBrushId = brushIdByTool[effectiveBrushKey];
   const activeBrush =
     allBrushes.find((b) => b.id === selectedBrushId) ?? DEFAULT_BRUSH_PRESETS[0];
+  const activeStamp = useMemo(
+    () => (activeStampId ? getCreativeStampById(activeStampId) ?? null : null),
+    [activeStampId],
+  );
 
   const closeAllMenus = useCallback(() => {
     setMainMenuOpen(false);
@@ -442,6 +476,7 @@ export default function BoardPage() {
     if (shared && !sharedHydratedRef.current) {
       sharedHydratedRef.current = true;
       loadedProjectIdRef.current = projectId;
+      hydrateBoardFontsFromElements(shared.elements);
       setBackgroundMode(shared.backgroundMode);
       lastCountRef.current = shared.elements.length;
       setElementCount(shared.elements.length);
@@ -472,6 +507,7 @@ export default function BoardPage() {
     if (loadedProjectIdRef.current === projectId) return;
     loadedProjectIdRef.current = projectId;
     const safeElements = Array.isArray(data.elements) ? data.elements : [];
+    hydrateBoardFontsFromElements(safeElements);
     const bgMode = data.backgroundMode ?? 'blank';
     setBackgroundMode(bgMode);
     lastCountRef.current = safeElements.length;
@@ -656,6 +692,7 @@ export default function BoardPage() {
           : paintToolMode === 'smudge'
             ? 'smudge'
             : 'brush';
+      setActiveStampId(null);
       setBrushIdByTool((prev) => ({ ...prev, [targetKey]: preset.id }));
       setBrushSize(Math.round(preset.defaultSize));
       setBrushOpacity(Math.round(preset.defaultOpacity * 100));
@@ -665,6 +702,33 @@ export default function BoardPage() {
       setActiveTool(targetKey === 'eraser' ? 'eraser' : 'brush');
     },
     [paintToolMode],
+  );
+
+  const handleSelectCreativeStamp = useCallback(
+    (stamp: CreativeStampBrush) => {
+      setActiveStampId(stamp.id);
+      const nextColor = stamp.suggestedColor || brushColor;
+      setStampSettings({
+        mode: stamp.defaultMode,
+        size: Math.round(stamp.defaultSize),
+        opacity: Math.round(stamp.defaultOpacity * 100),
+        color: nextColor,
+        angle: Math.round(stamp.defaultAngle),
+        scatter: Math.round(stamp.defaultScatter * 100),
+        rotationJitter: Math.round(stamp.defaultRotationJitter * 100),
+      });
+      setBrushColor(nextColor);
+      setBrushSize(Math.min(160, Math.round(stamp.defaultSize)));
+      setBrushOpacity(Math.round(stamp.defaultOpacity * 100));
+      setPaintModeActive(true);
+      setPaintToolMode('brush');
+      setLastNonEyedropperTool('brush');
+      setActiveTool('brush');
+      showToast(
+        `Selected "${stamp.name}" (${stamp.defaultMode === 'scatter' ? 'Scatter Stroke' : 'Single Stamp'}).`,
+      );
+    },
+    [brushColor, showToast],
   );
 
   const handleCreateCustomBrush = useCallback(
@@ -785,6 +849,16 @@ export default function BoardPage() {
         if (el.type === 'text') {
           if (patch.fontFamily !== undefined) next.fontFamily = patch.fontFamily;
           if (patch.fontSize !== undefined) next.fontSize = patch.fontSize;
+          if (patch.fontFamilyName !== undefined) {
+            const prevCd =
+              ((el as unknown as Record<string, unknown>).customData as
+                | Record<string, unknown>
+                | undefined) ?? {};
+            next.customData = {
+              ...prevCd,
+              googleFontFamily: patch.fontFamilyName,
+            };
+          }
         }
         return next;
       });
@@ -1010,14 +1084,18 @@ export default function BoardPage() {
     showToast('Added sticky note.');
   }, [closeAllMenus, excalidrawAPI, selectBoardTool, showToast]);
 
-  // Insert Library Block
+  // Insert Library Block (click -> viewport center, drag-drop -> cursor scene point)
   const handleInsertLibraryBlock = useCallback(
-    (block: BoardLibraryBlock) => {
+    (block: BoardLibraryBlock, dropScenePoint?: { x: number; y: number }) => {
       if (!excalidrawAPI) return;
       const appState = excalidrawAPI.getAppState();
       const zoom = appState.zoom?.value || 1;
-      const cx = -(appState.scrollX ?? 0) + (appState.width || window.innerWidth) / (2 * zoom);
-      const cy = -(appState.scrollY ?? 0) + (appState.height || window.innerHeight) / (2 * zoom);
+      const cx =
+        dropScenePoint?.x ??
+        -(appState.scrollX ?? 0) + (appState.width || window.innerWidth) / (2 * zoom);
+      const cy =
+        dropScenePoint?.y ??
+        -(appState.scrollY ?? 0) + (appState.height || window.innerHeight) / (2 * zoom);
 
       let newElements: Record<string, unknown>[] = [];
       if (block.kind === 'skeleton') {
@@ -1038,7 +1116,7 @@ export default function BoardPage() {
 
       if (newElements.length === 0) return;
 
-      // Center inserted block in current viewport
+      // Center inserted block at target coordinates
       let minX = Infinity;
       let minY = Infinity;
       let maxX = -Infinity;
@@ -1070,12 +1148,154 @@ export default function BoardPage() {
       excalidrawAPI.updateScene({
         elements: [...existing, ...shifted] as never,
         appState: { selectedElementIds: nextSel },
+        captureUpdate: CaptureUpdateAction.IMMEDIATELY,
       });
       setPaintModeActive(false);
       setActiveTool('selection');
       showToast(`Inserted "${block.name}".`);
     },
     [excalidrawAPI, showToast],
+  );
+
+  // Insert an individual item from an installed Excalidraw Library Pack
+  const handleInsertLibraryItem = useCallback(
+    (
+      item: NormalizedExcalidrawLibraryItem,
+      packName: string,
+      dropScenePoint?: { x: number; y: number },
+    ) => {
+      if (!excalidrawAPI || !Array.isArray(item.elements) || item.elements.length === 0) return;
+
+      const appState = excalidrawAPI.getAppState();
+      const zoom = appState.zoom?.value || 1;
+      const cx =
+        dropScenePoint?.x ??
+        -(appState.scrollX ?? 0) + (appState.width || window.innerWidth) / (2 * zoom);
+      const cy =
+        dropScenePoint?.y ??
+        -(appState.scrollY ?? 0) + (appState.height || window.innerHeight) / (2 * zoom);
+
+      const now = Date.now();
+      const randTag = Math.random().toString(36).slice(2, 6);
+      const idMap = new Map<string, string>();
+      const groupIdMap = new Map<string, string>();
+
+      const rawVisible = item.elements.filter((el) => el && !el.isDeleted);
+      if (rawVisible.length === 0) return;
+
+      // Build deterministic fresh ID mappings so boundElements, containerId, and groupIds stay intact
+      rawVisible.forEach((el, idx) => {
+        const oldId = typeof el.id === 'string' ? el.id : `raw-${idx}`;
+        idMap.set(oldId, `pack-${now}-${idx}-${randTag}`);
+        if (Array.isArray(el.groupIds)) {
+          for (const gid of el.groupIds) {
+            if (typeof gid === 'string' && !groupIdMap.has(gid)) {
+              groupIdMap.set(gid, `pgrp-${now}-${groupIdMap.size}-${randTag}`);
+            }
+          }
+        }
+      });
+
+      // Compute bounding box of the item
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const el of rawVisible) {
+        const x = Number(el.x ?? 0);
+        const y = Number(el.y ?? 0);
+        const w = Number(el.width ?? 80);
+        const h = Number(el.height ?? 50);
+        minX = Math.min(minX, x, x + w);
+        minY = Math.min(minY, y, y + h);
+        maxX = Math.max(maxX, x, x + w);
+        maxY = Math.max(maxY, y, y + h);
+      }
+      const dx = Number.isFinite(minX) ? Math.round(cx - (minX + maxX) / 2) : 0;
+      const dy = Number.isFinite(minY) ? Math.round(cy - (minY + maxY) / 2) : 0;
+
+      const cloned: Record<string, unknown>[] = rawVisible.map((el, idx) => {
+        const oldId = typeof el.id === 'string' ? el.id : `raw-${idx}`;
+        const newId = idMap.get(oldId) ?? `pack-${now}-${idx}-${randTag}`;
+        const nextGroups = Array.isArray(el.groupIds)
+          ? (el.groupIds as unknown[])
+              .filter((g: unknown): g is string => typeof g === 'string')
+              .map((g: string) => groupIdMap.get(g) ?? g)
+          : [];
+        const nextContainerId =
+          typeof el.containerId === 'string' ? (idMap.get(el.containerId) ?? null) : null;
+        const nextBoundElements = Array.isArray(el.boundElements)
+          ? (el.boundElements as unknown[])
+              .filter((b: unknown): b is { id: string; type: string } =>
+                Boolean(b && typeof b === 'object'),
+              )
+              .map((b: { id: string; type: string }) => ({
+                ...b,
+                id: idMap.get(b.id) ?? b.id,
+              }))
+          : null;
+
+        return {
+          ...el,
+          id: newId,
+          x: Number(el.x ?? 0) + dx,
+          y: Number(el.y ?? 0) + dy,
+          groupIds: nextGroups,
+          containerId: nextContainerId,
+          boundElements: nextBoundElements,
+          frameId: null,
+          isDeleted: false,
+          seed: Math.floor(Math.random() * 2147483647),
+          version: 1,
+          versionNonce: Math.floor(Math.random() * 2147483647),
+          updated: now,
+        };
+      });
+
+      const existing = excalidrawAPI.getSceneElements();
+      const nextSel: Record<string, true> = {};
+      for (const el of cloned) {
+        if (typeof el.id === 'string') nextSel[el.id] = true;
+      }
+
+      excalidrawAPI.updateScene({
+        elements: [...existing, ...cloned] as never,
+        appState: { selectedElementIds: nextSel },
+        captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+      });
+      setPaintModeActive(false);
+      setActiveTool('selection');
+      showToast(`Placed ${item.name ? `"${item.name}"` : 'item'} from ${packName}.`);
+    },
+    [excalidrawAPI, showToast],
+  );
+
+  const handleCanvasDragOver = useCallback((e: React.DragEvent<HTMLDivElement>) => {
+    if (!getBoardDragPayload()) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  }, []);
+
+  const handleCanvasDrop = useCallback(
+    (e: React.DragEvent<HTMLDivElement>) => {
+      const payload = getBoardDragPayload();
+      if (!payload || !excalidrawAPI || !canvasHostRef.current) return;
+      e.preventDefault();
+      setBoardDragPayload(null);
+
+      const rect = canvasHostRef.current.getBoundingClientRect();
+      const appState = excalidrawAPI.getAppState();
+      const zoom = appState.zoom?.value || 1;
+      const sceneX = (e.clientX - rect.left) / zoom - (appState.scrollX ?? 0);
+      const sceneY = (e.clientY - rect.top) / zoom - (appState.scrollY ?? 0);
+
+      if (payload.kind === 'block') {
+        handleInsertLibraryBlock(payload.block, { x: sceneX, y: sceneY });
+      } else {
+        handleInsertLibraryItem(payload.item, payload.packName, { x: sceneX, y: sceneY });
+      }
+    },
+    [excalidrawAPI, handleInsertLibraryBlock, handleInsertLibraryItem],
   );
 
   const handleSaveSelectionToLibrary = useCallback(
@@ -1100,7 +1320,7 @@ export default function BoardPage() {
         saveCustomLibraryBlocks(next);
         return next;
       });
-      showToast(`Saved "${name}" to Library.`);
+      showToast(`Saved "${name}" to Quick Blocks.`);
     },
     [excalidrawAPI, showToast],
   );
@@ -1114,30 +1334,48 @@ export default function BoardPage() {
   }, []);
 
   const handleAddExcalidrawPack = useCallback(
-    async (pack: ExcalidrawLibraryPackMeta) => {
-      if (!excalidrawAPI) return;
-      if (addedPackIds.has(pack.id)) return;
+    async (pack: ExcalidrawLibraryPackMeta): Promise<NormalizedExcalidrawLibraryItem[]> => {
       setAddingPackId(pack.id);
       try {
         const libraryItems = await fetchExcalidrawLibraryPack(pack);
-        await excalidrawAPI.updateLibrary({
-          libraryItems: libraryItems as never,
-          merge: true,
-          openLibraryMenu: false,
-          prompt: false,
-        });
+        if (excalidrawAPI) {
+          try {
+            await excalidrawAPI.updateLibrary({
+              libraryItems: libraryItems as never,
+              merge: true,
+              openLibraryMenu: false,
+              prompt: false,
+            });
+          } catch {
+            // Non-fatal: items are rendered directly in our drawer regardless
+          }
+        }
         setAddedPackIds((prev) => {
           const next = new Set(prev);
           next.add(pack.id);
           saveAddedPackIds(next);
           return next;
         });
-        showToast(`Added "${pack.name}" (${libraryItems.length} items) to Board.`);
+        showToast(`Added ${pack.name} to Board`);
+        return libraryItems;
       } finally {
         setAddingPackId(null);
       }
     },
-    [addedPackIds, excalidrawAPI, showToast],
+    [excalidrawAPI, showToast],
+  );
+
+  const handleRemoveExcalidrawPack = useCallback(
+    (packId: string, packName: string) => {
+      setAddedPackIds((prev) => {
+        const next = new Set(prev);
+        next.delete(packId);
+        saveAddedPackIds(next);
+        return next;
+      });
+      showToast(`Removed ${packName} from Installed.`);
+    },
+    [showToast],
   );
 
   // Practice / Trace Reference Sheet Insertion & Floating Controls
@@ -1711,6 +1949,10 @@ export default function BoardPage() {
       files,
       exportPadding: 24,
     });
+    injectBoardFontsIntoSvg(
+      svgEl,
+      elements as unknown as readonly Record<string, unknown>[],
+    );
     const serializer = new XMLSerializer();
     const svgStr = serializer.serializeToString(svgEl);
     const blob = new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' });
@@ -2067,6 +2309,10 @@ export default function BoardPage() {
             roundness: primary.roundness ? 'round' : 'sharp',
             opacity: Number(primary.opacity ?? prev.opacity),
             fontFamily: Number(primary.fontFamily ?? prev.fontFamily),
+            fontFamilyName: resolveBoardFontFamilyName(
+              Number(primary.fontFamily ?? prev.fontFamily),
+              primary.customData as Record<string, unknown> | undefined,
+            ),
             fontSize: Number(primary.fontSize ?? prev.fontSize),
           }));
         }
@@ -2358,6 +2604,8 @@ export default function BoardPage() {
       <div
         ref={canvasHostRef}
         className={`ex-canvas-stage bg-${backgroundMode}`}
+        onDragOver={handleCanvasDragOver}
+        onDrop={handleCanvasDrop}
       >
         <Excalidraw
           excalidrawAPI={setExcalidrawAPI}
@@ -2381,12 +2629,14 @@ export default function BoardPage() {
           }}
         />
 
-        {/* Procreate-Style Brush Paint Canvas Overlay */}
+        {/* Procreate-Style Brush & Creative Stamp Canvas Overlay */}
         <BoardBrushCanvas
           ref={brushCanvasRef}
           active={paintModeActive && !isReadOnlyView}
           toolMode={paintToolMode}
           brush={activeBrush}
+          activeStamp={activeStamp}
+          stampSettings={stampSettings}
           color={brushColor}
           size={brushSize}
           opacity={brushOpacity / 100}
@@ -2821,58 +3071,191 @@ export default function BoardPage() {
       </nav>
       )}
 
-      {/* Compact Floating Brush Bar (shown ONLY when Draw/Brush mode is active) */}
+      {/* Compact Floating Brush & Stamp Bar (shown ONLY when Draw/Brush mode is active) */}
       {paintModeActive && !isReadOnlyView && (
-        <div
-          id="board-active-brush-bar"
-          className="ex-brush-subbar"
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          <button
-            id="board-open-brush-library-btn"
-            type="button"
-            className={`ex-brush-lib-trigger ${brushLibraryOpen ? 'active' : ''}`}
-            onClick={() => setBrushLibraryOpen((v) => !v)}
+        <>
+          <div
+            id="board-active-brush-bar"
+            className="ex-brush-subbar"
+            onPointerDown={(e) => e.stopPropagation()}
           >
-            <Paintbrush size={13} />
-            <span>{activeBrush.name}</span>
-            <span className="ex-brush-lib-pill">Library</span>
-          </button>
-          <div className="ex-tool-sep" />
-          <button
-            type="button"
-            className={`ex-brush-mode-btn ${paintToolMode === 'brush' ? 'active' : ''}`}
-            onClick={() => handleSelectPaintSubtool('brush')}
-            title="Paint Brush"
-          >
-            Brush
-          </button>
-          <button
-            type="button"
-            className={`ex-brush-mode-btn ${paintToolMode === 'smudge' ? 'active' : ''}`}
-            onClick={() => handleSelectPaintSubtool('smudge')}
-            title="Smudge Blend"
-          >
-            Smudge
-          </button>
-          <button
-            type="button"
-            className={`ex-brush-mode-btn ${paintToolMode === 'eraser' ? 'active' : ''}`}
-            onClick={() => handleSelectPaintSubtool('eraser')}
-            title="Brush Eraser"
-          >
-            Erase
-          </button>
-          <label className="ex-brush-color-chip" title={`Brush color ${brushColor}`}>
-            <span style={{ backgroundColor: brushColor }} />
-            <input
-              type="color"
-              value={brushColor}
-              onChange={(e) => setBrushColor(e.target.value)}
-              aria-label="Brush color"
-            />
-          </label>
-        </div>
+            <button
+              id="board-open-brush-library-btn"
+              type="button"
+              className={`ex-brush-lib-trigger ${brushLibraryOpen ? 'active' : ''}`}
+              onClick={() => setBrushLibraryOpen((v) => !v)}
+            >
+              {activeStamp ? <Stamp size={13} /> : <Paintbrush size={13} />}
+              <span>{activeStamp ? activeStamp.name : activeBrush.name}</span>
+              <span className="ex-brush-lib-pill">Library</span>
+            </button>
+            <div className="ex-tool-sep" />
+            <button
+              type="button"
+              className={`ex-brush-mode-btn ${paintToolMode === 'brush' ? 'active' : ''}`}
+              onClick={() => handleSelectPaintSubtool('brush')}
+              title="Paint Brush / Stamp"
+            >
+              {activeStamp ? 'Stamp' : 'Brush'}
+            </button>
+            <button
+              type="button"
+              className={`ex-brush-mode-btn ${paintToolMode === 'smudge' ? 'active' : ''}`}
+              onClick={() => handleSelectPaintSubtool('smudge')}
+              title="Smudge Blend"
+            >
+              Smudge
+            </button>
+            <button
+              type="button"
+              className={`ex-brush-mode-btn ${paintToolMode === 'eraser' ? 'active' : ''}`}
+              onClick={() => handleSelectPaintSubtool('eraser')}
+              title="Brush Eraser"
+            >
+              Erase
+            </button>
+            <label
+              className="ex-brush-color-chip"
+              title={`Color / Tint ${activeStamp ? stampSettings.color : brushColor}`}
+            >
+              <span
+                style={{
+                  backgroundColor: activeStamp ? stampSettings.color : brushColor,
+                }}
+              />
+              <input
+                type="color"
+                value={activeStamp ? stampSettings.color : brushColor}
+                onChange={(e) => {
+                  const hex = e.target.value;
+                  setBrushColor(hex);
+                  if (activeStamp) {
+                    setStampSettings((prev) => ({ ...prev, color: hex }));
+                  }
+                }}
+                aria-label="Brush or stamp tint color"
+              />
+            </label>
+          </div>
+
+          {/* Photoshop-style Stamp & Scatter Dynamics Controls */}
+          {activeStamp && paintToolMode === 'brush' && (
+            <div
+              id="board-stamp-dynamics-panel"
+              className="ex-stamp-dynamics-panel"
+              role="region"
+              aria-label="Creative stamp dynamics"
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              <div className="ex-stamp-mode-switch" role="group" aria-label="Stamp placement mode">
+                <button
+                  id="board-stamp-mode-single"
+                  type="button"
+                  className={`ex-stamp-mode-btn ${stampSettings.mode === 'single' ? 'active' : ''}`}
+                  onClick={() =>
+                    setStampSettings((prev) => ({ ...prev, mode: 'single' }))
+                  }
+                  aria-pressed={stampSettings.mode === 'single'}
+                >
+                  Single Stamp
+                </button>
+                <button
+                  id="board-stamp-mode-scatter"
+                  type="button"
+                  className={`ex-stamp-mode-btn ${stampSettings.mode === 'scatter' ? 'active' : ''}`}
+                  onClick={() =>
+                    setStampSettings((prev) => ({ ...prev, mode: 'scatter' }))
+                  }
+                  aria-pressed={stampSettings.mode === 'scatter'}
+                >
+                  Scatter Stroke
+                </button>
+              </div>
+
+              <label className="ex-stamp-slider-field">
+                <span>Size</span>
+                <input
+                  id="board-stamp-size-slider"
+                  type="range"
+                  min={20}
+                  max={340}
+                  value={stampSettings.size}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    setStampSettings((prev) => ({ ...prev, size: v }));
+                    setBrushSize(Math.min(160, v));
+                  }}
+                />
+                <output>{stampSettings.size}px</output>
+              </label>
+
+              <label className="ex-stamp-slider-field">
+                <span>Opacity</span>
+                <input
+                  id="board-stamp-opacity-slider"
+                  type="range"
+                  min={5}
+                  max={100}
+                  value={stampSettings.opacity}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    setStampSettings((prev) => ({ ...prev, opacity: v }));
+                    setBrushOpacity(v);
+                  }}
+                />
+                <output>{stampSettings.opacity}%</output>
+              </label>
+
+              <label className="ex-stamp-slider-field">
+                <span>Angle</span>
+                <input
+                  id="board-stamp-angle-slider"
+                  type="range"
+                  min={-180}
+                  max={180}
+                  value={stampSettings.angle}
+                  onChange={(e) =>
+                    setStampSettings((prev) => ({ ...prev, angle: Number(e.target.value) }))
+                  }
+                />
+                <output>{stampSettings.angle}°</output>
+              </label>
+
+              <label className="ex-stamp-slider-field">
+                <span>Scatter</span>
+                <input
+                  id="board-stamp-scatter-slider"
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={stampSettings.scatter}
+                  onChange={(e) =>
+                    setStampSettings((prev) => ({ ...prev, scatter: Number(e.target.value) }))
+                  }
+                />
+                <output>{stampSettings.scatter}%</output>
+              </label>
+
+              <label className="ex-stamp-slider-field">
+                <span>Jitter</span>
+                <input
+                  id="board-stamp-jitter-slider"
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={stampSettings.rotationJitter}
+                  onChange={(e) =>
+                    setStampSettings((prev) => ({
+                      ...prev,
+                      rotationJitter: Number(e.target.value),
+                    }))
+                  }
+                />
+                <output>{stampSettings.rotationJitter}%</output>
+              </label>
+            </div>
+          )}
+        </>
       )}
 
       {/* ====================================================================
@@ -3025,20 +3408,51 @@ export default function BoardPage() {
         </div>
 
         {!isReadOnlyView && (
-          <button
-            id="board-library-toggle-btn"
-            type="button"
-            className={`ex-library-toggle-btn ${libraryOpen ? 'active' : ''}`}
-            onClick={() => {
-              setLibraryOpen((v) => !v);
-              closeAllMenus();
-            }}
-            aria-expanded={libraryOpen}
-            title="Toggle shape & diagram library"
-          >
-            <BookOpen size={15} />
-            <span>Library</span>
-          </button>
+          <>
+            <button
+              id="board-quick-blocks-toggle-btn"
+              type="button"
+              className={`ex-library-toggle-btn ${
+                libraryOpen && libraryDrawerMode === 'blocks' ? 'active' : ''
+              }`}
+              onClick={() => {
+                closeAllMenus();
+                if (libraryOpen && libraryDrawerMode === 'blocks') {
+                  setLibraryOpen(false);
+                } else {
+                  setLibraryDrawerMode('blocks');
+                  setLibraryOpen(true);
+                }
+              }}
+              aria-expanded={libraryOpen && libraryDrawerMode === 'blocks'}
+              title="Open Quick Blocks (reusable shapes, diagrams & saved blocks)"
+            >
+              <Shapes size={15} />
+              <span>Quick Blocks</span>
+            </button>
+
+            <button
+              id="board-library-toggle-btn"
+              type="button"
+              className={`ex-library-toggle-btn ${
+                libraryOpen && libraryDrawerMode !== 'blocks' ? 'active' : ''
+              }`}
+              onClick={() => {
+                closeAllMenus();
+                if (libraryOpen && libraryDrawerMode !== 'blocks') {
+                  setLibraryOpen(false);
+                } else {
+                  setLibraryDrawerMode('catalog');
+                  setLibraryOpen(true);
+                }
+              }}
+              aria-expanded={libraryOpen && libraryDrawerMode !== 'blocks'}
+              title="Toggle shape & diagram library (92 packs)"
+            >
+              <BookOpen size={15} />
+              <span>Library</span>
+            </button>
+          </>
         )}
       </div>
 
@@ -3057,14 +3471,27 @@ export default function BoardPage() {
         <BoardSideSliders
           brushSize={brushSize}
           brushOpacity={brushOpacity}
-          brushColor={brushColor}
+          brushColor={activeStamp ? stampSettings.color : brushColor}
           eyedropperActive={paintToolMode === 'eyedropper'}
           canUndo={paintCanUndo || elementCount > 0}
           canRedo={paintCanRedo || elementCount > 0}
-          onChangeSize={setBrushSize}
-          onChangeOpacity={setBrushOpacity}
+          onChangeSize={(nextSize) => {
+            setBrushSize(nextSize);
+            if (activeStamp) {
+              setStampSettings((prev) => ({ ...prev, size: nextSize }));
+            }
+          }}
+          onChangeOpacity={(nextOp) => {
+            setBrushOpacity(nextOp);
+            if (activeStamp) {
+              setStampSettings((prev) => ({ ...prev, opacity: nextOp }));
+            }
+          }}
           onChangeColor={(hex) => {
             setBrushColor(hex);
+            if (activeStamp) {
+              setStampSettings((prev) => ({ ...prev, color: hex }));
+            }
             if (paintToolMode === 'eyedropper') {
               setPaintToolMode(lastNonEyedropperTool);
             }
@@ -3091,13 +3518,15 @@ export default function BoardPage() {
         />
       ))}
 
-      {/* Procreate-Style Brush Library Popover */}
+      {/* Procreate-Style Brush & Creative Stamp Library Popover */}
       <BrushLibraryPopover
         open={brushLibraryOpen}
         activeTool={paintToolMode}
         brushes={allBrushes}
         selectedBrushId={selectedBrushId}
+        selectedStampId={activeStampId}
         onSelectBrush={handleSelectBrushPreset}
+        onSelectCreativeStamp={handleSelectCreativeStamp}
         onCreateCustomBrush={handleCreateCustomBrush}
         onDeleteCustomBrush={handleDeleteCustomBrush}
         onClose={() => setBrushLibraryOpen(false)}
@@ -3141,6 +3570,8 @@ export default function BoardPage() {
           ==================================================================== */}
       <BoardLibraryDrawer
         open={libraryOpen}
+        mode={libraryDrawerMode}
+        onModeChange={setLibraryDrawerMode}
         builtinBlocks={builtinBlocks}
         customBlocks={customBlocks}
         selectedCount={selectedIds.length}
@@ -3149,6 +3580,8 @@ export default function BoardPage() {
         activePracticeId={practiceRef?.practiceId ?? null}
         insertingPracticeId={insertingPracticeId}
         onAddExcalidrawPack={handleAddExcalidrawPack}
+        onRemoveExcalidrawPack={handleRemoveExcalidrawPack}
+        onInsertLibraryItem={handleInsertLibraryItem}
         onInsertPracticeSheet={handleInsertPracticeSheet}
         onInsertBlock={handleInsertLibraryBlock}
         onSaveSelectionToLibrary={handleSaveSelectionToLibrary}

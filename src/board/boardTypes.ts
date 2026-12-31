@@ -29,6 +29,7 @@ export interface BoardStyleState {
   roundness: BoardRoundness;
   opacity: number;
   fontFamily: number;
+  fontFamilyName?: string;
   fontSize: number;
 }
 
@@ -42,6 +43,7 @@ export const DEFAULT_STYLE_STATE: BoardStyleState = {
   roundness: 'round',
   opacity: 100,
   fontFamily: 5, // Excalifont (hand-drawn)
+  fontFamilyName: 'Excalifont',
   fontSize: 20,
 };
 

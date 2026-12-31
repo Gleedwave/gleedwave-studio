@@ -1,3 +1,4 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownToLine,
   ArrowDown,
@@ -7,6 +8,12 @@ import {
   Trash2,
   Group,
   Ungroup,
+  ChevronDown,
+  Search,
+  Check,
+  X,
+  Clock,
+  Loader2,
 } from 'lucide-react';
 import {
   BACKGROUND_SWATCHES,
@@ -17,6 +24,21 @@ import {
   type BoardStyleState,
   type BoardToolId,
 } from './boardTypes';
+import {
+  BOARD_QUICK_FONT_PILLS,
+  WEDDING_CALLIGRAPHY_FONTS,
+  getBoardFontPreviewStack,
+  loadBoardGoogleFont,
+  registerBoardGoogleFont,
+  resolveBoardFontFamilyName,
+} from './boardFonts';
+import {
+  fetchFontsIndex,
+  getCachedFontsIndex,
+  type CuratedFontEntry,
+  type GoogleFontCategory,
+} from '../utils/fontLibrary';
+import { getRecentFonts } from '../lib/googleFonts';
 
 interface BoardPropertiesPanelProps {
   visible: boolean;
@@ -34,11 +56,19 @@ interface BoardPropertiesPanelProps {
   onUngroup: () => void;
 }
 
-const FONT_FAMILIES = [
-  { id: 5, label: 'Hand', sample: 'Aa', title: 'Hand-drawn (Excalifont)' },
-  { id: 6, label: 'Sans', sample: 'Aa', title: 'Clean Sans (Nunito)' },
-  { id: 8, label: 'Mono', sample: 'Aa', title: 'Monospace (Comic Shanns / Code)' },
+type FontFilterCategory = 'all' | 'wedding' | GoogleFontCategory;
+
+const FONT_FILTER_TABS: { id: FontFilterCategory; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'wedding', label: 'Calligraphy / Wedding' },
+  { id: 'handwriting', label: 'Handwriting' },
+  { id: 'serif', label: 'Serif' },
+  { id: 'sans-serif', label: 'Sans-Serif' },
+  { id: 'display', label: 'Display' },
+  { id: 'monospace', label: 'Mono' },
 ];
+
+const FONT_PAGE_SIZE = 48;
 
 const FONT_SIZES = [
   { value: 16, label: 'S' },
@@ -62,6 +92,100 @@ export function BoardPropertiesPanel({
   onGroup,
   onUngroup,
 }: BoardPropertiesPanelProps) {
+  const [fontDropdownOpen, setFontDropdownOpen] = useState(false);
+  const [fontCatalog, setFontCatalog] = useState<CuratedFontEntry[]>(() =>
+    getCachedFontsIndex(),
+  );
+  const [fontCatalogLoading, setFontCatalogLoading] = useState(false);
+  const [fontSearch, setFontSearch] = useState('');
+  const [fontFilter, setFontFilter] = useState<FontFilterCategory>('all');
+  const [fontVisibleCount, setFontVisibleCount] = useState(FONT_PAGE_SIZE);
+  const [loadingFontFamily, setLoadingFontFamily] = useState<string | null>(null);
+  const [recentFonts, setRecentFonts] = useState<string[]>(() => getRecentFonts());
+  const fontPickerRef = useRef<HTMLDivElement | null>(null);
+  const fontSearchInputRef = useRef<HTMLInputElement | null>(null);
+
+  const activeFontName =
+    styleState.fontFamilyName || resolveBoardFontFamilyName(styleState.fontFamily);
+
+  useEffect(() => {
+    if (!fontDropdownOpen) return;
+    let active = true;
+    setRecentFonts(getRecentFonts());
+    if (fontCatalog.length < 100) {
+      setFontCatalogLoading(true);
+      void fetchFontsIndex().then((list) => {
+        if (!active) return;
+        setFontCatalog(list);
+        setFontCatalogLoading(false);
+      });
+    }
+    const t = window.setTimeout(() => fontSearchInputRef.current?.focus(), 20);
+    return () => {
+      active = false;
+      window.clearTimeout(t);
+    };
+  }, [fontDropdownOpen, fontCatalog.length]);
+
+  useEffect(() => {
+    if (!fontDropdownOpen) return;
+    const onOutside = (e: PointerEvent) => {
+      if (fontPickerRef.current && !fontPickerRef.current.contains(e.target as Node)) {
+        setFontDropdownOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFontDropdownOpen(false);
+    };
+    window.addEventListener('pointerdown', onOutside);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onOutside);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [fontDropdownOpen]);
+
+  const filteredFonts = useMemo(() => {
+    const q = fontSearch.trim().toLowerCase();
+    return fontCatalog.filter((entry) => {
+      if (fontFilter === 'wedding') {
+        const lower = entry.family.toLowerCase();
+        if (
+          !WEDDING_CALLIGRAPHY_FONTS.has(lower) &&
+          !(entry.category === 'handwriting' && /script|brush|vibes|cursive|callig/i.test(entry.family))
+        ) {
+          return false;
+        }
+      } else if (fontFilter !== 'all' && entry.category !== fontFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        entry.family.toLowerCase().includes(q) ||
+        entry.category.toLowerCase().includes(q)
+      );
+    });
+  }, [fontCatalog, fontFilter, fontSearch]);
+
+  const visibleFonts = useMemo(
+    () => filteredFonts.slice(0, fontVisibleCount),
+    [filteredFonts, fontVisibleCount],
+  );
+
+  const applyGoogleFontFamily = async (family: string) => {
+    const fontFamilyId = registerBoardGoogleFont(family);
+    onUpdateStyle({ fontFamily: fontFamilyId, fontFamilyName: family });
+    setLoadingFontFamily(family);
+    try {
+      await loadBoardGoogleFont(family);
+      // Re-apply after font face finishes loading so Excalidraw re-renders text metrics immediately
+      onUpdateStyle({ fontFamily: fontFamilyId, fontFamilyName: family });
+      setRecentFonts(getRecentFonts());
+    } finally {
+      setLoadingFontFamily((cur) => (cur === family ? null : cur));
+    }
+  };
+
   if (!visible) return null;
 
   const showFill =
@@ -361,21 +485,211 @@ export function BoardPropertiesPanel({
       {/* Typography (Text tool or text selected) */}
       {showTextControls && (
         <>
-          <div className="ex-prop-section">
+          <div className="ex-prop-section" ref={fontPickerRef}>
             <div className="ex-prop-label">Font family</div>
-            <div className="ex-toggle-row">
-              {FONT_FAMILIES.map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  className={`ex-opt-btn text-opt ${styleState.fontFamily === f.id ? 'active' : ''}`}
-                  onClick={() => onUpdateStyle({ fontFamily: f.id })}
-                  title={f.title}
-                  aria-pressed={styleState.fontFamily === f.id}
+            {/* Quick 1-click style pills: Hand, Sans, Serif, Script, Mono */}
+            <div className="ex-font-quick-pills" role="group" aria-label="Quick font styles">
+              {BOARD_QUICK_FONT_PILLS.map((pill) => {
+                const isActive =
+                  activeFontName.toLowerCase() === pill.family.toLowerCase() ||
+                  (pill.builtinId !== undefined && styleState.fontFamily === pill.builtinId);
+                return (
+                  <button
+                    key={pill.id}
+                    id={`board-font-pill-${pill.id}`}
+                    type="button"
+                    className={`ex-opt-btn text-opt ex-font-pill-btn ${isActive ? 'active' : ''}`}
+                    onClick={() => void applyGoogleFontFamily(pill.family)}
+                    title={pill.title}
+                    aria-pressed={isActive}
+                  >
+                    {pill.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Searchable Google Fonts Dropdown Trigger */}
+            <div className="ex-font-dropdown-anchor">
+              <button
+                id="board-font-picker-trigger"
+                type="button"
+                className={`ex-font-dropdown-trigger ${fontDropdownOpen ? 'open' : ''}`}
+                aria-haspopup="listbox"
+                aria-expanded={fontDropdownOpen}
+                aria-label="Choose Google Font"
+                onClick={() => {
+                  setFontDropdownOpen((v) => !v);
+                  setFontVisibleCount(FONT_PAGE_SIZE);
+                }}
+              >
+                <span
+                  className="ex-font-trigger-name"
+                  style={{ fontFamily: getBoardFontPreviewStack(activeFontName) }}
                 >
-                  {f.label}
-                </button>
-              ))}
+                  {activeFontName}
+                </span>
+                {loadingFontFamily ? (
+                  <Loader2 size={12} className="ex-spin" />
+                ) : (
+                  <ChevronDown size={13} />
+                )}
+              </button>
+
+              {fontDropdownOpen && (
+                <div
+                  id="board-font-picker-popover"
+                  className="ex-font-popover"
+                  role="dialog"
+                  aria-label="Google Fonts Picker"
+                >
+                  <div className="ex-font-search-row">
+                    <Search size={13} className="ex-font-search-ico" aria-hidden="true" />
+                    <input
+                      ref={fontSearchInputRef}
+                      id="board-font-picker-search"
+                      type="text"
+                      className="ex-font-search-input"
+                      value={fontSearch}
+                      onChange={(e) => {
+                        setFontSearch(e.target.value);
+                        setFontVisibleCount(FONT_PAGE_SIZE);
+                      }}
+                      placeholder="Search 1,900+ Google Fonts…"
+                      aria-label="Search Google Fonts"
+                    />
+                    {fontSearch && (
+                      <button
+                        type="button"
+                        className="ex-font-search-clear"
+                        onClick={() => {
+                          setFontSearch('');
+                          setFontVisibleCount(FONT_PAGE_SIZE);
+                          fontSearchInputRef.current?.focus();
+                        }}
+                        aria-label="Clear font search"
+                      >
+                        <X size={12} />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Category filter pills */}
+                  <div
+                    className="ex-font-cat-row"
+                    role="tablist"
+                    aria-label="Font categories"
+                  >
+                    {FONT_FILTER_TABS.map((tab) => (
+                      <button
+                        key={tab.id}
+                        id={`board-font-cat-${tab.id}`}
+                        type="button"
+                        role="tab"
+                        aria-selected={fontFilter === tab.id}
+                        className={`ex-font-cat-pill ${fontFilter === tab.id ? 'active' : ''}`}
+                        onClick={() => {
+                          setFontFilter(tab.id);
+                          setFontVisibleCount(FONT_PAGE_SIZE);
+                        }}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Recent fonts strip */}
+                  {!fontSearch.trim() && fontFilter === 'all' && recentFonts.length > 0 && (
+                    <div className="ex-font-recent-section">
+                      <div className="ex-font-recent-head">
+                        <Clock size={11} />
+                        <span>Recent</span>
+                      </div>
+                      <div className="ex-font-recent-chips">
+                        {recentFonts.slice(0, 6).map((fam) => (
+                          <button
+                            key={fam}
+                            type="button"
+                            className={`ex-font-recent-chip ${
+                              activeFontName.toLowerCase() === fam.toLowerCase() ? 'active' : ''
+                            }`}
+                            style={{ fontFamily: getBoardFontPreviewStack(fam) }}
+                            onClick={() => {
+                              void applyGoogleFontFamily(fam);
+                              setFontDropdownOpen(false);
+                            }}
+                          >
+                            {fam}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="ex-font-meta-bar">
+                    <span>
+                      {fontCatalogLoading
+                        ? 'Loading fonts…'
+                        : `${filteredFonts.length.toLocaleString()} Google Fonts`}
+                    </span>
+                  </div>
+
+                  <div
+                    className="ex-font-list"
+                    role="listbox"
+                    aria-label="Google Fonts list"
+                    onScroll={(e) => {
+                      const el = e.currentTarget;
+                      if (el.scrollTop + el.clientHeight >= el.scrollHeight - 60) {
+                        setFontVisibleCount((prev) =>
+                          prev < filteredFonts.length
+                            ? Math.min(filteredFonts.length, prev + FONT_PAGE_SIZE)
+                            : prev,
+                        );
+                      }
+                    }}
+                  >
+                    {visibleFonts.length === 0 ? (
+                      <div className="ex-font-empty">No fonts match &ldquo;{fontSearch}&rdquo;.</div>
+                    ) : (
+                      visibleFonts.map((entry) => {
+                        const isSelected =
+                          entry.family.toLowerCase() === activeFontName.toLowerCase();
+                        return (
+                          <button
+                            key={entry.id}
+                            type="button"
+                            role="option"
+                            aria-selected={isSelected}
+                            data-font-family={entry.family}
+                            className={`ex-font-option ${isSelected ? 'selected' : ''}`}
+                            onClick={() => {
+                              void applyGoogleFontFamily(entry.family);
+                              setFontDropdownOpen(false);
+                            }}
+                          >
+                            <span
+                              className="ex-font-option-name"
+                              style={{
+                                fontFamily: getBoardFontPreviewStack(
+                                  entry.family,
+                                  entry.category,
+                                ),
+                              }}
+                            >
+                              {entry.family}
+                            </span>
+                            <span className="ex-font-option-cat">
+                              {entry.category}
+                              {isSelected && <Check size={12} />}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 

@@ -745,3 +745,84 @@
   opacity: 0.35;
   cursor: not-allowed;
 }
+
+/* ============================================================================
+   Creative Stamp & Scatter Library Tabs, Cards & Live Ghost Preview
+   ============================================================================ */
+.procreate-lib-tab-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 6px 10px;
+  background: #141418;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+}
+
+.procreate-lib-tab-btn {
+  height: 29px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.04);
+  color: #a1a1aa;
+  font-size: 0.72rem;
+  font-weight: 650;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: background 110ms ease, color 110ms ease, border-color 110ms ease;
+}
+
+.procreate-lib-tab-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: #f4f4f6;
+}
+
+.procreate-lib-tab-btn.active {
+  background: #2563eb;
+  border-color: #3b82f6;
+  color: #ffffff;
+}
+
+.procreate-stamp-card {
+  padding-bottom: 8px;
+}
+
+.procreate-stamp-mode-tag {
+  font-size: 0.6rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(59, 130, 246, 0.2);
+  color: #93c5fd;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.procreate-stamp-preview-strip {
+  min-height: 54px;
+  background: radial-gradient(circle at center, rgba(255, 255, 255, 0.06), rgba(0, 0, 0, 0.36));
+}
+
+.procreate-stamp-desc {
+  margin: 5px 0 0;
+  font-size: 0.66rem;
+  color: #a1a1aa;
+  line-height: 1.3;
+}
+
+.procreate-stamp-ghost {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 13;
+  pointer-events: none;
+  will-change: transform;
+  transform-origin: center center;
+  filter: drop-shadow(0 0 2px rgba(255, 255, 255, 0.65));
+}

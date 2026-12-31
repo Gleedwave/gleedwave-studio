@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   Plus,
@@ -23,22 +23,50 @@ import {
   Coffee,
   Smartphone,
   PenTool,
+  ChevronDown,
+  ChevronRight,
+  Pin,
+  GripVertical,
 } from 'lucide-react';
 import type { BoardLibraryBlock } from './boardTypes';
 import {
   EXCALIDRAW_LIBRARY_CATEGORIES,
   fetchExcalidrawLibraryCatalog,
+  fetchExcalidrawLibraryPack,
   formatPackSize,
+  getCachedExcalidrawPack,
   type ExcalidrawLibraryPackMeta,
+  type NormalizedExcalidrawLibraryItem,
 } from './excalidrawLibraryClient';
 import {
   PRACTICE_CATEGORIES,
   fetchPracticeCatalog,
   type PracticeSheetMeta,
 } from './boardPracticeClient';
+import { ExcalidrawElementsThumbnail } from './boardThumbnails';
+
+export type BoardLibraryDrawerMode = 'catalog' | 'practice' | 'blocks';
+
+export type BoardDragPayload =
+  | { kind: 'block'; block: BoardLibraryBlock }
+  | { kind: 'library-item'; packName: string; item: NormalizedExcalidrawLibraryItem };
+
+export const BOARD_DRAG_MIME = 'application/x-gleedwave-board-item';
+
+let activeBoardDragPayload: BoardDragPayload | null = null;
+
+export function setBoardDragPayload(payload: BoardDragPayload | null): void {
+  activeBoardDragPayload = payload;
+}
+
+export function getBoardDragPayload(): BoardDragPayload | null {
+  return activeBoardDragPayload;
+}
 
 interface BoardLibraryDrawerProps {
   open: boolean;
+  mode: BoardLibraryDrawerMode;
+  onModeChange: (mode: BoardLibraryDrawerMode) => void;
   builtinBlocks: BoardLibraryBlock[];
   customBlocks: BoardLibraryBlock[];
   selectedCount: number;
@@ -46,9 +74,20 @@ interface BoardLibraryDrawerProps {
   addingPackId: string | null;
   activePracticeId: string | null;
   insertingPracticeId: string | null;
-  onAddExcalidrawPack: (pack: ExcalidrawLibraryPackMeta) => Promise<void>;
+  onAddExcalidrawPack: (
+    pack: ExcalidrawLibraryPackMeta,
+  ) => Promise<NormalizedExcalidrawLibraryItem[]>;
+  onRemoveExcalidrawPack: (packId: string, packName: string) => void;
+  onInsertLibraryItem: (
+    item: NormalizedExcalidrawLibraryItem,
+    packName: string,
+    dropScenePoint?: { x: number; y: number },
+  ) => void;
   onInsertPracticeSheet: (sheet: PracticeSheetMeta) => Promise<void>;
-  onInsertBlock: (block: BoardLibraryBlock) => void;
+  onInsertBlock: (
+    block: BoardLibraryBlock,
+    dropScenePoint?: { x: number; y: number },
+  ) => void;
   onSaveSelectionToLibrary: (name: string) => void;
   onDeleteCustomBlock: (id: string) => void;
   onClose: () => void;
@@ -56,6 +95,8 @@ interface BoardLibraryDrawerProps {
 
 export function BoardLibraryDrawer({
   open,
+  mode,
+  onModeChange,
   builtinBlocks,
   customBlocks,
   selectedCount,
@@ -64,19 +105,28 @@ export function BoardLibraryDrawer({
   activePracticeId,
   insertingPracticeId,
   onAddExcalidrawPack,
+  onRemoveExcalidrawPack,
+  onInsertLibraryItem,
   onInsertPracticeSheet,
   onInsertBlock,
   onSaveSelectionToLibrary,
   onDeleteCustomBlock,
   onClose,
 }: BoardLibraryDrawerProps) {
-  const [drawerMode, setDrawerMode] = useState<'catalog' | 'practice' | 'blocks'>('catalog');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [catalogPacks, setCatalogPacks] = useState<ExcalidrawLibraryPackMeta[]>([]);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [packErrors, setPackErrors] = useState<Record<string, string>>({});
+  const [failedPreviewIds, setFailedPreviewIds] = useState<Set<string>>(() => new Set());
+
+  // Expanded installed packs & their loaded Excalidraw library items
+  const [expandedPackIds, setExpandedPackIds] = useState<Set<string>>(() => new Set());
+  const [loadedPackItems, setLoadedPackItems] = useState<
+    Record<string, NormalizedExcalidrawLibraryItem[]>
+  >({});
+  const [loadingPackItemsId, setLoadingPackItemsId] = useState<string | null>(null);
 
   // Practice / Trace tab state
   const [practiceSheets, setPracticeSheets] = useState<PracticeSheetMeta[]>([]);
@@ -118,7 +168,7 @@ export function BoardLibraryDrawer({
 
   // Lazy-load Practice sheets catalog when the Practice tab is opened
   useEffect(() => {
-    if (!open || drawerMode !== 'practice' || practiceSheets.length > 0) return;
+    if (!open || mode !== 'practice' || practiceSheets.length > 0) return;
     let cancelled = false;
     setPracticeLoading(true);
     setPracticeError(null);
@@ -139,9 +189,14 @@ export function BoardLibraryDrawer({
     return () => {
       cancelled = true;
     };
-  }, [open, drawerMode, practiceSheets.length]);
+  }, [open, mode, practiceSheets.length]);
 
-  // Build ordered category list: All + 6 target categories + any existing extra categories (e.g. Misc)
+  const installedPacks = useMemo(
+    () => catalogPacks.filter((pack) => addedPackIds.has(pack.id)),
+    [catalogPacks, addedPackIds],
+  );
+
+  // Build ordered category list: All + Installed + 6 target categories + any extra categories
   const categoryPills = useMemo(() => {
     const counts = new Map<string, number>();
     for (const cat of EXCALIDRAW_LIBRARY_CATEGORIES) {
@@ -159,6 +214,7 @@ export function BoardLibraryDrawer({
 
     const pills: Array<{ id: string; label: string; count: number }> = [
       { id: 'All', label: 'All', count: catalogPacks.length },
+      { id: 'Installed', label: 'Installed', count: installedPacks.length },
       ...EXCALIDRAW_LIBRARY_CATEGORIES.map((cat) => ({
         id: cat,
         label: cat,
@@ -171,9 +227,9 @@ export function BoardLibraryDrawer({
       })),
     ];
     return pills;
-  }, [catalogPacks]);
+  }, [catalogPacks, installedPacks.length]);
 
-  // Practice category pills: All (20), Basics (5), Faces & Poses (5), Objects (5), UI Frames (5)
+  // Practice category pills
   const practiceCategoryPills = useMemo(() => {
     const counts = new Map<string, number>();
     for (const cat of PRACTICE_CATEGORIES) {
@@ -196,7 +252,9 @@ export function BoardLibraryDrawer({
   const filteredPacks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return catalogPacks.filter((pack) => {
-      if (selectedCategory !== 'All' && pack.category !== selectedCategory) {
+      if (selectedCategory === 'Installed') {
+        if (!addedPackIds.has(pack.id)) return false;
+      } else if (selectedCategory !== 'All' && pack.category !== selectedCategory) {
         return false;
       }
       if (!q) return true;
@@ -211,7 +269,13 @@ export function BoardLibraryDrawer({
         .toLowerCase();
       return hay.includes(q);
     });
-  }, [catalogPacks, selectedCategory, searchQuery]);
+  }, [catalogPacks, selectedCategory, searchQuery, addedPackIds]);
+
+  // Pinned installed packs shown at the top of "All" view (when no search query)
+  const pinnedInstalledPacks = useMemo(() => {
+    if (selectedCategory !== 'All' || searchQuery.trim().length > 0) return [];
+    return installedPacks;
+  }, [installedPacks, searchQuery, selectedCategory]);
 
   // Instant search across practice sheet title and category
   const filteredPracticeSheets = useMemo(() => {
@@ -225,6 +289,54 @@ export function BoardLibraryDrawer({
     });
   }, [practiceSheets, practiceCategory, practiceQuery]);
 
+  const ensurePackItemsLoaded = useCallback(
+    async (pack: ExcalidrawLibraryPackMeta) => {
+      const existing = loadedPackItems[pack.id] ?? getCachedExcalidrawPack(pack.id);
+      if (existing && existing.length > 0) {
+        if (!loadedPackItems[pack.id]) {
+          setLoadedPackItems((prev) => ({ ...prev, [pack.id]: existing }));
+        }
+        return existing;
+      }
+      setLoadingPackItemsId(pack.id);
+      try {
+        const items = await fetchExcalidrawLibraryPack(pack);
+        setLoadedPackItems((prev) => ({ ...prev, [pack.id]: items }));
+        return items;
+      } catch (err: unknown) {
+        setPackErrors((prev) => ({
+          ...prev,
+          [pack.id]: err instanceof Error ? err.message : 'Failed to load pack items.',
+        }));
+        return [];
+      } finally {
+        setLoadingPackItemsId((cur) => (cur === pack.id ? null : cur));
+      }
+    },
+    [loadedPackItems],
+  );
+
+  const toggleExpandPack = useCallback(
+    async (pack: ExcalidrawLibraryPackMeta) => {
+      const isExpanded = expandedPackIds.has(pack.id);
+      if (isExpanded) {
+        setExpandedPackIds((prev) => {
+          const next = new Set(prev);
+          next.delete(pack.id);
+          return next;
+        });
+        return;
+      }
+      setExpandedPackIds((prev) => {
+        const next = new Set(prev);
+        next.add(pack.id);
+        return next;
+      });
+      await ensurePackItemsLoaded(pack);
+    },
+    [ensurePackItemsLoaded, expandedPackIds],
+  );
+
   if (!open) return null;
 
   const allBlocks = [...customBlocks, ...builtinBlocks];
@@ -232,7 +344,11 @@ export function BoardLibraryDrawer({
     blockTab === 'all' ? allBlocks : allBlocks.filter((b) => b.category === blockTab);
 
   const handleAddClick = async (pack: ExcalidrawLibraryPackMeta) => {
-    if (addedPackIds.has(pack.id) || addingPackId === pack.id) return;
+    if (addingPackId === pack.id) return;
+    if (addedPackIds.has(pack.id)) {
+      await toggleExpandPack(pack);
+      return;
+    }
     setPackErrors((prev) => {
       if (!prev[pack.id]) return prev;
       const next = { ...prev };
@@ -240,7 +356,13 @@ export function BoardLibraryDrawer({
       return next;
     });
     try {
-      await onAddExcalidrawPack(pack);
+      const items = await onAddExcalidrawPack(pack);
+      setLoadedPackItems((prev) => ({ ...prev, [pack.id]: items }));
+      setExpandedPackIds((prev) => {
+        const next = new Set(prev);
+        next.add(pack.id);
+        return next;
+      });
     } catch (err: unknown) {
       setPackErrors((prev) => ({
         ...prev,
@@ -267,16 +389,203 @@ export function BoardLibraryDrawer({
     }
   };
 
+  const renderPackItemsGrid = (pack: ExcalidrawLibraryPackMeta) => {
+    const items = loadedPackItems[pack.id] ?? getCachedExcalidrawPack(pack.id) ?? [];
+    const isLoadingItems = loadingPackItemsId === pack.id && items.length === 0;
+
+    return (
+      <div className="ex-pack-items-drawer" data-pack-items-for={pack.id}>
+        <div className="ex-pack-items-hint">
+          <span>Click any item to place at center, or drag onto canvas</span>
+          <span className="ex-pack-items-count">{items.length} items</span>
+        </div>
+        {isLoadingItems ? (
+          <div className="ex-pack-items-loading">
+            <Loader2 size={15} className="ex-spin" />
+            <span>Loading items…</span>
+          </div>
+        ) : items.length === 0 ? (
+          <div className="ex-pack-items-loading">No items found in this pack.</div>
+        ) : (
+          <div className="ex-pack-items-grid">
+            {items.map((item, idx) => {
+              const label = item.name || `${pack.name} #${idx + 1}`;
+              return (
+                <button
+                  key={`${pack.id}-${item.id}-${idx}`}
+                  type="button"
+                  draggable
+                  className="ex-pack-item-tile"
+                  data-pack-item-id={item.id}
+                  title={`Click or drag "${label}" onto canvas`}
+                  onClick={() => onInsertLibraryItem(item, pack.name)}
+                  onDragStart={(e) => {
+                    const payload: BoardDragPayload = {
+                      kind: 'library-item',
+                      packName: pack.name,
+                      item,
+                    };
+                    setBoardDragPayload(payload);
+                    e.dataTransfer.effectAllowed = 'copy';
+                    e.dataTransfer.setData('text/plain', label);
+                    try {
+                      e.dataTransfer.setData(BOARD_DRAG_MIME, '1');
+                    } catch {
+                      // Ignore custom MIME restriction
+                    }
+                  }}
+                  onDragEnd={() => {
+                    window.setTimeout(() => setBoardDragPayload(null), 80);
+                  }}
+                >
+                  <div className="ex-pack-item-thumb">
+                    <ExcalidrawElementsThumbnail elements={item.elements} />
+                  </div>
+                  <span className="ex-pack-item-label">{item.name || `#${idx + 1}`}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderPackCard = (pack: ExcalidrawLibraryPackMeta, pinned = false) => {
+    const isAdded = addedPackIds.has(pack.id);
+    const isAdding = addingPackId === pack.id;
+    const isExpanded = expandedPackIds.has(pack.id);
+    const errText = packErrors[pack.id];
+    const showPreviewImg = Boolean(pack.preview) && !failedPreviewIds.has(pack.id);
+
+    return (
+      <article
+        key={pinned ? `pinned-${pack.id}` : pack.id}
+        className={`ex-pack-card ${isAdded ? 'is-added' : ''} ${isExpanded ? 'is-expanded' : ''}`}
+        data-pack-id={pack.id}
+        data-pack-category={pack.category}
+        data-pack-pinned={pinned ? 'true' : undefined}
+      >
+        {!pinned && (
+          <div className="ex-pack-preview-wrap">
+            {showPreviewImg ? (
+              <img
+                src={pack.preview!}
+                alt={`${pack.name} preview`}
+                className="ex-pack-preview-img"
+                loading="lazy"
+                crossOrigin="anonymous"
+                onError={() => {
+                  setFailedPreviewIds((prev) => {
+                    if (prev.has(pack.id)) return prev;
+                    const next = new Set(prev);
+                    next.add(pack.id);
+                    return next;
+                  });
+                }}
+              />
+            ) : (
+              <div className="ex-pack-preview-fallback" aria-hidden="true">
+                <Shapes size={22} />
+                <span>{pack.itemCount} vector items</span>
+              </div>
+            )}
+          </div>
+        )}
+        <div className="ex-pack-body">
+          <div className="ex-pack-head-row">
+            <strong className="ex-pack-name">{pack.name}</strong>
+            <span className="ex-pack-cat-badge">{pack.category}</span>
+          </div>
+          {!pinned && pack.description && (
+            <p className="ex-pack-desc">{pack.description}</p>
+          )}
+          <div className="ex-pack-meta">
+            <span>by {pack.author}</span>
+            <span>·</span>
+            <span>{pack.itemCount} items</span>
+            <span>·</span>
+            <span>{formatPackSize(pack.fileBytes)}</span>
+            {!pinned && (
+              <>
+                <span>·</span>
+                <span>{pack.license}</span>
+              </>
+            )}
+          </div>
+          {errText && (
+            <div className="ex-pack-error" role="alert">
+              {errText}
+            </div>
+          )}
+          <div className="ex-pack-actions">
+            {isAdded ? (
+              <>
+                <button
+                  type="button"
+                  className="ex-pack-expand-btn"
+                  data-pack-status="added"
+                  aria-expanded={isExpanded}
+                  onClick={() => void toggleExpandPack(pack)}
+                >
+                  {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                  <Check size={12} />
+                  <span>{isExpanded ? 'Hide Items' : `Browse ${pack.itemCount} Items`}</span>
+                </button>
+                <button
+                  type="button"
+                  className="ex-pack-remove-btn"
+                  title={`Remove ${pack.name} from Installed`}
+                  aria-label={`Remove ${pack.name}`}
+                  onClick={() => {
+                    onRemoveExcalidrawPack(pack.id, pack.name);
+                    setExpandedPackIds((prev) => {
+                      const next = new Set(prev);
+                      next.delete(pack.id);
+                      return next;
+                    });
+                  }}
+                >
+                  <Trash2 size={12} />
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="ex-pack-add-btn"
+                disabled={isAdding || Boolean(addingPackId)}
+                onClick={() => void handleAddClick(pack)}
+              >
+                {isAdding ? (
+                  <>
+                    <Loader2 size={13} className="ex-spin" />
+                    <span>Adding…</span>
+                  </>
+                ) : (
+                  <>
+                    <Plus size={13} />
+                    <span>Add to Board</span>
+                  </>
+                )}
+              </button>
+            )}
+          </div>
+        </div>
+        {isAdded && isExpanded && renderPackItemsGrid(pack)}
+      </article>
+    );
+  };
+
   const headerTitle =
-    drawerMode === 'practice'
+    mode === 'practice'
       ? 'Practice & Trace'
-      : drawerMode === 'blocks'
+      : mode === 'blocks'
         ? 'Quick Blocks'
         : 'Libraries';
   const headerCount =
-    drawerMode === 'practice'
+    mode === 'practice'
       ? practiceSheets.length
-      : drawerMode === 'blocks'
+      : mode === 'blocks'
         ? allBlocks.length
         : catalogPacks.length;
 
@@ -284,7 +593,7 @@ export function BoardLibraryDrawer({
     <aside
       id="board-library-drawer"
       className="ex-library-drawer"
-      aria-label="Board Libraries and Practice Browser"
+      aria-label="Board Libraries and Quick Blocks Browser"
       onPointerDown={(e) => e.stopPropagation()}
     >
       {/* Mobile bottom-sheet handle */}
@@ -295,7 +604,13 @@ export function BoardLibraryDrawer({
       {/* Header */}
       <div className="ex-library-head">
         <div className="ex-library-title">
-          {drawerMode === 'practice' ? <PenTool size={15} /> : <BookOpen size={15} />}
+          {mode === 'practice' ? (
+            <PenTool size={15} />
+          ) : mode === 'blocks' ? (
+            <Shapes size={15} />
+          ) : (
+            <BookOpen size={15} />
+          )}
           <span>{headerTitle}</span>
           {headerCount > 0 && (
             <span className="ex-library-count-chip">{headerCount}</span>
@@ -321,9 +636,9 @@ export function BoardLibraryDrawer({
             id="board-lib-mode-catalog"
             type="button"
             role="tab"
-            aria-selected={drawerMode === 'catalog'}
-            className={`ex-library-mode-btn ${drawerMode === 'catalog' ? 'active' : ''}`}
-            onClick={() => setDrawerMode('catalog')}
+            aria-selected={mode === 'catalog'}
+            className={`ex-library-mode-btn ${mode === 'catalog' ? 'active' : ''}`}
+            onClick={() => onModeChange('catalog')}
           >
             Libraries
           </button>
@@ -331,9 +646,9 @@ export function BoardLibraryDrawer({
             id="board-lib-mode-practice"
             type="button"
             role="tab"
-            aria-selected={drawerMode === 'practice'}
-            className={`ex-library-mode-btn ${drawerMode === 'practice' ? 'active' : ''}`}
-            onClick={() => setDrawerMode('practice')}
+            aria-selected={mode === 'practice'}
+            className={`ex-library-mode-btn ${mode === 'practice' ? 'active' : ''}`}
+            onClick={() => onModeChange('practice')}
           >
             Practice
           </button>
@@ -341,16 +656,16 @@ export function BoardLibraryDrawer({
             id="board-lib-mode-blocks"
             type="button"
             role="tab"
-            aria-selected={drawerMode === 'blocks'}
-            className={`ex-library-mode-btn ${drawerMode === 'blocks' ? 'active' : ''}`}
-            onClick={() => setDrawerMode('blocks')}
+            aria-selected={mode === 'blocks'}
+            className={`ex-library-mode-btn ${mode === 'blocks' ? 'active' : ''}`}
+            onClick={() => onModeChange('blocks')}
           >
             Quick Blocks
           </button>
         </div>
       </div>
 
-      {drawerMode === 'catalog' ? (
+      {mode === 'catalog' ? (
         <>
           {/* Instant Search Bar */}
           <div className="ex-library-search-wrap">
@@ -388,22 +703,25 @@ export function BoardLibraryDrawer({
               const Icon =
                 pill.id === 'All'
                   ? LayoutGrid
-                  : pill.id === 'Software Architecture'
-                    ? Network
-                    : pill.id === 'Architecture Components'
-                      ? Boxes
-                      : pill.id === 'Software Logos'
-                        ? Code2
-                        : pill.id === 'Forms'
-                          ? TextCursorInput
-                          : pill.id === 'Data Viz'
-                            ? BarChart3
-                            : pill.id === 'Cloud'
-                              ? Cloud
-                              : Layers;
+                  : pill.id === 'Installed'
+                    ? Pin
+                    : pill.id === 'Software Architecture'
+                      ? Network
+                      : pill.id === 'Architecture Components'
+                        ? Boxes
+                        : pill.id === 'Software Logos'
+                          ? Code2
+                          : pill.id === 'Forms'
+                            ? TextCursorInput
+                            : pill.id === 'Data Viz'
+                              ? BarChart3
+                              : pill.id === 'Cloud'
+                                ? Cloud
+                                : Layers;
               return (
                 <button
                   key={pill.id}
+                  id={`board-lib-cat-${pill.id.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
                   type="button"
                   role="tab"
                   aria-selected={active}
@@ -434,92 +752,41 @@ export function BoardLibraryDrawer({
             ) : filteredPacks.length === 0 ? (
               <div className="ex-library-empty">
                 <Layers size={18} />
-                <p>No library packs match your filter.</p>
+                <p>
+                  {selectedCategory === 'Installed'
+                    ? 'No packs added yet. Click "+ Add to Board" on any pack to install and browse its elements.'
+                    : 'No library packs match your filter.'}
+                </p>
               </div>
             ) : (
-              filteredPacks.map((pack) => {
-                const isAdded = addedPackIds.has(pack.id);
-                const isAdding = addingPackId === pack.id;
-                const errText = packErrors[pack.id];
-
-                return (
-                  <article
-                    key={pack.id}
-                    className={`ex-pack-card ${isAdded ? 'is-added' : ''}`}
-                    data-pack-id={pack.id}
-                    data-pack-category={pack.category}
+              <>
+                {/* Pinned Installed Packs section at top of All tab */}
+                {pinnedInstalledPacks.length > 0 && (
+                  <section
+                    id="board-installed-packs-pinned"
+                    className="ex-installed-pinned-section"
+                    aria-label="Installed library packs"
                   >
-                    {pack.preview && (
-                      <div className="ex-pack-preview-wrap">
-                        <img
-                          src={pack.preview}
-                          alt={`${pack.name} preview`}
-                          className="ex-pack-preview-img"
-                          loading="lazy"
-                          crossOrigin="anonymous"
-                        />
-                      </div>
-                    )}
-                    <div className="ex-pack-body">
-                      <div className="ex-pack-head-row">
-                        <strong className="ex-pack-name">{pack.name}</strong>
-                        <span className="ex-pack-cat-badge">{pack.category}</span>
-                      </div>
-                      {pack.description && (
-                        <p className="ex-pack-desc">{pack.description}</p>
-                      )}
-                      <div className="ex-pack-meta">
-                        <span>by {pack.author}</span>
-                        <span>·</span>
-                        <span>{pack.itemCount} items</span>
-                        <span>·</span>
-                        <span>{formatPackSize(pack.fileBytes)}</span>
-                        <span>·</span>
-                        <span>{pack.license}</span>
-                      </div>
-                      {errText && (
-                        <div className="ex-pack-error" role="alert">
-                          {errText}
-                        </div>
-                      )}
-                      <div className="ex-pack-actions">
-                        {isAdded ? (
-                          <span
-                            className="ex-pack-added-badge"
-                            data-pack-status="added"
-                          >
-                            <Check size={13} />
-                            <span>Added</span>
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            className="ex-pack-add-btn"
-                            disabled={isAdding || Boolean(addingPackId)}
-                            onClick={() => void handleAddClick(pack)}
-                          >
-                            {isAdding ? (
-                              <>
-                                <Loader2 size={13} className="ex-spin" />
-                                <span>Adding…</span>
-                              </>
-                            ) : (
-                              <>
-                                <Plus size={13} />
-                                <span>Add to Board</span>
-                              </>
-                            )}
-                          </button>
-                        )}
-                      </div>
+                    <div className="ex-installed-pinned-head">
+                      <Pin size={12} />
+                      <span>Added to Board ({pinnedInstalledPacks.length})</span>
                     </div>
-                  </article>
-                );
-              })
+                    <div className="ex-installed-pinned-list">
+                      {pinnedInstalledPacks.map((pack) => renderPackCard(pack, true))}
+                    </div>
+                  </section>
+                )}
+
+                {filteredPacks
+                  .filter((p) =>
+                    pinnedInstalledPacks.length > 0 ? !addedPackIds.has(p.id) : true,
+                  )
+                  .map((pack) => renderPackCard(pack, false))}
+              </>
             )}
           </div>
         </>
-      ) : drawerMode === 'practice' ? (
+      ) : mode === 'practice' ? (
         <>
           {/* Practice Search Bar */}
           <div className="ex-library-search-wrap">
@@ -702,13 +969,13 @@ export function BoardLibraryDrawer({
                 title={
                   selectedCount > 0
                     ? 'Save selected elements as a reusable library block'
-                    : 'Select one or more shapes on the canvas to save to Library'
+                    : 'Select one or more shapes on the canvas to save to Quick Blocks'
                 }
               >
                 <Plus size={14} />
                 <span>
                   {selectedCount > 0
-                    ? `Add selection (${selectedCount}) to Library`
+                    ? `Add selection (${selectedCount}) to Quick Blocks`
                     : 'Select shapes to save block'}
                 </span>
               </button>
@@ -738,8 +1005,8 @@ export function BoardLibraryDrawer({
             ))}
           </div>
 
-          {/* Quick Blocks Grid */}
-          <div className="ex-library-list">
+          {/* Quick Blocks Grid with Visual Shape Previews + Drag & Drop */}
+          <div className="ex-library-list ex-quick-blocks-list">
             {filteredBlocks.length === 0 ? (
               <div className="ex-library-empty">
                 <Bookmark size={20} />
@@ -753,9 +1020,11 @@ export function BoardLibraryDrawer({
                 <div
                   key={block.id}
                   id={`board-lib-item-${block.id}`}
-                  className="ex-library-card"
+                  className="ex-library-card ex-quick-block-card"
                   role="button"
                   tabIndex={0}
+                  draggable
+                  title={`Click to insert or drag "${block.name}" onto canvas`}
                   onClick={() => onInsertBlock(block)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
@@ -763,34 +1032,56 @@ export function BoardLibraryDrawer({
                       onInsertBlock(block);
                     }
                   }}
+                  onDragStart={(e) => {
+                    const payload: BoardDragPayload = { kind: 'block', block };
+                    setBoardDragPayload(payload);
+                    e.dataTransfer.effectAllowed = 'copy';
+                    e.dataTransfer.setData('text/plain', block.name);
+                    try {
+                      e.dataTransfer.setData(BOARD_DRAG_MIME, '1');
+                    } catch {
+                      // Ignore custom MIME restriction
+                    }
+                  }}
+                  onDragEnd={() => {
+                    window.setTimeout(() => setBoardDragPayload(null), 80);
+                  }}
                 >
-                  <div className="ex-library-card-top">
-                    <span className="ex-library-card-icon">
-                      {block.category === 'diagrams' ? (
-                        <Workflow size={14} />
-                      ) : block.category === 'custom' ? (
-                        <Bookmark size={14} />
-                      ) : (
-                        <Shapes size={14} />
-                      )}
-                    </span>
-                    <strong>{block.name}</strong>
-                    {block.category === 'custom' && (
-                      <button
-                        type="button"
-                        className="ex-library-del-btn"
-                        title={`Delete ${block.name}`}
-                        aria-label={`Delete ${block.name}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onDeleteCustomBlock(block.id);
-                        }}
-                      >
-                        <Trash2 size={12} />
-                      </button>
-                    )}
+                  <div className="ex-quick-block-preview" aria-hidden="true">
+                    <ExcalidrawElementsThumbnail elements={block.items} />
                   </div>
-                  <p className="ex-library-card-desc">{block.description}</p>
+                  <div className="ex-quick-block-info">
+                    <div className="ex-library-card-top">
+                      <span className="ex-library-card-icon">
+                        {block.category === 'diagrams' ? (
+                          <Workflow size={13} />
+                        ) : block.category === 'custom' ? (
+                          <Bookmark size={13} />
+                        ) : (
+                          <Shapes size={13} />
+                        )}
+                      </span>
+                      <strong>{block.name}</strong>
+                      <span className="ex-quick-block-drag-grip" aria-hidden="true">
+                        <GripVertical size={12} />
+                      </span>
+                      {block.category === 'custom' && (
+                        <button
+                          type="button"
+                          className="ex-library-del-btn"
+                          title={`Delete ${block.name}`}
+                          aria-label={`Delete ${block.name}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDeleteCustomBlock(block.id);
+                          }}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      )}
+                    </div>
+                    <p className="ex-library-card-desc">{block.description}</p>
+                  </div>
                 </div>
               ))
             )}

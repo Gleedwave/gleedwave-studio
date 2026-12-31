@@ -165,9 +165,25 @@ export function normalizeExcalidrawLibPayload(
   if (Array.isArray(obj.libraryItems)) {
     const items: NormalizedExcalidrawLibraryItem[] = [];
     obj.libraryItems.forEach((raw, idx) => {
+      // Some v2 packs store `libraryItems` as Element[][] directly
+      if (Array.isArray(raw)) {
+        const cleanEls = raw.filter((e): e is Record<string, unknown> => Boolean(e) && typeof e === 'object');
+        if (cleanEls.length === 0) return;
+        items.push({
+          id: `${packId}-item-${idx}`,
+          status: 'published',
+          created: now + idx,
+          elements: cleanEls,
+        });
+        return;
+      }
       if (!raw || typeof raw !== 'object') return;
       const item = raw as Record<string, unknown>;
       if (!Array.isArray(item.elements) || item.elements.length === 0) return;
+      const cleanEls = item.elements.filter(
+        (e): e is Record<string, unknown> => Boolean(e) && typeof e === 'object',
+      );
+      if (cleanEls.length === 0) return;
       items.push({
         id:
           typeof item.id === 'string' && item.id.trim().length > 0
@@ -178,7 +194,7 @@ export function normalizeExcalidrawLibPayload(
         ...(typeof item.name === 'string' && item.name.trim()
           ? { name: item.name.trim() }
           : {}),
-        elements: item.elements as readonly Record<string, unknown>[],
+        elements: cleanEls,
       });
     });
     return items;
@@ -188,11 +204,15 @@ export function normalizeExcalidrawLibPayload(
     const items: NormalizedExcalidrawLibraryItem[] = [];
     obj.library.forEach((elements, idx) => {
       if (!Array.isArray(elements) || elements.length === 0) return;
+      const cleanEls = elements.filter(
+        (e): e is Record<string, unknown> => Boolean(e) && typeof e === 'object',
+      );
+      if (cleanEls.length === 0) return;
       items.push({
         id: `${packId}-v1-${idx}`,
         status: 'published',
         created: now + idx,
-        elements: elements as readonly Record<string, unknown>[],
+        elements: cleanEls,
       });
     });
     return items;
@@ -248,6 +268,13 @@ export async function fetchExcalidrawLibraryCatalog(): Promise<ExcalidrawLibrary
   return catalogInflight;
 }
 
+/** Returns already-cached items for a pack synchronously if in memory. */
+export function getCachedExcalidrawPack(
+  packId: string,
+): NormalizedExcalidrawLibraryItem[] | null {
+  return packMemoryCache.get(packId) ?? null;
+}
+
 /**
  * Lazily fetches a single `.excalidrawlib` pack from Cloudflare R2 (`gleedwave-studio`),
  * normalizes its `libraryItems`, and caches it in memory + IndexedDB.
@@ -272,7 +299,13 @@ export async function fetchExcalidrawLibraryPack(
     if (!res.ok) {
       throw new Error(`Failed to fetch library pack "${pack.name}" (HTTP ${res.status})`);
     }
-    const payload = (await res.json()) as unknown;
+    const text = await res.text();
+    let payload: unknown;
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      throw new Error(`Library pack "${pack.name}" returned invalid JSON.`);
+    }
     const normalized = normalizeExcalidrawLibPayload(pack.id, payload);
     if (normalized.length === 0) {
       throw new Error(`Library pack "${pack.name}" contained no valid items.`);

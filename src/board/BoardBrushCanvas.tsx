@@ -9,6 +9,12 @@ import {
 import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types';
 import type { BrushPreset, PaintToolMode } from './brushTypes';
 import { BrushStrokeEngine } from './brushEngine';
+import {
+  drawCreativeStampOnContext,
+  getCreativeStampCanvas,
+  type CreativeStampBrush,
+  type StampDynamicsSettings,
+} from '../lib/creativeStampBrushes';
 
 const WORLD_W = 3200;
 const WORLD_H = 2200;
@@ -36,6 +42,8 @@ interface BoardBrushCanvasProps {
   active: boolean;
   toolMode: PaintToolMode;
   brush: BrushPreset;
+  activeStamp?: CreativeStampBrush | null;
+  stampSettings?: StampDynamicsSettings;
   color: string;
   size: number;
   opacity: number; // 0.05 - 1
@@ -56,6 +64,8 @@ export const BoardBrushCanvas = forwardRef<BoardBrushCanvasHandle, BoardBrushCan
       active,
       toolMode,
       brush,
+      activeStamp = null,
+      stampSettings,
       color,
       size,
       opacity,
@@ -69,6 +79,7 @@ export const BoardBrushCanvas = forwardRef<BoardBrushCanvasHandle, BoardBrushCan
     const displayCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const worldCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const preStrokeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+    const ghostCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const engineRef = useRef<BrushStrokeEngine>(new BrushStrokeEngine());
 
     const viewportRef = useRef({ scrollX: 0, scrollY: 0, zoom: 1 });
@@ -76,11 +87,14 @@ export const BoardBrushCanvas = forwardRef<BoardBrushCanvasHandle, BoardBrushCan
     const drawingRef = useRef(false);
     const activePointerIdRef = useRef<number | null>(null);
     const dirtyBoundsRef = useRef({ minX: WORLD_W, minY: WORLD_H, maxX: 0, maxY: 0 });
+    const lastScatterPointRef = useRef<{ x: number; y: number } | null>(null);
+    const scatterCarryRef = useRef(0);
 
     const undoStackRef = useRef<DirtyPatch[]>([]);
     const redoStackRef = useRef<DirtyPatch[]>([]);
 
     const [cursorPos, setCursorPos] = useState<{ x: number; y: number } | null>(null);
+    const isStampMode = Boolean(activeStamp && toolMode === 'brush');
 
     const ensureWorldCanvases = useCallback(() => {
       if (!worldCanvasRef.current) {
@@ -258,17 +272,103 @@ export const BoardBrushCanvas = forwardRef<BoardBrushCanvasHandle, BoardBrushCan
       };
     }, []);
 
+    const effectiveStampSize = stampSettings?.size ?? size;
+    const effectiveStampOpacity = (stampSettings?.opacity ?? Math.round(opacity * 100)) / 100;
+    const effectiveStampColor = stampSettings?.color ?? color;
+    const effectiveStampAngleDeg = stampSettings?.angle ?? 0;
+    const effectiveStampScatter = (stampSettings?.scatter ?? 0) / 100;
+    const effectiveStampRotJitter = (stampSettings?.rotationJitter ?? 0) / 100;
+    const effectiveStampMode = stampSettings?.mode ?? activeStamp?.defaultMode ?? 'single';
+
     const expandDirtyBounds = useCallback(
-      (wx: number, wy: number) => {
-        const pad = Math.ceil(size * (1.25 + brush.scatter * 1.4) + 20);
+      (wx: number, wy: number, customPad?: number) => {
+        const pad =
+          customPad ??
+          Math.ceil(
+            isStampMode
+              ? effectiveStampSize * (0.9 + effectiveStampScatter * 1.1) + 28
+              : size * (1.25 + brush.scatter * 1.4) + 20,
+          );
         const b = dirtyBoundsRef.current;
         b.minX = Math.max(0, Math.min(b.minX, Math.floor(wx - pad)));
         b.minY = Math.max(0, Math.min(b.minY, Math.floor(wy - pad)));
         b.maxX = Math.min(WORLD_W, Math.max(b.maxX, Math.ceil(wx + pad)));
         b.maxY = Math.min(WORLD_H, Math.max(b.maxY, Math.ceil(wy + pad)));
       },
-      [brush.scatter, size],
+      [brush.scatter, effectiveStampScatter, effectiveStampSize, isStampMode, size],
     );
+
+    const placeCreativeStampDab = useCallback(
+      (ctx: CanvasRenderingContext2D, wx: number, wy: number, scatterMode: boolean) => {
+        if (!activeStamp) return;
+        let sx = wx;
+        let sy = wy;
+        let dabSize = effectiveStampSize;
+        let dabOpacity = effectiveStampOpacity;
+        let angleRad = (effectiveStampAngleDeg * Math.PI) / 180;
+
+        if (scatterMode) {
+          if (effectiveStampScatter > 0) {
+            const scatterR = effectiveStampSize * effectiveStampScatter * 0.92 * Math.random();
+            const scatterA = Math.random() * Math.PI * 2;
+            sx += Math.cos(scatterA) * scatterR;
+            sy += Math.sin(scatterA) * scatterR;
+          }
+          if (effectiveStampRotJitter > 0) {
+            angleRad += (Math.random() * 2 - 1) * Math.PI * effectiveStampRotJitter;
+          }
+          const sj = activeStamp.defaultSizeJitter;
+          if (sj > 0) {
+            dabSize = Math.max(12, effectiveStampSize * (1 - sj * 0.5 + Math.random() * sj));
+          }
+          const oj = activeStamp.defaultOpacityJitter;
+          if (oj > 0) {
+            dabOpacity = Math.max(
+              0.08,
+              Math.min(1, effectiveStampOpacity * (1 - oj * 0.5 + Math.random() * oj)),
+            );
+          }
+        } else if (effectiveStampRotJitter > 0) {
+          angleRad += (Math.random() * 2 - 1) * Math.PI * effectiveStampRotJitter * 0.25;
+        }
+
+        expandDirtyBounds(sx, sy, Math.ceil(dabSize * 0.78 + 18));
+        drawCreativeStampOnContext(ctx, activeStamp, {
+          x: sx,
+          y: sy,
+          size: dabSize,
+          color: effectiveStampColor,
+          opacity: dabOpacity,
+          angleRad,
+        });
+      },
+      [
+        activeStamp,
+        effectiveStampAngleDeg,
+        effectiveStampColor,
+        effectiveStampOpacity,
+        effectiveStampRotJitter,
+        effectiveStampScatter,
+        effectiveStampSize,
+        expandDirtyBounds,
+      ],
+    );
+
+    // Keep live ghost preview bitmap synced whenever activeStamp or its color changes
+    useEffect(() => {
+      if (!active || !isStampMode || !activeStamp) return;
+      const ghost = ghostCanvasRef.current;
+      if (!ghost) return;
+      const src = getCreativeStampCanvas(activeStamp, effectiveStampColor, 256);
+      if (ghost.width !== 256 || ghost.height !== 256) {
+        ghost.width = 256;
+        ghost.height = 256;
+      }
+      const gCtx = ghost.getContext('2d');
+      if (!gCtx) return;
+      gCtx.clearRect(0, 0, 256, 256);
+      gCtx.drawImage(src, 0, 0, 256, 256);
+    }, [active, activeStamp, effectiveStampColor, isStampMode, cursorPos !== null]);
 
     const sampleAtPoint = useCallback(
       (wx: number, wy: number, lx: number, ly: number) => {
@@ -353,6 +453,14 @@ export const BoardBrushCanvas = forwardRef<BoardBrushCanvasHandle, BoardBrushCan
         activePointerIdRef.current = e.pointerId;
         e.currentTarget.setPointerCapture(e.pointerId);
 
+        if (isStampMode && activeStamp) {
+          placeCreativeStampDab(worldCtx, wx, wy, effectiveStampMode === 'scatter');
+          lastScatterPointRef.current = { x: wx, y: wy };
+          scatterCarryRef.current = 0;
+          scheduleRender();
+          return;
+        }
+
         const pressure = e.pointerType === 'pen' ? e.pressure : 0.65;
         engineRef.current.beginStroke(worldCtx, brush, color, size, opacity, toolMode, {
           x: wx,
@@ -364,12 +472,16 @@ export const BoardBrushCanvas = forwardRef<BoardBrushCanvasHandle, BoardBrushCan
       },
       [
         active,
+        activeStamp,
         brush,
         color,
+        effectiveStampMode,
         ensureWorldCanvases,
         excalidrawAPI,
         expandDirtyBounds,
+        isStampMode,
         opacity,
+        placeCreativeStampDab,
         sampleAtPoint,
         scheduleRender,
         screenToWorld,
@@ -386,6 +498,37 @@ export const BoardBrushCanvas = forwardRef<BoardBrushCanvasHandle, BoardBrushCan
 
         if (!drawingRef.current || activePointerIdRef.current !== e.pointerId) return;
         e.stopPropagation();
+
+        if (isStampMode && activeStamp) {
+          // Single Stamp mode places one stamp on click; Scatter Stroke scatters along drag path
+          if (effectiveStampMode !== 'scatter') return;
+          const prev = lastScatterPointRef.current;
+          const world = worldCanvasRef.current;
+          const worldCtx = world?.getContext('2d');
+          if (!prev || !worldCtx) return;
+
+          const dx = wx - prev.x;
+          const dy = wy - prev.y;
+          const segLen = Math.hypot(dx, dy);
+          if (segLen < 1) return;
+
+          const stepDist = Math.max(
+            12,
+            effectiveStampSize * Math.max(0.24, activeStamp.defaultSpacing),
+          );
+          let dist = stepDist - scatterCarryRef.current;
+          while (dist <= segLen) {
+            const t = dist / segLen;
+            const px = prev.x + dx * t;
+            const py = prev.y + dy * t;
+            placeCreativeStampDab(worldCtx, px, py, true);
+            dist += stepDist;
+          }
+          scatterCarryRef.current = segLen - (dist - stepDist);
+          lastScatterPointRef.current = { x: wx, y: wy };
+          scheduleRender();
+          return;
+        }
 
         // Use coalesced events when available for silky high-Hz stylus/mouse curves
         const nativeEvt = e.nativeEvent as PointerEvent;
@@ -416,7 +559,17 @@ export const BoardBrushCanvas = forwardRef<BoardBrushCanvasHandle, BoardBrushCan
         }
         scheduleRender();
       },
-      [active, expandDirtyBounds, scheduleRender, screenToWorld],
+      [
+        active,
+        activeStamp,
+        effectiveStampMode,
+        effectiveStampSize,
+        expandDirtyBounds,
+        isStampMode,
+        placeCreativeStampDab,
+        scheduleRender,
+        screenToWorld,
+      ],
     );
 
     const finishStroke = useCallback(
@@ -429,6 +582,8 @@ export const BoardBrushCanvas = forwardRef<BoardBrushCanvasHandle, BoardBrushCan
           }
         }
         activePointerIdRef.current = null;
+        lastScatterPointRef.current = null;
+        scatterCarryRef.current = 0;
         engineRef.current.endStroke();
 
         const world = worldCanvasRef.current;
@@ -500,6 +655,10 @@ export const BoardBrushCanvas = forwardRef<BoardBrushCanvasHandle, BoardBrushCan
     );
 
     const reticleDiameter = Math.max(6, Math.min(260, size * viewportRef.current.zoom));
+    const ghostDiameter = Math.max(
+      18,
+      Math.min(420, effectiveStampSize * viewportRef.current.zoom),
+    );
 
     return (
       <>
@@ -516,18 +675,37 @@ export const BoardBrushCanvas = forwardRef<BoardBrushCanvasHandle, BoardBrushCan
           onPointerLeave={() => setCursorPos(null)}
           onWheel={handleWheel}
         />
-        {active && cursorPos && toolMode !== 'eyedropper' && (
-          <div
-            className={`procreate-brush-reticle ${toolMode}`}
+        {active && cursorPos && toolMode !== 'eyedropper' && isStampMode && activeStamp ? (
+          <canvas
+            ref={ghostCanvasRef}
+            id="board-stamp-ghost-preview"
+            className="procreate-stamp-ghost"
             style={{
-              width: reticleDiameter,
-              height: reticleDiameter,
-              transform: `translate(${cursorPos.x - reticleDiameter / 2}px, ${
-                cursorPos.y - reticleDiameter / 2
-              }px)`,
+              width: ghostDiameter,
+              height: ghostDiameter,
+              opacity: Math.max(0.22, Math.min(0.72, effectiveStampOpacity * 0.7)),
+              transform: `translate(${cursorPos.x - ghostDiameter / 2}px, ${
+                cursorPos.y - ghostDiameter / 2
+              }px) rotate(${effectiveStampAngleDeg}deg)`,
             }}
             aria-hidden="true"
           />
+        ) : (
+          active &&
+          cursorPos &&
+          toolMode !== 'eyedropper' && (
+            <div
+              className={`procreate-brush-reticle ${toolMode}`}
+              style={{
+                width: reticleDiameter,
+                height: reticleDiameter,
+                transform: `translate(${cursorPos.x - reticleDiameter / 2}px, ${
+                  cursorPos.y - reticleDiameter / 2
+                }px)`,
+              }}
+              aria-hidden="true"
+            />
+          )
         )}
       </>
     );

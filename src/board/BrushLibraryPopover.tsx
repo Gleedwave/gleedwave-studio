@@ -18,6 +18,12 @@ import {
   ArrowLeft,
   Check,
   Trash2,
+  Bird,
+  Sparkles,
+  Leaf,
+  Flower2,
+  Cloud,
+  Stamp,
 } from 'lucide-react';
 import type {
   BrushCategoryId,
@@ -27,6 +33,13 @@ import type {
 } from './brushTypes';
 import { BRUSH_CATEGORIES } from './brushPresets';
 import { renderBrushStrokePreview } from './brushEngine';
+import {
+  CREATIVE_STAMP_BRUSHES,
+  CREATIVE_STAMP_CATEGORIES,
+  renderCreativeStampPreview,
+  type CreativeStampBrush,
+  type CreativeStampCategoryId,
+} from '../lib/creativeStampBrushes';
 
 const TIP_SHAPE_OPTIONS: { value: BrushTipShape; label: string }[] = [
   { value: 'round', label: 'Round Ink' },
@@ -95,12 +108,59 @@ function BrushStrokePreview({ brush, width = 224, height = 42 }: { brush: BrushP
   );
 }
 
+function StampCategoryIcon({ id }: { id: CreativeStampCategoryId }) {
+  switch (id) {
+    case 'birds-flocks':
+      return <Bird size={14} />;
+    case 'animals-butterflies':
+      return <Feather size={14} />;
+    case 'leaves-petals':
+      return <Leaf size={14} />;
+    case 'wedding-overlays':
+      return <Flower2 size={14} />;
+    case 'nature-sky':
+      return <Cloud size={14} />;
+  }
+}
+
+function CreativeStampPreview({
+  stamp,
+  width = 224,
+  height = 52,
+}: {
+  stamp: CreativeStampBrush;
+  width?: number;
+  height?: number;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+    renderCreativeStampPreview(canvas, stamp, '#f4f4f7');
+  }, [stamp, width, height]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      className="procreate-brush-preview-canvas"
+      style={{ width, height }}
+      aria-hidden="true"
+    />
+  );
+}
+
 interface BrushLibraryPopoverProps {
   open: boolean;
   activeTool: PaintToolMode;
   brushes: BrushPreset[];
   selectedBrushId: string;
+  selectedStampId: string | null;
   onSelectBrush: (brush: BrushPreset) => void;
+  onSelectCreativeStamp: (stamp: CreativeStampBrush) => void;
   onCreateCustomBrush: (brush: BrushPreset) => void;
   onDeleteCustomBrush: (brushId: string) => void;
   onClose: () => void;
@@ -111,7 +171,9 @@ export function BrushLibraryPopover({
   activeTool,
   brushes,
   selectedBrushId,
+  selectedStampId,
   onSelectBrush,
+  onSelectCreativeStamp,
   onCreateCustomBrush,
   onDeleteCustomBrush,
   onClose,
@@ -120,18 +182,40 @@ export function BrushLibraryPopover({
     () => brushes.find((b) => b.id === selectedBrushId) ?? brushes[0],
     [brushes, selectedBrushId],
   );
+  const selectedStamp = useMemo(
+    () =>
+      selectedStampId
+        ? CREATIVE_STAMP_BRUSHES.find((s) => s.id === selectedStampId) ?? null
+        : null,
+    [selectedStampId],
+  );
 
+  const [libraryTab, setLibraryTab] = useState<'brushes' | 'stamps'>(
+    selectedStamp ? 'stamps' : 'brushes',
+  );
   const [activeCategory, setActiveCategory] = useState<BrushCategoryId>(
     selectedBrush?.category ?? 'sketching',
   );
+  const [activeStampCategory, setActiveStampCategory] = useState<CreativeStampCategoryId>(
+    selectedStamp?.category ?? 'birds-flocks',
+  );
   const [creatorOpen, setCreatorOpen] = useState(false);
 
-  // Sync category tab when popover opens for a brush in another category
+  // Sync category tab when popover opens
   useEffect(() => {
-    if (open && selectedBrush) {
+    if (!open) return;
+    if (selectedStamp) {
+      setLibraryTab('stamps');
+      setActiveStampCategory(selectedStamp.category);
+    } else if (selectedBrush) {
       setActiveCategory(selectedBrush.category);
     }
-  }, [open, selectedBrush]);
+  }, [open, selectedBrush, selectedStamp]);
+
+  const categoryStamps = useMemo(
+    () => CREATIVE_STAMP_BRUSHES.filter((s) => s.category === activeStampCategory),
+    [activeStampCategory],
+  );
 
   // Custom brush draft state
   const [draftName, setDraftName] = useState('Custom Brush');
@@ -247,13 +331,15 @@ export function BrushLibraryPopover({
             </button>
           )}
           <span className="procreate-library-title">
-            {creatorOpen ? 'New Custom Brush' : 'Brush Library'}
+            {creatorOpen ? 'New Custom Brush' : 'Brush & Stamp Library'}
           </span>
-          <span className="procreate-library-mode-badge">{modeLabel}</span>
+          <span className="procreate-library-mode-badge">
+            {selectedStamp ? 'Stamp' : modeLabel}
+          </span>
         </div>
 
         <div className="procreate-library-actions">
-          {!creatorOpen && (
+          {!creatorOpen && libraryTab === 'brushes' && (
             <>
               <button
                 id="brush-lib-duplicate-btn"
@@ -288,6 +374,34 @@ export function BrushLibraryPopover({
           </button>
         </div>
       </div>
+
+      {/* Mode Switch: Brushes | Creative Stamps & Scatter */}
+      {!creatorOpen && (
+        <div className="procreate-lib-tab-bar" role="tablist" aria-label="Brush library mode">
+          <button
+            id="brush-lib-tab-brushes"
+            type="button"
+            role="tab"
+            aria-selected={libraryTab === 'brushes'}
+            className={`procreate-lib-tab-btn ${libraryTab === 'brushes' ? 'active' : ''}`}
+            onClick={() => setLibraryTab('brushes')}
+          >
+            <Paintbrush size={13} />
+            <span>Brushes ({brushes.length})</span>
+          </button>
+          <button
+            id="brush-lib-tab-stamps"
+            type="button"
+            role="tab"
+            aria-selected={libraryTab === 'stamps'}
+            className={`procreate-lib-tab-btn ${libraryTab === 'stamps' ? 'active' : ''}`}
+            onClick={() => setLibraryTab('stamps')}
+          >
+            <Stamp size={13} />
+            <span>Creative Stamps ({CREATIVE_STAMP_BRUSHES.length})</span>
+          </button>
+        </div>
+      )}
 
       {/* Body */}
       {creatorOpen ? (
@@ -426,6 +540,72 @@ export function BrushLibraryPopover({
             </div>
           </div>
         </div>
+      ) : libraryTab === 'stamps' ? (
+        <div className="procreate-library-columns">
+          {/* Left Column: Stamp Categories */}
+          <nav className="procreate-category-list" aria-label="Creative Stamp Categories">
+            {CREATIVE_STAMP_CATEGORIES.map((cat) => {
+              const isActive = cat.id === activeStampCategory;
+              return (
+                <button
+                  key={cat.id}
+                  id={`stamp-cat-${cat.id}`}
+                  type="button"
+                  className={`procreate-category-item ${isActive ? 'active' : ''}`}
+                  onClick={() => setActiveStampCategory(cat.id)}
+                  aria-current={isActive ? 'true' : undefined}
+                >
+                  <span className="procreate-category-icon">
+                    <StampCategoryIcon id={cat.id} />
+                  </span>
+                  <span className="procreate-category-label">{cat.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Right Column: Creative Stamps in Category */}
+          <div
+            className="procreate-brush-list"
+            role="listbox"
+            aria-label="Creative stamps in category"
+          >
+            {categoryStamps.map((stamp) => {
+              const isSelected = stamp.id === selectedStampId;
+              return (
+                <div
+                  key={stamp.id}
+                  id={`stamp-card-${stamp.id}`}
+                  role="option"
+                  tabIndex={0}
+                  aria-selected={isSelected}
+                  className={`procreate-brush-card procreate-stamp-card ${
+                    isSelected ? 'selected' : ''
+                  }`}
+                  onClick={() => onSelectCreativeStamp(stamp)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onSelectCreativeStamp(stamp);
+                    }
+                  }}
+                >
+                  <div className="procreate-brush-card-top">
+                    <span className="procreate-brush-name">{stamp.name}</span>
+                    <span className="procreate-stamp-mode-tag">
+                      <Sparkles size={10} />
+                      <span>{stamp.defaultMode === 'scatter' ? 'Scatter' : 'Stamp'}</span>
+                    </span>
+                  </div>
+                  <div className="procreate-brush-stroke-strip procreate-stamp-preview-strip">
+                    <CreativeStampPreview stamp={stamp} />
+                  </div>
+                  <p className="procreate-stamp-desc">{stamp.description}</p>
+                </div>
+              );
+            })}
+          </div>
+        </div>
       ) : (
         <div className="procreate-library-columns">
           {/* Left Column: Categories */}
@@ -453,7 +633,7 @@ export function BrushLibraryPopover({
           {/* Right Column: Brushes in Category */}
           <div className="procreate-brush-list" role="listbox" aria-label="Brushes in category">
             {categoryBrushes.map((brush) => {
-              const isSelected = brush.id === selectedBrushId;
+              const isSelected = !selectedStampId && brush.id === selectedBrushId;
               return (
                 <div
                   key={brush.id}
