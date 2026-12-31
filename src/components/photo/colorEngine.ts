@@ -4,6 +4,7 @@ import {
   isHslNeutral,
   isLocalMaskAdjustmentsNeutral,
   isNeutralAdjustments as isNeutralAdjBase,
+  isPointColorNeutral,
   isToneCurveNeutral,
   type BrandWatermarkConfig,
   type ColorAdjustments,
@@ -604,6 +605,36 @@ export function applyColorGradingToImageData(
             g = ng;
             b = nb;
           }
+        }
+      }
+
+      // Point Color (Targeted Hue / Saturation / Luminance shift)
+      if (!isPointColorNeutral(adj.pointColor) && adj.pointColor) {
+        const pc = adj.pointColor;
+        const [pcH, pcS, pcL] = rgbToHsl(r, g, b);
+        const [tgtH, tgtS, tgtL] = rgbToHsl(pc.targetRgb[0], pc.targetRgb[1], pc.targetRgb[2]);
+        const range01 = clamp01(Math.max(10, Math.min(100, pc.range)) / 100);
+        const hueSpan = 16 + range01 * 56;
+        const satSpan = 0.22 + range01 * 0.55;
+        const lumSpan = 0.3 + range01 * 0.65;
+        let dHue = Math.abs(pcH - tgtH);
+        if (dHue > 180) dHue = 360 - dHue;
+        const wHue = tgtS < 0.08 ? 1 : 1 - smoothstep(hueSpan * 0.25, hueSpan, dHue);
+        const wSat = 1 - smoothstep(satSpan * 0.3, satSpan, Math.abs(pcS - tgtS));
+        const wLum = 1 - smoothstep(lumSpan * 0.35, lumSpan, Math.abs(pcL - tgtL));
+        const wPc = clamp01(wHue * wSat * wLum);
+        if (wPc > 0.001) {
+          const satShift = pc.saturationShift / 100;
+          const lumShift = pc.luminanceShift / 100;
+          const nextH = pcH + pc.hueShift * wPc;
+          const nextS = clamp01(
+            pcS * (1 + satShift * wPc) + (satShift > 0 ? satShift * 0.12 * wPc : 0),
+          );
+          const nextL = clamp01(pcL + lumShift * 0.38 * wPc);
+          const [nr, ng, nb] = hslToRgb(nextH, nextS, nextL);
+          r = nr;
+          g = ng;
+          b = nb;
         }
       }
 

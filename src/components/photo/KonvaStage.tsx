@@ -151,6 +151,7 @@ interface KonvaStageProps {
   maskBrushRadius?: number;
   onUpdateLocalMask?: (id: string, patch: Partial<PhotoLocalMask>, recordHistory?: boolean) => void;
   onSampleWhiteBalance?: (r: number, g: number, b: number) => void;
+  onSamplePointColor?: (r: number, g: number, b: number) => void;
   onSampleMaskColor?: (r01: number, g01: number, b01: number) => void;
   onSampleMaskRegion?: (
     u0: number,
@@ -728,6 +729,7 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
     maskBrushRadius = 0.08,
     onUpdateLocalMask,
     onSampleWhiteBalance,
+    onSamplePointColor,
     onSampleMaskColor,
     onSampleMaskRegion,
     onPaintMaskBrushDab,
@@ -1364,6 +1366,18 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
         return;
       }
 
+      if (activeTool === 'point-color-eyedropper' && onSamplePointColor) {
+        const sx = Math.max(0, Math.min(workCanvas.width - 1, Math.round(pt.x)));
+        const sy = Math.max(0, Math.min(workCanvas.height - 1, Math.round(pt.y)));
+        try {
+          const px = wctx.getImageData(sx, sy, 1, 1).data;
+          onSamplePointColor(px[0] / 255, px[1] / 255, px[2] / 255);
+        } catch {
+          // ignore tainted fallback
+        }
+        return;
+      }
+
       if (activeTool === 'mask-color-picker' && onSampleMaskColor) {
         const sx = Math.max(0, Math.min(workCanvas.width - 1, Math.round(pt.x)));
         const sy = Math.max(0, Math.min(workCanvas.height - 1, Math.round(pt.y)));
@@ -1508,6 +1522,7 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
       onBeginInteraction,
       maskBrushRadius,
       onSampleWhiteBalance,
+      onSamplePointColor,
       onSampleMaskColor,
       onCommitLayerMask,
       onPickLensFocusPoint,
@@ -1742,7 +1757,8 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
       activeTool === 'layer-mask-brush' ||
       activeTool === 'layer-mask-eraser' ||
       activeTool === 'skin-smooth-brush' ||
-      activeTool === 'lens-focus-picker');
+      activeTool === 'lens-focus-picker' ||
+      activeTool === 'point-color-eyedropper');
 
   const clearHoldBefore = useCallback(() => {
     if (holdTimerRef.current !== null) {

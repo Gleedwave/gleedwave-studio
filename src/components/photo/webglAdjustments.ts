@@ -25,6 +25,7 @@ import {
   isHslNeutral,
   isLocalMaskAdjustmentsNeutral,
   isNeutralAdjustments,
+  isPointColorNeutral,
   isToneCurveNeutral,
   type ActiveLutState,
   type ColorAdjustments,
@@ -72,6 +73,9 @@ uniform vec3 u_lutDomainMax;
 uniform int u_hasCurve;
 uniform int u_hasHsl;
 uniform int u_hasColorGrading;
+uniform int u_hasPointColor;
+uniform vec3 u_pcTargetRgb;
+uniform vec4 u_pcShift; // x=hueShiftDeg, y=satShift(-1..1), z=lumShift(-1..1), w=range(0.1..1.0)
 
 // Light & Color
 uniform float u_exposure;
@@ -395,6 +399,32 @@ void main() {
         dl += u_hsl[i].z * 0.35 * w;
       }
       rgb = hsl2rgb(vec3(hsl.x + dh, clamp(hsl.y * (1.0 + ds), 0.0, 1.0), clamp(hsl.z + dl, 0.0, 1.0)));
+    }
+  }
+
+  // 11a. Point Color (Targeted Hue / Saturation / Luminance shift)
+  if (u_hasPointColor == 1) {
+    vec3 pcHsl = rgb2hsl(rgb);
+    vec3 tgtHsl = rgb2hsl(u_pcTargetRgb);
+    float range01 = clamp(u_pcShift.w, 0.1, 1.0);
+    float hueSpan = 16.0 + range01 * 56.0;
+    float satSpan = 0.22 + range01 * 0.55;
+    float lumSpan = 0.30 + range01 * 0.65;
+    float dHue = abs(pcHsl.x - tgtHsl.x);
+    if (dHue > 180.0) dHue = 360.0 - dHue;
+    float wHue = tgtHsl.y < 0.08 ? 1.0 : 1.0 - smoothstep(hueSpan * 0.25, hueSpan, dHue);
+    float wSat = 1.0 - smoothstep(satSpan * 0.3, satSpan, abs(pcHsl.y - tgtHsl.y));
+    float wLum = 1.0 - smoothstep(lumSpan * 0.35, lumSpan, abs(pcHsl.z - tgtHsl.z));
+    float wPc = clamp(wHue * wSat * wLum, 0.0, 1.0);
+    if (wPc > 0.001) {
+      float nextH = pcHsl.x + u_pcShift.x * wPc;
+      float nextS = clamp(
+        pcHsl.y * (1.0 + u_pcShift.y * wPc) + (u_pcShift.y > 0.0 ? u_pcShift.y * 0.12 * wPc : 0.0),
+        0.0,
+        1.0
+      );
+      float nextL = clamp(pcHsl.z + u_pcShift.z * 0.38 * wPc, 0.0, 1.0);
+      rgb = hsl2rgb(vec3(nextH, nextS, nextL));
     }
   }
 
@@ -973,6 +1003,9 @@ export class WebGL2AdjustmentRenderer {
         'u_hasCurve',
         'u_hasHsl',
         'u_hasColorGrading',
+        'u_hasPointColor',
+        'u_pcTargetRgb',
+        'u_pcShift',
         'u_exposure',
         'u_contrast',
         'u_highlights',
@@ -1233,6 +1266,26 @@ export class WebGL2AdjustmentRenderer {
           this.uniforms.u_cgBlendBalance,
           0.22 + ((adj.colorGrading.blending ?? 50) / 100) * 0.45,
           ((adj.colorGrading.balance ?? 0) / 100) * 0.25,
+        );
+      }
+
+      // Point Color uniforms
+      const hasPc = !isPointColorNeutral(adj.pointColor);
+      gl.uniform1i(this.uniforms.u_hasPointColor, hasPc ? 1 : 0);
+      if (hasPc && adj.pointColor) {
+        const pc = adj.pointColor;
+        gl.uniform3f(
+          this.uniforms.u_pcTargetRgb,
+          pc.targetRgb[0],
+          pc.targetRgb[1],
+          pc.targetRgb[2],
+        );
+        gl.uniform4f(
+          this.uniforms.u_pcShift,
+          pc.hueShift,
+          pc.saturationShift / 100,
+          pc.luminanceShift / 100,
+          Math.max(10, Math.min(100, pc.range)) / 100,
         );
       }
 

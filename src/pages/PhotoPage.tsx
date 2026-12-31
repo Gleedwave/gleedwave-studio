@@ -66,9 +66,11 @@ import {
 import {
   DEFAULT_ADJUSTMENTS,
   DEFAULT_BACKGROUND_GRADIENT,
+  DEFAULT_COPY_SETTINGS_MASK,
   DEFAULT_DOCUMENT_BORDER,
   DEFAULT_LENS_BLUR,
   DEFAULT_LOCAL_MASK_ADJUSTMENTS,
+  DEFAULT_POINT_COLOR,
   DEFAULT_RETOUCH_SETTINGS,
   DEFAULT_SKIN_SMOOTH,
   createDefaultLocalMask,
@@ -79,6 +81,7 @@ import {
   type AdjustmentLayer,
   type ColorAdjustments,
   type CopiedPhotoEdits,
+  type CopySettingsMask,
   type CropAspectPreset,
   type CropRect,
   type DocumentBorderConfig,
@@ -3058,6 +3061,9 @@ export default function PhotoPage() {
   projectPhotosRef.current = projectPhotos;
 
   const activeFullBlobUrlRef = useRef<string | null>(null);
+  const pendingSyncedEditsRef = useRef<Map<string, CopiedPhotoEdits>>(new Map());
+  const visiblePhotoIdsRef = useRef<string[]>([]);
+  const [autoAdvance, setAutoAdvance] = useState(false);
 
   useEffect(() => {
     return () => {
@@ -3151,12 +3157,47 @@ export default function PhotoPage() {
         void buildSnapshotFromFile(found.sourceFile, found.title)
           .then(({ snap, objectUrl, width, height }) => {
             activeFullBlobUrlRef.current = objectUrl;
+            const pending = pendingSyncedEditsRef.current.get(targetId);
+            let finalSnap = snap;
+            if (pending) {
+              pendingSyncedEditsRef.current.delete(targetId);
+              finalSnap = {
+                ...snap,
+                layers: snap.layers.map((l) =>
+                  l.kind === 'image'
+                    ? {
+                        ...l,
+                        adjustments: { ...DEFAULT_ADJUSTMENTS, ...(l.adjustments ?? {}), ...pending.adjustments },
+                        activeLut:
+                          pending.mask && !pending.mask.preset
+                            ? l.activeLut
+                            : pending.activeLut
+                              ? { ...pending.activeLut }
+                              : null,
+                      }
+                    : l,
+                ),
+                activePresetId:
+                  pending.mask && !pending.mask.preset
+                    ? snap.activePresetId
+                    : pending.activeLut?.id ?? null,
+              };
+            }
             setProjectPhotos((prev) =>
               prev.map((item) =>
-                item.id === targetId ? { ...item, width, height, fullUrl: objectUrl } : item,
+                item.id === targetId
+                  ? {
+                      ...item,
+                      width,
+                      height,
+                      fullUrl: objectUrl,
+                      snapshot: pending ? finalSnap : item.snapshot,
+                      edited: pending ? true : item.edited,
+                    }
+                  : item,
               ),
             );
-            activateSnapshot(snap, targetId, found.title);
+            activateSnapshot(finalSnap, targetId, found.title);
           })
           .catch(() => {
             showToast(`Could not load "${found.title}".`);
@@ -3534,20 +3575,75 @@ export default function PhotoPage() {
     }
   };
 
+  const filterAdjustmentsByMask = useCallback(
+    (source: Partial<ColorAdjustments>, mask: CopySettingsMask): Partial<ColorAdjustments> => {
+      const out: Partial<ColorAdjustments> = {};
+      if (mask.lightTone) {
+        out.exposure = source.exposure ?? 0;
+        out.contrast = source.contrast ?? 0;
+        out.highlights = source.highlights ?? 0;
+        out.shadows = source.shadows ?? 0;
+        out.whites = source.whites ?? 0;
+        out.blacks = source.blacks ?? 0;
+        out.levelsBlack = source.levelsBlack ?? 0;
+        out.levelsMid = source.levelsMid ?? 1;
+        out.levelsWhite = source.levelsWhite ?? 255;
+      }
+      if (mask.colorPoint) {
+        out.temperature = source.temperature ?? 0;
+        out.tint = source.tint ?? 0;
+        out.vibrance = source.vibrance ?? 0;
+        out.saturation = source.saturation ?? 0;
+        out.whiteBalance = source.whiteBalance ?? 'as-shot';
+        if (source.hsl) out.hsl = structuredClone(source.hsl);
+        if (source.pointColor) out.pointColor = { ...source.pointColor, targetRgb: [...source.pointColor.targetRgb] as [number, number, number] };
+      }
+      if (mask.toneCurve && source.toneCurve) {
+        out.toneCurve = structuredClone(source.toneCurve);
+      }
+      if (mask.colorWheels && source.colorGrading) {
+        out.colorGrading = structuredClone(source.colorGrading);
+      }
+      if (mask.detailEffects) {
+        out.texture = source.texture ?? 0;
+        out.clarity = source.clarity ?? 0;
+        out.dehaze = source.dehaze ?? 0;
+        out.sharpen = source.sharpen ?? 0;
+        out.sharpenRadius = source.sharpenRadius ?? 1.5;
+        out.sharpenDetail = source.sharpenDetail ?? 25;
+        out.sharpenMasking = source.sharpenMasking ?? 0;
+        out.noiseReduction = source.noiseReduction ?? 0;
+        out.colorNoiseReduction = source.colorNoiseReduction ?? 0;
+        out.vignette = source.vignette ?? 0;
+        out.grain = source.grain ?? 0;
+        out.fade = source.fade ?? 0;
+        out.blur = source.blur ?? 0;
+        out.glow = source.glow ?? 0;
+        out.sepia = source.sepia ?? 0;
+        out.grayscale = source.grayscale ?? 0;
+      }
+      return out;
+    },
+    [],
+  );
+
   const applyEditsToSnapshot = useCallback(
     (
       snap: PhotoDocumentSnapshot,
       adj: Partial<ColorAdjustments>,
       lut: ActiveLutState | null,
+      mask?: CopySettingsMask,
     ): PhotoDocumentSnapshot => {
       let appliedToLayer = false;
+      const applyPreset = mask ? mask.preset : true;
       const nextLayers = snap.layers.map((l) => {
         if (l.kind === 'image') {
           appliedToLayer = true;
+          const prevAdj = { ...DEFAULT_ADJUSTMENTS, ...(l.adjustments ?? {}) };
           return {
             ...l,
-            adjustments: { ...DEFAULT_ADJUSTMENTS, ...adj },
-            activeLut: lut ? { ...lut } : null,
+            adjustments: { ...prevAdj, ...adj },
+            activeLut: applyPreset ? (lut ? { ...lut } : null) : l.activeLut,
           };
         }
         return l;
@@ -3557,27 +3653,27 @@ export default function PhotoPage() {
         layers: nextLayers,
         adjustments: appliedToLayer
           ? { ...DEFAULT_ADJUSTMENTS }
-          : { ...DEFAULT_ADJUSTMENTS, ...adj },
-        activePresetId: lut?.id ?? null,
+          : { ...DEFAULT_ADJUSTMENTS, ...snap.adjustments, ...adj },
+        activePresetId: applyPreset ? (lut?.id ?? null) : snap.activePresetId,
       };
     },
     [],
   );
 
   const handleCopyEdits = useCallback(
-    (photoId?: string) => {
+    (photoId?: string, mask: CopySettingsMask = DEFAULT_COPY_SETTINGS_MASK) => {
       const targetId = photoId ?? activePhotoId;
-      let adj: Partial<ColorAdjustments> = { ...DEFAULT_ADJUSTMENTS };
+      let rawAdj: Partial<ColorAdjustments> = { ...DEFAULT_ADJUSTMENTS };
       let lut: ActiveLutState | null = null;
       let sourceTitle = projectName;
 
       if (targetId === activePhotoId) {
         if (targetImageLayer) {
-          adj = { ...DEFAULT_ADJUSTMENTS, ...(targetImageLayer.adjustments ?? {}) };
+          rawAdj = { ...DEFAULT_ADJUSTMENTS, ...(targetImageLayer.adjustments ?? {}) };
           lut = targetImageLayer.activeLut ? { ...targetImageLayer.activeLut } : null;
           sourceTitle = targetImageLayer.name || projectName;
         } else {
-          adj = { ...stateRef.current.adjustments };
+          rawAdj = { ...stateRef.current.adjustments };
         }
       } else {
         const entry = projectPhotos.find((p) => p.id === targetId);
@@ -3585,7 +3681,7 @@ export default function PhotoPage() {
           const imgLayer = [...entry.snapshot.layers]
             .reverse()
             .find((l): l is ImageLayer => l.kind === 'image');
-          adj = { ...DEFAULT_ADJUSTMENTS, ...(imgLayer?.adjustments ?? entry.snapshot.adjustments) };
+          rawAdj = { ...DEFAULT_ADJUSTMENTS, ...(imgLayer?.adjustments ?? entry.snapshot.adjustments) };
           lut = imgLayer?.activeLut ? { ...imgLayer.activeLut } : null;
           sourceTitle = entry.title;
         } else {
@@ -3594,75 +3690,164 @@ export default function PhotoPage() {
         }
       }
 
-      setCopiedEdits({ adjustments: adj, activeLut: lut, sourceTitle });
-      showToast(`Copied edits from "${sourceTitle}".`);
+      const filteredAdj = filterAdjustmentsByMask(rawAdj, mask);
+      setCopiedEdits({
+        adjustments: filteredAdj,
+        activeLut: mask.preset ? lut : null,
+        cropAspect: mask.crop ? cropAspect : undefined,
+        mask: { ...mask },
+        sourceTitle,
+      });
+      showToast(`Copied settings from "${sourceTitle}".`);
     },
-    [activePhotoId, targetImageLayer, projectName, projectPhotos, showToast],
+    [
+      activePhotoId,
+      targetImageLayer,
+      projectName,
+      projectPhotos,
+      cropAspect,
+      filterAdjustmentsByMask,
+      showToast,
+    ],
   );
 
-  const handlePasteEdits = useCallback(
-    (photoId?: string) => {
-      if (!copiedEdits) {
-        showToast('Copy edits from a photo first.');
+  const handleSyncEditsToPhotos = useCallback(
+    (targetIds: string[], editsOverride?: CopiedPhotoEdits | null) => {
+      const edits = editsOverride ?? copiedEdits;
+      if (!edits) {
+        showToast('Copy settings from a photo first.');
         return;
       }
-      const targetId = photoId ?? activePhotoId;
+      const uniqueIds = Array.from(new Set(targetIds.filter(Boolean)));
+      if (uniqueIds.length === 0) return;
 
-      if (targetId === activePhotoId) {
+      const includesActive = uniqueIds.includes(activePhotoId);
+      if (includesActive) {
         setShowBefore(false);
         commitDocChange((prev) => {
           const updated = applyEditsToSnapshot(
             extractSnapshot(prev),
-            copiedEdits.adjustments,
-            copiedEdits.activeLut,
+            edits.adjustments,
+            edits.activeLut,
+            edits.mask,
           );
           return { ...prev, ...updated };
         });
-        showToast(`Pasted edits from "${copiedEdits.sourceTitle}".`);
-        return;
       }
 
-      setProjectPhotos((prev) => {
-        const exists = prev.some((p) => p.id === targetId);
-        if (exists) {
-          return prev.map((p) => {
-            if (p.id !== targetId || !p.snapshot) return p;
-            const updatedSnap = applyEditsToSnapshot(
-              p.snapshot,
-              copiedEdits.adjustments,
-              copiedEdits.activeLut,
-            );
-            return { ...p, snapshot: updatedSnap, edited: isSnapshotEdited(updatedSnap) };
+      const nonActiveIds = uniqueIds.filter((id) => id !== activePhotoId);
+      if (nonActiveIds.length > 0) {
+        const nonActiveSet = new Set(nonActiveIds);
+        setProjectPhotos((prev) => {
+          const existingIds = new Set(prev.map((p) => p.id));
+          const updatedList = prev.map((p) => {
+            if (!nonActiveSet.has(p.id)) return p;
+            if (p.snapshot) {
+              const updatedSnap = applyEditsToSnapshot(
+                p.snapshot,
+                edits.adjustments,
+                edits.activeLut,
+                edits.mask,
+              );
+              return { ...p, snapshot: updatedSnap, edited: isSnapshotEdited(updatedSnap) };
+            }
+            if (p.sourceFile) {
+              pendingSyncedEditsRef.current.set(p.id, edits);
+              return { ...p, edited: true };
+            }
+            return p;
           });
-        }
-        const stock = PHOTO_STARTER_LIBRARY.find((s) => s.id === targetId);
-        if (!stock) return prev;
-        const baseSnap = buildStockPhotoSnapshot(stock);
-        const updatedSnap = applyEditsToSnapshot(
-          baseSnap,
-          copiedEdits.adjustments,
-          copiedEdits.activeLut,
-        );
-        return [
-          ...prev,
-          {
-            id: stock.id,
-            title: stock.title,
-            source: 'stock',
-            thumbUrl: stock.thumbUrl,
-            fullUrl: stock.fullUrl,
-            width: stock.width,
-            height: stock.height,
-            stockId: stock.id,
-            snapshot: updatedSnap,
-            edited: isSnapshotEdited(updatedSnap),
-          },
-        ];
-      });
-      showToast(`Pasted edits from "${copiedEdits.sourceTitle}".`);
+
+          const addedStock: FilmstripPhotoItem[] = [];
+          for (const targetId of nonActiveIds) {
+            if (existingIds.has(targetId)) continue;
+            const stock = PHOTO_STARTER_LIBRARY.find((s) => s.id === targetId);
+            if (!stock) continue;
+            const baseSnap = buildStockPhotoSnapshot(stock);
+            const updatedSnap = applyEditsToSnapshot(
+              baseSnap,
+              edits.adjustments,
+              edits.activeLut,
+              edits.mask,
+            );
+            addedStock.push({
+              id: stock.id,
+              title: stock.title,
+              source: 'stock',
+              thumbUrl: stock.thumbUrl,
+              fullUrl: stock.fullUrl,
+              width: stock.width,
+              height: stock.height,
+              stockId: stock.id,
+              snapshot: updatedSnap,
+              edited: isSnapshotEdited(updatedSnap),
+            });
+          }
+
+          return addedStock.length > 0 ? [...updatedList, ...addedStock] : updatedList;
+        });
+      }
+
+      showToast(
+        uniqueIds.length === 1
+          ? `Pasted settings from "${edits.sourceTitle}".`
+          : `Synced settings to ${uniqueIds.length} photos.`,
+      );
     },
     [copiedEdits, activePhotoId, commitDocChange, applyEditsToSnapshot, showToast],
   );
+
+  const handlePasteEdits = useCallback(
+    (photoId?: string) => {
+      handleSyncEditsToPhotos([photoId ?? activePhotoId]);
+    },
+    [handleSyncEditsToPhotos, activePhotoId],
+  );
+
+  const handleSamplePointColor = useCallback(
+    (r01: number, g01: number, b01: number) => {
+      if (!targetImageLayer) return;
+      const curPc = targetImageLayer.adjustments?.pointColor ?? DEFAULT_POINT_COLOR;
+      commitDocChange((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) => {
+          if (l.id !== targetImageLayer.id || l.kind !== 'image') return l;
+          return {
+            ...l,
+            adjustments: {
+              ...DEFAULT_ADJUSTMENTS,
+              ...(l.adjustments ?? {}),
+              pointColor: {
+                ...curPc,
+                enabled: true,
+                targetRgb: [r01, g01, b01],
+              },
+            },
+          };
+        }),
+      }));
+      setActiveTool('select');
+      showToast('Point Color target sampled.');
+    },
+    [targetImageLayer, commitDocChange, showToast],
+  );
+
+  const advanceToNextPhoto = useCallback(() => {
+    const order = visiblePhotoIdsRef.current;
+    if (order.length <= 1) return;
+    const idx = order.indexOf(activePhotoId);
+    const nextId = idx >= 0 && idx + 1 < order.length ? order[idx + 1] : order[0];
+    if (!nextId || nextId === activePhotoId) return;
+    const inProject = projectPhotosRef.current.some((p) => p.id === nextId);
+    if (inProject) {
+      handleSelectProjectPhoto(nextId);
+      return;
+    }
+    const stock = PHOTO_STARTER_LIBRARY.find((s) => s.id === nextId);
+    if (stock) {
+      handleOpenStockAsBase(stock);
+    }
+  }, [activePhotoId, handleSelectProjectPhoto, handleOpenStockAsBase]);
 
   const handleSyncAllEdits = useCallback(() => {
     const sourceAdj: Partial<ColorAdjustments> = targetImageLayer
@@ -4927,6 +5112,21 @@ export default function PhotoPage() {
         handleSaveJson();
         return;
       }
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && key === 'c') {
+        e.preventDefault();
+        handleCopyEdits();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && key === 'v') {
+        e.preventDefault();
+        handlePasteEdits();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && key === '0') {
+        e.preventDefault();
+        stageRef.current?.fitToScreen();
+        return;
+      }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
       if (e.key === 'Delete' || e.key === 'Backspace') {
@@ -4986,29 +5186,42 @@ export default function PhotoPage() {
         setPressHoldBefore(true);
         return;
       }
-      if (key === '0') {
+      const digitMatch = /^Digit([0-5])$/.exec(e.code);
+      const starDigit = digitMatch
+        ? Number(digitMatch[1])
+        : ['0', '1', '2', '3', '4', '5'].includes(key)
+          ? Number(key)
+          : null;
+      if (starDigit !== null && activePhotoId) {
         e.preventDefault();
-        stageRef.current?.fitToScreen();
-        return;
-      }
-      if (['1', '2', '3', '4', '5'].includes(key) && activePhotoId) {
-        e.preventDefault();
-        handleSetPhotoRating(activePhotoId, Number(key));
+        handleSetPhotoRating(activePhotoId, starDigit);
+        if (e.shiftKey || autoAdvance) {
+          advanceToNextPhoto();
+        }
         return;
       }
       if (key === 'p' && activePhotoId) {
         e.preventDefault();
         handleSetPhotoFlag(activePhotoId, 'pick');
+        if (e.shiftKey || autoAdvance) {
+          advanceToNextPhoto();
+        }
         return;
       }
       if (key === 'x' && activePhotoId) {
         e.preventDefault();
         handleSetPhotoFlag(activePhotoId, 'reject');
+        if (e.shiftKey || autoAdvance) {
+          advanceToNextPhoto();
+        }
         return;
       }
       if (key === 'u' && activePhotoId) {
         e.preventDefault();
         handleSetPhotoFlag(activePhotoId, 'none');
+        if (e.shiftKey) {
+          advanceToNextPhoto();
+        }
         return;
       }
       if (
@@ -5051,6 +5264,7 @@ export default function PhotoPage() {
     activePhotoId,
     isFullScreen,
     isDesktopProLayout,
+    autoAdvance,
     handleUndo,
     handleRedo,
     handleDuplicateLayer,
@@ -5061,6 +5275,9 @@ export default function PhotoPage() {
     handleUpdateLayer,
     handleSetPhotoRating,
     handleSetPhotoFlag,
+    handleCopyEdits,
+    handlePasteEdits,
+    advanceToNextPhoto,
     handleToggleFullScreen,
     handleExitFullScreen,
     handleNavigateHome,
@@ -5136,6 +5353,7 @@ export default function PhotoPage() {
       maskBrushRadius={maskBrushRadius}
       onUpdateLocalMask={handleUpdateLocalMask}
       onSampleWhiteBalance={handleSampleWhiteBalance}
+      onSamplePointColor={handleSamplePointColor}
       onSampleMaskColor={handleSampleMaskColor}
       onSampleMaskRegion={handleSampleMaskRegion}
       onPaintMaskBrushDab={handlePaintMaskBrushDab}
@@ -5529,6 +5747,16 @@ export default function PhotoPage() {
           onSelectProjectPhoto={handleSelectProjectPhoto}
           onSelectStockPhoto={handleOpenStockAsBase}
           onSetPhotoRating={handleSetPhotoRating}
+          onSetPhotoFlag={handleSetPhotoFlag}
+          autoAdvance={autoAdvance}
+          onToggleAutoAdvance={() => setAutoAdvance((v) => !v)}
+          onVisiblePhotoIdsChange={(ids) => {
+            visiblePhotoIdsRef.current = ids;
+          }}
+          hasCopiedEdits={Boolean(copiedEdits)}
+          onCopySettings={(mask) => handleCopyEdits(activePhotoId, mask)}
+          onPasteSettings={() => handlePasteEdits(activePhotoId)}
+          onSyncSettingsToPhotos={(ids) => handleSyncEditsToPhotos(ids)}
           onImportImageClick={() => imageInputRef.current?.click()}
           onImportFilmstripClick={() => filmstripInputRef.current?.click()}
           filmstripOpenSignal={filmstripOpenSignal}

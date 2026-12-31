@@ -573,6 +573,7 @@ export function mergeAdjustments(
     toneCurve: layerAdj.toneCurve ?? g.toneCurve,
     hsl: layerAdj.hsl ?? g.hsl,
     colorGrading: layerAdj.colorGrading ?? g.colorGrading,
+    pointColor: layerAdj.pointColor ?? g.pointColor,
     blur: clamp(g.blur + (layerAdj.blur ?? 0), 0, 20),
     motionBlur: clamp((g.motionBlur ?? 0) + (layerAdj.motionBlur ?? 0), 0, 40),
     glow: clamp((g.glow ?? 0) + (layerAdj.glow ?? 0), 0, 100),

@@ -21,8 +21,10 @@ import {
   ChevronLeft,
   ChevronRight,
   Circle,
+  ClipboardPaste,
   CloudSun,
   Columns2,
+  Copy,
   Crop,
   Download,
   Eraser,
@@ -46,6 +48,7 @@ import {
   Pipette,
   Plus,
   Redo2,
+  RefreshCw,
   RotateCcw,
   Save,
   Scissors,
@@ -57,6 +60,7 @@ import {
   Sparkles,
   SplitSquareHorizontal,
   Square,
+  Star,
   Trash2,
   Undo2,
   Upload,
@@ -99,11 +103,14 @@ import type { KonvaViewportMetrics } from './KonvaStage';
 import {
   createDefaultHslMixer,
   DEFAULT_ADJUSTMENTS,
+  DEFAULT_COPY_SETTINGS_MASK,
+  DEFAULT_POINT_COLOR,
   DEFAULT_SKIN_SMOOTH,
   HSL_CHANNELS,
   WHITE_BALANCE_PRESETS,
   type BackgroundGradientConfig,
   type ColorAdjustments,
+  type CopySettingsMask,
   type CropAspectPreset,
   type CropRect,
   type ExportMime,
@@ -117,6 +124,7 @@ import {
   DEFAULT_LENS_BLUR,
   type LensBlurState,
   type ObjectRemovalMode,
+  type PhotoFlag,
   type PhotoLayer,
   type PhotoLocalMask,
   type PhotoMeta,
@@ -415,6 +423,14 @@ export interface DesktopPhotoWorkspaceProps {
   onSelectProjectPhoto: (id: string) => void;
   onSelectStockPhoto: (item: PhotoLibraryItem) => void;
   onSetPhotoRating: (id: string, rating: number) => void;
+  onSetPhotoFlag?: (id: string, flag: PhotoFlag) => void;
+  autoAdvance?: boolean;
+  onToggleAutoAdvance?: () => void;
+  onVisiblePhotoIdsChange?: (ids: string[]) => void;
+  hasCopiedEdits?: boolean;
+  onCopySettings?: (mask?: CopySettingsMask) => void;
+  onPasteSettings?: () => void;
+  onSyncSettingsToPhotos?: (targetIds: string[]) => void;
   onImportImageClick: () => void;
   onImportFilmstripClick: () => void;
   filmstripOpenSignal?: number;
@@ -666,6 +682,15 @@ export function DesktopPhotoWorkspace({
   photoMetaMap,
   onSelectProjectPhoto,
   onSelectStockPhoto,
+  onSetPhotoRating,
+  onSetPhotoFlag,
+  autoAdvance = false,
+  onToggleAutoAdvance,
+  onVisiblePhotoIdsChange,
+  hasCopiedEdits = false,
+  onCopySettings,
+  onPasteSettings,
+  onSyncSettingsToPhotos,
   onImportImageClick,
   onImportFilmstripClick,
   filmstripOpenSignal = 0,
@@ -683,8 +708,14 @@ export function DesktopPhotoWorkspace({
   const [leftFlyout, setLeftFlyout] = useState<DesktopLeftFlyout>(null);
   const [leftLibraryCollapsed, setLeftLibraryCollapsed] = useState(false);
   const [libraryFilter, setLibraryFilter] = useState<
-    'all' | 'uploaded' | 'edited' | 'picks' | 'rejected' | 'unrated'
+    'all' | 'uploaded' | 'edited' | 'picks' | 'rejected' | 'rated' | 'unrated'
   >('all');
+  const [selectedPhotoIds, setSelectedPhotoIds] = useState<Set<string>>(() => new Set());
+  const lastClickedPhotoIdRef = useRef<string | null>(null);
+  const [copyPopoverOpen, setCopyPopoverOpen] = useState(false);
+  const [copyMask, setCopyMask] = useState<CopySettingsMask>(() => ({
+    ...DEFAULT_COPY_SETTINGS_MASK,
+  }));
   const [rightCollapsed, setRightCollapsed] = useState(false);
   const [filmstripOpen, setFilmstripOpen] = useState(false);
 
@@ -791,6 +822,7 @@ export function DesktopPhotoWorkspace({
     color: true,
     curves: false,
     grading: false,
+    pointColor: false,
     effects: true,
     creative: false,
     detail: true,
@@ -998,6 +1030,7 @@ export function DesktopPhotoWorkspace({
     let edited = 0;
     let picks = 0;
     let rejected = 0;
+    let rated = 0;
     let unrated = 0;
     let totalBytes = 0;
 
@@ -1012,7 +1045,8 @@ export function DesktopPhotoWorkspace({
       const meta = photoMetaMap[entry.id];
       if (meta?.flag === 'pick') picks += 1;
       if (meta?.flag === 'reject') rejected += 1;
-      if ((meta?.rating ?? 0) === 0) unrated += 1;
+      if ((meta?.rating ?? 0) > 0) rated += 1;
+      else unrated += 1;
     }
 
     return {
@@ -1021,6 +1055,7 @@ export function DesktopPhotoWorkspace({
       edited,
       picks,
       rejected,
+      rated,
       unrated,
       totalBytes,
     };
@@ -1036,10 +1071,15 @@ export function DesktopPhotoWorkspace({
       const meta = photoMetaMap[entry.id];
       if (libraryFilter === 'picks') return meta?.flag === 'pick';
       if (libraryFilter === 'rejected') return meta?.flag === 'reject';
+      if (libraryFilter === 'rated') return (meta?.rating ?? 0) > 0;
       if (libraryFilter === 'unrated') return (meta?.rating ?? 0) === 0;
       return true;
     });
   }, [filmstripEntries, libraryFilter, activePhotoId, activePhotoEditSummary.isEdited, photoMetaMap]);
+
+  useEffect(() => {
+    onVisiblePhotoIdsChange?.(visibleFilmstripEntries.map((e) => e.id));
+  }, [visibleFilmstripEntries, onVisiblePhotoIdsChange]);
 
   const activePhotoInfo = useMemo(() => {
     const activeEntry = filmstripEntries.find((e) => e.id === activePhotoId);
@@ -1533,16 +1573,27 @@ export function DesktopPhotoWorkspace({
             <div className="dp-lib-header">
               <div className="dp-lib-header-row">
                 <span className="dp-lib-title">LIBRARY</span>
-                <button
-                  type="button"
-                  className="dp-lib-collapse-btn"
-                  onClick={() => setLeftLibraryCollapsed(true)}
-                  title="Collapse Library Panel"
-                  aria-label="Collapse Library Panel"
-                  data-testid="left-library-collapse-btn"
-                >
-                  <ChevronLeft size={14} />
-                </button>
+                <div className="dp-lib-header-actions">
+                  <button
+                    type="button"
+                    className={`dp-lib-auto-pill ${autoAdvance ? 'active' : ''}`}
+                    onClick={() => onToggleAutoAdvance?.()}
+                    title="Auto-Advance to next photo after Pick/Reject/Star (or hold Shift)"
+                    data-testid="left-library-autoadvance-btn"
+                  >
+                    Auto-Adv
+                  </button>
+                  <button
+                    type="button"
+                    className="dp-lib-collapse-btn"
+                    onClick={() => setLeftLibraryCollapsed(true)}
+                    title="Collapse Library Panel"
+                    aria-label="Collapse Library Panel"
+                    data-testid="left-library-collapse-btn"
+                  >
+                    <ChevronLeft size={14} />
+                  </button>
+                </div>
               </div>
 
               <button
@@ -1598,6 +1649,7 @@ export function DesktopPhotoWorkspace({
                   { id: 'edited', label: 'Edited', count: libraryStats.edited },
                   { id: 'picks', label: 'Picks', count: libraryStats.picks },
                   { id: 'rejected', label: 'Rejected', count: libraryStats.rejected },
+                  { id: 'rated', label: '★ Rated', count: libraryStats.rated },
                   { id: 'unrated', label: 'Unrated', count: libraryStats.unrated },
                 ] as const
               ).map((flt) => {
@@ -1620,9 +1672,114 @@ export function DesktopPhotoWorkspace({
                   </button>
                 );
               })}
+
+              {/* Batch Copy / Paste / Sync Settings */}
+              <div className="dp-lib-sync-block">
+                <div className="dp-lib-section-label">SETTINGS SYNC</div>
+                <div className="dp-lib-sync-row">
+                  <div className="dp-copy-popover-anchor">
+                    <button
+                      type="button"
+                      className={`dp-lib-sync-btn ${copyPopoverOpen ? 'active' : ''}`}
+                      onClick={() => setCopyPopoverOpen((v) => !v)}
+                      title="Copy Settings (Ctrl/Cmd+Shift+C)"
+                      data-testid="copy-settings-btn"
+                    >
+                      <Copy size={11} />
+                      <span>Copy</span>
+                    </button>
+                    {copyPopoverOpen && (
+                      <div
+                        className="dp-copy-checklist-popover"
+                        data-testid="copy-settings-popover"
+                        role="dialog"
+                        aria-label="Copy Settings Checklist"
+                      >
+                        <div className="dp-copy-checklist-title">Copy Settings</div>
+                        {(
+                          [
+                            ['lightTone', 'Light & Tone'],
+                            ['colorPoint', 'Color & Point Color'],
+                            ['toneCurve', 'Tone Curve'],
+                            ['colorWheels', 'Color Wheels'],
+                            ['detailEffects', 'Detail & Effects'],
+                            ['preset', 'Preset'],
+                            ['crop', 'Crop'],
+                          ] as const
+                        ).map(([key, label]) => (
+                          <label key={key} className="dp-copy-check-item">
+                            <input
+                              type="checkbox"
+                              checked={copyMask[key]}
+                              onChange={(e) =>
+                                setCopyMask((prev) => ({
+                                  ...prev,
+                                  [key]: e.target.checked,
+                                }))
+                              }
+                            />
+                            <span>{label}</span>
+                          </label>
+                        ))}
+                        <div className="dp-copy-checklist-actions">
+                          <button
+                            type="button"
+                            className="dp-copy-cancel-btn"
+                            onClick={() => setCopyPopoverOpen(false)}
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            className="dp-copy-confirm-btn"
+                            data-testid="copy-settings-confirm-btn"
+                            onClick={() => {
+                              onCopySettings?.(copyMask);
+                              setCopyPopoverOpen(false);
+                            }}
+                          >
+                            Copy
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    className="dp-lib-sync-btn"
+                    disabled={!hasCopiedEdits}
+                    onClick={() => onPasteSettings?.()}
+                    title="Paste Settings to Active Photo (Ctrl/Cmd+Shift+V)"
+                    data-testid="paste-settings-btn"
+                  >
+                    <ClipboardPaste size={11} />
+                    <span>Paste</span>
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  className="dp-lib-sync-all-btn"
+                  disabled={!hasCopiedEdits || selectedPhotoIds.size === 0}
+                  onClick={() => {
+                    const targets = Array.from(selectedPhotoIds);
+                    if (targets.length > 0) {
+                      onSyncSettingsToPhotos?.(targets);
+                    }
+                  }}
+                  title="Apply copied settings to all Shift/Ctrl-selected filmstrip photos"
+                  data-testid="sync-selected-btn"
+                >
+                  <RefreshCw size={11} />
+                  <span>
+                    Sync Selected{selectedPhotoIds.size > 0 ? ` (${selectedPhotoIds.size})` : ''}
+                  </span>
+                </button>
+              </div>
             </div>
 
-            {/* 3. Active Photo Info (Compact Metadata Block pinned to bottom) */}
+            {/* 3. Active Photo Info + Quick Culling Controls pinned to bottom */}
             <div className="dp-lib-active-info" data-testid="left-library-active-info">
               <div className="dp-lib-section-label">ACTIVE PHOTO</div>
               <div className="dp-lib-filename" title={activePhotoInfo.filename}>
@@ -1647,6 +1804,72 @@ export function DesktopPhotoWorkspace({
                   <span className="dp-lib-meta-val">{activePhotoEditSummary.label}</span>
                 </div>
               </div>
+
+              {/* Compact Pick / Reject / 1-5 Star Culling Bar */}
+              {(() => {
+                const activeMeta = photoMetaMap[activePhotoId];
+                const activeFlag = activeMeta?.flag ?? 'none';
+                const activeRating = activeMeta?.rating ?? 0;
+                return (
+                  <div className="dp-lib-cull-bar" data-testid="active-photo-cull-bar">
+                    <div className="dp-lib-flag-group">
+                      <button
+                        type="button"
+                        className={`dp-cull-flag-btn pick ${activeFlag === 'pick' ? 'active' : ''}`}
+                        onClick={() =>
+                          onSetPhotoFlag?.(
+                            activePhotoId,
+                            activeFlag === 'pick' ? 'none' : 'pick',
+                          )
+                        }
+                        title="Mark Pick (P)"
+                        aria-label="Mark Pick"
+                        data-testid="cull-pick-btn"
+                      >
+                        <Check size={11} />
+                        <span>Pick</span>
+                      </button>
+                      <button
+                        type="button"
+                        className={`dp-cull-flag-btn reject ${activeFlag === 'reject' ? 'active' : ''}`}
+                        onClick={() =>
+                          onSetPhotoFlag?.(
+                            activePhotoId,
+                            activeFlag === 'reject' ? 'none' : 'reject',
+                          )
+                        }
+                        title="Mark Reject (X)"
+                        aria-label="Mark Reject"
+                        data-testid="cull-reject-btn"
+                      >
+                        <X size={11} />
+                        <span>Reject</span>
+                      </button>
+                    </div>
+
+                    <div className="dp-lib-stars" role="group" aria-label="Star Rating">
+                      {[1, 2, 3, 4, 5].map((star) => (
+                        <button
+                          key={star}
+                          type="button"
+                          className={`dp-cull-star-btn ${activeRating >= star ? 'filled' : ''}`}
+                          onClick={() =>
+                            onSetPhotoRating(activePhotoId, activeRating === star ? 0 : star)
+                          }
+                          title={`Rate ${star} Star${star === 1 ? '' : 's'} (${star})`}
+                          aria-label={`Rate ${star} stars`}
+                          data-testid={`cull-star-${star}`}
+                        >
+                          <Star
+                            size={11}
+                            fill={activeRating >= star ? 'currentColor' : 'none'}
+                          />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           </aside>
         )}
@@ -1879,6 +2102,223 @@ export function DesktopPhotoWorkspace({
                         />
                       </div>
                     )}
+                  </div>
+
+                  {/* Point Color (Lightroom-style targeted color shift) */}
+                  <div className="dp-card" data-testid="point-color-card">
+                    <button
+                      type="button"
+                      className="dp-card-head clickable"
+                      data-testid="point-color-toggle"
+                      onClick={() =>
+                        setColorSections((s) => ({ ...s, pointColor: !s.pointColor }))
+                      }
+                    >
+                      <span className="dp-card-title">Point Color</span>
+                      {colorSections.pointColor ? (
+                        <ChevronDown size={12} />
+                      ) : (
+                        <ChevronRight size={12} />
+                      )}
+                    </button>
+                    {colorSections.pointColor &&
+                      (() => {
+                        const pc = adj.pointColor ?? DEFAULT_POINT_COLOR;
+                        const [tr, tg, tb] = pc.targetRgb;
+                        const beforeHex = `rgb(${Math.round(tr * 255)}, ${Math.round(
+                          tg * 255,
+                        )}, ${Math.round(tb * 255)})`;
+
+                        // Compute approximate shifted after-swatch in HSL for live visual feedback
+                        const maxC = Math.max(tr, tg, tb);
+                        const minC = Math.min(tr, tg, tb);
+                        const l0 = (maxC + minC) * 0.5;
+                        const d0 = maxC - minC;
+                        const s0 =
+                          d0 < 1e-4
+                            ? 0
+                            : l0 > 0.5
+                              ? d0 / (2 - maxC - minC)
+                              : d0 / (maxC + minC);
+                        let h0 = 0;
+                        if (d0 >= 1e-4) {
+                          if (maxC === tr) h0 = ((tg - tb) / d0 + (tg < tb ? 6 : 0)) * 60;
+                          else if (maxC === tg) h0 = ((tb - tr) / d0 + 2) * 60;
+                          else h0 = ((tr - tg) / d0 + 4) * 60;
+                        }
+                        const nextH = (((h0 + pc.hueShift) % 360) + 360) % 360;
+                        const nextS = Math.max(
+                          0,
+                          Math.min(
+                            1,
+                            s0 * (1 + pc.saturationShift / 100) +
+                              (pc.saturationShift > 0 ? (pc.saturationShift / 100) * 0.12 : 0),
+                          ),
+                        );
+                        const nextL = Math.max(
+                          0,
+                          Math.min(1, l0 + (pc.luminanceShift / 100) * 0.38),
+                        );
+                        const afterHsl = `hsl(${Math.round(nextH)}, ${Math.round(
+                          nextS * 100,
+                        )}%, ${Math.round(nextL * 100)}%)`;
+
+                        const updatePc = (patch: Partial<typeof pc>) => {
+                          onChangeAdjustment('pointColor', {
+                            ...pc,
+                            enabled: true,
+                            ...patch,
+                          });
+                        };
+
+                        return (
+                          <div className="dp-card-body">
+                            <div className="dp-point-color-head">
+                              <button
+                                type="button"
+                                className={`dp-pill-btn ${
+                                  activeTool === 'point-color-eyedropper' ? 'active' : ''
+                                }`}
+                                data-testid="point-color-eyedropper-btn"
+                                onClick={() =>
+                                  onSelectTool(
+                                    activeTool === 'point-color-eyedropper'
+                                      ? 'select'
+                                      : 'point-color-eyedropper',
+                                  )
+                                }
+                                title="Click any pixel on the photo to target its color"
+                              >
+                                <Pipette size={11} />
+                                <span>
+                                  {activeTool === 'point-color-eyedropper'
+                                    ? 'Click Photo...'
+                                    : 'Pick Color'}
+                                </span>
+                              </button>
+
+                              <div
+                                className="dp-pc-swatch-pair"
+                                title="Target color (Before → After)"
+                                data-testid="point-color-swatch"
+                              >
+                                <span
+                                  className="dp-pc-swatch"
+                                  style={{ background: beforeHex }}
+                                />
+                                <span className="dp-pc-arrow">→</span>
+                                <span
+                                  className="dp-pc-swatch"
+                                  style={{ background: afterHsl }}
+                                />
+                              </div>
+
+                              <button
+                                type="button"
+                                className="dp-icon-xs"
+                                title="Reset Point Color"
+                                aria-label="Reset Point Color"
+                                onClick={() => {
+                                  onBeginEdit();
+                                  onChangeAdjustment('pointColor', { ...DEFAULT_POINT_COLOR });
+                                }}
+                              >
+                                <RotateCcw size={11} />
+                              </button>
+                            </div>
+
+                            {(
+                              [
+                                {
+                                  key: 'hueShift',
+                                  label: 'Hue Shift',
+                                  min: -180,
+                                  max: 180,
+                                  val: pc.hueShift,
+                                  fmt: `${pc.hueShift > 0 ? '+' : ''}${pc.hueShift}°`,
+                                },
+                                {
+                                  key: 'saturationShift',
+                                  label: 'Saturation Shift',
+                                  min: -100,
+                                  max: 100,
+                                  val: pc.saturationShift,
+                                  fmt: `${pc.saturationShift > 0 ? '+' : ''}${pc.saturationShift}`,
+                                },
+                                {
+                                  key: 'luminanceShift',
+                                  label: 'Luminance Shift',
+                                  min: -100,
+                                  max: 100,
+                                  val: pc.luminanceShift,
+                                  fmt: `${pc.luminanceShift > 0 ? '+' : ''}${pc.luminanceShift}`,
+                                },
+                                {
+                                  key: 'range',
+                                  label: 'Range',
+                                  min: 10,
+                                  max: 100,
+                                  val: pc.range,
+                                  fmt: `${pc.range}`,
+                                },
+                              ] as const
+                            ).map((sl) => (
+                              <div key={sl.key} className="dp-slider-row">
+                                <div className="dp-slider-head">
+                                  <span className="dp-slider-label">{sl.label}</span>
+                                  <span className="dp-slider-val mono">{sl.fmt}</span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min={sl.min}
+                                  max={sl.max}
+                                  value={sl.val}
+                                  data-testid={`point-color-${sl.key}`}
+                                  onPointerDown={onBeginEdit}
+                                  onDoubleClick={() => {
+                                    onBeginEdit();
+                                    updatePc({
+                                      [sl.key]: sl.key === 'range' ? 50 : 0,
+                                    });
+                                  }}
+                                  onChange={(e) =>
+                                    updatePc({ [sl.key]: Number(e.target.value) })
+                                  }
+                                  className="dp-range"
+                                  style={
+                                    {
+                                      '--dp-pct': `${
+                                        ((sl.val - sl.min) / (sl.max - sl.min)) * 100
+                                      }%`,
+                                    } as React.CSSProperties
+                                  }
+                                />
+                              </div>
+                            ))}
+                          </div>
+                        );
+                      })()}
+                  </div>
+
+                  <div className="dp-quick-actions-row">
+                    <button
+                      type="button"
+                      className="dp-secondary-btn"
+                      onClick={() => onCopySettings?.(copyMask)}
+                      disabled={!targetImageLayer}
+                      title="Copy Settings (Ctrl/Cmd+Shift+C)"
+                    >
+                      <Copy size={12} /> Copy
+                    </button>
+                    <button
+                      type="button"
+                      className="dp-secondary-btn"
+                      onClick={() => onPasteSettings?.()}
+                      disabled={!targetImageLayer || !hasCopiedEdits}
+                      title="Paste Settings (Ctrl/Cmd+Shift+V)"
+                    >
+                      <ClipboardPaste size={12} /> Paste
+                    </button>
                   </div>
 
                   <div className="dp-quick-actions-row">
@@ -3125,15 +3565,40 @@ export function DesktopPhotoWorkspace({
               aria-label="Project Filmstrip"
             >
               <div className="dp-filmstrip-bar">
-                <button
-                  type="button"
-                  className="dp-film-import-btn"
-                  onClick={onImportFilmstripClick}
-                  title="Import Photos to Filmstrip"
-                >
-                  <Plus size={14} />
-                  <span>Import</span>
-                </button>
+                <div className="dp-film-left-controls">
+                  <button
+                    type="button"
+                    className="dp-film-import-btn"
+                    onClick={onImportFilmstripClick}
+                    title="Import Photos to Filmstrip"
+                  >
+                    <Plus size={13} />
+                    <span>Import</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`dp-film-selall-btn ${
+                      selectedPhotoIds.size > 0 &&
+                      selectedPhotoIds.size === visibleFilmstripEntries.length
+                        ? 'active'
+                        : ''
+                    }`}
+                    data-testid="filmstrip-select-all-btn"
+                    onClick={() => {
+                      if (
+                        selectedPhotoIds.size > 0 &&
+                        selectedPhotoIds.size === visibleFilmstripEntries.length
+                      ) {
+                        setSelectedPhotoIds(new Set());
+                      } else {
+                        setSelectedPhotoIds(new Set(visibleFilmstripEntries.map((e) => e.id)));
+                      }
+                    }}
+                    title="Select All photos in current filter for batch Sync"
+                  >
+                    {selectedPhotoIds.size > 0 ? `Sel (${selectedPhotoIds.size})` : 'Sel All'}
+                  </button>
+                </div>
 
                 <div
                   ref={filmstripTrackRef}
@@ -3145,18 +3610,56 @@ export function DesktopPhotoWorkspace({
                       No photos match this filter.
                     </div>
                   ) : (
-                    visibleFilmstripEntries.map((entry) => {
+                    visibleFilmstripEntries.map((entry, idx) => {
                       const isActive = entry.id === activePhotoId;
+                      const isMultiSelected = selectedPhotoIds.has(entry.id);
+                      const meta = photoMetaMap[entry.id];
+                      const flag = meta?.flag ?? 'none';
+                      const rating = meta?.rating ?? 0;
                       return (
                         <div
                           key={entry.id}
-                          className={`dp-film-card ${isActive ? 'active' : ''}`}
+                          className={`dp-film-card ${isActive ? 'active' : ''} ${
+                            isMultiSelected ? 'multi-selected' : ''
+                          } ${flag === 'reject' ? 'is-rejected' : ''}`}
                           title={entry.title}
+                          data-testid={`filmstrip-card-${idx}`}
                           style={{
                             contentVisibility: 'auto',
                             containIntrinsicSize: '72px 54px',
                           }}
-                          onClick={() => {
+                          onClick={(e) => {
+                            if (e.shiftKey && lastClickedPhotoIdRef.current) {
+                              e.preventDefault();
+                              const anchorIdx = visibleFilmstripEntries.findIndex(
+                                (it) => it.id === lastClickedPhotoIdRef.current,
+                              );
+                              if (anchorIdx >= 0) {
+                                const lo = Math.min(anchorIdx, idx);
+                                const hi = Math.max(anchorIdx, idx);
+                                setSelectedPhotoIds((prev) => {
+                                  const next = new Set(prev);
+                                  for (let i = lo; i <= hi; i += 1) {
+                                    next.add(visibleFilmstripEntries[i].id);
+                                  }
+                                  return next;
+                                });
+                                return;
+                              }
+                            }
+                            if (e.metaKey || e.ctrlKey) {
+                              e.preventDefault();
+                              lastClickedPhotoIdRef.current = entry.id;
+                              setSelectedPhotoIds((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(entry.id)) next.delete(entry.id);
+                                else next.add(entry.id);
+                                return next;
+                              });
+                              return;
+                            }
+                            lastClickedPhotoIdRef.current = entry.id;
+                            setSelectedPhotoIds(new Set([entry.id]));
                             if (entry.projectItem) onSelectProjectPhoto(entry.projectItem.id);
                             else if (entry.stockItem) onSelectStockPhoto(entry.stockItem);
                           }}
@@ -3167,6 +3670,32 @@ export function DesktopPhotoWorkspace({
                               sourceFile={entry.projectItem?.sourceFile}
                               alt={entry.title}
                             />
+                            {flag === 'pick' && (
+                              <span
+                                className="dp-film-flag-badge pick"
+                                title="Picked"
+                                aria-label="Picked"
+                              >
+                                <Check size={8} strokeWidth={3} />
+                              </span>
+                            )}
+                            {flag === 'reject' && (
+                              <span
+                                className="dp-film-flag-badge reject"
+                                title="Rejected"
+                                aria-label="Rejected"
+                              >
+                                <X size={8} strokeWidth={3} />
+                              </span>
+                            )}
+                            {rating > 0 && (
+                              <span
+                                className="dp-film-star-badge mono"
+                                title={`${rating} Stars`}
+                              >
+                                ★{rating}
+                              </span>
+                            )}
                             {entry.edited && <span className="dp-film-edited-dot" title="Edited" />}
                           </div>
                         </div>

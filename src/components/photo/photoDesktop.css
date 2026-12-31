@@ -3625,4 +3625,344 @@
   }
 }
 
+/* ============================================================
+   LIGHTROOM PRO STEP 1: CULLING, COPY/SYNC POPOVER & POINT COLOR
+   ============================================================ */
+
+.dp-lib-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.dp-lib-auto-pill {
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: transparent;
+  color: #a1a1aa;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.dp-lib-auto-pill:hover {
+  color: #f4f4f5;
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.dp-lib-auto-pill.active {
+  background: rgba(52, 211, 153, 0.16);
+  border-color: rgba(52, 211, 153, 0.45);
+  color: #6ee7b7;
+}
+
+.dp-lib-sync-block {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dp-lib-sync-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.dp-copy-popover-anchor {
+  position: relative;
+}
+
+.dp-lib-sync-btn,
+.dp-lib-sync-all-btn {
+  width: 100%;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #17171c;
+  color: #e4e4e7;
+  font-size: 11px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.dp-lib-sync-btn:hover:not(:disabled),
+.dp-lib-sync-all-btn:hover:not(:disabled) {
+  background: #22222a;
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.dp-lib-sync-btn.active {
+  background: rgba(91, 108, 249, 0.22);
+  border-color: rgba(129, 140, 248, 0.45);
+  color: #e0e7ff;
+}
+
+.dp-lib-sync-btn:disabled,
+.dp-lib-sync-all-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.dp-copy-checklist-popover {
+  position: fixed;
+  left: 14px;
+  bottom: 196px;
+  z-index: 120;
+  width: 204px;
+  padding: 10px 11px;
+  border-radius: 9px;
+  background: #16161b;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dp-copy-checklist-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: #fafafa;
+  margin-bottom: 2px;
+}
+
+.dp-copy-check-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  color: #d4d4d8;
+  cursor: pointer;
+  user-select: none;
+}
+
+.dp-copy-check-item input {
+  accent-color: #5b6cf9;
+  width: 13px;
+  height: 13px;
+}
+
+.dp-copy-checklist-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.dp-copy-cancel-btn,
+.dp-copy-confirm-btn {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dp-copy-cancel-btn {
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: transparent;
+  color: #a1a1aa;
+}
+
+.dp-copy-confirm-btn {
+  border: none;
+  background: #5b6cf9;
+  color: #ffffff;
+}
+
+/* Active Photo Culling Bar (Pick / Reject / 1-5 Stars) */
+.dp-lib-cull-bar {
+  margin-top: 6px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dp-lib-flag-group {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+
+.dp-cull-flag-btn {
+  height: 24px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: #17171c;
+  color: #a1a1aa;
+  font-size: 11px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.dp-cull-flag-btn.pick:hover,
+.dp-cull-flag-btn.pick.active {
+  background: rgba(52, 211, 153, 0.16);
+  border-color: rgba(52, 211, 153, 0.45);
+  color: #6ee7b7;
+}
+
+.dp-cull-flag-btn.reject:hover,
+.dp-cull-flag-btn.reject.active {
+  background: rgba(244, 63, 94, 0.16);
+  border-color: rgba(244, 63, 94, 0.45);
+  color: #fda4af;
+}
+
+.dp-lib-stars {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 4px;
+  border-radius: 5px;
+  background: #141418;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.dp-cull-star-btn {
+  width: 24px;
+  height: 20px;
+  border: none;
+  background: transparent;
+  color: #52525b;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.dp-cull-star-btn:hover,
+.dp-cull-star-btn.filled {
+  color: #fbbf24;
+}
+
+/* Filmstrip Multi-Select + Tiny Culling Badges */
+.dp-film-left-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.dp-film-selall-btn {
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #17171c;
+  color: #a1a1aa;
+  font-size: 9.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.dp-film-selall-btn.active {
+  background: rgba(91, 108, 249, 0.2);
+  border-color: rgba(129, 140, 248, 0.45);
+  color: #e0e7ff;
+}
+
+.dp-film-card.multi-selected .dp-film-thumb-wrap {
+  box-shadow: 0 0 0 1.5px #818cf8;
+}
+
+.dp-film-card.is-rejected .dp-film-thumb-wrap img {
+  opacity: 0.42;
+}
+
+.dp-film-flag-badge {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  pointer-events: none;
+}
+
+.dp-film-flag-badge.pick {
+  background: rgba(16, 185, 129, 0.92);
+}
+
+.dp-film-flag-badge.reject {
+  background: rgba(244, 63, 94, 0.9);
+}
+
+.dp-film-star-badge {
+  position: absolute;
+  bottom: 3px;
+  left: 3px;
+  padding: 0 4px;
+  height: 13px;
+  line-height: 13px;
+  border-radius: 3px;
+  background: rgba(9, 9, 11, 0.8);
+  color: #fbbf24;
+  font-size: 9px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+/* Point Color Card Header & Swatch Pair */
+.dp-point-color-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.dp-pc-swatch-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: #0d0d10;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.dp-pc-swatch {
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  display: inline-block;
+}
+
+.dp-pc-arrow {
+  font-size: 10px;
+  color: #71717a;
+}
+
+
 

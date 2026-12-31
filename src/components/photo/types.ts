@@ -28,7 +28,8 @@ export type RetouchTool =
   | 'layer-mask-brush'
   | 'layer-mask-eraser'
   | 'skin-smooth-brush'
-  | 'lens-focus-picker';
+  | 'lens-focus-picker'
+  | 'point-color-eyedropper';
 
 export type ObjectRemovalMode = 'brush' | 'click';
 
@@ -734,6 +735,38 @@ export function hasActiveLocalMasks(masks?: PhotoLocalMask[]): boolean {
  * Preserved identically for compatibility with src/lib/colorPresets.ts
  * and extended for Lightcraft / Lightroom WebGL2 & Canvas2D grading.
  */
+export interface PointColorConfig {
+  enabled: boolean;
+  /** Sampled target RGB in 0..1 */
+  targetRgb: [number, number, number];
+  /** Hue shift in degrees: -180..+180 */
+  hueShift: number;
+  /** Saturation shift: -100..+100 */
+  saturationShift: number;
+  /** Luminance shift: -100..+100 */
+  luminanceShift: number;
+  /** Selectivity range: 10..100 */
+  range: number;
+}
+
+export const DEFAULT_POINT_COLOR: PointColorConfig = {
+  enabled: false,
+  targetRgb: [0.22, 0.55, 0.92],
+  hueShift: 0,
+  saturationShift: 0,
+  luminanceShift: 0,
+  range: 50,
+};
+
+export function isPointColorNeutral(pc?: PointColorConfig): boolean {
+  if (!pc || !pc.enabled) return true;
+  return (
+    Math.abs(pc.hueShift) < 0.01 &&
+    Math.abs(pc.saturationShift) < 0.01 &&
+    Math.abs(pc.luminanceShift) < 0.01
+  );
+}
+
 export interface ColorAdjustments {
   // Profile & WB
   profile?: string;
@@ -764,10 +797,11 @@ export interface ColorAdjustments {
   levelsBlack?: number; // 0..240
   levelsMid?: number; // 0.2..3.0 (default 1.0)
   levelsWhite?: number; // 15..255 (default 255)
-  // Tone Curve, HSL Mixer & 3-Way Color Grading
+  // Tone Curve, HSL Mixer, 3-Way Color Grading & Point Color
   toneCurve?: ToneCurveData;
   hsl?: Partial<HslMixerMap>;
   colorGrading?: ColorGradingConfig;
+  pointColor?: PointColorConfig;
   // Optics & Effects
   blur: number; // 0..20
   motionBlur?: number; // 0..40
@@ -921,10 +955,32 @@ export interface FilmstripPhotoItem {
   sourceFile?: File;
 }
 
+export interface CopySettingsMask {
+  lightTone: boolean;
+  colorPoint: boolean;
+  toneCurve: boolean;
+  colorWheels: boolean;
+  detailEffects: boolean;
+  preset: boolean;
+  crop: boolean;
+}
+
+export const DEFAULT_COPY_SETTINGS_MASK: CopySettingsMask = {
+  lightTone: true,
+  colorPoint: true,
+  toneCurve: true,
+  colorWheels: true,
+  detailEffects: true,
+  preset: true,
+  crop: false,
+};
+
 export interface CopiedPhotoEdits {
   adjustments: Partial<ColorAdjustments>;
   activeLut: ActiveLutState | null;
   localMasks?: PhotoLocalMask[];
+  cropAspect?: CropAspectPreset;
+  mask?: CopySettingsMask;
   sourceTitle: string;
 }
 
@@ -1020,7 +1076,8 @@ export function isNeutralAdjustments(adj: Partial<ColorAdjustments> | undefined)
     (adj.fade ?? 0) === 0 &&
     isToneCurveNeutral(adj.toneCurve) &&
     isHslNeutral(adj.hsl) &&
-    isColorGradingNeutral(adj.colorGrading)
+    isColorGradingNeutral(adj.colorGrading) &&
+    isPointColorNeutral(adj.pointColor)
   );
 }
 
