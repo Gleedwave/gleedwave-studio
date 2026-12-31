@@ -558,6 +558,7 @@ export interface AudioChannelState {
   eqHigh: number; // -12 .. +12 dB
   compressor?: boolean;
   compressorThreshold?: number; // -36 .. 0 dB
+  limiter?: boolean;
   noiseGate?: boolean;
   noiseGateThreshold?: number; // -60 .. -10 dB
   humCut?: boolean;

@@ -125,7 +125,10 @@ import { buildLiveGradeCss, renderVideoScope } from '../cut/colorUtils';
 import { STOCK_4K_CLIPS, type Stock4kClip } from '../cut/stock4kCatalog';
 import { loadSelfHostedFfmpeg, runDeliverExport } from '../cut/ffmpegExport';
 import { getVoiceEffectPreset, makeDistortionCurve } from '../cut/voiceEffects';
-import { computeSpeedRampedSourceOffset } from '../cut/keyframeEngine';
+import {
+  computeSpeedRampedSourceOffset,
+  evaluateSpeedRamp,
+} from '../cut/keyframeEngine';
 import {
   BUILTIN_SFX_PRESETS,
   detectBeatTimesFromWaveform,
@@ -418,6 +421,8 @@ interface AudioStripNodes {
   delayWet: GainNode;
   pan: StereoPannerNode;
   gain: GainNode;
+  compressor: DynamicsCompressorNode;
+  limiter: DynamicsCompressorNode;
   analyser: AnalyserNode;
 }
 
@@ -1054,6 +1059,20 @@ export default function CutPage() {
 
         const pan = ctx.createStereoPanner();
         const gain = ctx.createGain();
+        const compressor = ctx.createDynamicsCompressor();
+        compressor.threshold.value = 0;
+        compressor.knee.value = 0;
+        compressor.ratio.value = 1;
+        compressor.attack.value = 0.005;
+        compressor.release.value = 0.15;
+
+        const limiter = ctx.createDynamicsCompressor();
+        limiter.threshold.value = 0;
+        limiter.knee.value = 0;
+        limiter.ratio.value = 1;
+        limiter.attack.value = 0.001;
+        limiter.release.value = 0.05;
+
         const analyser = ctx.createAnalyser();
         analyser.fftSize = 256;
 
@@ -1075,7 +1094,9 @@ export default function CutPage() {
         delayWet.connect(pan);
 
         pan.connect(gain);
-        gain.connect(analyser);
+        gain.connect(compressor);
+        compressor.connect(limiter);
+        limiter.connect(analyser);
         analyser.connect(ctx.destination);
 
         audioNodesRef.current[track] = {
@@ -1093,6 +1114,8 @@ export default function CutPage() {
           delayWet,
           pan,
           gain,
+          compressor,
+          limiter,
           analyser,
         };
       } catch {
@@ -1104,7 +1127,7 @@ export default function CutPage() {
     wireTrack('A2', audioA2Ref.current);
   }, []);
 
-  // Push Fairlight EQ + active Voice Effect DSP parameters to Web Audio nodes
+  // Push Fairlight EQ + Compressor + Limiter + Voice Cleanup + Voice FX DSP parameters to Web Audio nodes
   useEffect(() => {
     const activeByTrack: Record<'A1' | 'A2', AudioClip | null> = {
       A1: activeA1Clip,
@@ -1115,17 +1138,31 @@ export default function CutPage() {
       const nodes = audioNodesRef.current[track];
       const ch = channels[track];
       if (!nodes || !ch) continue;
-      const fx = getVoiceEffectPreset(activeByTrack[track]?.voiceEffect);
+      const clip = activeByTrack[track];
+      const fx = getVoiceEffectPreset(clip?.voiceEffect);
+      const voiceClean = Boolean(ch.humCut || clip?.noiseReduction);
 
       nodes.hpf.frequency.value = Math.max(
         fx.highpassHz,
-        ch.humCut ? 75 : 20,
+        voiceClean ? 85 : 20,
       );
-      nodes.lpf.frequency.value = fx.lowpassHz;
-      nodes.low.gain.value = Math.max(-18, Math.min(18, ch.eqLow + fx.lowGain));
+      nodes.lpf.frequency.value = Math.min(
+        fx.lowpassHz,
+        voiceClean ? 12500 : 20000,
+      );
+      nodes.low.gain.value = Math.max(
+        -18,
+        Math.min(18, ch.eqLow + (clip?.eqLow ?? 0) + fx.lowGain),
+      );
       nodes.mid.frequency.value = fx.midFreq;
-      nodes.mid.gain.value = Math.max(-18, Math.min(18, ch.eqMid + fx.midGain));
-      nodes.high.gain.value = Math.max(-18, Math.min(18, ch.eqHigh + fx.highGain));
+      nodes.mid.gain.value = Math.max(
+        -18,
+        Math.min(18, ch.eqMid + (clip?.eqMid ?? 0) + fx.midGain),
+      );
+      nodes.high.gain.value = Math.max(
+        -18,
+        Math.min(18, ch.eqHigh + (clip?.eqHigh ?? 0) + fx.highGain),
+      );
       nodes.shaper.curve = makeDistortionCurve(fx.distortion);
 
       if (fx.modFreqHz > 0 && fx.modDepth > 0) {
@@ -1146,10 +1183,22 @@ export default function CutPage() {
         nodes.delayWet.gain.value = 0;
       }
 
-      nodes.pan.pan.value = ch.pan;
+      nodes.pan.pan.value = Math.max(-1, Math.min(1, ch.pan + (clip?.pan ?? 0)));
       nodes.gain.gain.value = isTrackAudible(track, channels)
         ? Math.min(2.5, dbToGain(ch.gainDb))
         : 0;
+
+      const compEnabled = Boolean(ch.compressor || clip?.compressor);
+      nodes.compressor.threshold.value = compEnabled
+        ? Math.max(-36, Math.min(0, ch.compressorThreshold ?? -24))
+        : 0;
+      nodes.compressor.knee.value = compEnabled ? 12 : 0;
+      nodes.compressor.ratio.value = compEnabled ? 6 : 1;
+
+      const limEnabled = Boolean(ch.limiter);
+      nodes.limiter.threshold.value = limEnabled ? -1 : 0;
+      nodes.limiter.knee.value = 0;
+      nodes.limiter.ratio.value = limEnabled ? 20 : 1;
     }
   }, [channels, activeA1Clip, activeA2Clip]);
 
@@ -1238,9 +1287,17 @@ export default function CutPage() {
             );
 
         if (isForwardNormal && !viewerClip.reverse && activeV1Clip) {
+          const instantSpeed =
+            hasRamp && viewerClip.speedRampPoints
+              ? evaluateSpeedRamp(
+                  viewerClip.speedRampPoints,
+                  Math.max(0, Math.min(1, localTime / Math.max(0.05, viewerClip.duration))),
+                  viewerClip.speed,
+                )
+              : viewerClip.speed;
           video.playbackRate = Math.max(
             0.25,
-            Math.min(4, viewerClip.speed * shuttleRate),
+            Math.min(4, instantSpeed * shuttleRate),
           );
           if (Math.abs(video.currentTime - targetSrc) > 0.2) {
             scheduleVideoSeek(video, targetSrc);
@@ -3940,7 +3997,8 @@ export default function CutPage() {
   );
 
   const patchAudioClip = useCallback(
-    (track: 'A1' | 'A2', id: string, patch: Partial<AudioClip>) => {
+    (track: 'A1' | 'A2', id: string, patch: Partial<AudioClip>, record = false) => {
+      if (record) pushHistory(currentSnapshot());
       const setter = track === 'A1' ? setA1Clips : setA2Clips;
       setter((prev) =>
         prev.map((c) => {
@@ -3954,7 +4012,7 @@ export default function CutPage() {
         }),
       );
     },
-    [],
+    [currentSnapshot, pushHistory],
   );
 
   const patchT1Clip = useCallback(
@@ -5371,7 +5429,6 @@ export default function CutPage() {
           onToggleEffect={handleToggleEffect}
           onApplyAudioTransition={handleApplyAudioTransition}
           onAddOverlayPreset={handleAddOverlayPreset}
-          onOpenAudioMixer={() => setAudioMixerOpen(true)}
           onStartClipEditHistory={() => {
             dragSnapshotRef.current = currentSnapshot();
           }}
@@ -5433,6 +5490,11 @@ export default function CutPage() {
           scopeRedrawTick={scopeRedrawTick}
           onPatchV1Color={patchV1Color}
           onPatchV1={patchV1Clip}
+          onPatchV1Transform={patchV1Transform}
+          selectedAudio={selectedAudioPair}
+          onPatchAudio={patchAudioClip}
+          onRecordHistory={() => pushHistory(currentSnapshot())}
+          onFreezeFrame={() => void handleFreezeFrame()}
           onApplyLutPreset={handleApplyLutPreset}
           onImportCubeFile={(file) => void handleImportCubeFile(file)}
           onResetGrade={(clipId) => {
@@ -5448,7 +5510,7 @@ export default function CutPage() {
           onOpenExportModal={() => setExportModalOpen(true)}
           loadingStockId={loadingStockId}
         />
-      ) : searchParams.get('cutLegacy') !== '1' ? (
+      ) : searchParams.get('suite') !== 'multi' ? (
         <ResponsiveCutWorkspace
           isMobile={isMobileLayout}
           projectName={projectName}
