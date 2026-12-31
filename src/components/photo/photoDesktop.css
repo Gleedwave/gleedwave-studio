@@ -4038,6 +4038,263 @@
   white-space: nowrap;
 }
 
+/* ============================================================
+   LIGHTROOM-STYLE MINIMAL LAYOUT & RUBYLITH INDICATOR PILL
+   ============================================================ */
+
+/* 1. Minimal 40px Lightroom Right Icon Rail (calm neutral + soft sky active) */
+.dp-ps-rail.dp-lr-rail {
+  width: 40px !important;
+  min-width: 40px !important;
+  background: #111114 !important;
+  border-left: 1px solid rgba(255, 255, 255, 0.07) !important;
+  border-right: none !important;
+  padding: 8px 0 !important;
+}
+
+.dp-lr-rail .dp-ps-rail-scroll {
+  gap: 4px;
+  padding: 0;
+}
+
+.dp-lr-rail .dp-rail-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #a1a1aa;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.dp-lr-rail .dp-rail-btn:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #f4f4f5;
+}
+
+.dp-lr-rail .dp-rail-btn.active {
+  background: rgba(56, 189, 248, 0.12);
+  border-color: rgba(56, 189, 248, 0.32);
+  color: #ffffff;
+}
+
+.dp-lr-rail .dp-rail-btn.active svg {
+  color: #38bdf8;
+}
+
+.dp-lr-rail .dp-settings-popover {
+  left: auto;
+  right: 38px;
+}
+
+/* 2. Flat Dark Charcoal Right Panel (288px) — Main Adjustments First */
+.dp-topaz-sidebar {
+  width: 288px !important;
+  min-width: 288px !important;
+  background: #111114 !important;
+  border-left: 1px solid rgba(255, 255, 255, 0.07) !important;
+}
+
+.dp-tool-flyout-right {
+  right: 334px !important;
+}
+
+.dp-tool-flyout-right.topaz-collapsed {
+  right: 46px !important;
+}
+
+@media (max-width: 1279.98px) {
+  .dp-topaz-sidebar {
+    width: 280px !important;
+    min-width: 280px !important;
+  }
+
+  .dp-tool-flyout-right {
+    right: 326px !important;
+  }
+}
+
+.dp-topaz-nav-box {
+  padding: 8px 10px 8px;
+  gap: 6px;
+}
+
+.dp-topaz-nav-preview {
+  height: 100px;
+}
+
+.dp-lr-quick-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.dp-lr-quick-btn {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.03);
+  color: #d4d4d8;
+  font-size: 11px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.dp-lr-quick-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.dp-lr-quick-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.dp-lr-scroll {
+  padding: 8px 10px 12px !important;
+}
+
+.dp-lr-adjustments-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dp-lr-card {
+  background: #151519;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 6px;
+}
+
+.dp-lr-card .dp-card-head {
+  padding: 7px 10px;
+}
+
+.dp-lr-card .dp-card-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: #e4e4e7;
+}
+
+.dp-lr-card .dp-card-body {
+  padding: 4px 10px 10px;
+  gap: 7px;
+}
+
+/* Divider & Collapsible AI & Enhance Tools Section (Collapsed by Default) */
+.dp-lr-ai-divider {
+  height: 1px;
+  background: rgba(255, 255, 255, 0.08);
+  margin: 10px 0 8px;
+}
+
+.dp-lr-ai-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dp-lr-ai-toggle {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: #151519;
+  color: #d4d4d8;
+  font-size: 11.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.dp-lr-ai-toggle:hover {
+  background: #1a1a20;
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.dp-lr-ai-toggle.open {
+  border-color: rgba(56, 189, 248, 0.3);
+  color: #ffffff;
+}
+
+.dp-lr-ai-toggle-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.dp-lr-ai-toggle-left svg {
+  color: #38bdf8;
+}
+
+.dp-lr-ai-toggle-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #a1a1aa;
+}
+
+.dp-lr-ai-count {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #a1a1aa;
+}
+
+/* 3. Floating Mask Overlay ON · O to hide Pill */
+.dp-mask-overlay-pill {
+  position: absolute;
+  bottom: 44px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 23;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(24, 16, 18, 0.88);
+  border: 1px solid rgba(244, 63, 94, 0.45);
+  backdrop-filter: blur(10px);
+  color: #ffe4e6;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.38);
+  transition: background 120ms ease, border-color 120ms ease, transform 120ms ease;
+}
+
+.dp-mask-overlay-pill:hover {
+  background: rgba(38, 18, 22, 0.94);
+  border-color: rgba(251, 113, 133, 0.72);
+}
+
+.dp-mask-overlay-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f43f5e;
+  box-shadow: 0 0 6px rgba(244, 63, 94, 0.8);
+  flex-shrink: 0;
+}
+
 
 
 

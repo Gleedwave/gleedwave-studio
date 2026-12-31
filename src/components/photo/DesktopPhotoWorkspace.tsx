@@ -27,7 +27,6 @@ import {
   Copy,
   Crop,
   Download,
-  Eraser,
   Eye,
   EyeOff,
   FolderOpen,
@@ -41,7 +40,6 @@ import {
   Maximize2,
   Minimize2,
   Minus,
-  MousePointer2,
   MousePointerClick,
   PanelRightClose,
   PanelRightOpen,
@@ -151,6 +149,7 @@ export type DesktopLeftFlyout =
   | 'presets'
   | 'layers'
   | 'crop'
+  | 'heal'
   | 'skin-smooth'
   | 'clone'
   | null;
@@ -404,6 +403,8 @@ export interface DesktopPhotoWorkspaceProps {
   activeAiBackend: string | null;
   onSelectMask: (id: string, layerId?: string) => void;
   onToggleMaskOverlay: () => void;
+  onSetMaskOverlay?: (visible: boolean) => void;
+  onMaskSliderDragChange?: (dragging: boolean) => void;
   onCreateMask: (kind: LocalMaskKind) => void;
   onUpdateMask: (
     id: string,
@@ -726,6 +727,8 @@ export function DesktopPhotoWorkspace({
   activeAiBackend,
   onSelectMask,
   onToggleMaskOverlay,
+  onSetMaskOverlay,
+  onMaskSliderDragChange,
   onCreateMask,
   onUpdateMask,
   onUpdateMaskAdjustment,
@@ -795,6 +798,27 @@ export function DesktopPhotoWorkspace({
   const [splitPercent, setSplitPercent] = useState<number>(50);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [exportPopoverOpen, setExportPopoverOpen] = useState(false);
+
+  // Right sidebar collapsible AI & Enhance Tools section (collapsed by default like Lightroom)
+  const [aiToolsOpen, setAiToolsOpen] = useState(false);
+
+  // Auto-hide red Rubylith overlay whenever switching away from the Masking flyout
+  const prevFlyoutRef = useRef<DesktopLeftFlyout>(null);
+  useEffect(() => {
+    if (prevFlyoutRef.current === 'layers' && leftFlyout !== 'layers') {
+      onSetMaskOverlay?.(false);
+    }
+    prevFlyoutRef.current = leftFlyout;
+  }, [leftFlyout, onSetMaskOverlay]);
+
+  const handleMaskSliderPointerDown = useCallback(() => {
+    onBeginEdit();
+    onMaskSliderDragChange?.(true);
+  }, [onBeginEdit, onMaskSliderDragChange]);
+
+  const handleMaskSliderPointerUp = useCallback(() => {
+    onMaskSliderDragChange?.(false);
+  }, [onMaskSliderDragChange]);
 
   // Topaz right sidebar inline switch-row expansion states
   const [upscaleRowOpen, setUpscaleRowOpen] = useState(false);
@@ -1176,17 +1200,22 @@ export function DesktopPhotoWorkspace({
       setExportPopoverOpen(false);
       setTopMode(mode);
       if (mode === 'library') {
+        onSetMaskOverlay?.(false);
         onChangeLibraryViewMode(libraryViewMode === 'grid' ? 'filmstrip' : 'grid');
       } else {
         if (libraryViewMode !== 'filmstrip') onChangeLibraryViewMode('filmstrip');
+        onSetMaskOverlay?.(false);
         if (mode === 'enhance') {
+          setLeftFlyout(null);
           setRightCollapsed(false);
+          setAiToolsOpen(true);
         } else if (mode === 'color') {
-          setLeftFlyout((cur) => (cur === 'light-color' ? null : 'light-color'));
+          setLeftFlyout(null);
+          setRightCollapsed(false);
         }
       }
     },
-    [libraryViewMode, onChangeLibraryViewMode],
+    [libraryViewMode, onChangeLibraryViewMode, onSetMaskOverlay],
   );
 
   // Navigator red viewport rectangle math
@@ -1972,14 +2001,16 @@ export function DesktopPhotoWorkspace({
                   : leftFlyout === 'effects-detail'
                     ? 'EFFECTS & DETAIL'
                     : leftFlyout === 'presets'
-                      ? 'PRESETS'
+                      ? 'PRESETS & EFFECTS'
                       : leftFlyout === 'layers'
-                        ? 'LAYERS & MASKS'
+                        ? 'MASKING'
                         : leftFlyout === 'crop'
-                          ? 'CROP & ASPECT'
-                          : leftFlyout === 'skin-smooth'
-                            ? 'SMOOTH SKIN'
-                            : 'CLONE STAMP'}
+                          ? 'CROP & GEOMETRY'
+                          : leftFlyout === 'heal'
+                            ? 'REMOVE & HEAL'
+                            : leftFlyout === 'skin-smooth'
+                              ? 'SMOOTH SKIN'
+                              : 'CLONE STAMP'}
               </span>
               <button
                 type="button"
@@ -2618,6 +2649,48 @@ export function DesktopPhotoWorkspace({
                       </div>
                     </div>
                   </div>
+
+                  <div className="dp-card" data-testid="presets-effects-card">
+                    <button
+                      type="button"
+                      className="dp-card-head clickable"
+                      onClick={() => setColorSections((s) => ({ ...s, effects: !s.effects }))}
+                    >
+                      <span className="dp-card-title">Effects</span>
+                      {colorSections.effects ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                    </button>
+                    {colorSections.effects && (
+                      <div className="dp-card-body">{EFFECTS_SLIDERS.map(renderSlider)}</div>
+                    )}
+                  </div>
+
+                  <div className="dp-card" data-testid="presets-creative-effects-card">
+                    <button
+                      type="button"
+                      className="dp-card-head clickable"
+                      onClick={() => setColorSections((s) => ({ ...s, creative: !s.creative }))}
+                    >
+                      <span className="dp-card-title">Creative Effects</span>
+                      {colorSections.creative ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                    </button>
+                    {colorSections.creative && (
+                      <div className="dp-card-body">{CREATIVE_SLIDERS.map(renderSlider)}</div>
+                    )}
+                  </div>
+
+                  <div className="dp-card" data-testid="presets-detail-card">
+                    <button
+                      type="button"
+                      className="dp-card-head clickable"
+                      onClick={() => setColorSections((s) => ({ ...s, detail: !s.detail }))}
+                    >
+                      <span className="dp-card-title">Detail</span>
+                      {colorSections.detail ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                    </button>
+                    {colorSections.detail && (
+                      <div className="dp-card-body">{DETAIL_SLIDERS.map(renderSlider)}</div>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -3019,7 +3092,9 @@ export function DesktopPhotoWorkspace({
                                 min={1}
                                 max={100}
                                 value={activeLocalMask.colorRange}
-                                onPointerDown={onBeginEdit}
+                                onPointerDown={handleMaskSliderPointerDown}
+                                onPointerUp={handleMaskSliderPointerUp}
+                                onPointerCancel={handleMaskSliderPointerUp}
                                 onDoubleClick={() =>
                                   onUpdateMask(activeLocalMask.id, { colorRange: 38 }, true)
                                 }
@@ -3103,7 +3178,9 @@ export function DesktopPhotoWorkspace({
                                 min={0}
                                 max={100}
                                 value={activeLocalMask.lumaMin}
-                                onPointerDown={onBeginEdit}
+                                onPointerDown={handleMaskSliderPointerDown}
+                                onPointerUp={handleMaskSliderPointerUp}
+                                onPointerCancel={handleMaskSliderPointerUp}
                                 onDoubleClick={() =>
                                   onUpdateMask(activeLocalMask.id, { lumaMin: 40 }, true)
                                 }
@@ -3132,7 +3209,9 @@ export function DesktopPhotoWorkspace({
                                 min={0}
                                 max={100}
                                 value={activeLocalMask.lumaMax}
-                                onPointerDown={onBeginEdit}
+                                onPointerDown={handleMaskSliderPointerDown}
+                                onPointerUp={handleMaskSliderPointerUp}
+                                onPointerCancel={handleMaskSliderPointerUp}
                                 onDoubleClick={() =>
                                   onUpdateMask(activeLocalMask.id, { lumaMax: 100 }, true)
                                 }
@@ -3168,7 +3247,9 @@ export function DesktopPhotoWorkspace({
                             min={0}
                             max={100}
                             value={activeLocalMask.feather}
-                            onPointerDown={onBeginEdit}
+                            onPointerDown={handleMaskSliderPointerDown}
+                            onPointerUp={handleMaskSliderPointerUp}
+                            onPointerCancel={handleMaskSliderPointerUp}
                             onDoubleClick={() =>
                               onUpdateMask(activeLocalMask.id, { feather: 50 }, true)
                             }
@@ -3202,6 +3283,9 @@ export function DesktopPhotoWorkspace({
                               max={0.25}
                               step={0.005}
                               value={maskBrushRadius}
+                              onPointerDown={handleMaskSliderPointerDown}
+                              onPointerUp={handleMaskSliderPointerUp}
+                              onPointerCancel={handleMaskSliderPointerUp}
                               onDoubleClick={() => onChangeMaskBrushRadius(0.08)}
                               onChange={(e) => onChangeMaskBrushRadius(Number(e.target.value))}
                               className="dp-range"
@@ -3227,11 +3311,14 @@ export function DesktopPhotoWorkspace({
                               </div>
                               <input
                                 type="range"
+                                data-testid={`mask-slider-${spec.key}`}
                                 min={spec.min}
                                 max={spec.max}
                                 step={spec.step ?? 1}
                                 value={val}
-                                onPointerDown={onBeginEdit}
+                                onPointerDown={handleMaskSliderPointerDown}
+                                onPointerUp={handleMaskSliderPointerUp}
+                                onPointerCancel={handleMaskSliderPointerUp}
                                 onDoubleClick={() => {
                                   onBeginEdit();
                                   onUpdateMaskAdjustment(activeLocalMask.id, spec.key, 0);
@@ -3363,6 +3450,263 @@ export function DesktopPhotoWorkspace({
                       </button>
                     </div>
                     <div className="dp-card-body">{OPTICS_SLIDERS.map(renderSlider)}</div>
+                  </div>
+                </div>
+              )}
+
+              {/* Flyout: Remove / Heal (Object Remove + Smooth Skin + Clone Stamp) */}
+              {leftFlyout === 'heal' && (
+                <div className="dp-cards-stack" data-testid="photo-heal-panel">
+                  {/* 1. Object Remove */}
+                  <div className="dp-card" data-testid="heal-object-remove-card">
+                    <div className="dp-card-head">
+                      <span className="dp-card-title">Object Remove</span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={activeTool === 'spot-heal'}
+                        disabled={!targetImageLayer}
+                        className={`dp-switch sm ${activeTool === 'spot-heal' ? 'on' : ''}`}
+                        onClick={() =>
+                          onSelectTool(activeTool === 'spot-heal' ? 'select' : 'spot-heal')
+                        }
+                        aria-label="Toggle Object Remove"
+                      />
+                    </div>
+                    <div className="dp-card-body">
+                      {onChangeObjectRemovalMode && (
+                        <div className="dp-pill-group full" role="group" aria-label="Object Removal Mode">
+                          <button
+                            type="button"
+                            className={`dp-pill-btn ${activeTool === 'spot-heal' && objectRemovalMode === 'brush' ? 'active' : ''}`}
+                            onClick={() => {
+                              onSelectTool('spot-heal');
+                              onChangeObjectRemovalMode('brush');
+                            }}
+                          >
+                            <Brush size={12} /> Brush
+                          </button>
+                          <button
+                            type="button"
+                            className={`dp-pill-btn ${activeTool === 'spot-heal' && objectRemovalMode === 'click' ? 'active' : ''}`}
+                            onClick={() => {
+                              onSelectTool('spot-heal');
+                              onChangeObjectRemovalMode('click');
+                            }}
+                          >
+                            <MousePointerClick size={12} /> Click
+                          </button>
+                        </div>
+                      )}
+                      {onChangeObjectRemovalOp && (
+                        <div className="dp-pill-group full" role="group" aria-label="Object Removal Operation">
+                          <button
+                            type="button"
+                            className={`dp-pill-btn ${objectRemovalOp === 'add' ? 'active' : ''}`}
+                            onClick={() => {
+                              if (activeTool !== 'spot-heal') onSelectTool('spot-heal');
+                              onChangeObjectRemovalOp('add');
+                            }}
+                          >
+                            <Plus size={12} /> Add
+                          </button>
+                          <button
+                            type="button"
+                            className={`dp-pill-btn ${objectRemovalOp === 'subtract' ? 'active' : ''}`}
+                            onClick={() => {
+                              if (activeTool !== 'spot-heal') onSelectTool('spot-heal');
+                              onChangeObjectRemovalOp('subtract');
+                            }}
+                          >
+                            <Minus size={12} /> Subtract
+                          </button>
+                        </div>
+                      )}
+                      {objectRemovalMode === 'brush' && (
+                        <div className="dp-slider-row">
+                          <div className="dp-slider-head">
+                            <span className="dp-slider-label">Brush Size</span>
+                            <span className="dp-slider-val mono">{brushSettings.size} px</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={4}
+                            max={160}
+                            value={brushSettings.size}
+                            onDoubleClick={() => onUpdateBrushSettings({ size: 28 })}
+                            onChange={(e) =>
+                              onUpdateBrushSettings({ size: Number(e.target.value) })
+                            }
+                            className="dp-range"
+                            style={
+                              {
+                                '--dp-pct': `${((brushSettings.size - 4) / 156) * 100}%`,
+                              } as React.CSSProperties
+                            }
+                          />
+                        </div>
+                      )}
+                      {hasSmartSelectMask && (
+                        <div className="dp-pill-group full">
+                          <button
+                            type="button"
+                            className="dp-pill-btn"
+                            disabled={smartSelectBusy}
+                            onClick={onClearSmartSelect}
+                          >
+                            <X size={12} /> Clear
+                          </button>
+                          <button
+                            type="button"
+                            className="dp-pill-btn active"
+                            disabled={smartSelectBusy}
+                            onClick={onConfirmSmartSelectRemoval}
+                          >
+                            <Check size={12} /> Remove
+                          </button>
+                        </div>
+                      )}
+                      {objectRemovalStatus && (
+                        <div className="dp-ai-status-slot" role="status" aria-live="polite">
+                          {objectRemovalStatus}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* 2. Smooth Skin Retouch */}
+                  <div className="dp-card" data-testid="heal-skin-smooth-card">
+                    <div className="dp-card-head">
+                      <span className="dp-card-title">Smooth Skin</span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={skinSmooth.enabled}
+                        className={`dp-switch sm ${skinSmooth.enabled ? 'on' : ''}`}
+                        onClick={() => {
+                          const next = !skinSmooth.enabled;
+                          onUpdateSkinSmooth({ enabled: next }, true);
+                          if (!next && activeTool === 'skin-smooth-brush') {
+                            onSelectTool('select');
+                          } else if (next && skinSmooth.brushMode) {
+                            onSelectTool('skin-smooth-brush');
+                          }
+                        }}
+                        aria-label="Toggle Smooth Skin Retouch"
+                      />
+                    </div>
+                    <div className="dp-card-body">
+                      <div className="dp-slider-row">
+                        <div className="dp-slider-head">
+                          <span className="dp-slider-label">Strength</span>
+                          <span className="dp-slider-val mono">{skinSmooth.amount}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={skinSmooth.amount}
+                          disabled={!targetImageLayer}
+                          onPointerDown={onBeginEdit}
+                          onDoubleClick={() =>
+                            onUpdateSkinSmooth({ enabled: true, amount: 0 }, true)
+                          }
+                          onChange={(e) =>
+                            onUpdateSkinSmooth(
+                              { enabled: true, amount: Number(e.target.value) },
+                              false,
+                            )
+                          }
+                          className="dp-range"
+                          style={{ '--dp-pct': `${skinSmooth.amount}%` } as React.CSSProperties}
+                        />
+                      </div>
+                      <div className="dp-slider-row">
+                        <div className="dp-slider-head">
+                          <span className="dp-slider-label">Texture</span>
+                          <span className="dp-slider-val mono">{skinSmooth.texture}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={skinSmooth.texture}
+                          disabled={!targetImageLayer}
+                          onPointerDown={onBeginEdit}
+                          onDoubleClick={() =>
+                            onUpdateSkinSmooth({ enabled: true, texture: 50 }, true)
+                          }
+                          onChange={(e) =>
+                            onUpdateSkinSmooth(
+                              { enabled: true, texture: Number(e.target.value) },
+                              false,
+                            )
+                          }
+                          className="dp-range"
+                          style={{ '--dp-pct': `${skinSmooth.texture}%` } as React.CSSProperties}
+                        />
+                      </div>
+                      <div className="dp-row-inline">
+                        <span className="dp-slider-label">Brush Mask Mode</span>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={skinSmooth.brushMode}
+                          className={`dp-switch sm ${skinSmooth.brushMode ? 'on' : ''}`}
+                          onClick={() => {
+                            const nextBrush = !skinSmooth.brushMode;
+                            onUpdateSkinSmooth({ enabled: true, brushMode: nextBrush }, true);
+                            onSelectTool(nextBrush ? 'skin-smooth-brush' : 'select');
+                          }}
+                          aria-label="Toggle Smooth Skin Brush Mode"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 3. Clone Stamp */}
+                  <div className="dp-card" data-testid="heal-clone-card">
+                    <div className="dp-card-head">
+                      <span className="dp-card-title">Clone Stamp</span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={activeTool === 'clone-stamp'}
+                        disabled={!targetImageLayer}
+                        className={`dp-switch sm ${activeTool === 'clone-stamp' ? 'on' : ''}`}
+                        onClick={() =>
+                          onSelectTool(activeTool === 'clone-stamp' ? 'select' : 'clone-stamp')
+                        }
+                        aria-label="Toggle Clone Stamp"
+                      />
+                    </div>
+                    <div className="dp-card-body">
+                      <div className="dp-slider-row">
+                        <div className="dp-slider-head">
+                          <span className="dp-slider-label">Brush Size</span>
+                          <span className="dp-slider-val mono">{brushSettings.size} px</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={4}
+                          max={160}
+                          value={brushSettings.size}
+                          onDoubleClick={() => onUpdateBrushSettings({ size: 28 })}
+                          onChange={(e) =>
+                            onUpdateBrushSettings({ size: Number(e.target.value) })
+                          }
+                          className="dp-range"
+                          style={
+                            {
+                              '--dp-pct': `${((brushSettings.size - 4) / 156) * 100}%`,
+                            } as React.CSSProperties
+                          }
+                        />
+                      </div>
+                      <p className="dp-topaz-desc">
+                        Alt+Click on the canvas to set a clone source point, then paint.
+                      </p>
+                    </div>
                   </div>
                 </div>
               )}
@@ -3655,6 +3999,22 @@ export function DesktopPhotoWorkspace({
                       Cancel
                     </button>
                   </div>
+                )}
+
+                {/* Clear Indicator Pill when Rubylith / B&W Mask Overlay is ON */}
+                {showMaskOverlay && activeLocalMask && !cropRect && !expandActive && (
+                  <button
+                    type="button"
+                    className="dp-mask-overlay-pill"
+                    data-testid="mask-overlay-indicator-pill"
+                    onClick={() =>
+                      onSetMaskOverlay ? onSetMaskOverlay(false) : onToggleMaskOverlay()
+                    }
+                    title="Click or press O to hide mask overlay"
+                  >
+                    <span className="dp-mask-overlay-dot" aria-hidden="true" />
+                    <span>Mask Overlay ON · O to hide</span>
+                  </button>
                 )}
 
                 {/* Subtle Bottom Metadata Pill */}
@@ -4013,7 +4373,10 @@ export function DesktopPhotoWorkspace({
                       type="button"
                       className={`dp-icon-xs ${autopilotReport ? 'active' : ''}`}
                       disabled={autopilotBusy || !targetImageLayer}
-                      onClick={onRunAutopilot}
+                      onClick={() => {
+                        setAiToolsOpen(true);
+                        onRunAutopilot();
+                      }}
                       title="Run Autopilot"
                       aria-label="Run Autopilot"
                     >
@@ -4022,15 +4385,425 @@ export function DesktopPhotoWorkspace({
                   )}
                 </div>
               </div>
+
+              {/* 2b. COMPACT AUTO-TONE & RESET ACTIONS (ALWAYS VISIBLE ABOVE SCROLL) */}
+              <div className="dp-lr-quick-bar" data-testid="right-quick-actions">
+                <button
+                  type="button"
+                  className="dp-lr-quick-btn"
+                  onClick={onAutoFix}
+                  disabled={!targetImageLayer}
+                  data-testid="right-auto-tone-btn"
+                  title="Auto-Tone Light & Color"
+                >
+                  <Wand2 size={11} />
+                  <span>Auto-Tone</span>
+                </button>
+                <button
+                  type="button"
+                  className="dp-lr-quick-btn"
+                  onClick={onResetAdjustments}
+                  disabled={!targetImageLayer}
+                  data-testid="right-reset-adj-btn"
+                  title="Reset All Adjustments"
+                >
+                  <RotateCcw size={11} />
+                  <span>Reset</span>
+                </button>
+              </div>
             </section>
 
-            {/* 3. STACKED PILL-TOGGLE ENHANCEMENT ROWS */}
-            <div className="dp-inspector-scroll dp-topaz-scroll">
-              <div className="dp-topaz-rows" data-testid="photo-right-ai-stack">
-                {/* Row 1: Autopilot */}
-                {onRunAutopilot && (
-                  <div
-                    className={`dp-topaz-row ${autopilotReport ? 'expanded' : ''}`}
+            {/* 3. LIGHTROOM MAIN ADJUSTMENTS FIRST, COLLAPSIBLE AI & ENHANCE TOOLS BELOW */}
+            <div className="dp-inspector-scroll dp-topaz-scroll dp-lr-scroll">
+              <div className="dp-lr-adjustments-stack" data-testid="photo-right-main-adjustments">
+                {/* Light (Expanded by default) */}
+                <div className="dp-card dp-lr-card" data-testid="right-light-card">
+                  <button
+                    type="button"
+                    className="dp-card-head clickable"
+                    onClick={() => setColorSections((s) => ({ ...s, light: !s.light }))}
+                  >
+                    <span className="dp-card-title">Light</span>
+                    {colorSections.light ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                  </button>
+                  {colorSections.light && (
+                    <div className="dp-card-body">{LIGHT_SLIDERS.map(renderSlider)}</div>
+                  )}
+                </div>
+
+                {/* Color & White Balance (Expanded by default) */}
+                <div className="dp-card dp-lr-card" data-testid="right-color-card">
+                  <button
+                    type="button"
+                    className="dp-card-head clickable"
+                    onClick={() => setColorSections((s) => ({ ...s, color: !s.color }))}
+                  >
+                    <span className="dp-card-title">Color &amp; White Balance</span>
+                    {colorSections.color ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                  </button>
+                  {colorSections.color && (
+                    <div className="dp-card-body">
+                      <div className="dp-row-inline">
+                        <select
+                          className="dp-select"
+                          value={adj.whiteBalance ?? 'as-shot'}
+                          onChange={(e) => {
+                            const presetId = e.target.value as WhiteBalancePreset;
+                            const found = WHITE_BALANCE_PRESETS.find((w) => w.id === presetId);
+                            if (!found) return;
+                            onBeginEdit();
+                            if (presetId === 'auto' && targetImageLayer?.src) {
+                              void loadHtmlImage(targetImageLayer.src).then((img) => {
+                                const autoWb = computeAutoWhiteBalanceFromSource(img);
+                                onPatchAdjustments({
+                                  whiteBalance: 'auto',
+                                  temperature: autoWb.temperature,
+                                  tint: autoWb.tint,
+                                });
+                              });
+                            } else {
+                              onPatchAdjustments({
+                                whiteBalance: presetId,
+                                temperature: found.temp,
+                                tint: found.tint,
+                              });
+                            }
+                          }}
+                        >
+                          {WHITE_BALANCE_PRESETS.map((w) => (
+                            <option key={w.id} value={w.id}>
+                              WB: {w.label}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          className={`dp-icon-xs ${activeTool === 'wb-eyedropper' ? 'active' : ''}`}
+                          onClick={() =>
+                            onSelectTool(
+                              activeTool === 'wb-eyedropper' ? 'select' : 'wb-eyedropper',
+                            )
+                          }
+                          title="Sample neutral gray on canvas"
+                          aria-label="White Balance Eyedropper"
+                        >
+                          <Pipette size={12} />
+                        </button>
+                      </div>
+                      {COLOR_SLIDERS.map(renderSlider)}
+                    </div>
+                  )}
+                </div>
+
+                {/* Tone Curve (Collapsible) */}
+                <div className="dp-card dp-lr-card" data-testid="right-tone-curve-card">
+                  <button
+                    type="button"
+                    className="dp-card-head clickable"
+                    onClick={() => setColorSections((s) => ({ ...s, curves: !s.curves }))}
+                  >
+                    <span className="dp-card-title">Tone Curve</span>
+                    {colorSections.curves ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                  </button>
+                  {colorSections.curves && (
+                    <div className="dp-card-body">
+                      <ToneCurveEditor
+                        curve={adj.toneCurve}
+                        onBeginEdit={onBeginEdit}
+                        onChange={(next: ToneCurveData) => onChangeAdjustment('toneCurve', next)}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* HSL / Color Grading (3-Way Wheels, Collapsible) */}
+                <div className="dp-card dp-lr-card" data-testid="right-hsl-grading-card">
+                  <button
+                    type="button"
+                    className="dp-card-head clickable"
+                    onClick={() => setColorSections((s) => ({ ...s, grading: !s.grading }))}
+                  >
+                    <span className="dp-card-title">HSL / Color Grading</span>
+                    {colorSections.grading ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                  </button>
+                  {colorSections.grading && (
+                    <div className="dp-card-body">
+                      <div className="dp-hsl-dots">
+                        {HSL_CHANNELS.map((ch) => (
+                          <button
+                            key={ch.id}
+                            type="button"
+                            className={`dp-hsl-dot ${activeHslChannel === ch.id ? 'active' : ''}`}
+                            style={{ background: ch.swatch }}
+                            onClick={() => setActiveHslChannel(ch.id)}
+                            title={ch.label}
+                            aria-label={ch.label}
+                          />
+                        ))}
+                      </div>
+                      {(['h', 's', 'l'] as const).map((prop) => {
+                        const hslMap = { ...createDefaultHslMixer(), ...(adj.hsl ?? {}) };
+                        const val = hslMap[activeHslChannel]?.[prop] ?? 0;
+                        const label =
+                          prop === 'h' ? 'Hue' : prop === 's' ? 'Saturation' : 'Luminance';
+                        return (
+                          <div key={prop} className="dp-slider-row">
+                            <div className="dp-slider-head">
+                              <span className="dp-slider-label">{label}</span>
+                              <span className="dp-slider-val mono">{val}</span>
+                            </div>
+                            <input
+                              type="range"
+                              min={-100}
+                              max={100}
+                              value={val}
+                              onPointerDown={onBeginEdit}
+                              onDoubleClick={() => {
+                                onBeginEdit();
+                                const nextMap = {
+                                  ...createDefaultHslMixer(),
+                                  ...(adj.hsl ?? {}),
+                                  [activeHslChannel]: {
+                                    ...hslMap[activeHslChannel],
+                                    [prop]: 0,
+                                  },
+                                };
+                                onChangeAdjustment('hsl', nextMap);
+                              }}
+                              onChange={(e) => {
+                                const nextMap = {
+                                  ...createDefaultHslMixer(),
+                                  ...(adj.hsl ?? {}),
+                                  [activeHslChannel]: {
+                                    ...hslMap[activeHslChannel],
+                                    [prop]: Number(e.target.value),
+                                  },
+                                };
+                                onChangeAdjustment('hsl', nextMap);
+                              }}
+                              className="dp-range"
+                              style={{ '--dp-pct': `${(val + 100) / 2}%` } as React.CSSProperties}
+                            />
+                          </div>
+                        );
+                      })}
+                      <ColorGradingWheels
+                        value={adj.colorGrading}
+                        onBeginEdit={onBeginEdit}
+                        onChange={(next) => onChangeAdjustment('colorGrading', next)}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* Point Color (Collapsible) */}
+                <div className="dp-card dp-lr-card" data-testid="right-point-color-card">
+                  <button
+                    type="button"
+                    className="dp-card-head clickable"
+                    data-testid="right-point-color-toggle"
+                    onClick={() =>
+                      setColorSections((s) => ({ ...s, pointColor: !s.pointColor }))
+                    }
+                  >
+                    <span className="dp-card-title">Point Color</span>
+                    {colorSections.pointColor ? (
+                      <ChevronDown size={12} />
+                    ) : (
+                      <ChevronRight size={12} />
+                    )}
+                  </button>
+                  {colorSections.pointColor &&
+                    (() => {
+                      const pc = adj.pointColor ?? DEFAULT_POINT_COLOR;
+                      const [tr, tg, tb] = pc.targetRgb;
+                      const beforeHex = `rgb(${Math.round(tr * 255)}, ${Math.round(
+                        tg * 255,
+                      )}, ${Math.round(tb * 255)})`;
+
+                      const maxC = Math.max(tr, tg, tb);
+                      const minC = Math.min(tr, tg, tb);
+                      const l0 = (maxC + minC) * 0.5;
+                      const d0 = maxC - minC;
+                      const s0 =
+                        d0 < 1e-4
+                          ? 0
+                          : l0 > 0.5
+                            ? d0 / (2 - maxC - minC)
+                            : d0 / (maxC + minC);
+                      let h0 = 0;
+                      if (d0 >= 1e-4) {
+                        if (maxC === tr) h0 = ((tg - tb) / d0 + (tg < tb ? 6 : 0)) * 60;
+                        else if (maxC === tg) h0 = ((tb - tr) / d0 + 2) * 60;
+                        else h0 = ((tr - tg) / d0 + 4) * 60;
+                      }
+                      const nextH = (((h0 + pc.hueShift) % 360) + 360) % 360;
+                      const nextS = Math.max(
+                        0,
+                        Math.min(
+                          1,
+                          s0 * (1 + pc.saturationShift / 100) +
+                            (pc.saturationShift > 0 ? (pc.saturationShift / 100) * 0.12 : 0),
+                        ),
+                      );
+                      const nextL = Math.max(
+                        0,
+                        Math.min(1, l0 + (pc.luminanceShift / 100) * 0.38),
+                      );
+                      const afterHsl = `hsl(${Math.round(nextH)}, ${Math.round(
+                        nextS * 100,
+                      )}%, ${Math.round(nextL * 100)}%)`;
+
+                      const updatePc = (patch: Partial<typeof pc>) => {
+                        onChangeAdjustment('pointColor', {
+                          ...pc,
+                          enabled: true,
+                          ...patch,
+                        });
+                      };
+
+                      return (
+                        <div className="dp-card-body">
+                          <div className="dp-point-color-head">
+                            <button
+                              type="button"
+                              className={`dp-pill-btn ${
+                                activeTool === 'point-color-eyedropper' ? 'active' : ''
+                              }`}
+                              onClick={() =>
+                                onSelectTool(
+                                  activeTool === 'point-color-eyedropper'
+                                    ? 'select'
+                                    : 'point-color-eyedropper',
+                                )
+                              }
+                              title="Click any pixel on the photo to target its color"
+                            >
+                              <Pipette size={11} />
+                              <span>
+                                {activeTool === 'point-color-eyedropper'
+                                  ? 'Click Photo...'
+                                  : 'Pick Color'}
+                              </span>
+                            </button>
+
+                            <div className="dp-pc-swatch-pair" title="Target color (Before → After)">
+                              <span className="dp-pc-swatch" style={{ background: beforeHex }} />
+                              <span className="dp-pc-arrow">→</span>
+                              <span className="dp-pc-swatch" style={{ background: afterHsl }} />
+                            </div>
+
+                            <button
+                              type="button"
+                              className="dp-icon-xs"
+                              title="Reset Point Color"
+                              aria-label="Reset Point Color"
+                              onClick={() => {
+                                onBeginEdit();
+                                onChangeAdjustment('pointColor', { ...DEFAULT_POINT_COLOR });
+                              }}
+                            >
+                              <RotateCcw size={11} />
+                            </button>
+                          </div>
+
+                          {(
+                            [
+                              {
+                                key: 'hueShift',
+                                label: 'Hue Shift',
+                                min: -180,
+                                max: 180,
+                                val: pc.hueShift,
+                                fmt: `${pc.hueShift > 0 ? '+' : ''}${pc.hueShift}°`,
+                              },
+                              {
+                                key: 'saturationShift',
+                                label: 'Saturation Shift',
+                                min: -100,
+                                max: 100,
+                                val: pc.saturationShift,
+                                fmt: `${pc.saturationShift > 0 ? '+' : ''}${pc.saturationShift}`,
+                              },
+                              {
+                                key: 'luminanceShift',
+                                label: 'Luminance Shift',
+                                min: -100,
+                                max: 100,
+                                val: pc.luminanceShift,
+                                fmt: `${pc.luminanceShift > 0 ? '+' : ''}${pc.luminanceShift}`,
+                              },
+                              {
+                                key: 'range',
+                                label: 'Range',
+                                min: 10,
+                                max: 100,
+                                val: pc.range,
+                                fmt: `${pc.range}`,
+                              },
+                            ] as const
+                          ).map((sl) => (
+                            <div key={sl.key} className="dp-slider-row">
+                              <div className="dp-slider-head">
+                                <span className="dp-slider-label">{sl.label}</span>
+                                <span className="dp-slider-val mono">{sl.fmt}</span>
+                              </div>
+                              <input
+                                type="range"
+                                min={sl.min}
+                                max={sl.max}
+                                value={sl.val}
+                                onPointerDown={onBeginEdit}
+                                onDoubleClick={() => {
+                                  onBeginEdit();
+                                  updatePc({ [sl.key]: sl.key === 'range' ? 50 : 0 });
+                                }}
+                                onChange={(e) =>
+                                  updatePc({ [sl.key]: Number(e.target.value) })
+                                }
+                                className="dp-range"
+                                style={
+                                  {
+                                    '--dp-pct': `${
+                                      ((sl.val - sl.min) / (sl.max - sl.min)) * 100
+                                    }%`,
+                                  } as React.CSSProperties
+                                }
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    })()}
+                </div>
+              </div>
+
+              {/* Clean Divider + Collapsible AI & Enhance Tools (Collapsed by default) */}
+              <div className="dp-lr-ai-divider" aria-hidden="true" />
+              <div className="dp-lr-ai-section" data-testid="ai-enhance-section">
+                <button
+                  type="button"
+                  className={`dp-lr-ai-toggle ${aiToolsOpen ? 'open' : ''}`}
+                  data-testid="ai-enhance-section-toggle"
+                  aria-expanded={aiToolsOpen}
+                  onClick={() => setAiToolsOpen((v) => !v)}
+                >
+                  <span className="dp-lr-ai-toggle-left">
+                    <Sparkles size={13} />
+                    <span>AI &amp; Enhance Tools</span>
+                  </span>
+                  <span className="dp-lr-ai-toggle-right">
+                    <span className="dp-lr-ai-count">10</span>
+                    {aiToolsOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                  </span>
+                </button>
+
+                {aiToolsOpen && (
+                  <div className="dp-topaz-rows" data-testid="photo-right-ai-stack">
+                    {/* Row 1: Autopilot */}
+                    {onRunAutopilot && (
+                      <div
+                        className={`dp-topaz-row ${autopilotReport ? 'expanded' : ''}`}
                     data-testid="topaz-row-autopilot"
                   >
                     <div className="dp-topaz-row-head">
@@ -5381,6 +6154,8 @@ export function DesktopPhotoWorkspace({
                     </div>
                   );
                 })()}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -5405,297 +6180,142 @@ export function DesktopPhotoWorkspace({
           </aside>
         )}
 
-        {/* RIGHT EDGE: SINGLE UNIFIED PHOTOSHOP-STYLE VERTICAL TOOL RAIL (46px) */}
+        {/* RIGHT EDGE: MINIMAL LIGHTROOM-STYLE VERTICAL ICON RAIL (40px) */}
         {!isFullScreen && (
           <aside
-            className="dp-tool-rail dp-ps-rail dp-ps-rail-right"
+            className="dp-tool-rail dp-ps-rail dp-ps-rail-right dp-lr-rail"
             data-testid="photo-right-rail"
-            aria-label="Photoshop Editing Tool Rail"
+            aria-label="Lightroom Editing Tool Rail"
           >
             <div className="dp-ps-rail-scroll">
-              {/* Group 1: Move & Selection */}
+              {/* 1. Edit / Light & Color (Default Active) */}
               <button
-                id="photo-tool-select"
+                id="photo-tool-light-color"
                 type="button"
-                className={`dp-rail-btn dp-tone-select ${activeTool === 'select' && !cropRect && !expandActive && !leftFlyout ? 'active' : ''}`}
+                className={`dp-rail-btn ${!leftFlyout && !cropRect && !expandActive && activeTool !== 'pan' ? 'active' : ''}`}
                 onClick={() => {
                   if (cropRect) onCancelCrop();
                   if (expandActive) onCancelExpand?.();
+                  onSetMaskOverlay?.(false);
                   setLeftFlyout(null);
                   onSelectTool('select');
-                }}
-                title="Move / Select (V)"
-                aria-label="Move Select"
-              >
-                <MousePointer2 size={15} />
-              </button>
-
-              <button
-                id="photo-tool-smart-select"
-                type="button"
-                className={`dp-rail-btn dp-tone-select ${activeTool === 'spot-heal' && objectRemovalMode === 'click' ? 'active' : ''}`}
-                onClick={() => {
-                  if (cropRect) onCancelCrop();
-                  if (expandActive) onCancelExpand?.();
-                  setLeftFlyout(null);
-                  onSelectTool('spot-heal');
-                  onChangeObjectRemovalMode?.('click');
                   setRightCollapsed(false);
                 }}
-                title="Smart Select (Click to Select)"
-                aria-label="Smart Select"
+                title="Edit / Light & Color (E)"
+                aria-label="Edit Light and Color"
+                data-testid="rail-btn-light-color"
               >
-                <MousePointerClick size={15} />
+                <Sliders size={16} strokeWidth={1.75} />
               </button>
 
-              <button
-                id="photo-tool-mask-select"
-                type="button"
-                className={`dp-rail-btn dp-tone-select ${leftFlyout === 'layers' && showMaskOverlay ? 'active' : ''}`}
-                onClick={() => toggleLeftFlyout('layers')}
-                title="Marquee / Mask Select"
-                aria-label="Mask Select"
-              >
-                <Circle size={15} />
-              </button>
-
-              <span className="dp-rail-sep" aria-hidden="true" />
-
-              {/* Group 2: Crop & Extend */}
+              {/* 2. Crop & Geometry */}
               <button
                 id="photo-tool-crop"
                 type="button"
-                className={`dp-rail-btn dp-tone-crop ${cropRect || leftFlyout === 'crop' ? 'active' : ''}`}
+                className={`dp-rail-btn ${cropRect || leftFlyout === 'crop' ? 'active' : ''}`}
                 onClick={() => {
                   if (expandActive) onCancelExpand?.();
-                  if (cropRect) {
-                    onCancelCrop();
+                  onSetMaskOverlay?.(false);
+                  if (cropRect || leftFlyout === 'crop') {
+                    if (cropRect) onCancelCrop();
                     setLeftFlyout(null);
                   } else {
                     onStartCrop();
                     setLeftFlyout('crop');
                   }
                 }}
-                title="Crop / Straighten (C)"
-                aria-label="Crop"
+                title="Crop & Geometry (C)"
+                aria-label="Crop and Geometry"
+                data-testid="rail-btn-crop"
               >
-                <Crop size={15} />
+                <Crop size={16} strokeWidth={1.75} />
               </button>
 
+              {/* 3. Remove / Heal (Object Remove + Smooth Skin + Clone Stamp) */}
               <button
-                id="photo-tool-bg-extend"
+                id="photo-tool-heal"
                 type="button"
-                className={`dp-rail-btn dp-tone-crop ${expandActive ? 'active' : ''}`}
-                onClick={() => {
-                  if (cropRect) onCancelCrop();
-                  setLeftFlyout(null);
-                  onToggleExpand?.(!expandActive);
-                  setRightCollapsed(false);
-                }}
-                title="Background Extend"
-                aria-label="Background Extend"
-              >
-                <Maximize2 size={15} />
-              </button>
-
-              <span className="dp-rail-sep" aria-hidden="true" />
-
-              {/* Group 3: Measurement / Eyedropper / Focus Picker */}
-              <button
-                id="photo-tool-eyedropper"
-                type="button"
-                className={`dp-rail-btn dp-tone-ai ${activeTool === 'wb-eyedropper' || activeTool === 'lens-focus-picker' ? 'active' : ''}`}
-                onClick={() => {
-                  if (cropRect) onCancelCrop();
-                  if (lensBlur.enabled) {
-                    onSelectTool(
-                      activeTool === 'lens-focus-picker' ? 'select' : 'lens-focus-picker',
-                    );
-                  } else {
-                    onSelectTool(activeTool === 'wb-eyedropper' ? 'select' : 'wb-eyedropper');
-                  }
-                }}
-                title={lensBlur.enabled ? 'Lens Blur Focus Picker' : 'White Balance Eyedropper'}
-                aria-label={lensBlur.enabled ? 'Focus Picker' : 'Eyedropper'}
-              >
-                <Pipette size={15} />
-              </button>
-
-              <span className="dp-rail-sep" aria-hidden="true" />
-
-              {/* Group 4: Retouch & Paint */}
-              <button
-                id="photo-tool-object-brush"
-                type="button"
-                className={`dp-rail-btn dp-tone-retouch ${activeTool === 'spot-heal' && objectRemovalMode === 'brush' ? 'active' : ''}`}
+                className={`dp-rail-btn ${leftFlyout === 'heal' || activeTool === 'spot-heal' || activeTool === 'clone-stamp' ? 'active' : ''}`}
                 onClick={() => {
                   if (cropRect) onCancelCrop();
                   if (expandActive) onCancelExpand?.();
-                  setLeftFlyout(null);
-                  onSelectTool('spot-heal');
-                  onChangeObjectRemovalMode?.('brush');
-                  setRightCollapsed(false);
-                }}
-                title="Object Remove (Brush)"
-                aria-label="Object Remove Brush"
-              >
-                <Wand2 size={15} />
-              </button>
-
-              <button
-                id="photo-tool-skin-smooth"
-                type="button"
-                className={`dp-rail-btn dp-tone-retouch ${leftFlyout === 'skin-smooth' || skinSmooth.enabled ? 'active' : ''}`}
-                onClick={() => toggleLeftFlyout('skin-smooth')}
-                title="Smooth Skin Retouch"
-                aria-label="Smooth Skin Retouch"
-              >
-                <User size={15} />
-              </button>
-
-              <button
-                id="photo-tool-clone"
-                type="button"
-                className={`dp-rail-btn dp-tone-retouch ${activeTool === 'clone-stamp' || leftFlyout === 'clone' ? 'active' : ''}`}
-                onClick={() => {
-                  if (cropRect) onCancelCrop();
-                  if (activeTool === 'clone-stamp' && leftFlyout === 'clone') {
-                    onSelectTool('select');
+                  onSetMaskOverlay?.(false);
+                  if (leftFlyout === 'heal') {
                     setLeftFlyout(null);
+                    if (activeTool === 'spot-heal' || activeTool === 'clone-stamp') {
+                      onSelectTool('select');
+                    }
                   } else {
-                    onSelectTool('clone-stamp');
-                    setLeftFlyout('clone');
+                    setLeftFlyout('heal');
                   }
                 }}
-                title="Clone Stamp / Heal"
-                aria-label="Clone Stamp"
+                title="Remove & Heal (Object Remove, Smooth Skin, Clone)"
+                aria-label="Remove and Heal"
+                data-testid="rail-btn-heal"
               >
-                <Eraser size={15} />
+                <Wand2 size={16} strokeWidth={1.75} />
               </button>
 
-              <button
-                id="photo-tool-mask-brush"
-                type="button"
-                className={`dp-rail-btn dp-tone-retouch ${activeTool === 'mask-brush' ? 'active' : ''}`}
-                onClick={() => {
-                  if (cropRect) onCancelCrop();
-                  setLeftFlyout('layers');
-                  if (!activeLocalMask || activeLocalMask.kind !== 'brush') {
-                    onCreateMask('brush');
-                  } else {
-                    onSelectTool('mask-brush');
-                  }
-                }}
-                title="Mask Brush"
-                aria-label="Mask Brush"
-              >
-                <Brush size={15} />
-              </button>
-
-              <span className="dp-rail-sep" aria-hidden="true" />
-
-              {/* Group 5: Adjustments / Presets / Layers */}
-              <button
-                id="photo-tool-light-color"
-                type="button"
-                className={`dp-rail-btn dp-tone-adjust ${leftFlyout === 'light-color' ? 'active' : ''}`}
-                onClick={() => toggleLeftFlyout('light-color')}
-                title="Light & Color Sliders"
-                aria-label="Light and Color"
-                data-testid="rail-btn-light-color"
-              >
-                <Sliders size={15} />
-              </button>
-
-              <button
-                id="photo-tool-effects"
-                type="button"
-                className={`dp-rail-btn dp-tone-adjust ${leftFlyout === 'effects-detail' ? 'active' : ''}`}
-                onClick={() => toggleLeftFlyout('effects-detail')}
-                title="Effects & Detail"
-                aria-label="Effects and Detail"
-                data-testid="rail-btn-effects"
-              >
-                <Sparkles size={15} />
-              </button>
-
-              <button
-                id="photo-tool-presets"
-                type="button"
-                className={`dp-rail-btn dp-tone-adjust ${leftFlyout === 'presets' ? 'active' : ''}`}
-                onClick={() => toggleLeftFlyout('presets')}
-                title="Presets & LUTs"
-                aria-label="Presets"
-                data-testid="rail-btn-presets"
-              >
-                <LayoutGrid size={15} />
-              </button>
-
+              {/* 4. Masking (Layers & Nested Masks) */}
               <button
                 id="photo-tool-layers"
                 type="button"
-                className={`dp-rail-btn dp-tone-layers ${leftFlyout === 'layers' ? 'active' : ''}`}
-                onClick={() => toggleLeftFlyout('layers')}
-                title="Layers & Nested Masks"
-                aria-label="Layers and Masks"
+                className={`dp-rail-btn ${leftFlyout === 'layers' ? 'active' : ''}`}
+                onClick={() => {
+                  if (cropRect) onCancelCrop();
+                  if (expandActive) onCancelExpand?.();
+                  toggleLeftFlyout('layers');
+                }}
+                title="Masking (Subject, Sky, Color, Luminance, Brush)"
+                aria-label="Masking"
                 data-testid="rail-btn-layers"
               >
-                <Layers size={15} />
+                <Circle size={16} strokeWidth={1.75} />
               </button>
 
-              <span className="dp-rail-sep" aria-hidden="true" />
+              {/* 5. Presets & Effects */}
+              <button
+                id="photo-tool-presets"
+                type="button"
+                className={`dp-rail-btn ${leftFlyout === 'presets' || leftFlyout === 'effects-detail' ? 'active' : ''}`}
+                onClick={() => {
+                  if (cropRect) onCancelCrop();
+                  if (expandActive) onCancelExpand?.();
+                  onSetMaskOverlay?.(false);
+                  toggleLeftFlyout('presets');
+                }}
+                title="Presets & Effects"
+                aria-label="Presets and Effects"
+                data-testid="rail-btn-presets"
+              >
+                <Sparkles size={16} strokeWidth={1.75} />
+              </button>
 
-              {/* Group 6: Navigation */}
+              {/* 6. Pan / Zoom */}
               <button
                 id="photo-tool-pan"
                 type="button"
                 className={`dp-rail-btn ${activeTool === 'pan' ? 'active' : ''}`}
-                onClick={() => onSelectTool(activeTool === 'pan' ? 'select' : 'pan')}
-                title="Hand / Pan (Space)"
-                aria-label="Hand Pan"
-              >
-                <Hand size={15} />
-              </button>
-
-              <button
-                id="photo-tool-zoom"
-                type="button"
-                className="dp-rail-btn"
                 onClick={() => {
-                  if (currentZoomPct < 95) onSetZoomPreset(1);
-                  else if (currentZoomPct < 190) onSetZoomPreset(2);
-                  else onSetZoomPreset('fit');
+                  onSetMaskOverlay?.(false);
+                  if (activeTool === 'pan') {
+                    onSelectTool('select');
+                    onSetZoomPreset('fit');
+                  } else {
+                    setLeftFlyout(null);
+                    onSelectTool('pan');
+                  }
                 }}
-                title="Zoom (Fit / 100% / 200%)"
-                aria-label="Zoom"
+                title="Pan / Fit to Screen (Space)"
+                aria-label="Pan and Zoom"
+                data-testid="rail-btn-pan"
               >
-                <Search size={15} />
+                <Hand size={16} strokeWidth={1.75} />
               </button>
             </div>
 
-            {/* Bottom Anchor: Swatches / Mask Overlay + Fit/Reset + Settings */}
+            {/* Bottom Anchor: Single Subtle Settings Gear */}
             <div className="dp-tool-rail-bottom">
-              <button
-                type="button"
-                className={`dp-ps-swatch-btn ${showMaskOverlay ? 'active' : ''}`}
-                onClick={onToggleMaskOverlay}
-                title={showMaskOverlay ? 'Hide Mask Overlay' : 'Show Mask Overlay'}
-                aria-label="Toggle Mask Overlay Swatches"
-              >
-                <span className="dp-ps-swatch-fg" />
-                <span className="dp-ps-swatch-bg" />
-              </button>
-
-              <button
-                type="button"
-                className="dp-rail-btn"
-                onClick={() => onSetZoomPreset('fit')}
-                title="Fit Canvas to Screen"
-                aria-label="Fit to Screen"
-              >
-                <RotateCcw size={14} />
-              </button>
-
               <div className="dp-settings-anchor">
                 <button
                   id="photo-tool-settings"
@@ -5704,8 +6324,9 @@ export function DesktopPhotoWorkspace({
                   onClick={() => setSettingsOpen((v) => !v)}
                   title="Workspace Settings & Project"
                   aria-label="Settings"
+                  data-testid="rail-btn-settings"
                 >
-                  <Settings size={14} />
+                  <Settings size={16} strokeWidth={1.75} />
                 </button>
                 {settingsOpen && (
                   <div className="dp-settings-popover" role="menu">

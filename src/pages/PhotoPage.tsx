@@ -519,8 +519,27 @@ export default function PhotoPage() {
 
   // Local Masking state
   const [selectedMaskId, setSelectedMaskId] = useState<string | null>(null);
-  const [showMaskOverlay, setShowMaskOverlay] = useState<boolean>(true);
+  const [showMaskOverlay, setShowMaskOverlay] = useState<boolean>(false);
+  const [maskSliderDragging, setMaskSliderDragging] = useState<boolean>(false);
   const [maskBrushRadius, setMaskBrushRadius] = useState<number>(0.08);
+
+  // Lightroom behavior: hide Rubylith overlay when switching to a different photo
+  useEffect(() => {
+    setShowMaskOverlay(false);
+    setMaskSliderDragging(false);
+  }, [activePhotoId]);
+
+  // Safety listener: always restore overlay when pointer is released anywhere after slider drag
+  useEffect(() => {
+    if (!maskSliderDragging) return;
+    const handlePointerEnd = () => setMaskSliderDragging(false);
+    window.addEventListener('pointerup', handlePointerEnd);
+    window.addEventListener('pointercancel', handlePointerEnd);
+    return () => {
+      window.removeEventListener('pointerup', handlePointerEnd);
+      window.removeEventListener('pointercancel', handlePointerEnd);
+    };
+  }, [maskSliderDragging]);
   // Live hover preview for Presets tab
   const [hoveredPreset, setHoveredPreset] = useState<SharedColorPreset | null>(null);
   const [projectPhotos, setProjectPhotos] = useState<FilmstripPhotoItem[]>(() => {
@@ -6146,10 +6165,16 @@ export default function PhotoPage() {
         }
         return;
       }
-      if (key === 'o' && explicitlySelectedMask) {
-        e.preventDefault();
-        setShowMaskOverlay((v) => !v);
-        return;
+      if (key === 'o') {
+        const maskTarget = explicitlySelectedMask ?? targetImageLayer?.localMasks?.[0] ?? null;
+        if (maskTarget) {
+          e.preventDefault();
+          if (!explicitlySelectedMask) {
+            setSelectedMaskId(maskTarget.id);
+          }
+          setShowMaskOverlay((v) => !v);
+          return;
+        }
       }
       if (key === 'f' && isDesktopProLayout) {
         e.preventDefault();
@@ -6237,6 +6262,7 @@ export default function PhotoPage() {
     selectedLayer,
     explicitlySelectedMask,
     targetImageLayer?.id,
+    targetImageLayer?.localMasks,
     skyLayer,
     baseImageLayerId,
     cropRect,
@@ -6327,13 +6353,13 @@ export default function PhotoPage() {
           isMobileLayout
             ? mobileActiveCategory === 'mask'
             : isDesktopProLayout
-              ? showMaskOverlay
+              ? showMaskOverlay && !maskSliderDragging
               : leftTab === 'masking'
         )
           ? explicitlySelectedMask
           : null
       }
-      showMaskOverlay={showMaskOverlay}
+      showMaskOverlay={showMaskOverlay && !maskSliderDragging}
       maskOverlayStyle={maskOverlayStyle}
       maskBrushRadius={maskBrushRadius}
       onUpdateLocalMask={handleUpdateLocalMask}
@@ -6751,6 +6777,8 @@ export default function PhotoPage() {
             }
           }}
           onToggleMaskOverlay={() => setShowMaskOverlay((v) => !v)}
+          onSetMaskOverlay={setShowMaskOverlay}
+          onMaskSliderDragChange={setMaskSliderDragging}
           onCreateMask={handleCreateLocalMask}
           onUpdateMask={handleUpdateLocalMask}
           onUpdateMaskAdjustment={handleUpdateLocalMaskAdjustment}

@@ -8,6 +8,7 @@ interface MaskCanvasOverlayProps {
   width: number;
   height: number;
   overlayStyle?: 'rubylith' | 'bw';
+  hidden?: boolean;
   onBeginEdit: () => void;
   onUpdateMask: (id: string, patch: Partial<PhotoLocalMask>, recordHistory?: boolean) => void;
 }
@@ -28,6 +29,7 @@ export function MaskCanvasOverlay({
   width,
   height,
   overlayStyle = 'rubylith',
+  hidden = false,
   onBeginEdit,
   onUpdateMask,
 }: MaskCanvasOverlayProps) {
@@ -135,7 +137,7 @@ export function MaskCanvasOverlay({
     };
   };
 
-  if (width <= 0 || height <= 0) return null;
+  if (hidden || width <= 0 || height <= 0) return null;
 
   const isInverted = mask.inverted !== (mask.mode === 'subtract');
 
