@@ -893,6 +893,14 @@ export interface ColorAdjustments {
   invert?: number; // 0..100
   grayscale?: number; // 0..100
   chromaticAberration?: number; // 0..100
+  /** Vertical perspective / keystone correction (-100..+100) */
+  perspectiveV?: number;
+  /** Horizontal perspective / keystone correction (-100..+100) */
+  perspectiveH?: number;
+  /** Radial lens barrel/pincushion distortion (-100..+100) */
+  lensDistortion?: number;
+  /** Chromatic aberration defringe strength (0..100) */
+  defringe?: number;
   vignette: number; // -100..100
   vignetteMidpoint?: number; // 0..100
   vignetteRoundness?: number; // -100..100
@@ -940,6 +948,10 @@ export const DEFAULT_ADJUSTMENTS: ColorAdjustments = {
   invert: 0,
   grayscale: 0,
   chromaticAberration: 0,
+  perspectiveV: 0,
+  perspectiveH: 0,
+  lensDistortion: 0,
+  defringe: 0,
   vignette: 0,
   vignetteMidpoint: 50,
   vignetteRoundness: 0,
@@ -1149,6 +1161,10 @@ export function isNeutralAdjustments(adj: Partial<ColorAdjustments> | undefined)
     (adj.invert ?? 0) === 0 &&
     (adj.grayscale ?? 0) === 0 &&
     (adj.chromaticAberration ?? 0) === 0 &&
+    (adj.perspectiveV ?? 0) === 0 &&
+    (adj.perspectiveH ?? 0) === 0 &&
+    (adj.lensDistortion ?? 0) === 0 &&
+    (adj.defringe ?? 0) === 0 &&
     (adj.vignette ?? 0) === 0 &&
     (adj.grain ?? 0) === 0 &&
     (adj.fade ?? 0) === 0 &&

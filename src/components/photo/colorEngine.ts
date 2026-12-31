@@ -323,6 +323,67 @@ export function applyColorGradingToImageData(
     }
   }
 
+  // 0b. Geometry: Perspective Keystone (V/H) + Radial Lens Distortion
+  const pV = (adj.perspectiveV ?? 0) / 100;
+  const pH = (adj.perspectiveH ?? 0) / 100;
+  const lDist = (adj.lensDistortion ?? 0) / 100;
+  if ((Math.abs(pV) > 0.001 || Math.abs(pH) > 0.001 || Math.abs(lDist) > 0.001) && width >= 4 && height >= 4) {
+    const srcCopy = new Uint8ClampedArray(data);
+    const autoZoom = Math.max(
+      0.58,
+      1.0 - Math.abs(pV) * 0.22 - Math.abs(pH) * 0.22 - Math.max(0, -lDist) * 0.16,
+    );
+    const kv = pV * 0.38;
+    const kh = pH * 0.38;
+    const k1 = lDist * 0.32;
+    for (let y = 0; y < height; y++) {
+      const ny = (y / Math.max(1, height - 1)) * 2 - 1;
+      for (let x = 0; x < width; x++) {
+        const nx = (x / Math.max(1, width - 1)) * 2 - 1;
+        let px = nx * autoZoom;
+        let py = ny * autoZoom;
+        if (Math.abs(pV) > 0.001 || Math.abs(pH) > 0.001) {
+          const denom = Math.max(0.25, 1 + kv * py + kh * px);
+          px /= denom;
+          py /= denom;
+        }
+        if (Math.abs(lDist) > 0.001) {
+          const r2 = px * px + py * py;
+          const f = 1 + k1 * r2;
+          px *= f;
+          py *= f;
+        }
+        const u = px * 0.5 + 0.5;
+        const v = py * 0.5 + 0.5;
+        const di = (y * width + x) * 4;
+        if (u < 0 || u > 1 || v < 0 || v > 1) {
+          data[di] = 0;
+          data[di + 1] = 0;
+          data[di + 2] = 0;
+          data[di + 3] = 0;
+          continue;
+        }
+        const sx = u * (width - 1);
+        const sy = v * (height - 1);
+        const x0 = Math.floor(sx);
+        const y0 = Math.floor(sy);
+        const x1 = Math.min(width - 1, x0 + 1);
+        const y1 = Math.min(height - 1, y0 + 1);
+        const fx = sx - x0;
+        const fy = sy - y0;
+        const i00 = (y0 * width + x0) * 4;
+        const i10 = (y0 * width + x1) * 4;
+        const i01 = (y1 * width + x0) * 4;
+        const i11 = (y1 * width + x1) * 4;
+        for (let c = 0; c < 4; c++) {
+          const top = srcCopy[i00 + c] * (1 - fx) + srcCopy[i10 + c] * fx;
+          const bot = srcCopy[i01 + c] * (1 - fx) + srcCopy[i11 + c] * fx;
+          data[di + c] = Math.round(top * (1 - fy) + bot * fy);
+        }
+      }
+    }
+  }
+
   // 1. Chromatic Aberration (horizontal R/B channel shift)
   const caAmt = adj.chromaticAberration ?? 0;
   if (caAmt > 0 && width >= 4) {
@@ -336,6 +397,40 @@ export function applyColorGradingToImageData(
         const bx = Math.max(0, x - shift);
         data[i] = srcCopy[(row + rx) * 4];
         data[i + 2] = srcCopy[(row + bx) * 4 + 2];
+      }
+    }
+  }
+
+  // 1b. Chromatic Aberration Defringe
+  const defringeAmt = (adj.defringe ?? 0) / 100;
+  if (defringeAmt > 0.001 && width >= 4 && height >= 4) {
+    const srcCopy = new Uint8ClampedArray(data);
+    for (let y = 1; y < height - 1; y++) {
+      for (let x = 1; x < width - 1; x++) {
+        const i = (y * width + x) * 4;
+        const r = srcCopy[i] / 255;
+        const g = srcCopy[i + 1] / 255;
+        const b = srcCopy[i + 2] / 255;
+        const iL = i - 4;
+        const iR = i + 4;
+        const iU = i - width * 4;
+        const iD = i + width * 4;
+        const edge =
+          (Math.abs(srcCopy[iR] - srcCopy[iL]) +
+            Math.abs(srcCopy[iR + 1] - srcCopy[iL + 1]) +
+            Math.abs(srcCopy[iD] - srcCopy[iU]) +
+            Math.abs(srcCopy[iD + 1] - srcCopy[iU + 1])) /
+          510;
+        const edgeMask = Math.max(0, Math.min(1, (edge - 0.06) / 0.36));
+        const purpleFringe = Math.max(0, Math.min(r, b) - g);
+        const greenFringe = Math.max(0, g - Math.max(r, b));
+        const fringeAmt = Math.min(1, (purpleFringe + greenFringe) * 3.5) * edgeMask * defringeAmt * 0.85;
+        if (fringeAmt > 0.001) {
+          const gray = (0.299 * r + 0.587 * g + 0.114 * b) * 255;
+          data[i] = Math.round(srcCopy[i] + (gray - srcCopy[i]) * fringeAmt);
+          data[i + 1] = Math.round(srcCopy[i + 1] + (gray - srcCopy[i + 1]) * fringeAmt);
+          data[i + 2] = Math.round(srcCopy[i + 2] + (gray - srcCopy[i + 2]) * fringeAmt);
+        }
       }
     }
   }

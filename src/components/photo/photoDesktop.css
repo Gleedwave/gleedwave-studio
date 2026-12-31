@@ -2418,7 +2418,7 @@
 
 .dp-topaz-row {
   background: #141418;
-  border: 1px solid rgba(255, 255, 255, 0.11);
+  border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 7px;
   transition: background 140ms ease, border-color 140ms ease;
 }

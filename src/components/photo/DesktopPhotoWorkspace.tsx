@@ -461,6 +461,8 @@ export interface DesktopPhotoWorkspaceProps {
   onCopySettings?: (mask?: CopySettingsMask) => void;
   onPasteSettings?: () => void;
   onSyncSettingsToPhotos?: (targetIds: string[]) => void;
+  onAutoLevelHorizon?: () => void;
+  onClearLocalCatalog?: () => void;
   onImportImageClick: () => void;
   onImportFilmstripClick: () => void;
   filmstripOpenSignal?: number;
@@ -512,6 +514,17 @@ const EFFECTS_SLIDERS: SliderSpec[] = [
   { key: 'vignette', label: 'Vignette', min: -100, max: 100 },
   { key: 'grain', label: 'Film Grain', min: 0, max: 100 },
   { key: 'fade', label: 'Matte Fade', min: 0, max: 100 },
+];
+
+const GEOMETRY_SLIDERS: SliderSpec[] = [
+  { key: 'perspectiveV', label: 'Vertical Perspective', min: -100, max: 100 },
+  { key: 'perspectiveH', label: 'Horizontal Perspective', min: -100, max: 100 },
+];
+
+const OPTICS_SLIDERS: SliderSpec[] = [
+  { key: 'lensDistortion', label: 'Lens Distortion', min: -100, max: 100 },
+  { key: 'vignette', label: 'Lens Vignette', min: -100, max: 100 },
+  { key: 'defringe', label: 'Defringe (CA)', min: 0, max: 100 },
 ];
 
 const CREATIVE_SLIDERS: SliderSpec[] = [
@@ -743,6 +756,8 @@ export function DesktopPhotoWorkspace({
   onCopySettings,
   onPasteSettings,
   onSyncSettingsToPhotos,
+  onAutoLevelHorizon,
+  onClearLocalCatalog,
   onImportImageClick,
   onImportFilmstripClick,
   filmstripOpenSignal = 0,
@@ -3292,6 +3307,63 @@ export function DesktopPhotoWorkspace({
                       )}
                     </div>
                   </div>
+
+                  {/* Geometry & Upright */}
+                  <div className="dp-card" data-testid="geometry-upright-card">
+                    <div className="dp-card-head">
+                      <span className="dp-card-title">Geometry &amp; Upright</span>
+                      <button
+                        type="button"
+                        className="dp-pill-btn"
+                        disabled={!targetImageLayer}
+                        onClick={() => {
+                          onBeginEdit();
+                          onChangeAdjustment('perspectiveV', 0);
+                          onChangeAdjustment('perspectiveH', 0);
+                        }}
+                        title="Reset Perspective"
+                      >
+                        Reset
+                      </button>
+                    </div>
+                    <div className="dp-card-body">
+                      {onAutoLevelHorizon && (
+                        <div className="dp-pill-group full" style={{ marginBottom: 8 }}>
+                          <button
+                            type="button"
+                            className="dp-pill-btn active"
+                            disabled={!targetImageLayer}
+                            onClick={onAutoLevelHorizon}
+                            data-testid="auto-level-horizon-btn"
+                          >
+                            <Wand2 size={12} /> Auto-Level Horizon
+                          </button>
+                        </div>
+                      )}
+                      {GEOMETRY_SLIDERS.map(renderSlider)}
+                    </div>
+                  </div>
+
+                  {/* Optics / Lens Corrections */}
+                  <div className="dp-card" data-testid="optics-lens-card">
+                    <div className="dp-card-head">
+                      <span className="dp-card-title">Optics &amp; Lens</span>
+                      <button
+                        type="button"
+                        className={`dp-pill-btn ${(adj.defringe ?? 0) > 0 ? 'active' : ''}`}
+                        disabled={!targetImageLayer}
+                        onClick={() => {
+                          onBeginEdit();
+                          onChangeAdjustment('defringe', (adj.defringe ?? 0) > 0 ? 0 : 60);
+                        }}
+                        data-testid="optics-defringe-toggle"
+                        title="Toggle Chromatic Aberration Defringe"
+                      >
+                        Remove CA
+                      </button>
+                    </div>
+                    <div className="dp-card-body">{OPTICS_SLIDERS.map(renderSlider)}</div>
+                  </div>
                 </div>
               )}
 
@@ -5704,6 +5776,23 @@ export function DesktopPhotoWorkspace({
                       <FolderOpen size={13} />
                       <span>Open Project (.json)</span>
                     </button>
+                    {onClearLocalCatalog && (
+                      <>
+                        <div className="dp-popover-sep" />
+                        <button
+                          type="button"
+                          className="dp-popover-item"
+                          data-testid="clear-local-catalog-btn"
+                          onClick={() => {
+                            onClearLocalCatalog();
+                            setSettingsOpen(false);
+                          }}
+                        >
+                          <Trash2 size={13} />
+                          <span>Clear Local Catalog</span>
+                        </button>
+                      </>
+                    )}
                   </div>
                 )}
               </div>

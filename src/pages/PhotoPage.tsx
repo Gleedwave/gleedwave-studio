@@ -52,9 +52,11 @@ import {
   titleFromFilename,
 } from '../features/photo/batchPhotoMemory';
 import {
+  decodeFileIfRaw,
   extractImageFilesFromDataTransfer,
   getFileDuplicateKey,
   hasFileDragPayload,
+  isRawPhotoFile,
   isSupportedImportImageFile,
   runBatchedThumbnailQueue,
   type GeneratedThumbInfo,
@@ -1536,6 +1538,29 @@ export default function PhotoPage() {
     handleUpdateLayer(target.id, { rotation: nextRot });
     showToast(`Applied straighten (${straightenDeg.toFixed(1)}°).`);
   }, [targetImageLayer, straightenDeg, handleUpdateLayer, showToast]);
+
+  const handleAutoLevelHorizon = useCallback(async () => {
+    const target = targetImageLayer;
+    if (!target) return;
+    try {
+      const [{ estimateHorizonAngleDeg }, img] = await Promise.all([
+        import('../features/photo/autoLevelHorizon'),
+        loadHtmlImage(target.src),
+      ]);
+      const { angleDeg } = estimateHorizonAngleDeg(img);
+      if (Math.abs(angleDeg) < 0.2) {
+        showToast('Horizon is already level.');
+        return;
+      }
+      const nextRot = Math.round((target.rotation + angleDeg) * 10) / 10;
+      setStraightenDeg(0);
+      handleUpdateLayer(target.id, { rotation: nextRot }, true);
+      showToast(`Auto-leveled ${angleDeg > 0 ? '+' : ''}${angleDeg.toFixed(1)}°.`);
+    } catch (err) {
+      console.error('Auto-Level Horizon failed:', err);
+      showToast('Auto-Level failed.');
+    }
+  }, [targetImageLayer, handleUpdateLayer, showToast]);
 
   const handleResampleResize = useCallback(
     (newW: number, newH: number) => {
@@ -3610,7 +3635,7 @@ export default function PhotoPage() {
       for (let i = 0; i < list.length; i++) {
         try {
           const { layer, naturalWidth, naturalHeight } = await readImageFileToLayer(
-            list[i],
+            isRawPhotoFile(list[i]) ? await decodeFileIfRaw(list[i]) : list[i],
             nextW,
             nextH,
           );
@@ -3758,6 +3783,14 @@ export default function PhotoPage() {
     });
   }, []);
 
+  const catalogEntriesRef = useRef<
+    Map<string, import('../features/photo/photoCatalogIdb').PersistedPhotoCatalogEntry>
+  >(new Map());
+  const catalogHydratedRef = useRef(false);
+  const catalogSaveTimerRef = useRef<number | null>(null);
+  const activePhotoIdRef = useRef(activePhotoId);
+  activePhotoIdRef.current = activePhotoId;
+
   const activateSnapshot = useCallback(
     (snap: PhotoDocumentSnapshot, nextId: string, nextTitle?: string) => {
       interactionSnapshotRef.current = null;
@@ -3767,15 +3800,46 @@ export default function PhotoPage() {
       setPast([]);
       setFuture([]);
       setActivePhotoId(nextId);
+      const saved = catalogEntriesRef.current.get(nextId);
+      const imgLayer0 = snap.layers.find((l) => l.kind === 'image');
+      const snapAdj = imgLayer0?.adjustments
+        ? { ...DEFAULT_ADJUSTMENTS, ...snap.adjustments, ...imgLayer0.adjustments }
+        : snap.adjustments;
+      const shouldApplySaved =
+        saved &&
+        isNeutralAdjustments(snapAdj) &&
+        !snap.activePresetId &&
+        (saved.adjustments || saved.localMasks || saved.activePresetId !== undefined);
+      const mergedSnap: PhotoDocumentSnapshot = shouldApplySaved
+        ? {
+            ...snap,
+            adjustments: saved.adjustments
+              ? { ...DEFAULT_ADJUSTMENTS, ...saved.adjustments }
+              : snap.adjustments,
+            layers: snap.layers.map((l) =>
+              l.kind === 'image'
+                ? {
+                    ...l,
+                    adjustments: saved.adjustments
+                      ? { ...DEFAULT_ADJUSTMENTS, ...saved.adjustments }
+                      : l.adjustments,
+                    localMasks: saved.localMasks ?? l.localMasks,
+                  }
+                : l,
+            ),
+            activePresetId:
+              saved.activePresetId !== undefined ? saved.activePresetId : snap.activePresetId,
+          }
+        : snap;
       setProjectState((prev) => ({
         ...prev,
-        ...snap,
+        ...mergedSnap,
       }));
       if (nextTitle) {
         setProjectName(nextTitle);
       }
       window.requestAnimationFrame(() =>
-        stageRef.current?.fitToScreen(snap.docWidth, snap.docHeight),
+        stageRef.current?.fitToScreen(mergedSnap.docWidth, mergedSnap.docHeight),
       );
     },
     [setProjectState, setProjectName],
@@ -3796,11 +3860,197 @@ export default function PhotoPage() {
     };
   }, []);
 
+  const getCatalogKeyForPhoto = useCallback((photo: FilmstripPhotoItem | undefined, fallbackId: string): string => {
+    if (photo?.sourceFile) {
+      return `file::${photo.sourceFile.name.trim().toLowerCase()}::${photo.sourceFile.size}`;
+    }
+    return photo?.id || fallbackId;
+  }, []);
+
+  // Hydrate persistent local catalog (flags, ratings, adjustments, masks) from IndexedDB on mount
+  useEffect(() => {
+    let cancelled = false;
+    void import('../features/photo/photoCatalogIdb')
+      .then((mod) => mod.getAllCatalogEntries())
+      .then((entries) => {
+        if (cancelled) return;
+        catalogEntriesRef.current = entries;
+        catalogHydratedRef.current = true;
+        if (entries.size === 0) return;
+
+        // Restore persisted flags & ratings into photoMetaMap
+        setPhotoMetaMap((prev) => {
+          const next = { ...prev };
+          for (const [key, saved] of entries.entries()) {
+            const existing = next[key] ?? { flag: 'none' as PhotoFlag, rating: 0 };
+            next[key] = {
+              ...existing,
+              flag: saved.flag ?? existing.flag,
+              rating: typeof saved.rating === 'number' ? saved.rating : existing.rating,
+            };
+          }
+          return next;
+        });
+
+        // Restore persisted adjustments/masks on cached filmstrip snapshots
+        setProjectPhotos((prev) =>
+          prev.map((item) => {
+            const key = getCatalogKeyForPhoto(item, item.id);
+            const saved = entries.get(key);
+            if (!saved || !item.snapshot) return item;
+            return {
+              ...item,
+              snapshot: {
+                ...item.snapshot,
+                adjustments: saved.adjustments
+                  ? { ...DEFAULT_ADJUSTMENTS, ...saved.adjustments }
+                  : item.snapshot.adjustments,
+                layers: item.snapshot.layers.map((l) =>
+                  l.kind === 'image'
+                    ? {
+                        ...l,
+                        adjustments: saved.adjustments
+                          ? { ...DEFAULT_ADJUSTMENTS, ...saved.adjustments }
+                          : l.adjustments,
+                        localMasks: saved.localMasks ?? l.localMasks,
+                      }
+                    : l,
+                ),
+                activePresetId:
+                  saved.activePresetId !== undefined
+                    ? saved.activePresetId
+                    : item.snapshot.activePresetId,
+              },
+            };
+          }),
+        );
+
+        const activeSaved = entries.get(activePhotoIdRef.current);
+        if (
+          activeSaved &&
+          (activeSaved.adjustments || activeSaved.localMasks || activeSaved.activePresetId !== undefined)
+        ) {
+          setProjectState((prev) => ({
+            ...prev,
+            adjustments: activeSaved.adjustments
+              ? { ...DEFAULT_ADJUSTMENTS, ...activeSaved.adjustments }
+              : prev.adjustments,
+            layers: prev.layers.map((l) =>
+              l.kind === 'image'
+                ? {
+                    ...l,
+                    adjustments: activeSaved.adjustments
+                      ? { ...DEFAULT_ADJUSTMENTS, ...activeSaved.adjustments }
+                      : l.adjustments,
+                    localMasks: activeSaved.localMasks ?? l.localMasks,
+                  }
+                : l,
+            ),
+            activePresetId:
+              activeSaved.activePresetId !== undefined
+                ? activeSaved.activePresetId
+                : prev.activePresetId,
+          }));
+        }
+      })
+      .catch(() => {
+        catalogHydratedRef.current = true;
+      });
+    return () => {
+      cancelled = true;
+    };
+    // Run once on mount to hydrate saved catalog
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Debounced auto-save of active photo edits, masks, flag & rating to IndexedDB
+  const activeFilmstripPhoto = useMemo(
+    () => projectPhotos.find((p) => p.id === activePhotoId),
+    [projectPhotos, activePhotoId],
+  );
+  const activeMeta = photoMetaMap[activePhotoId];
+  const activeFlag: PhotoFlag = activeMeta?.flag ?? 'none';
+  const activeRating = activeMeta?.rating ?? 0;
+  const activeImageMasks = targetImageLayer?.localMasks;
+  const activeLayerAdjustments = targetImageLayer?.adjustments;
+
+  useEffect(() => {
+    if (!catalogHydratedRef.current || !activePhotoId) return;
+    const photoKey = getCatalogKeyForPhoto(activeFilmstripPhoto, activePhotoId);
+    const mergedAdj: ColorAdjustments = {
+      ...DEFAULT_ADJUSTMENTS,
+      ...state.adjustments,
+      ...(activeLayerAdjustments ?? {}),
+    };
+    const hasEdits =
+      !isNeutralAdjustments(mergedAdj) ||
+      Boolean(activeImageMasks && activeImageMasks.length > 0) ||
+      Boolean(state.activePresetId) ||
+      activeFlag !== 'none' ||
+      activeRating > 0;
+
+    if (!hasEdits && !catalogEntriesRef.current.has(photoKey)) return;
+
+    if (catalogSaveTimerRef.current) {
+      window.clearTimeout(catalogSaveTimerRef.current);
+    }
+    catalogSaveTimerRef.current = window.setTimeout(() => {
+      const entry: import('../features/photo/photoCatalogIdb').PersistedPhotoCatalogEntry = {
+        photoKey,
+        flag: activeFlag,
+        rating: activeRating,
+        adjustments: mergedAdj,
+        localMasks: activeImageMasks,
+        activePresetId: state.activePresetId ?? null,
+        updatedAt: Date.now(),
+      };
+      catalogEntriesRef.current.set(photoKey, entry);
+      void import('../features/photo/photoCatalogIdb').then((mod) => mod.saveCatalogEntry(entry));
+    }, 320);
+
+    return () => {
+      if (catalogSaveTimerRef.current) {
+        window.clearTimeout(catalogSaveTimerRef.current);
+        catalogSaveTimerRef.current = null;
+      }
+    };
+  }, [
+    activeFilmstripPhoto,
+    activeFlag,
+    activeImageMasks,
+    activeLayerAdjustments,
+    activePhotoId,
+    activeRating,
+    getCatalogKeyForPhoto,
+    state.activePresetId,
+    state.adjustments,
+  ]);
+
+  const handleClearLocalCatalog = useCallback(async () => {
+    try {
+      const mod = await import('../features/photo/photoCatalogIdb');
+      await mod.clearPhotoCatalog();
+      catalogEntriesRef.current.clear();
+      setPhotoMetaMap({});
+      try {
+        window.localStorage.removeItem('gleedwave_photo_meta_v1');
+      } catch {
+        // ignore
+      }
+      showToast('Local catalog cleared.');
+    } catch {
+      showToast('Failed to clear local catalog.');
+    }
+  }, [showToast]);
+
   const buildSnapshotFromFile = useCallback(
     async (file: File, title: string): Promise<{ snap: PhotoDocumentSnapshot; objectUrl: string; width: number; height: number }> => {
-      const objectUrl = URL.createObjectURL(file);
+      const renderableFile = isRawPhotoFile(file) ? await decodeFileIfRaw(file) : file;
+      const objectUrl = URL.createObjectURL(renderableFile);
       try {
         const { width, height } = await readImageDimensions(objectUrl);
+        const fileKey = `file::${file.name.trim().toLowerCase()}::${file.size}`;
+        const saved = catalogEntriesRef.current.get(fileKey);
         const fullLayer: ImageLayer = {
           id: createLayerId('img'),
           kind: 'image',
@@ -3819,6 +4069,10 @@ export default function PhotoPage() {
           flipX: false,
           flipY: false,
           src: objectUrl,
+          adjustments: saved?.adjustments
+            ? { ...DEFAULT_ADJUSTMENTS, ...saved.adjustments }
+            : undefined,
+          localMasks: saved?.localMasks,
         };
         const snap: PhotoDocumentSnapshot = {
           docWidth: width,
@@ -3828,8 +4082,10 @@ export default function PhotoPage() {
           border: { ...DEFAULT_DOCUMENT_BORDER },
           layers: [fullLayer],
           selectedLayerId: fullLayer.id,
-          adjustments: { ...DEFAULT_ADJUSTMENTS },
-          activePresetId: null,
+          adjustments: saved?.adjustments
+            ? { ...DEFAULT_ADJUSTMENTS, ...saved.adjustments }
+            : { ...DEFAULT_ADJUSTMENTS },
+          activePresetId: saved?.activePresetId ?? null,
         };
         return { snap, objectUrl, width, height };
       } catch (err) {
@@ -6137,7 +6393,7 @@ export default function PhotoPage() {
         ref={imageInputRef}
         id="photo-upload-image-input"
         type="file"
-        accept="image/png,image/jpeg,image/webp,image/avif,image/heic,image/heif,image/svg+xml,.png,.jpg,.jpeg,.webp,.avif,.heic,.heif,.svg"
+        accept="image/png,image/jpeg,image/webp,image/avif,image/heic,image/heif,image/svg+xml,.png,.jpg,.jpeg,.webp,.avif,.heic,.heif,.svg,.dng,.cr3,.arw,.nef"
         multiple
         onChange={handleImageFileChange}
         style={{ display: 'none' }}
@@ -6146,7 +6402,7 @@ export default function PhotoPage() {
         ref={filmstripInputRef}
         id="photo-filmstrip-upload-input"
         type="file"
-        accept="image/png,image/jpeg,image/webp,image/avif,image/heic,image/heif,image/svg+xml,.png,.jpg,.jpeg,.webp,.avif,.heic,.heif,.svg"
+        accept="image/png,image/jpeg,image/webp,image/avif,image/heic,image/heif,image/svg+xml,.png,.jpg,.jpeg,.webp,.avif,.heic,.heif,.svg,.dng,.cr3,.arw,.nef"
         multiple
         onChange={handleFilmstripFileChange}
         style={{ display: 'none' }}
@@ -6530,6 +6786,8 @@ export default function PhotoPage() {
           onCopySettings={(mask) => handleCopyEdits(activePhotoId, mask)}
           onPasteSettings={() => handlePasteEdits(activePhotoId)}
           onSyncSettingsToPhotos={(ids) => handleSyncEditsToPhotos(ids)}
+          onAutoLevelHorizon={() => void handleAutoLevelHorizon()}
+          onClearLocalCatalog={() => void handleClearLocalCatalog()}
           onImportImageClick={() => imageInputRef.current?.click()}
           onImportFilmstripClick={() => filmstripInputRef.current?.click()}
           filmstripOpenSignal={filmstripOpenSignal}

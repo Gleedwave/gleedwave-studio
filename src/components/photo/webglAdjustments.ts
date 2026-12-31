@@ -131,6 +131,10 @@ uniform float u_pixelate;
 uniform float u_invert;
 uniform float u_grayscale;
 uniform float u_chromaticAberration;
+uniform float u_perspectiveV;
+uniform float u_perspectiveH;
+uniform float u_lensDistortion;
+uniform float u_defringe;
 
 // Non-destructive Local Adjustment Masks (up to 8)
 // u_maskMeta[i]: x=kind (0=radial,1=linear,2=sky,3=subject,4=bg,5=luma,6=color,7=brush), y=inverted(0/1), z=subtract(0/1), w=feather(0..1)
@@ -259,6 +263,39 @@ float computeLocalMaskWeight(int idx, vec2 uv, vec3 rgb) {
 void main() {
   vec2 uv = v_uv;
 
+  // -1. Geometry: Vertical & Horizontal Perspective (Keystone) + Radial Lens Distortion
+  if (abs(u_perspectiveV) > 0.001 || abs(u_perspectiveH) > 0.001 || abs(u_lensDistortion) > 0.001) {
+    vec2 p = uv * 2.0 - 1.0;
+
+    // Auto-scale zoom so corrected edges stay filled with minimal empty border
+    float autoZoom = 1.0
+      - abs(u_perspectiveV) * 0.22
+      - abs(u_perspectiveH) * 0.22
+      - max(0.0, -u_lensDistortion) * 0.16;
+    p *= max(0.58, autoZoom);
+
+    // Projective keystone warp (Vertical & Horizontal)
+    if (abs(u_perspectiveV) > 0.001 || abs(u_perspectiveH) > 0.001) {
+      float kv = u_perspectiveV * 0.38;
+      float kh = u_perspectiveH * 0.38;
+      float denom = max(0.25, 1.0 + kv * p.y + kh * p.x);
+      p = p / denom;
+    }
+
+    // Radial barrel / pincushion distortion (Brown-Conrady k1)
+    if (abs(u_lensDistortion) > 0.001) {
+      float k1 = u_lensDistortion * 0.32;
+      float r2 = dot(p, p);
+      p = p * (1.0 + k1 * r2);
+    }
+
+    uv = p * 0.5 + 0.5;
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+      fragColor = vec4(0.0, 0.0, 0.0, 0.0);
+      return;
+    }
+  }
+
   // 0. Pixelate
   if (u_pixelate > 0.001) {
     float blockPx = max(2.0, u_pixelate * 36.0);
@@ -274,6 +311,22 @@ void main() {
     float shift = u_chromaticAberration * 14.0 * u_texelSize.x;
     rgb.r = texture(u_image, vec2(clamp(uv.x + shift, 0.0, 1.0), uv.y)).r;
     rgb.b = texture(u_image, vec2(clamp(uv.x - shift, 0.0, 1.0), uv.y)).b;
+  }
+
+  // 1b. Chromatic Aberration Defringe (suppresses purple/magenta & green high-contrast fringes)
+  if (u_defringe > 0.001) {
+    vec2 dOff = u_texelSize * 1.5;
+    vec3 cL = texture(u_image, uv - vec2(dOff.x, 0.0)).rgb;
+    vec3 cR = texture(u_image, uv + vec2(dOff.x, 0.0)).rgb;
+    vec3 cU = texture(u_image, uv - vec2(0.0, dOff.y)).rgb;
+    vec3 cD = texture(u_image, uv + vec2(0.0, dOff.y)).rgb;
+    float edgeStrength = length(cR - cL) + length(cD - cU);
+    float edgeMask = smoothstep(0.08, 0.45, edgeStrength);
+    float purpleFringe = max(0.0, min(rgb.r, rgb.b) - rgb.g);
+    float greenFringe = max(0.0, rgb.g - max(rgb.r, rgb.b));
+    float fringeAmt = clamp((purpleFringe + greenFringe) * 3.5, 0.0, 1.0) * edgeMask * u_defringe;
+    float gray = dot(rgb, vec3(0.299, 0.587, 0.114));
+    rgb = mix(rgb, vec3(gray), fringeAmt * 0.85);
   }
 
   // 2. Motion Blur (directional horizontal)
@@ -1089,6 +1142,10 @@ export class WebGL2AdjustmentRenderer {
         'u_invert',
         'u_grayscale',
         'u_chromaticAberration',
+        'u_perspectiveV',
+        'u_perspectiveH',
+        'u_lensDistortion',
+        'u_defringe',
         'u_maskCount',
         'u_maskMeta',
         'u_maskGeomA',
@@ -1456,6 +1513,10 @@ export class WebGL2AdjustmentRenderer {
       gl.uniform1f(this.uniforms.u_invert, (adj.invert ?? 0) / 100);
       gl.uniform1f(this.uniforms.u_grayscale, (adj.grayscale ?? 0) / 100);
       gl.uniform1f(this.uniforms.u_chromaticAberration, (adj.chromaticAberration ?? 0) / 100);
+      gl.uniform1f(this.uniforms.u_perspectiveV, (adj.perspectiveV ?? 0) / 100);
+      gl.uniform1f(this.uniforms.u_perspectiveH, (adj.perspectiveH ?? 0) / 100);
+      gl.uniform1f(this.uniforms.u_lensDistortion, (adj.lensDistortion ?? 0) / 100);
+      gl.uniform1f(this.uniforms.u_defringe, (adj.defringe ?? 0) / 100);
 
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);

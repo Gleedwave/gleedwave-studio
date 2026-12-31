@@ -1,7 +1,13 @@
 import { createSmallThumbnailUrl, revokeManagedBlobUrl } from './batchPhotoMemory';
 
-const SUPPORTED_IMAGE_EXT_RE = /\.(jpe?g|png|webp|heic|heif|avif|gif|bmp|svg)$/i;
+const RAW_PHOTO_EXT_RE = /\.(dng|cr3|cr2|arw|nef|raf|orf|rw2)$/i;
+const SUPPORTED_IMAGE_EXT_RE = /\.(jpe?g|png|webp|heic|heif|avif|gif|bmp|svg|dng|cr3|cr2|arw|nef|raf|orf|rw2)$/i;
 const IGNORED_SYSTEM_FILES = new Set(['thumbs.db', 'desktop.ini', '.ds_store']);
+
+export function isRawPhotoFile(file: File): boolean {
+  if (!file || !file.name) return false;
+  return RAW_PHOTO_EXT_RE.test(file.name);
+}
 
 interface WebkitFileSystemEntry {
   readonly isFile: boolean;
@@ -194,6 +200,18 @@ export interface GeneratedThumbInfo {
 }
 
 /**
+ * Lazily decodes camera RAW/DNG files (.DNG, .CR3, .ARW, .NEF, etc.) via `./rawDecoder`
+ * (embedded JPEG preview extraction / libraw-wasm hook). Non-RAW files return unchanged
+ * with zero dynamic import overhead.
+ */
+export async function decodeFileIfRaw(file: File): Promise<File> {
+  if (!isRawPhotoFile(file)) return file;
+  const { decodeRawPhotoToFile } = await import('./rawDecoder');
+  const decoded = await decodeRawPhotoToFile(file);
+  return decoded ? decoded.file : file;
+}
+
+/**
  * Generates <=240px thumbnails asynchronously in small concurrent batches (default 5)
  * so importing 100–1,000+ photos never freezes the UI or spikes mobile Safari RAM.
  */
@@ -222,7 +240,8 @@ export async function runBatchedThumbnailQueue(
       if (!file) continue;
 
       try {
-        const result = await createSmallThumbnailUrl(file, maxEdge);
+        const renderableFile = isRawPhotoFile(file) ? await decodeFileIfRaw(file) : file;
+        const result = await createSmallThumbnailUrl(renderableFile, maxEdge);
         if (signal?.aborted) {
           revokeManagedBlobUrl(result.thumbUrl);
           return;
