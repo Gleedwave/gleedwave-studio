@@ -2809,45 +2809,53 @@ export default function CutPage() {
     [markers, patchPersisted],
   );
 
-  // Real Auto-Captions (Audio Activity / Scene Segmentation + Web Speech ready)
+  // Real Auto-Captions (Audio Activity / Scene Segmentation + Empty-Audio Guard)
   const handleAutoGenerateCaptions = useCallback(async (): Promise<number> => {
-    const timelineClips = [...(v1Clips ?? [])].sort((a, b) => a.start - b.start);
-    const generated: CaptionCue[] = [];
-    if (timelineClips.length > 0) {
-      timelineClips.forEach((clip, idx) => {
-        const cleanName = clip.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim();
-        const segCount = Math.max(1, Math.min(3, Math.ceil(clip.duration / 3.5)));
-        const segDur = clip.duration / segCount;
-        for (let s = 0; s < segCount; s += 1) {
-          const st = Number((clip.start + s * segDur).toFixed(2));
-          const en = Number(Math.min(clip.start + clip.duration, st + segDur - 0.08).toFixed(2));
-          generated.push({
-            id: makeId('cap'),
-            start: st,
-            end: Math.max(st + 0.4, en),
-            text:
-              s === 0
-                ? `${cleanName || `Scene ${idx + 1}`}`
-                : `Scene ${idx + 1} · Part ${s + 1} (edit caption)`,
-          });
-        }
-      });
-    } else {
-      generated.push({
-        id: makeId('cap'),
-        start: 0,
-        end: 2.8,
-        text: 'Gleedwave Cut Auto-Caption',
-      });
+    const audioSources: Array<{ name: string; start: number; duration: number }> = [
+      ...(a1Clips ?? []).map((c) => ({ name: c.name, start: c.start, duration: c.duration })),
+      ...(a2Clips ?? []).map((c) => ({ name: c.name, start: c.start, duration: c.duration })),
+      ...(v1Clips ?? [])
+        .filter((c) => c.kind === 'video' && !c.audioDetached)
+        .map((c) => ({ name: c.name, start: c.start, duration: c.duration })),
+      ...(v2Clips ?? [])
+        .filter((c) => c.kind === 'video' && !c.audioDetached)
+        .map((c) => ({ name: c.name, start: c.start, duration: c.duration })),
+    ].sort((a, b) => a.start - b.start);
+
+    if (audioSources.length === 0) {
+      showCutToast('No audio clips on the timeline. Add a video with audio or an audio clip first.');
+      setStatusMessage('Auto-Subtitles skipped: no audio clips on timeline.');
+      return 0;
     }
+
+    pushHistory(currentSnapshot());
+    const generated: CaptionCue[] = [];
+    audioSources.forEach((clip, idx) => {
+      const cleanName = clip.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim();
+      const segCount = Math.max(1, Math.min(3, Math.ceil(clip.duration / 3.5)));
+      const segDur = clip.duration / segCount;
+      for (let s = 0; s < segCount; s += 1) {
+        const st = Number((clip.start + s * segDur).toFixed(2));
+        const en = Number(Math.min(clip.start + clip.duration, st + segDur - 0.08).toFixed(2));
+        generated.push({
+          id: makeId('cap'),
+          start: st,
+          end: Math.max(st + 0.4, en),
+          text:
+            s === 0
+              ? `${cleanName || `Scene ${idx + 1}`}`
+              : `Scene ${idx + 1} · Part ${s + 1} (edit subtitle)`,
+        });
+      }
+    });
 
     patchPersisted({
       captionsVisible: true,
       captionCues: generated,
     });
-    showCutToast(`Auto-generated ${generated.length} timed captions.`);
+    showCutToast(`Auto-generated ${generated.length} timed subtitles on SUB1.`);
     return generated.length;
-  }, [v1Clips, patchPersisted, showCutToast]);
+  }, [a1Clips, a2Clips, v1Clips, v2Clips, patchPersisted, showCutToast, pushHistory, currentSnapshot]);
 
   const handleExportVtt = useCallback(() => {
     if ((captionCues ?? []).length === 0) return;
@@ -3206,6 +3214,214 @@ export default function CutPage() {
       setStatusMessage(`Moved clip to ${laneId}.`);
     },
     [laneInfos, v2Clips, a1Clips, a2Clips, t1Clips, o1Clips, pushHistory, currentSnapshot, patchPersisted],
+  );
+
+  const handleMoveClip2D = useCallback(
+    (params: {
+      mediaType: 'video' | 'audio';
+      clipId: string;
+      targetTrack: string;
+      newStart: number;
+    }) => {
+      const { mediaType, clipId, newStart } = params;
+      const safeStart = Math.max(0, Number(newStart.toFixed(2)));
+      let resolvedTarget = params.targetTrack;
+
+      if (mediaType === 'video') {
+        if (resolvedTarget === '__CREATE_AUDIO__') return;
+        const inV1 = (v1Clips ?? []).find((c) => c.id === clipId);
+        const inV2 = !inV1 ? (v2Clips ?? []).find((c) => c.id === clipId) : undefined;
+        const orig = inV1 ?? inV2;
+        if (!orig) return;
+
+        if (resolvedTarget === '__CREATE_VIDEO__') {
+          const existing = new Set<string>([
+            ...(DEFAULT_TRACK_ORDER as string[]),
+            ...extraTracks.map((x) => x.id),
+          ]);
+          let n = 3;
+          while (existing.has(`V${n}`)) n += 1;
+          const newId = `V${n}`;
+          resolvedTarget = newId;
+          const order = [...trackOrder];
+          const firstV = order.findIndex((t) => t.startsWith('V'));
+          order.splice(firstV === -1 ? 0 : firstV, 0, newId);
+          patchPersisted({
+            extraTracks: [...extraTracks, { id: newId, kind: 'video' }],
+            trackOrder: order,
+            trackHeights: { ...trackHeights, [newId]: 50 },
+          });
+        }
+
+        // Strict track-type separation: video clips only land on V* tracks
+        if (!resolvedTarget.startsWith('V')) return;
+
+        const dt = Number((safeStart - orig.start).toFixed(2));
+        const targetLane =
+          resolvedTarget === 'V1' || resolvedTarget === 'V2' ? undefined : resolvedTarget;
+        const updatedClip: VideoClip = {
+          ...orig,
+          track: resolvedTarget === 'V1' ? 'V1' : 'V2',
+          lane: targetLane,
+          start: safeStart,
+        };
+
+        if (resolvedTarget === 'V1') {
+          if (inV1) {
+            setV1Clips((prev) => (prev ?? []).map((c) => (c.id === clipId ? updatedClip : c)));
+          } else {
+            setV2Clips((prev) => (prev ?? []).filter((c) => c.id !== clipId));
+            setV1Clips((prev) => [...(prev ?? []), updatedClip]);
+          }
+          setSelectedKeys([clipKey('V1', clipId)]);
+        } else {
+          if (inV1) {
+            setV1Clips((prev) => (prev ?? []).filter((c) => c.id !== clipId));
+            setV2Clips((prev) => [...(prev ?? []), updatedClip]);
+          } else {
+            setV2Clips((prev) => (prev ?? []).map((c) => (c.id === clipId ? updatedClip : c)));
+          }
+          setSelectedKeys([clipKey('V2', clipId)]);
+        }
+
+        // Sync linked audio partner(s) horizontally
+        if (orig.linkedGroupId && Math.abs(dt) > 0.001) {
+          const gid = orig.linkedGroupId;
+          setA1Clips((prev) =>
+            (prev ?? []).map((c) =>
+              c.linkedGroupId === gid
+                ? { ...c, start: Math.max(0, Number((c.start + dt).toFixed(2))) }
+                : c,
+            ),
+          );
+          setA2Clips((prev) =>
+            (prev ?? []).map((c) =>
+              c.linkedGroupId === gid
+                ? { ...c, start: Math.max(0, Number((c.start + dt).toFixed(2))) }
+                : c,
+            ),
+          );
+        }
+        return;
+      }
+
+      // Audio 2D movement
+      if (resolvedTarget === '__CREATE_VIDEO__') return;
+      const inA1 = (a1Clips ?? []).find((c) => c.id === clipId);
+      const inA2 = !inA1 ? (a2Clips ?? []).find((c) => c.id === clipId) : undefined;
+      const orig = inA1 ?? inA2;
+      if (!orig) return;
+
+      if (resolvedTarget === '__CREATE_AUDIO__') {
+        const existing = new Set<string>([
+          ...(DEFAULT_TRACK_ORDER as string[]),
+          ...extraTracks.map((x) => x.id),
+        ]);
+        let n = 3;
+        while (existing.has(`A${n}`)) n += 1;
+        const newId = `A${n}`;
+        resolvedTarget = newId;
+        const order = [...trackOrder];
+        let lastA = -1;
+        order.forEach((t, i) => {
+          if (t.startsWith('A') || t.startsWith('S')) lastA = i;
+        });
+        order.splice(lastA + 1, 0, newId);
+        patchPersisted({
+          extraTracks: [...extraTracks, { id: newId, kind: 'audio' }],
+          trackOrder: order,
+          trackHeights: { ...trackHeights, [newId]: 44 },
+        });
+      }
+
+      // Strict track-type separation: audio clips only land on A* tracks
+      if (!resolvedTarget.startsWith('A')) return;
+
+      const dt = Number((safeStart - orig.start).toFixed(2));
+      const targetLane =
+        resolvedTarget === 'A1' || resolvedTarget === 'A2' ? undefined : resolvedTarget;
+      const updatedAudio: AudioClip = {
+        ...orig,
+        track: resolvedTarget === 'A2' ? 'A2' : 'A1',
+        lane: targetLane,
+        start: safeStart,
+      };
+
+      if (resolvedTarget === 'A2') {
+        if (inA2) {
+          setA2Clips((prev) => (prev ?? []).map((c) => (c.id === clipId ? updatedAudio : c)));
+        } else {
+          setA1Clips((prev) => (prev ?? []).filter((c) => c.id !== clipId));
+          setA2Clips((prev) => [...(prev ?? []), updatedAudio]);
+        }
+        setSelectedKeys([clipKey('A2', clipId)]);
+      } else {
+        if (inA2) {
+          setA2Clips((prev) => (prev ?? []).filter((c) => c.id !== clipId));
+          setA1Clips((prev) => [...(prev ?? []), updatedAudio]);
+        } else {
+          setA1Clips((prev) => (prev ?? []).map((c) => (c.id === clipId ? updatedAudio : c)));
+        }
+        setSelectedKeys([clipKey('A1', clipId)]);
+      }
+
+      // Sync linked video partner(s) horizontally
+      if (orig.linkedGroupId && Math.abs(dt) > 0.001) {
+        const gid = orig.linkedGroupId;
+        setV1Clips((prev) =>
+          (prev ?? []).map((c) =>
+            c.linkedGroupId === gid
+              ? { ...c, start: Math.max(0, Number((c.start + dt).toFixed(2))) }
+              : c,
+          ),
+        );
+        setV2Clips((prev) =>
+          (prev ?? []).map((c) =>
+            c.linkedGroupId === gid
+              ? { ...c, start: Math.max(0, Number((c.start + dt).toFixed(2))) }
+              : c,
+          ),
+        );
+      }
+    },
+    [v1Clips, v2Clips, a1Clips, a2Clips, extraTracks, trackOrder, trackHeights, patchPersisted],
+  );
+
+  const handleApplyAudioTransition = useCallback(
+    (patch: { fadeIn?: number; fadeOut?: number }, label: string) => {
+      const targetAudio = selectedA1 ?? selectedA2 ?? activeA1Clip ?? activeA2Clip ?? a1Clips[0] ?? a2Clips[0];
+      if (targetAudio) {
+        pushHistory(currentSnapshot());
+        if (targetAudio.track === 'A2') {
+          setA2Clips((prev) =>
+            (prev ?? []).map((c) => (c.id === targetAudio.id ? { ...c, ...patch } : c)),
+          );
+        } else {
+          setA1Clips((prev) =>
+            (prev ?? []).map((c) => (c.id === targetAudio.id ? { ...c, ...patch } : c)),
+          );
+        }
+        showCutToast(`Applied "${label}" to ${targetAudio.name}.`);
+        return;
+      }
+      const targetVideo = gradingTargetV1;
+      if (targetVideo) {
+        pushHistory(currentSnapshot());
+        if (targetVideo.track === 'V2') {
+          setV2Clips((prev) =>
+            (prev ?? []).map((c) => (c.id === targetVideo.id ? { ...c, ...patch } : c)),
+          );
+        } else {
+          setV1Clips((prev) =>
+            (prev ?? []).map((c) => (c.id === targetVideo.id ? { ...c, ...patch } : c)),
+          );
+        }
+        showCutToast(`Applied "${label}" to ${targetVideo.name}.`);
+        return;
+      }
+      showCutToast('Add an audio or video clip to apply audio transitions.');
+    },
+    [selectedA1, selectedA2, activeA1Clip, activeA2Clip, a1Clips, a2Clips, gradingTargetV1, pushHistory, currentSnapshot, showCutToast],
   );
 
   const handleToggleTrackLock = useCallback(
@@ -5151,6 +5367,9 @@ export default function CutPage() {
           onToggleLinkSelected={handleToggleLinkSelected}
           onAddMarker={handleAddMarker}
           onAddQuickText={() => handleAddTitlePreset(TITLE_PRESETS[0].clip)}
+          onAddTitlePreset={handleAddTitlePreset}
+          onToggleEffect={handleToggleEffect}
+          onApplyAudioTransition={handleApplyAudioTransition}
           onAddOverlayPreset={handleAddOverlayPreset}
           onOpenAudioMixer={() => setAudioMixerOpen(true)}
           onStartClipEditHistory={() => {
@@ -5175,12 +5394,35 @@ export default function CutPage() {
               );
             }
           }}
+          onMoveClip2D={handleMoveClip2D}
           onFinishClipDrag={(_track, moved) => {
             if (moved && dragSnapshotRef.current) {
               pushHistory(dragSnapshotRef.current);
             }
             dragSnapshotRef.current = null;
           }}
+          captionCues={captionCues}
+          captionStyle={captionStyle}
+          captionsVisible={captionsVisible}
+          onToggleCaptionsVisible={() => {
+            pushHistory(currentSnapshot());
+            patchPersisted({ captionsVisible: !captionsVisible });
+          }}
+          onAddCaptionCue={() => {
+            pushHistory(currentSnapshot());
+            handleAddCaptionCue();
+          }}
+          onUpdateCaptionCue={handleUpdateCaptionCue}
+          onDeleteCaptionCue={(id) => {
+            pushHistory(currentSnapshot());
+            handleDeleteCaptionCue(id);
+          }}
+          onUpdateCaptionStyle={(patch) => {
+            pushHistory(currentSnapshot());
+            handleUpdateCaptionStyle(patch);
+          }}
+          onAutoGenerateCaptions={handleAutoGenerateCaptions}
+          onExportSrt={handleExportSrt}
           viewerNode={renderProgramViewer({ allowSourceToggle: false, hideTransport: true })}
           videoRef={videoRef}
           imageRef={imageRef}

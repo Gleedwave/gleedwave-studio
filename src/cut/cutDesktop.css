@@ -333,27 +333,40 @@
   border-color: var(--desk-accent);
 }
 
-/* ── Main 4-Zone Body ────────────────────────────────────────────────────── */
-.cut-desk-body {
+/* ── Main DaVinci Two-Tier Workspace (Top Tier + Bottom Timeline Dock) ──── */
+.cut-desk-workspace {
   flex: 1 1 auto;
   min-height: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--desk-bg-0);
+}
+
+.cut-desk-top-tier {
+  flex: 1 1 auto;
+  min-height: 220px;
+  width: 100%;
   display: flex;
   overflow: hidden;
 }
 
-/* Zone 1: Far-Left Slim Tool Rail */
+/* Zone 1: Far-Left Slim 40px Monochrome Icon Rail (#111114) */
 .cut-desk-rail {
-  width: 44px;
-  min-width: 44px;
-  background: var(--desk-bg-1);
+  width: 40px;
+  min-width: 40px;
+  max-width: 40px;
+  background: #111114;
   border-right: 1px solid var(--desk-border);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 0;
+  padding: 6px 0;
   position: relative;
   z-index: 15;
+  flex-shrink: 0;
 }
 
 .cut-desk-rail-group {
@@ -361,37 +374,48 @@
   flex-direction: column;
   align-items: center;
   gap: 4px;
+  width: 100%;
 }
 
 .cut-desk-rail-btn {
-  width: 32px;
-  height: 32px;
-  border-radius: 7px;
+  width: 34px;
+  min-height: 36px;
+  padding: 4px 2px;
+  border-radius: 6px;
   border: 1px solid transparent;
   background: transparent;
-  color: var(--desk-text-2);
+  color: #8b8b96;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 2px;
   cursor: pointer;
   transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 
+.cut-desk-rail-label {
+  font-size: 8px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1;
+}
+
 .cut-desk-rail-btn:hover {
-  color: #fff;
-  background: var(--desk-bg-2);
+  color: #f4f4f5;
+  background: rgba(255, 255, 255, 0.06);
 }
 
 .cut-desk-rail-btn.active {
-  background: var(--desk-accent-soft);
-  color: #60a5fa;
-  border-color: rgba(59, 130, 246, 0.45);
+  background: rgba(255, 255, 255, 0.11);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.18);
 }
 
 .cut-desk-settings-popover {
   position: absolute;
-  left: 48px;
-  bottom: 10px;
+  left: 44px;
+  bottom: 8px;
   width: 230px;
   background: var(--desk-bg-2);
   border: 1px solid var(--desk-border-strong);
@@ -425,17 +449,38 @@
   color: #fff;
 }
 
-/* Zone 2: Left Sidebar (Media Pool + Color & Speed Presets) */
+/* Zone 2: Resizable ~288px Left Panel (Full-Height Dedicated Tab) */
 .cut-desk-left-sidebar {
-  width: 260px;
-  min-width: 260px;
-  max-width: 260px;
+  width: 288px;
+  min-width: 240px;
+  max-width: 380px;
   background: var(--desk-bg-1);
-  border-right: 1px solid var(--desk-border);
   display: flex;
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
+  flex-shrink: 0;
+}
+
+.cut-desk-tab-pane {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.cut-desk-v-splitter {
+  width: 4px;
+  min-width: 4px;
+  background: var(--desk-border);
+  cursor: col-resize;
+  flex-shrink: 0;
+  transition: background 120ms ease;
+}
+
+.cut-desk-v-splitter:hover {
+  background: var(--desk-accent);
 }
 
 .cut-desk-sidebar-collapsed-tab {
@@ -953,11 +998,40 @@
   gap: 6px;
 }
 
-/* ── Zone 5: Bottom Multi-Track Timeline ─────────────────────────────────── */
+/* ── Zone 5: Full-Width Collapsible & Resizable Bottom Timeline Dock ──────── */
+.cut-desk-tl-splitter {
+  height: 6px;
+  min-height: 6px;
+  width: 100%;
+  background: var(--desk-bg-0);
+  border-top: 1px solid var(--desk-border);
+  border-bottom: 1px solid var(--desk-border);
+  cursor: row-resize;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  z-index: 22;
+  transition: background 120ms ease;
+}
+
+.cut-desk-tl-splitter:hover {
+  background: rgba(59, 130, 246, 0.22);
+}
+
+.cut-desk-tl-splitter-grip {
+  width: 44px;
+  height: 2px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.cut-desk-tl-splitter:hover .cut-desk-tl-splitter-grip {
+  background: #60a5fa;
+}
+
 .cut-desk-timeline {
-  height: 224px;
-  min-height: 204px;
-  max-height: 296px;
+  width: 100%;
   background: var(--desk-bg-1);
   display: flex;
   flex-direction: column;
@@ -965,9 +1039,8 @@
   flex-shrink: 0;
 }
 
-.cut-desk-timeline.expanded {
-  height: 304px;
-  max-height: 360px;
+.cut-desk-timeline.collapsed {
+  border-top: 1px solid var(--desk-border);
 }
 
 .cut-desk-tl-toolbar {
@@ -1249,12 +1322,12 @@
   color: #fcd34d;
 }
 
-/* Scrollable Timeline Lanes */
+/* Scrollable Timeline Lanes (both X & Y scrollable so tracks and bottom scrollbar are never clipped) */
 .cut-desk-tl-scroll {
   flex: 1 1 auto;
   min-width: 0;
-  overflow-x: auto;
-  overflow-y: hidden;
+  min-height: 0;
+  overflow: auto;
   position: relative;
   background: var(--desk-bg-0);
 }
@@ -1262,13 +1335,16 @@
 .cut-desk-tl-canvas {
   position: relative;
   min-width: 100%;
-  height: 100%;
+  min-height: 100%;
+  padding-bottom: 12px;
 }
 
 .cut-desk-tl-ruler {
   height: 22px;
   border-bottom: 1px solid var(--desk-border);
-  position: relative;
+  position: sticky;
+  top: 0;
+  z-index: 10;
   background: var(--desk-bg-1);
   cursor: pointer;
 }
@@ -1289,12 +1365,19 @@
 .cut-desk-tl-lane {
   position: relative;
   border-bottom: 1px solid var(--desk-border);
+  transition: background 100ms ease, box-shadow 100ms ease;
 }
 
-.cut-desk-tl-lane.v2 { height: 36px; background: rgba(139, 92, 246, 0.03); }
-.cut-desk-tl-lane.v1 { height: 52px; background: rgba(20, 184, 166, 0.03); }
-.cut-desk-tl-lane.a1 { height: 34px; background: rgba(34, 197, 94, 0.03); }
-.cut-desk-tl-lane.a2 { height: 34px; background: rgba(56, 189, 248, 0.03); }
+.cut-desk-tl-lane.sub { height: 36px; background: rgba(245, 158, 11, 0.04); }
+.cut-desk-tl-lane.v2 { height: 50px; background: rgba(139, 92, 246, 0.03); }
+.cut-desk-tl-lane.v1 { height: 50px; background: rgba(20, 184, 166, 0.035); }
+.cut-desk-tl-lane.a1 { height: 44px; background: rgba(34, 197, 94, 0.03); }
+.cut-desk-tl-lane.a2 { height: 44px; background: rgba(56, 189, 248, 0.03); }
+
+.cut-desk-tl-lane.drop-target {
+  background: rgba(59, 130, 246, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.65);
+}
 
 /* Timeline Clips */
 .cut-desk-tl-clip {
@@ -1303,15 +1386,28 @@
   bottom: 3px;
   border-radius: 5px;
   overflow: hidden;
-  cursor: pointer;
+  cursor: grab;
   border: 1px solid rgba(255, 255, 255, 0.16);
   display: flex;
   flex-direction: column;
+  touch-action: none;
+}
+
+.cut-desk-tl-clip.dragging {
+  cursor: grabbing;
+  opacity: 0.92;
+  z-index: 8;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
 }
 
 .cut-desk-tl-clip.selected {
   border-color: #60a5fa;
   box-shadow: 0 0 0 1px #3b82f6;
+}
+
+.cut-desk-tl-clip.sub {
+  background: linear-gradient(180deg, rgba(180, 83, 9, 0.84), rgba(146, 64, 14, 0.92));
+  border-color: rgba(251, 191, 36, 0.45);
 }
 
 .cut-desk-tl-clip.v2 {
@@ -1929,3 +2025,395 @@
 .cut-desk-root ::-webkit-scrollbar-thumb:hover {
   background: rgba(148, 163, 184, 0.38);
 }
+
+/* ── 4-Tab Left Panel Enhancements (Media / LUT / Effect / Text+Subtitles) ── */
+.cut-desk-clip-thumb-fallback {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--desk-text-3);
+  background: #141418;
+}
+
+.cut-desk-group-label {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--desk-text-3);
+  padding: 6px 2px 2px;
+}
+
+.cut-desk-filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--desk-border);
+  background: rgba(255, 255, 255, 0.01);
+}
+
+.cut-desk-filter-pill {
+  border: 1px solid var(--desk-border);
+  background: var(--desk-bg-2);
+  color: var(--desk-text-2);
+  border-radius: 5px;
+  padding: 2px 7px;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.cut-desk-filter-pill:hover {
+  color: var(--desk-text-0);
+  background: var(--desk-bg-3);
+}
+
+.cut-desk-filter-pill.active {
+  background: var(--desk-accent-soft);
+  border-color: rgba(59, 130, 246, 0.5);
+  color: #93c5fd;
+}
+
+/* Text Tab: Titles | Subtitles Segmented Toggle */
+.cut-desk-subtabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--desk-border);
+  background: var(--desk-bg-0);
+}
+
+.cut-desk-subtab-btn {
+  height: 26px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--desk-text-2);
+  font-size: 10.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.cut-desk-subtab-btn:hover {
+  color: var(--desk-text-0);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.cut-desk-subtab-btn.active {
+  background: var(--desk-bg-3);
+  color: #fff;
+  border-color: var(--desk-border-strong);
+}
+
+/* DaVinci-style Subtitles Pane */
+.cut-desk-subtitles-pane {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 8px;
+  gap: 8px;
+}
+
+.cut-desk-sub-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.cut-desk-sub-progress {
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(59, 130, 246, 0.1);
+  border: 1px solid rgba(59, 130, 246, 0.3);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.cut-desk-sub-progress-label {
+  font-size: 10px;
+  color: #93c5fd;
+  font-weight: 600;
+}
+
+.cut-desk-sub-progress-track {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.cut-desk-sub-progress-fill {
+  height: 100%;
+  background: var(--desk-accent);
+  transition: width 180ms ease;
+}
+
+.cut-desk-sub-warning {
+  padding: 7px 8px;
+  border-radius: 6px;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  color: #fcd34d;
+  font-size: 10.5px;
+  line-height: 1.35;
+  flex-shrink: 0;
+}
+
+.cut-desk-sub-styles {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.cut-desk-sub-style-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+
+.cut-desk-sub-style-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 4px;
+  border-radius: 6px;
+  border: 1px solid var(--desk-border);
+  background: var(--desk-bg-2);
+  color: var(--desk-text-1);
+  font-size: 9.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.cut-desk-sub-style-btn:hover {
+  background: var(--desk-bg-3);
+  border-color: var(--desk-border-strong);
+}
+
+.cut-desk-sub-style-btn.active {
+  border-color: var(--desk-accent);
+  background: var(--desk-accent-soft);
+  color: #fff;
+}
+
+.cut-desk-sub-preview {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  height: 20px;
+  padding: 0 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #ffffff;
+  border-radius: 4px;
+}
+
+.cut-desk-sub-preview.clean-white {
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+}
+
+.cut-desk-sub-preview.pill-box {
+  background: rgba(13, 13, 16, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.cut-desk-sub-preview.bold-outline {
+  font-weight: 800;
+  text-shadow:
+    -1px -1px 0 #000,
+    1px -1px 0 #000,
+    -1px 1px 0 #000,
+    1px 1px 0 #000;
+}
+
+.cut-desk-sub-cue-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cut-desk-sub-empty {
+  padding: 12px 10px;
+  border-radius: 7px;
+  border: 1px dashed var(--desk-border-strong);
+  background: rgba(255, 255, 255, 0.015);
+  color: var(--desk-text-2);
+  font-size: 10.5px;
+  line-height: 1.45;
+  text-align: center;
+}
+
+.cut-desk-sub-cue-card {
+  padding: 6px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--desk-border);
+  background: var(--desk-bg-2);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.cut-desk-sub-cue-card.active {
+  border-color: #f59e0b;
+  background: rgba(245, 158, 11, 0.08);
+}
+
+.cut-desk-sub-cue-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.cut-desk-sub-cue-idx {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #fbbf24;
+}
+
+.cut-desk-sub-cue-times {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.cut-desk-sub-time-input {
+  width: 58px;
+  height: 20px;
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid var(--desk-border);
+  background: var(--desk-bg-0);
+  color: var(--desk-text-1);
+  font-size: 9.5px;
+  text-align: center;
+  outline: none;
+}
+
+.cut-desk-sub-time-input:focus {
+  border-color: var(--desk-accent);
+}
+
+.cut-desk-sub-text-input {
+  width: 100%;
+  resize: none;
+  padding: 5px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--desk-border);
+  background: var(--desk-bg-0);
+  color: var(--desk-text-0);
+  font-size: 11px;
+  font-family: inherit;
+  line-height: 1.3;
+  outline: none;
+  user-select: text;
+}
+
+.cut-desk-sub-text-input:focus {
+  border-color: #f59e0b;
+}
+
+/* SUB1 Track Badge & Clip Content */
+.cut-desk-tl-track-badge.sub {
+  color: #fbbf24;
+}
+
+.cut-desk-tl-sub-body {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  color: #fef3c7;
+  font-size: 10.5px;
+  font-weight: 600;
+  overflow: hidden;
+}
+
+.cut-desk-tl-sub-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Auto-Create Track Drop Banners & Snap Guide */
+.cut-desk-tl-create-banner {
+  position: sticky;
+  left: 0;
+  padding: 3px 10px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-align: center;
+  z-index: 11;
+}
+
+.cut-desk-tl-create-banner.video {
+  background: rgba(20, 184, 166, 0.22);
+  border-bottom: 1px dashed #2dd4bf;
+  color: #99f6e4;
+}
+
+.cut-desk-tl-create-banner.audio {
+  background: rgba(34, 197, 94, 0.2);
+  border-top: 1px dashed #4ade80;
+  color: #bbf7d0;
+}
+
+.cut-desk-snap-guide {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: #f59e0b;
+  box-shadow: 0 0 6px rgba(245, 158, 11, 0.75);
+  z-index: 11;
+  pointer-events: none;
+}
+
+/* Balanced Viewer Dark Surround Padding */
+.cut-desk-viewer-stage {
+  background: #0a0a0c;
+  padding: 12px 18px;
+}
+
+/* Zero horizontal overflow at 1280x720 */
+@media (max-width: 1320px) {
+  .cut-desk-inspector {
+    width: 280px;
+    min-width: 280px;
+    max-width: 280px;
+  }
+
+  .cut-desk-tl-headers {
+    width: 164px;
+    min-width: 164px;
+  }
+
+  .cut-desk-engine-badge {
+    display: none;
+  }
+}
+

@@ -23,9 +23,9 @@ export const EXTRA_TRACK_PREFIX: Record<ExtraTrackKind, string> = {
 };
 export const DEFAULT_TRACK_ORDER: TrackId[] = ['T1', 'O1', 'V2', 'V1', 'A1', 'A2'];
 export const TRACK_HEIGHT_PRESETS: Record<TrackHeightPreset, Record<TrackId, number>> = {
-  S: { T1: 26, O1: 26, V2: 34, V1: 40, A1: 30, A2: 28 },
-  M: { T1: 32, O1: 32, V2: 44, V1: 56, A1: 42, A2: 38 },
-  L: { T1: 42, O1: 42, V2: 64, V1: 84, A1: 62, A2: 56 },
+  S: { T1: 34, O1: 34, V2: 48, V1: 48, A1: 42, A2: 42 },
+  M: { T1: 36, O1: 36, V2: 50, V1: 52, A1: 44, A2: 44 },
+  L: { T1: 42, O1: 42, V2: 64, V1: 72, A1: 58, A2: 56 },
 };
 export type OverlayPosition = 'top' | 'center' | 'bottom';
 export type CutPageTab = 'media' | 'edit' | 'color' | 'deliver';

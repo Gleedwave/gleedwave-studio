@@ -217,8 +217,8 @@ function drawCaptionOverlay(
         ? outH * 0.5
         : outH * 0.87;
 
-  if (style.bgColor && style.bgColor !== 'transparent') {
-    ctx.globalAlpha = 0.82;
+  if (style.pillBg && style.bgColor && style.bgColor !== 'transparent') {
+    ctx.globalAlpha = 0.86;
     ctx.fillStyle = style.bgColor;
     ctx.beginPath();
     ctx.roundRect((outW - boxW) / 2, centerY - boxH / 2, boxW, boxH, Math.round(10 * scale));
@@ -227,9 +227,19 @@ function drawCaptionOverlay(
   }
 
   ctx.fillStyle = style.color || '#ffffff';
-  ctx.shadowColor = 'rgba(0,0,0,0.65)';
-  ctx.shadowBlur = Math.round(6 * scale);
   const startY = centerY - ((lines.length - 1) * lineH) / 2;
+  if (style.outline) {
+    ctx.lineWidth = Math.max(2, Math.round(4 * scale));
+    ctx.strokeStyle = 'rgba(0,0,0,0.92)';
+    ctx.lineJoin = 'round';
+    lines.forEach((line, idx) => {
+      ctx.strokeText(line, outW / 2, startY + idx * lineH, outW * 0.86);
+    });
+  } else {
+    ctx.shadowColor = 'rgba(0,0,0,0.75)';
+    ctx.shadowBlur = Math.round(8 * scale);
+    ctx.shadowOffsetY = Math.round(2 * scale);
+  }
   lines.forEach((line, idx) => {
     ctx.fillText(line, outW / 2, startY + idx * lineH, outW * 0.86);
   });
