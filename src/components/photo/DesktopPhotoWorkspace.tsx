@@ -25,6 +25,7 @@ import {
   CloudSun,
   Columns2,
   Copy,
+  Cpu,
   Crop,
   Download,
   Eye,
@@ -36,6 +37,7 @@ import {
   Image as ImageIcon,
   Layers,
   LayoutGrid,
+  Loader2,
   Magnet,
   Maximize2,
   Minimize2,
@@ -67,7 +69,6 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
-import { GleedwaveEmblem } from '../GleedwaveBrand';
 import type {
   CanvasExpandPadding,
   CanvasExpandPreset,
@@ -600,6 +601,7 @@ function formatMegapixels(w: number, h: number): string {
 
 export function DesktopPhotoWorkspace({
   projectName,
+  onChangeProjectName,
   saveStatus,
   docWidth,
   docHeight,
@@ -1317,6 +1319,21 @@ export function DesktopPhotoWorkspace({
   const topDownLayers = useMemo(() => [...layers].reverse(), [layers]);
 
   const currentZoomPct = Math.round((viewportMetrics?.zoom ?? 1) * 100);
+  const zoomSelectValue: 'fit' | '50' | '100' | '200' = !navViewportRect.canPan
+    ? 'fit'
+    : Math.abs(currentZoomPct - 50) <= 5
+      ? '50'
+      : Math.abs(currentZoomPct - 100) <= 5
+        ? '100'
+        : Math.abs(currentZoomPct - 200) <= 10
+          ? '200'
+          : 'fit';
+  const handleZoomSelectChange = (preset: 'fit' | '50' | '100' | '200') => {
+    if (preset === 'fit') onSetZoomPreset('fit');
+    else if (preset === '50') onSetZoomPreset(0.5);
+    else if (preset === '100') onSetZoomPreset(1);
+    else onSetZoomPreset(2);
+  };
   const showSplitOverlay =
     compareMode === 'split' &&
     !showBefore &&
@@ -1415,46 +1432,36 @@ export function DesktopPhotoWorkspace({
       )}
 
       {/* ============================================================ */}
-      {/* TOP APP BAR (Slim Single Row)                                */}
+      {/* TOP APP BAR (46px Obsidian 3-Zone Bar Matching /design)      */}
       {/* ============================================================ */}
       {!isFullScreen && (
         <header className="dp-topbar" aria-label="Gleedwave Photo Top Bar">
-          {/* LEFT: Home + Brand + Compact Mode Tabs */}
+          {/* LEFT: Studio Home + Compact Workspace Mode Switcher */}
           <div className="dp-top-left">
             <button
               id="photo-home-btn"
               type="button"
-              className="dp-home-btn"
+              className="dp-obsidian-btn"
               onClick={onNavigateHome}
-              title="Studio Home (H)"
+              title="Return to Gleedwave Studio Home (H)"
               aria-label="Studio Home"
             >
-              <Home size={14} />
+              <Home size={13} />
               <span className="dp-home-label">Studio Home</span>
             </button>
-
-            <div className="dp-brand">
-              <GleedwaveEmblem size={20} />
-              <span className="dp-brand-title">Gleedwave Photo</span>
-            </div>
-
-            <span className="dp-top-divider" />
 
             <nav className="dp-mode-tabs" role="tablist" aria-label="Photo Workspace Modes">
               {(
                 [
-                  { id: 'library', label: 'LIBRARY', Icon: LayoutGrid },
-                  { id: 'color', label: 'EDIT', Icon: Sliders },
-                  { id: 'enhance', label: 'AI TOOLS', Icon: Sparkles },
-                  { id: 'export', label: 'EXPORT', Icon: Download },
+                  { id: 'library', label: 'Library', Icon: LayoutGrid },
+                  { id: 'color', label: 'Edit', Icon: Sliders },
+                  { id: 'enhance', label: 'AI Tools', Icon: Sparkles },
                 ] as const
               ).map(({ id, label, Icon }) => {
                 const isActive =
-                  id === 'export'
-                    ? exportPopoverOpen
-                    : id === 'library'
-                      ? libraryViewMode !== 'filmstrip' || topMode === 'library'
-                      : libraryViewMode === 'filmstrip' && topMode === id;
+                  id === 'library'
+                    ? libraryViewMode !== 'filmstrip' || topMode === 'library'
+                    : libraryViewMode === 'filmstrip' && topMode === id;
                 return (
                   <button
                     key={id}
@@ -1471,151 +1478,87 @@ export function DesktopPhotoWorkspace({
                 );
               })}
             </nav>
-            {exportPopoverOpen && (
-              <div className="dp-export-popover" role="dialog" aria-label="Export Photo">
-                <div className="dp-card-head">
-                  <span className="dp-card-title">Export Photo</span>
-                  <button
-                    type="button"
-                    className="dp-icon-xs"
-                    onClick={() => setExportPopoverOpen(false)}
-                    aria-label="Close Export"
-                  >
-                    <X size={12} />
-                  </button>
-                </div>
-                <div className="dp-card-body">
-                  <div className="dp-pill-group full">
-                    {(
-                      [
-                        { id: 'image/png', label: 'PNG' },
-                        { id: 'image/jpeg', label: 'JPEG' },
-                        { id: 'image/webp', label: 'WebP' },
-                      ] as const
-                    ).map((fmt) => (
-                      <button
-                        key={fmt.id}
-                        type="button"
-                        className={`dp-pill-btn ${exportMime === fmt.id ? 'active' : ''}`}
-                        onClick={() => setExportMime(fmt.id)}
-                      >
-                        {fmt.label}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="dp-pill-group full">
-                    {([1, 2, 3] as const).map((s) => (
-                      <button
-                        key={s}
-                        type="button"
-                        className={`dp-pill-btn ${exportScale === s ? 'active' : ''}`}
-                        onClick={() => setExportScale(s)}
-                      >
-                        {s}×
-                      </button>
-                    ))}
-                  </div>
-                  {exportMime !== 'image/png' && (
-                    <div className="dp-slider-row">
-                      <div className="dp-slider-head">
-                        <span className="dp-slider-label">Quality</span>
-                        <span className="dp-slider-val mono">{Math.round(exportQuality * 100)}%</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={50}
-                        max={100}
-                        value={Math.round(exportQuality * 100)}
-                        onChange={(e) => onChangeExportQuality(Number(e.target.value) / 100)}
-                        className="dp-range"
-                        style={
-                          {
-                            '--dp-pct': `${((Math.round(exportQuality * 100) - 50) / 50) * 100}%`,
-                          } as React.CSSProperties
-                        }
-                      />
-                    </div>
-                  )}
-                  <div className="dp-export-meta mono">
-                    {outputWidth} × {outputHeight}px · {formatLabel}
-                  </div>
-                  <button
-                    type="button"
-                    className="dp-primary-btn"
-                    onClick={() => {
-                      onExportImage({
-                        mime: exportMime,
-                        quality: exportQuality,
-                        scale: exportScale,
-                      });
-                      setExportPopoverOpen(false);
-                    }}
-                  >
-                    <Download size={12} /> Export {formatLabel}
-                  </button>
-                  <div className="dp-pill-group full">
-                    <button
-                      type="button"
-                      className="dp-pill-btn"
-                      onClick={() => {
-                        onSaveJson();
-                        setExportPopoverOpen(false);
-                      }}
-                    >
-                      <Save size={12} /> Save JSON
-                    </button>
-                    <button
-                      type="button"
-                      className="dp-pill-btn"
-                      onClick={() => {
-                        onLoadJsonClick();
-                        setExportPopoverOpen(false);
-                      }}
-                    >
-                      <FolderOpen size={12} /> Open JSON
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
           </div>
 
-          {/* CENTER: History Undo/Redo (View Mode & Zoom live exclusively in bottom bar) */}
+          {/* CENTER: Inline-Editable Title, Undo/Redo, Zoom Select, Dimensions, Save Badge */}
           <div className="dp-top-center">
-            <div className="dp-seg-group" role="group" aria-label="History">
+            <input
+              id="project-name-photo"
+              type="text"
+              className="dp-title-input"
+              value={projectName}
+              onChange={(e) => onChangeProjectName(e.target.value)}
+              aria-label="Photo name"
+              placeholder="Untitled Photo"
+            />
+
+            <div className="dp-undo-cluster" role="group" aria-label="History">
               <button
                 id="photo-undo-btn"
                 type="button"
-                className="dp-seg-btn"
+                className="dp-top-icon-btn"
                 onClick={onUndo}
                 disabled={!canUndo}
                 title="Undo (Cmd/Ctrl+Z)"
                 aria-label="Undo"
               >
-                <Undo2 size={13} />
+                <Undo2 size={14} />
               </button>
               <button
                 id="photo-redo-btn"
                 type="button"
-                className="dp-seg-btn"
+                className="dp-top-icon-btn"
                 onClick={onRedo}
                 disabled={!canRedo}
                 title="Redo (Cmd/Ctrl+Shift+Z)"
                 aria-label="Redo"
               >
-                <Redo2 size={13} />
+                <Redo2 size={14} />
               </button>
             </div>
+
+            <select
+              id="photo-zoom-select"
+              aria-label="Photo Zoom"
+              className="dp-zoom-select"
+              value={zoomSelectValue}
+              onChange={(e) =>
+                handleZoomSelectChange(e.target.value as 'fit' | '50' | '100' | '200')
+              }
+            >
+              <option value="fit">Fit</option>
+              <option value="50">50%</option>
+              <option value="100">100%</option>
+              <option value="200">200%</option>
+            </select>
+
+            <span className="dp-dim-pill" title="Document dimensions">
+              <span className="dp-dim-label">{formatMegapixels(docWidth, docHeight)}</span>
+              <span className="dp-dim-val mono">
+                {docWidth}×{docHeight}
+              </span>
+            </span>
+
+            {saveStatus === 'saving' && (
+              <span className="dp-save-badge">
+                <Loader2 size={11} className="spin" /> Saving…
+              </span>
+            )}
+            {saveStatus === 'saved' && (
+              <span className="dp-save-badge saved">
+                <Check size={11} /> Saved
+              </span>
+            )}
           </div>
 
-          {/* RIGHT: Client-Side Status Pill + Collapse Toggles + Full Screen */}
+          {/* RIGHT: Engine Pill, Import, Inspector Toggle, Full Screen, Primary Export Button */}
           <div className="dp-top-right">
             <span
-              className="dp-status-pill"
+              className={`dp-engine-pill ${clientComputeMode === 'WebGPU Ready' ? 'webgpu' : 'wasm'}`}
               data-testid="photo-client-status-pill"
               title="100% client-side processing — zero server GPU"
             >
-              <span className="dp-status-dot" />
+              <Cpu size={11} />
               <span>{effectiveStatusLabel}</span>
             </span>
 
@@ -1651,20 +1594,445 @@ export function DesktopPhotoWorkspace({
             >
               <Maximize2 size={14} />
             </button>
+
+            <div className="dp-dropdown-anchor">
+              <button
+                id="photo-nav-export"
+                type="button"
+                className="dp-top-btn accent"
+                onClick={() => setExportPopoverOpen((v) => !v)}
+                aria-expanded={exportPopoverOpen}
+              >
+                <Download size={13} />
+                <span>Export</span>
+                <ChevronDown size={13} />
+              </button>
+
+              {exportPopoverOpen && (
+                <div className="dp-export-popover" role="dialog" aria-label="Export Photo">
+                  <div className="dp-card-head">
+                    <span className="dp-card-title">Export Photo</span>
+                    <button
+                      type="button"
+                      className="dp-icon-xs"
+                      onClick={() => setExportPopoverOpen(false)}
+                      aria-label="Close Export"
+                    >
+                      <X size={12} />
+                    </button>
+                  </div>
+                  <div className="dp-card-body">
+                    <div className="dp-pill-group full">
+                      {(
+                        [
+                          { id: 'image/png', label: 'PNG' },
+                          { id: 'image/jpeg', label: 'JPEG' },
+                          { id: 'image/webp', label: 'WebP' },
+                        ] as const
+                      ).map((fmt) => (
+                        <button
+                          key={fmt.id}
+                          type="button"
+                          className={`dp-pill-btn ${exportMime === fmt.id ? 'active' : ''}`}
+                          onClick={() => setExportMime(fmt.id)}
+                        >
+                          {fmt.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="dp-pill-group full">
+                      {([1, 2, 3] as const).map((s) => (
+                        <button
+                          key={s}
+                          type="button"
+                          className={`dp-pill-btn ${exportScale === s ? 'active' : ''}`}
+                          onClick={() => setExportScale(s)}
+                        >
+                          {s}×
+                        </button>
+                      ))}
+                    </div>
+                    {exportMime !== 'image/png' && (
+                      <div className="dp-slider-row">
+                        <div className="dp-slider-head">
+                          <span className="dp-slider-label">Quality</span>
+                          <span className="dp-slider-val mono">
+                            {Math.round(exportQuality * 100)}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={50}
+                          max={100}
+                          value={Math.round(exportQuality * 100)}
+                          onChange={(e) => onChangeExportQuality(Number(e.target.value) / 100)}
+                          className="dp-range"
+                          style={
+                            {
+                              '--dp-pct': `${((Math.round(exportQuality * 100) - 50) / 50) * 100}%`,
+                            } as React.CSSProperties
+                          }
+                        />
+                      </div>
+                    )}
+                    <div className="dp-export-meta mono">
+                      {outputWidth} × {outputHeight}px · {formatLabel}
+                    </div>
+                    <button
+                      type="button"
+                      className="dp-primary-btn"
+                      onClick={() => {
+                        onExportImage({
+                          mime: exportMime,
+                          quality: exportQuality,
+                          scale: exportScale,
+                        });
+                        setExportPopoverOpen(false);
+                      }}
+                    >
+                      <Download size={12} /> Export {formatLabel}
+                    </button>
+                    <div className="dp-pill-group full">
+                      <button
+                        type="button"
+                        className="dp-pill-btn"
+                        onClick={() => {
+                          onSaveJson();
+                          setExportPopoverOpen(false);
+                        }}
+                      >
+                        <Save size={12} /> Save JSON
+                      </button>
+                      <button
+                        type="button"
+                        className="dp-pill-btn"
+                        onClick={() => {
+                          onLoadJsonClick();
+                          setExportPopoverOpen(false);
+                        }}
+                      >
+                        <FolderOpen size={12} /> Open JSON
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </header>
       )}
 
       {/* ============================================================ */}
-      {/* MAIN UNIFIED WORKSPACE BODY: LEFT LIBRARY + CANVAS + RIGHT TOPAZ AI + RIGHT TOOL RAIL */}
+      {/* MAIN UNIFIED WORKSPACE BODY: LEFT RAIL + DRAWER | CANVAS | RIGHT INSPECTOR */}
       <div className="dp-workspace-body">
-        {/* LEFT: COLLAPSIBLE LIGHTROOM-STYLE LIBRARY & BATCH INFO PANEL (228px) */}
-        {!isFullScreen && !leftLibraryCollapsed && (
-          <aside
-            className="dp-left-library"
-            data-testid="photo-left-library"
-            aria-label="Photo Library and Batch Info"
-          >
+        {/* LEFT SHELL: 70px Icon Rail + 288px Collapsible Drawer (Matching /design) */}
+        {!isFullScreen && (
+          <div className="dp-left-shell">
+            <nav
+              className="dp-icon-rail"
+              data-testid="photo-left-rail"
+              aria-label="Photo editing tools"
+            >
+              <div className="dp-icon-rail-group">
+                {/* 1. Library Drawer */}
+                <button
+                  id="photo-tool-library"
+                  type="button"
+                  className={`dp-rail-btn ${!leftFlyout && !leftLibraryCollapsed ? 'active' : ''}`}
+                  onClick={() => {
+                    if (!leftFlyout && !leftLibraryCollapsed) {
+                      setLeftLibraryCollapsed(true);
+                    } else {
+                      if (cropRect) onCancelCrop();
+                      if (expandActive) onCancelExpand?.();
+                      onSetMaskOverlay?.(false);
+                      setLeftFlyout(null);
+                      setLeftLibraryCollapsed(false);
+                    }
+                  }}
+                  title="Photo Library & Batch Info"
+                  aria-label="Library"
+                  data-testid="rail-btn-library"
+                >
+                  <LayoutGrid
+                    size={18}
+                    strokeWidth={!leftFlyout && !leftLibraryCollapsed ? 2.2 : 1.85}
+                  />
+                  <span>Library</span>
+                </button>
+
+                {/* 2. Edit / Light & Color */}
+                <button
+                  id="photo-tool-light-color"
+                  type="button"
+                  className={`dp-rail-btn ${!leftFlyout && leftLibraryCollapsed && !cropRect && !expandActive && activeTool !== 'pan' ? 'active' : ''}`}
+                  onClick={() => {
+                    if (cropRect) onCancelCrop();
+                    if (expandActive) onCancelExpand?.();
+                    onSetMaskOverlay?.(false);
+                    setLeftFlyout(null);
+                    setLeftLibraryCollapsed(true);
+                    onSelectTool('select');
+                    setRightCollapsed(false);
+                  }}
+                  title="Edit / Light & Color (E)"
+                  aria-label="Edit Light and Color"
+                  data-testid="rail-btn-light-color"
+                >
+                  <Sliders
+                    size={18}
+                    strokeWidth={
+                      !leftFlyout &&
+                      leftLibraryCollapsed &&
+                      !cropRect &&
+                      !expandActive &&
+                      activeTool !== 'pan'
+                        ? 2.2
+                        : 1.85
+                    }
+                  />
+                  <span>Edit</span>
+                </button>
+
+                {/* 3. Crop & Geometry */}
+                <button
+                  id="photo-tool-crop"
+                  type="button"
+                  className={`dp-rail-btn ${cropRect || leftFlyout === 'crop' ? 'active' : ''}`}
+                  onClick={() => {
+                    if (expandActive) onCancelExpand?.();
+                    onSetMaskOverlay?.(false);
+                    if (cropRect || leftFlyout === 'crop') {
+                      if (cropRect) onCancelCrop();
+                      setLeftFlyout(null);
+                    } else {
+                      onStartCrop();
+                      setLeftFlyout('crop');
+                    }
+                  }}
+                  title="Crop & Geometry (C)"
+                  aria-label="Crop and Geometry"
+                  data-testid="rail-btn-crop"
+                >
+                  <Crop size={18} strokeWidth={cropRect || leftFlyout === 'crop' ? 2.2 : 1.85} />
+                  <span>Crop</span>
+                </button>
+
+                {/* 4. Remove / Heal */}
+                <button
+                  id="photo-tool-heal"
+                  type="button"
+                  className={`dp-rail-btn ${leftFlyout === 'heal' || activeTool === 'spot-heal' || activeTool === 'clone-stamp' ? 'active' : ''}`}
+                  onClick={() => {
+                    if (cropRect) onCancelCrop();
+                    if (expandActive) onCancelExpand?.();
+                    onSetMaskOverlay?.(false);
+                    if (leftFlyout === 'heal') {
+                      setLeftFlyout(null);
+                      if (activeTool === 'spot-heal' || activeTool === 'clone-stamp') {
+                        onSelectTool('select');
+                      }
+                    } else {
+                      setLeftFlyout('heal');
+                    }
+                  }}
+                  title="Remove & Heal (Object Remove, Smooth Skin, Clone)"
+                  aria-label="Remove and Heal"
+                  data-testid="rail-btn-heal"
+                >
+                  <Wand2
+                    size={18}
+                    strokeWidth={
+                      leftFlyout === 'heal' ||
+                      activeTool === 'spot-heal' ||
+                      activeTool === 'clone-stamp'
+                        ? 2.2
+                        : 1.85
+                    }
+                  />
+                  <span>Heal</span>
+                </button>
+
+                {/* 5. Masking */}
+                <button
+                  id="photo-tool-layers"
+                  type="button"
+                  className={`dp-rail-btn ${leftFlyout === 'layers' ? 'active' : ''}`}
+                  onClick={() => {
+                    if (cropRect) onCancelCrop();
+                    if (expandActive) onCancelExpand?.();
+                    toggleLeftFlyout('layers');
+                  }}
+                  title="Masking (Subject, Sky, Color, Luminance, Brush)"
+                  aria-label="Masking"
+                  data-testid="rail-btn-layers"
+                >
+                  <Circle size={18} strokeWidth={leftFlyout === 'layers' ? 2.2 : 1.85} />
+                  <span>Masks</span>
+                </button>
+
+                {/* 6. Presets & Effects */}
+                <button
+                  id="photo-tool-presets"
+                  type="button"
+                  className={`dp-rail-btn ${leftFlyout === 'presets' || leftFlyout === 'effects-detail' ? 'active' : ''}`}
+                  onClick={() => {
+                    if (cropRect) onCancelCrop();
+                    if (expandActive) onCancelExpand?.();
+                    onSetMaskOverlay?.(false);
+                    toggleLeftFlyout('presets');
+                  }}
+                  title="Presets & Effects"
+                  aria-label="Presets and Effects"
+                  data-testid="rail-btn-presets"
+                >
+                  <Sparkles
+                    size={18}
+                    strokeWidth={
+                      leftFlyout === 'presets' || leftFlyout === 'effects-detail' ? 2.2 : 1.85
+                    }
+                  />
+                  <span>Presets</span>
+                </button>
+
+                {/* 7. Pan / Zoom */}
+                <button
+                  id="photo-tool-pan"
+                  type="button"
+                  className={`dp-rail-btn ${activeTool === 'pan' ? 'active' : ''}`}
+                  onClick={() => {
+                    onSetMaskOverlay?.(false);
+                    if (activeTool === 'pan') {
+                      onSelectTool('select');
+                      onSetZoomPreset('fit');
+                    } else {
+                      setLeftFlyout(null);
+                      onSelectTool('pan');
+                    }
+                  }}
+                  title="Pan / Fit to Screen (Space)"
+                  aria-label="Pan and Zoom"
+                  data-testid="rail-btn-pan"
+                >
+                  <Hand size={18} strokeWidth={activeTool === 'pan' ? 2.2 : 1.85} />
+                  <span>Pan</span>
+                </button>
+              </div>
+
+              {/* Bottom Anchor: Settings */}
+              <div className="dp-icon-rail-bottom">
+                <div className="dp-settings-anchor">
+                  <button
+                    id="photo-tool-settings"
+                    type="button"
+                    className={`dp-rail-btn ${settingsOpen ? 'active' : ''}`}
+                    onClick={() => setSettingsOpen((v) => !v)}
+                    title="Workspace Settings & Project"
+                    aria-label="Settings"
+                    data-testid="rail-btn-settings"
+                  >
+                    <Settings size={18} strokeWidth={settingsOpen ? 2.2 : 1.85} />
+                    <span>Settings</span>
+                  </button>
+                  {settingsOpen && (
+                    <div className="dp-settings-popover" role="menu">
+                      <button
+                        type="button"
+                        className="dp-popover-item"
+                        onClick={() => {
+                          onToggleGrid();
+                          setSettingsOpen(false);
+                        }}
+                      >
+                        <Grid3x3 size={13} />
+                        <span>Grid Overlay: {showGrid ? 'On' : 'Off'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="dp-popover-item"
+                        onClick={() => {
+                          onToggleSnap();
+                          setSettingsOpen(false);
+                        }}
+                      >
+                        <Magnet size={13} />
+                        <span>Snap Guides: {snapEnabled ? 'On' : 'Off'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="dp-popover-item"
+                        onClick={() => {
+                          onToggleBefore();
+                          setSettingsOpen(false);
+                        }}
+                      >
+                        <Eye size={13} />
+                        <span>Before / After Flash (\)</span>
+                      </button>
+                      <div className="dp-popover-sep" />
+                      <button
+                        type="button"
+                        className="dp-popover-item"
+                        onClick={() => {
+                          onOpenNewModal();
+                          setSettingsOpen(false);
+                        }}
+                      >
+                        <Plus size={13} />
+                        <span>New Blank Canvas</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="dp-popover-item"
+                        onClick={() => {
+                          onSaveJson();
+                          setSettingsOpen(false);
+                        }}
+                      >
+                        <Save size={13} />
+                        <span>Save Project (.json)</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="dp-popover-item"
+                        onClick={() => {
+                          onLoadJsonClick();
+                          setSettingsOpen(false);
+                        }}
+                      >
+                        <FolderOpen size={13} />
+                        <span>Open Project (.json)</span>
+                      </button>
+                      {onClearLocalCatalog && (
+                        <>
+                          <div className="dp-popover-sep" />
+                          <button
+                            type="button"
+                            className="dp-popover-item"
+                            data-testid="clear-local-catalog-btn"
+                            onClick={() => {
+                              onClearLocalCatalog();
+                              setSettingsOpen(false);
+                            }}
+                          >
+                            <Trash2 size={13} />
+                            <span>Clear Local Catalog</span>
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </nav>
+
+            {/* DOCKED LEFT DRAWER: Library & Batch Info (when no tool flyout is open) */}
+            {!leftFlyout && !leftLibraryCollapsed && (
+              <aside
+                className="dp-left-library dp-left-drawer"
+                data-testid="photo-left-library"
+                aria-label="Photo Library and Batch Info"
+              >
             {/* 1. Import / Upload Summary Header */}
             <div className="dp-lib-header">
               <div className="dp-lib-header-row">
@@ -1970,60 +2338,43 @@ export function DesktopPhotoWorkspace({
           </aside>
         )}
 
-        {/* Collapsed Left Library Expand Rail */}
-        {!isFullScreen && leftLibraryCollapsed && (
-          <div className="dp-left-library-collapsed" data-testid="photo-left-library-collapsed">
-            <button
-              type="button"
-              className="dp-lib-expand-btn"
-              onClick={() => setLeftLibraryCollapsed(false)}
-              title="Expand Library Panel"
-              aria-label="Expand Library Panel"
-              data-testid="left-library-expand-btn"
-            >
-              <ChevronRight size={14} />
-              <span className="dp-lib-expand-count mono">{libraryStats.all}</span>
-            </button>
-          </div>
-        )}
-
-        {/* COMPACT FLOATING FLYOUT DRAWER ANCHORED TO THE LEFT OF THE RIGHT PANEL */}
-        {!isFullScreen && leftFlyout && (
-          <aside
-            className={`dp-left-flyout dp-tool-flyout-right ${rightCollapsed ? 'topaz-collapsed' : ''}`}
-            data-testid="photo-tool-flyout"
-            aria-label="Tool Options"
-          >
-            <div className="dp-flyout-head">
-              <span className="dp-block-title">
-                {leftFlyout === 'light-color'
-                  ? 'LIGHT & COLOR'
-                  : leftFlyout === 'effects-detail'
-                    ? 'EFFECTS & DETAIL'
-                    : leftFlyout === 'presets'
-                      ? 'PRESETS & EFFECTS'
-                      : leftFlyout === 'layers'
-                        ? 'MASKING'
-                        : leftFlyout === 'crop'
-                          ? 'CROP & GEOMETRY'
-                          : leftFlyout === 'heal'
-                            ? 'REMOVE & HEAL'
-                            : leftFlyout === 'skin-smooth'
-                              ? 'SMOOTH SKIN'
-                              : 'CLONE STAMP'}
-              </span>
-              <button
-                type="button"
-                className="dp-icon-xs"
-                onClick={() => setLeftFlyout(null)}
-                title="Close Panel"
-                aria-label="Close Tool Options"
+            {/* DOCKED LEFT TOOL DRAWER (Matching /design's 288px Collapsible Drawer) */}
+            {leftFlyout && (
+              <aside
+                className="dp-left-flyout dp-left-drawer"
+                data-testid="photo-tool-flyout"
+                aria-label="Tool Options"
               >
-                <X size={13} />
-              </button>
-            </div>
+                <div className="dp-flyout-head dp-drawer-header">
+                  <span className="dp-drawer-title">
+                    {leftFlyout === 'light-color'
+                      ? 'Light & Color'
+                      : leftFlyout === 'effects-detail'
+                        ? 'Effects & Detail'
+                        : leftFlyout === 'presets'
+                          ? 'Presets & Effects'
+                          : leftFlyout === 'layers'
+                            ? 'Masking'
+                            : leftFlyout === 'crop'
+                              ? 'Crop & Geometry'
+                              : leftFlyout === 'heal'
+                                ? 'Remove & Heal'
+                                : leftFlyout === 'skin-smooth'
+                                  ? 'Smooth Skin'
+                                  : 'Clone Stamp'}
+                  </span>
+                  <button
+                    type="button"
+                    className="dp-drawer-collapse-btn"
+                    onClick={() => setLeftFlyout(null)}
+                    title="Collapse Drawer"
+                    aria-label="Close Tool Options"
+                  >
+                    <ChevronLeft size={15} />
+                  </button>
+                </div>
 
-            <div className="dp-inspector-scroll">
+                <div className="dp-inspector-scroll">
               {/* Flyout: Light & Color */}
               {leftFlyout === 'light-color' && (
                 <div className="dp-cards-stack">
@@ -3845,8 +4196,10 @@ export function DesktopPhotoWorkspace({
             </div>
           </aside>
         )}
+          </div>
+        )}
 
-        {/* CENTER CANVAS + MINIMAL TOPAZ BOTTOM BAR */}
+        {/* CENTER CANVAS + COLLAPSIBLE FILMSTRIP + BOTTOM BAR */}
         <main className="dp-center-column">
           {libraryViewMode === 'grid' && galleryElement ? (
             <div className="dp-gallery-host">{galleryElement}</div>
@@ -6176,247 +6529,6 @@ export function DesktopPhotoWorkspace({
               >
                 Save Image
               </button>
-            </div>
-          </aside>
-        )}
-
-        {/* RIGHT EDGE: MINIMAL LIGHTROOM-STYLE VERTICAL ICON RAIL (40px) */}
-        {!isFullScreen && (
-          <aside
-            className="dp-tool-rail dp-ps-rail dp-ps-rail-right dp-lr-rail"
-            data-testid="photo-right-rail"
-            aria-label="Lightroom Editing Tool Rail"
-          >
-            <div className="dp-ps-rail-scroll">
-              {/* 1. Edit / Light & Color (Default Active) */}
-              <button
-                id="photo-tool-light-color"
-                type="button"
-                className={`dp-rail-btn ${!leftFlyout && !cropRect && !expandActive && activeTool !== 'pan' ? 'active' : ''}`}
-                onClick={() => {
-                  if (cropRect) onCancelCrop();
-                  if (expandActive) onCancelExpand?.();
-                  onSetMaskOverlay?.(false);
-                  setLeftFlyout(null);
-                  onSelectTool('select');
-                  setRightCollapsed(false);
-                }}
-                title="Edit / Light & Color (E)"
-                aria-label="Edit Light and Color"
-                data-testid="rail-btn-light-color"
-              >
-                <Sliders size={16} strokeWidth={1.75} />
-              </button>
-
-              {/* 2. Crop & Geometry */}
-              <button
-                id="photo-tool-crop"
-                type="button"
-                className={`dp-rail-btn ${cropRect || leftFlyout === 'crop' ? 'active' : ''}`}
-                onClick={() => {
-                  if (expandActive) onCancelExpand?.();
-                  onSetMaskOverlay?.(false);
-                  if (cropRect || leftFlyout === 'crop') {
-                    if (cropRect) onCancelCrop();
-                    setLeftFlyout(null);
-                  } else {
-                    onStartCrop();
-                    setLeftFlyout('crop');
-                  }
-                }}
-                title="Crop & Geometry (C)"
-                aria-label="Crop and Geometry"
-                data-testid="rail-btn-crop"
-              >
-                <Crop size={16} strokeWidth={1.75} />
-              </button>
-
-              {/* 3. Remove / Heal (Object Remove + Smooth Skin + Clone Stamp) */}
-              <button
-                id="photo-tool-heal"
-                type="button"
-                className={`dp-rail-btn ${leftFlyout === 'heal' || activeTool === 'spot-heal' || activeTool === 'clone-stamp' ? 'active' : ''}`}
-                onClick={() => {
-                  if (cropRect) onCancelCrop();
-                  if (expandActive) onCancelExpand?.();
-                  onSetMaskOverlay?.(false);
-                  if (leftFlyout === 'heal') {
-                    setLeftFlyout(null);
-                    if (activeTool === 'spot-heal' || activeTool === 'clone-stamp') {
-                      onSelectTool('select');
-                    }
-                  } else {
-                    setLeftFlyout('heal');
-                  }
-                }}
-                title="Remove & Heal (Object Remove, Smooth Skin, Clone)"
-                aria-label="Remove and Heal"
-                data-testid="rail-btn-heal"
-              >
-                <Wand2 size={16} strokeWidth={1.75} />
-              </button>
-
-              {/* 4. Masking (Layers & Nested Masks) */}
-              <button
-                id="photo-tool-layers"
-                type="button"
-                className={`dp-rail-btn ${leftFlyout === 'layers' ? 'active' : ''}`}
-                onClick={() => {
-                  if (cropRect) onCancelCrop();
-                  if (expandActive) onCancelExpand?.();
-                  toggleLeftFlyout('layers');
-                }}
-                title="Masking (Subject, Sky, Color, Luminance, Brush)"
-                aria-label="Masking"
-                data-testid="rail-btn-layers"
-              >
-                <Circle size={16} strokeWidth={1.75} />
-              </button>
-
-              {/* 5. Presets & Effects */}
-              <button
-                id="photo-tool-presets"
-                type="button"
-                className={`dp-rail-btn ${leftFlyout === 'presets' || leftFlyout === 'effects-detail' ? 'active' : ''}`}
-                onClick={() => {
-                  if (cropRect) onCancelCrop();
-                  if (expandActive) onCancelExpand?.();
-                  onSetMaskOverlay?.(false);
-                  toggleLeftFlyout('presets');
-                }}
-                title="Presets & Effects"
-                aria-label="Presets and Effects"
-                data-testid="rail-btn-presets"
-              >
-                <Sparkles size={16} strokeWidth={1.75} />
-              </button>
-
-              {/* 6. Pan / Zoom */}
-              <button
-                id="photo-tool-pan"
-                type="button"
-                className={`dp-rail-btn ${activeTool === 'pan' ? 'active' : ''}`}
-                onClick={() => {
-                  onSetMaskOverlay?.(false);
-                  if (activeTool === 'pan') {
-                    onSelectTool('select');
-                    onSetZoomPreset('fit');
-                  } else {
-                    setLeftFlyout(null);
-                    onSelectTool('pan');
-                  }
-                }}
-                title="Pan / Fit to Screen (Space)"
-                aria-label="Pan and Zoom"
-                data-testid="rail-btn-pan"
-              >
-                <Hand size={16} strokeWidth={1.75} />
-              </button>
-            </div>
-
-            {/* Bottom Anchor: Single Subtle Settings Gear */}
-            <div className="dp-tool-rail-bottom">
-              <div className="dp-settings-anchor">
-                <button
-                  id="photo-tool-settings"
-                  type="button"
-                  className={`dp-rail-btn ${settingsOpen ? 'active' : ''}`}
-                  onClick={() => setSettingsOpen((v) => !v)}
-                  title="Workspace Settings & Project"
-                  aria-label="Settings"
-                  data-testid="rail-btn-settings"
-                >
-                  <Settings size={16} strokeWidth={1.75} />
-                </button>
-                {settingsOpen && (
-                  <div className="dp-settings-popover" role="menu">
-                    <button
-                      type="button"
-                      className="dp-popover-item"
-                      onClick={() => {
-                        onToggleGrid();
-                        setSettingsOpen(false);
-                      }}
-                    >
-                      <Grid3x3 size={13} />
-                      <span>Grid Overlay: {showGrid ? 'On' : 'Off'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="dp-popover-item"
-                      onClick={() => {
-                        onToggleSnap();
-                        setSettingsOpen(false);
-                      }}
-                    >
-                      <Magnet size={13} />
-                      <span>Snap Guides: {snapEnabled ? 'On' : 'Off'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="dp-popover-item"
-                      onClick={() => {
-                        onToggleBefore();
-                        setSettingsOpen(false);
-                      }}
-                    >
-                      <Eye size={13} />
-                      <span>Before / After Flash (\)</span>
-                    </button>
-                    <div className="dp-popover-sep" />
-                    <button
-                      type="button"
-                      className="dp-popover-item"
-                      onClick={() => {
-                        onOpenNewModal();
-                        setSettingsOpen(false);
-                      }}
-                    >
-                      <Plus size={13} />
-                      <span>New Blank Canvas</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="dp-popover-item"
-                      onClick={() => {
-                        onSaveJson();
-                        setSettingsOpen(false);
-                      }}
-                    >
-                      <Save size={13} />
-                      <span>Save Project (.json)</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="dp-popover-item"
-                      onClick={() => {
-                        onLoadJsonClick();
-                        setSettingsOpen(false);
-                      }}
-                    >
-                      <FolderOpen size={13} />
-                      <span>Open Project (.json)</span>
-                    </button>
-                    {onClearLocalCatalog && (
-                      <>
-                        <div className="dp-popover-sep" />
-                        <button
-                          type="button"
-                          className="dp-popover-item"
-                          data-testid="clear-local-catalog-btn"
-                          onClick={() => {
-                            onClearLocalCatalog();
-                            setSettingsOpen(false);
-                          }}
-                        >
-                          <Trash2 size={13} />
-                          <span>Clear Local Catalog</span>
-                        </button>
-                      </>
-                    )}
-                  </div>
-                )}
-              </div>
             </div>
           </aside>
         )}

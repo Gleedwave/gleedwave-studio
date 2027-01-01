@@ -1,0 +1,48 @@
+/* ============================================================================
+   Gleedwave Studio — Shared Obsidian Editor Shell Tokens
+   Source of truth shared between /design (/design/edit) and /photo
+   ============================================================================ */
+
+:root {
+  /* Layout geometry */
+  --obs-topbar-h: 46px;
+  --obs-rail-w: 70px;
+  --obs-drawer-w: 288px;
+  --obs-inspector-w: 288px;
+  --obs-bottombar-h: 44px;
+
+  /* Surface hierarchy (exact match to /design obsidian dark-surround) */
+  --obs-stage-bg: #131822;
+  --obs-topbar-bg: #12151c;
+  --obs-rail-bg: rgba(24, 30, 41, 0.94);
+  --obs-drawer-bg: rgba(24, 30, 41, 0.94);
+  --obs-inspector-bg: #12151c;
+  --obs-card-bg: #171b24;
+  --obs-surface-solid: #1b2230;
+  --obs-surface-hover: #252f42;
+  --obs-input-bg: #0b0d12;
+
+  /* Borders */
+  --obs-border: #1f2430;
+  --obs-border-subtle: rgba(255, 255, 255, 0.09);
+  --obs-border-strong: #2d3548;
+
+  /* Typography & Ink */
+  --obs-ink: #f3f5fa;
+  --obs-ink-sec: #cbd5e1;
+  --obs-ink-muted: #94a3b8;
+  --obs-ink-dim: #7c859e;
+
+  /* Primary Accent */
+  --obs-accent: #3b82f6;
+  --obs-accent-deep: #2563eb;
+  --obs-accent-soft: rgba(59, 130, 246, 0.22);
+  --obs-accent-border: rgba(37, 99, 235, 0.35);
+  --obs-accent-grad: linear-gradient(135deg, #2563eb, #3b82f6);
+  --obs-accent-grad-hover: linear-gradient(135deg, #1d4ed8, #2563eb);
+
+  /* Radii */
+  --obs-radius-sm: 7px;
+  --obs-radius-md: 9px;
+  --obs-radius-lg: 11px;
+}

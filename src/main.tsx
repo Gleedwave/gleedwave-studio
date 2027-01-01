@@ -6,6 +6,7 @@ import './styles/studioFeatures.css';
 import './styles/studioRedesign.css';
 import './styles/cutShell.css';
 import './styles/studioHome3Col.css';
+import './styles/studioObsidianShell.css';
 import './utils/bundledFonts';
 import App from './App';
 import { initStudioTheme } from './utils/studioTheme';

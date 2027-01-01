@@ -37,18 +37,18 @@
 }
 
 .lr-m-shell.dark {
-  --lrm-canvas-bg: #121212;
-  --lrm-chrome-bg: #161618;
-  --lrm-strip-bg: #1a1a1d;
-  --lrm-elev: #242428;
-  --lrm-border: rgba(255, 255, 255, 0.08);
-  --lrm-border-strong: rgba(255, 255, 255, 0.16);
-  --lrm-ink: #f4f4f5;
-  --lrm-muted: #9ca3af;
-  --lrm-accent: #3b82f6;
-  --lrm-accent-soft: rgba(59, 130, 246, 0.22);
+  --lrm-canvas-bg: var(--obs-stage-bg, #131822);
+  --lrm-chrome-bg: var(--obs-topbar-bg, #12151c);
+  --lrm-strip-bg: var(--obs-card-bg, #171b24);
+  --lrm-elev: var(--obs-surface-solid, #1b2230);
+  --lrm-border: var(--obs-border, #1f2430);
+  --lrm-border-strong: var(--obs-border-strong, #2d3548);
+  --lrm-ink: var(--obs-ink, #f3f5fa);
+  --lrm-muted: var(--obs-ink-muted, #94a3b8);
+  --lrm-accent: var(--obs-accent, #3b82f6);
+  --lrm-accent-soft: var(--obs-accent-soft, rgba(59, 130, 246, 0.22));
   --lrm-danger: #f87171;
-  --lrm-fade-rgb: 22, 22, 24;
+  --lrm-fade-rgb: 18, 21, 28;
   background: var(--lrm-canvas-bg);
   color: var(--lrm-ink);
 }
