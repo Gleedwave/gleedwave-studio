@@ -3,6 +3,7 @@ import {
   AudioWaveform,
   ChevronDown,
   CloudUpload,
+  Cpu,
   Download,
   FilePlus2,
   FolderOpen,
@@ -14,6 +15,7 @@ import {
   Sun,
   Undo2,
 } from 'lucide-react';
+import type { SoundCraftEngineStatus } from '../../lib/soundcraftWasm';
 
 interface AudioTopBarProps {
   sessionTitle: string;
@@ -22,6 +24,15 @@ interface AudioTopBarProps {
   onNewSession: () => void;
   onSaveProjectBundle: () => void;
   onOpenProjectBundle: (file: File) => void;
+  onImportAudioFiles?: (files: FileList | File[]) => void;
+  onOpenSoundCraftSession?: () => void;
+  onSaveSoundCraftSession?: () => void;
+  onExportWavQuick?: (opts: { bitDepth: 16 | 24; sampleRate: 44100 | 48000 }) => void;
+  exportProgressLabel?: string | null;
+  engineMode: 'wasm' | 'react';
+  wasmStatus: SoundCraftEngineStatus;
+  wasmLoadLabel?: string | null;
+  onToggleEngineMode: () => void;
   canUndo: boolean;
   canRedo: boolean;
   onUndo: () => void;
@@ -42,6 +53,15 @@ export function AudioTopBar({
   onNewSession,
   onSaveProjectBundle,
   onOpenProjectBundle,
+  onImportAudioFiles,
+  onOpenSoundCraftSession,
+  onSaveSoundCraftSession,
+  onExportWavQuick,
+  exportProgressLabel,
+  engineMode,
+  wasmStatus,
+  wasmLoadLabel,
+  onToggleEngineMode,
   canUndo,
   canRedo,
   onUndo,
@@ -55,19 +75,41 @@ export function AudioTopBar({
   onToggleTheme,
 }: AudioTopBarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
   const openFileRef = useRef<HTMLInputElement | null>(null);
+  const importAudioRef = useRef<HTMLInputElement | null>(null);
+  const engineLabel =
+    engineMode === 'wasm' && wasmStatus === 'ready'
+      ? 'WASM Ready'
+      : engineMode === 'wasm' && wasmStatus === 'loading'
+        ? (wasmLoadLabel || 'Loading WASM…')
+        : 'Fast React UI';
+  const engineBadgeState =
+    engineMode === 'wasm' && wasmStatus === 'ready'
+      ? 'ready'
+      : engineMode === 'wasm' && wasmStatus === 'loading'
+        ? 'loading'
+        : 'fallback';
 
   useEffect(() => {
-    if (!menuOpen) return;
+    if (!menuOpen && !exportMenuOpen) return;
     const onDocClick = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+      if (menuOpen && menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setMenuOpen(false);
+      }
+      if (
+        exportMenuOpen &&
+        exportMenuRef.current &&
+        !exportMenuRef.current.contains(e.target as Node)
+      ) {
+        setExportMenuOpen(false);
       }
     };
     window.addEventListener('mousedown', onDocClick);
     return () => window.removeEventListener('mousedown', onDocClick);
-  }, [menuOpen]);
+  }, [menuOpen, exportMenuOpen]);
 
   return (
     <header className="audio-topbar" aria-label="Audio Editor Toolbar">
@@ -81,6 +123,20 @@ export function AudioTopBar({
           const f = e.target.files?.[0];
           if (f) {
             onOpenProjectBundle(f);
+            e.target.value = '';
+          }
+        }}
+      />
+      <input
+        id="audio-import-file-input"
+        ref={importAudioRef}
+        type="file"
+        accept=".wav,.mp3,.flac,.ogg,.m4a,.scraftz,.scraft,audio/*"
+        multiple
+        hidden
+        onChange={(e) => {
+          if (e.target.files && e.target.files.length > 0 && onImportAudioFiles) {
+            onImportAudioFiles(e.target.files);
             e.target.value = '';
           }
         }}
@@ -145,6 +201,21 @@ export function AudioTopBar({
                 <CloudUpload size={14} />
                 <span>Save Project (.gleedwave-audio.json)</span>
               </button>
+              {onImportAudioFiles && (
+                <button
+                  id="audio-menu-import-audio"
+                  type="button"
+                  role="menuitem"
+                  className="audio-dropdown-item"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    importAudioRef.current?.click();
+                  }}
+                >
+                  <FolderOpen size={14} />
+                  <span>Import Audio / .scraftz…</span>
+                </button>
+              )}
               <button
                 id="audio-menu-open-project"
                 type="button"
@@ -158,6 +229,36 @@ export function AudioTopBar({
                 <FolderOpen size={14} />
                 <span>Open Project (.gleedwave-audio.json)</span>
               </button>
+              {wasmStatus === 'ready' && onOpenSoundCraftSession && (
+                <button
+                  id="audio-menu-open-soundcraft"
+                  type="button"
+                  role="menuitem"
+                  className="audio-dropdown-item"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenSoundCraftSession();
+                  }}
+                >
+                  <FolderOpen size={14} />
+                  <span>Open SoundCraft (.scraftz)</span>
+                </button>
+              )}
+              {wasmStatus === 'ready' && onSaveSoundCraftSession && (
+                <button
+                  id="audio-menu-save-soundcraft"
+                  type="button"
+                  role="menuitem"
+                  className="audio-dropdown-item"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onSaveSoundCraftSession();
+                  }}
+                >
+                  <CloudUpload size={14} />
+                  <span>Export SoundCraft (.scraftz)</span>
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -176,8 +277,25 @@ export function AudioTopBar({
         />
       </div>
 
-      {/* Right: Theme Toggle, Undo, Redo, Save, Primary Export */}
+      {/* Right: Engine Toggle, Theme Toggle, Undo, Redo, Save, Primary Export */}
       <div className="audio-topbar-right">
+        <button
+          id="audio-engine-toggle"
+          type="button"
+          className={`audio-engine-toggle ${engineBadgeState}`}
+          onClick={onToggleEngineMode}
+          aria-pressed={engineMode === 'wasm' && wasmStatus === 'ready'}
+          title={
+            engineMode === 'wasm' && wasmStatus === 'ready'
+              ? 'SoundCraft WASM engine ready (click to switch to Fast React UI)'
+              : 'Fast React UI active (click to enable SoundCraft WASM engine)'
+          }
+        >
+          <span className="audio-engine-dot" aria-hidden="true" />
+          <Cpu size={13} aria-hidden="true" />
+          <span className="audio-engine-label">{engineLabel}</span>
+        </button>
+
         <button
           id="audio-theme-toggle"
           type="button"
@@ -224,15 +342,79 @@ export function AudioTopBar({
           <span className="audio-btn-label">{saveLabel}</span>
         </button>
 
-        <button
-          id="audio-export-btn"
-          type="button"
-          className="audio-export-btn"
-          onClick={onOpenExport}
-        >
-          <Download size={14} />
-          <span>Export</span>
-        </button>
+        <div className="audio-export-menu-wrap" ref={exportMenuRef}>
+          <button
+            id="audio-export-btn"
+            type="button"
+            className="audio-export-btn"
+            aria-expanded={exportMenuOpen}
+            aria-haspopup="menu"
+            disabled={Boolean(exportProgressLabel)}
+            onClick={() => setExportMenuOpen((v) => !v)}
+          >
+            <Download size={14} />
+            <span>{exportProgressLabel || 'Export'}</span>
+            {!exportProgressLabel && <ChevronDown size={12} />}
+          </button>
+
+          {exportMenuOpen && (
+            <div className="audio-dropdown-menu audio-dropdown-menu-right" role="menu">
+              <button
+                id="audio-export-scraftz-btn"
+                type="button"
+                role="menuitem"
+                className="audio-dropdown-item"
+                disabled={wasmStatus !== 'ready' || !onSaveSoundCraftSession}
+                onClick={() => {
+                  setExportMenuOpen(false);
+                  onSaveSoundCraftSession?.();
+                }}
+              >
+                <CloudUpload size={14} />
+                <span>Save Project (.scraftz)</span>
+              </button>
+              <button
+                id="audio-export-wav-24-btn"
+                type="button"
+                role="menuitem"
+                className="audio-dropdown-item"
+                onClick={() => {
+                  setExportMenuOpen(false);
+                  onExportWavQuick?.({ bitDepth: 24, sampleRate: 48000 });
+                }}
+              >
+                <Download size={14} />
+                <span>Export Audio (.wav · 24-bit / 48 kHz)</span>
+              </button>
+              <button
+                id="audio-export-wav-16-btn"
+                type="button"
+                role="menuitem"
+                className="audio-dropdown-item"
+                onClick={() => {
+                  setExportMenuOpen(false);
+                  onExportWavQuick?.({ bitDepth: 16, sampleRate: 44100 });
+                }}
+              >
+                <Download size={14} />
+                <span>Export Audio (.wav · 16-bit / 44.1 kHz)</span>
+              </button>
+              <button
+                id="audio-export-modal-btn"
+                type="button"
+                role="menuitem"
+                className="audio-dropdown-item"
+                onClick={() => {
+                  setExportMenuOpen(false);
+                  onOpenExport();
+                }}
+              >
+                <Sliders size={14} />
+                <span>Advanced Export (MP3 / FLAC / LUFS)…</span>
+              </button>
+            </div>
+          )}
+        </div>
 
         <button
           id="audio-details-toggle-btn"

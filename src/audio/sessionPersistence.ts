@@ -14,11 +14,17 @@ const SESSION_DB_NAME = 'gleedwave_audio_sessions_v1';
 const SESSION_STORE = 'sessions';
 const ACTIVE_SESSION_KEY = 'active-session';
 
+export interface AudioStudioPreferences {
+  visualizerPreset?: string;
+  engineMode?: 'wasm' | 'react';
+}
+
 export interface PersistedAudioSession {
   id: string;
   projectName: string;
   updatedAt: number;
   state: AudioStudioProjectState;
+  preferences?: AudioStudioPreferences;
 }
 
 export interface GleedwaveAudioBundle {
@@ -53,6 +59,7 @@ function openSessionDb(): Promise<IDBDatabase | null> {
 export async function saveActiveSessionToIdb(
   projectName: string,
   state: AudioStudioProjectState,
+  preferences?: AudioStudioPreferences,
 ): Promise<boolean> {
   const db = await openSessionDb();
   if (!db) return false;
@@ -61,6 +68,7 @@ export async function saveActiveSessionToIdb(
     projectName,
     updatedAt: Date.now(),
     state,
+    preferences,
   };
   return new Promise<boolean>((resolve) => {
     try {
@@ -92,6 +100,7 @@ export async function loadActiveSessionFromIdb(): Promise<PersistedAudioSession 
           projectName: raw.projectName || 'Midnight Session',
           updatedAt: raw.updatedAt || Date.now(),
           state: normalizeAudioProjectState(raw.state),
+          preferences: raw.preferences,
         });
       };
       req.onerror = () => resolve(null);

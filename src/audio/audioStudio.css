@@ -5983,3 +5983,342 @@
     min-width: 164px;
   }
 }
+
+/* SoundCraft WASM / Fast React UI Engine Status Toggle */
+.audio-engine-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--au-border);
+  background: var(--au-card);
+  color: var(--au-muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.audio-engine-toggle:hover {
+  background: var(--au-card-hover);
+  border-color: var(--au-border-strong);
+  color: var(--au-ink);
+}
+
+.audio-engine-toggle.ready {
+  border-color: rgba(16, 185, 129, 0.36);
+  background: rgba(16, 185, 129, 0.1);
+  color: var(--au-success);
+}
+
+.audio-engine-toggle.loading {
+  border-color: rgba(34, 211, 238, 0.32);
+  background: rgba(34, 211, 238, 0.08);
+  color: var(--au-accent);
+}
+
+.audio-engine-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--au-dim);
+  flex-shrink: 0;
+}
+
+.audio-engine-toggle.ready .audio-engine-dot {
+  background: var(--au-success);
+  box-shadow: 0 0 6px rgba(16, 185, 129, 0.65);
+}
+
+.audio-engine-toggle.loading .audio-engine-dot {
+  background: var(--au-accent);
+}
+
+@media (max-width: 720px) {
+  .audio-engine-toggle {
+    padding: 0 7px;
+    gap: 4px;
+  }
+
+  .audio-engine-label {
+    display: none;
+  }
+}
+
+/* Native Aurora-Style Audio Visualizer */
+.audio-visualizer-panel {
+  display: flex;
+  flex-direction: column;
+  background: #0d0d0d;
+  border-top: 1px solid var(--au-border);
+  flex-shrink: 0;
+  padding: 5px 12px 6px;
+  gap: 5px;
+}
+
+.audio-studio-shell.light .audio-visualizer-panel {
+  background: #12151c;
+  color: #e2e8f0;
+}
+
+.audio-visualizer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 22px;
+  flex-wrap: wrap;
+}
+
+.audio-visualizer-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.audio-visualizer-label {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #cbd5e1;
+}
+
+.audio-visualizer-source {
+  font-size: 0.66rem;
+  color: #64748b;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid #262b38;
+  background: #14171f;
+}
+
+.audio-visualizer-meters {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.68rem;
+  color: #94a3b8;
+}
+
+.audio-visualizer-meters strong {
+  color: #f1f5f9;
+  font-weight: 600;
+}
+
+.audio-visualizer-presets {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.audio-viz-preset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid #262b38;
+  background: #14171f;
+  color: #94a3b8;
+  font-size: 0.65rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
+}
+
+.audio-viz-preset-btn:hover {
+  border-color: #3f485e;
+  color: #f1f5f9;
+}
+
+.audio-viz-preset-btn.active {
+  border-color: rgba(34, 211, 238, 0.5);
+  background: rgba(34, 211, 238, 0.12);
+  color: #f8fafc;
+}
+
+.audio-viz-preset-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.audio-visualizer-canvas-wrap {
+  width: 100%;
+  height: 54px;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid #1f2430;
+  background: #0d0d0d;
+}
+
+.audio-visualizer-panel.compact .audio-visualizer-canvas-wrap {
+  height: 44px;
+}
+
+.audio-visualizer-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+@media (max-width: 720px) {
+  .audio-visualizer-panel {
+    padding: 4px 8px 5px;
+  }
+
+  .audio-viz-preset-name {
+    display: none;
+  }
+
+  .audio-viz-preset-btn {
+    padding: 0 5px;
+  }
+
+  .audio-visualizer-canvas-wrap {
+    height: 40px;
+  }
+}
+
+/* Batch 3: Export Dropdown, Restore Banner, Drop Overlay & Inline Toast */
+.audio-export-menu-wrap {
+  position: relative;
+}
+
+.audio-dropdown-menu-right {
+  left: auto;
+  right: 0;
+  min-width: 240px;
+}
+
+.audio-restore-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 14px;
+  background: #14171f;
+  border-bottom: 1px solid rgba(34, 211, 238, 0.28);
+  color: #e2e8f0;
+  font-size: 0.76rem;
+  flex-shrink: 0;
+  z-index: 25;
+}
+
+.audio-restore-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.audio-restore-btn {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(34, 211, 238, 0.45);
+  background: rgba(34, 211, 238, 0.14);
+  color: #22d3ee;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.audio-restore-btn:hover {
+  background: rgba(34, 211, 238, 0.24);
+}
+
+.audio-dismiss-btn {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid #262b38;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+
+.audio-dismiss-btn:hover {
+  color: #f1f5f9;
+  border-color: #3f485e;
+}
+
+.audio-drop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 120;
+  background: rgba(13, 13, 13, 0.82);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.audio-drop-overlay-card {
+  padding: 24px 36px;
+  border-radius: 14px;
+  border: 1.5px dashed #22d3ee;
+  background: #171717;
+  color: #f8fafc;
+  text-align: center;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+}
+
+.audio-drop-overlay-card strong {
+  display: block;
+  font-size: 0.96rem;
+  margin-bottom: 4px;
+}
+
+.audio-drop-overlay-card span {
+  font-size: 0.78rem;
+  color: #94a3b8;
+}
+
+.audio-inline-toast {
+  position: fixed;
+  right: 16px;
+  bottom: 128px;
+  z-index: 110;
+  max-width: 380px;
+  padding: 9px 14px;
+  border-radius: 9px;
+  border: 1px solid #2e3444;
+  background: #171717;
+  color: #f1f5f9;
+  font-size: 0.78rem;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.audio-inline-toast.error {
+  border-color: rgba(244, 63, 94, 0.55);
+  background: #1f1115;
+  color: #fecdd3;
+}
+
+.audio-inline-toast-close {
+  border: none;
+  background: transparent;
+  color: inherit;
+  opacity: 0.75;
+  cursor: pointer;
+  font-size: 0.85rem;
+  padding: 0 2px;
+}
+
+
+

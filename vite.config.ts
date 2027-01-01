@@ -50,6 +50,23 @@ function studioSelfHostedAssets(): Plugin {
           return;
         }
 
+        // 0a. SoundCraft WASM assets under /wasm/soundcraft/ (COEP-safe MIME & CORP headers)
+        if (reqPath.startsWith('/wasm/soundcraft/')) {
+          res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+          if (reqPath.endsWith('.wasm')) {
+            res.setHeader('Content-Type', 'application/wasm');
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else if (reqPath.endsWith('manifest.json')) {
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.setHeader('Cache-Control', 'public, max-age=300');
+          } else if (reqPath.endsWith('.js')) {
+            res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          }
+        }
+
         // 0. ONNX Runtime Web small same-origin .mjs pthread loaders (~72 KB total; large .wasm stays on R2)
         if (reqPath.startsWith(ortUrlPrefix)) {
           const rel = decodeURIComponent(reqPath.slice(ortUrlPrefix.length));
@@ -141,6 +158,27 @@ function studioSelfHostedAssets(): Plugin {
           }
         }
 
+        next();
+      });
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const reqPath = req.url?.split('?')[0];
+        if (reqPath && reqPath.startsWith('/wasm/soundcraft/')) {
+          res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+          if (reqPath.endsWith('.wasm')) {
+            res.setHeader('Content-Type', 'application/wasm');
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else if (reqPath.endsWith('manifest.json')) {
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.setHeader('Cache-Control', 'public, max-age=300');
+          } else if (reqPath.endsWith('.js')) {
+            res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          }
+        }
         next();
       });
     },

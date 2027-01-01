@@ -1,0 +1,53 @@
+{
+  "engine": "soundcraft",
+  "version": "0.21.0",
+  "commit": "79ec0df",
+  "builtAt": "2027-01-01T06:46:59.726Z",
+  "loadMode": "full-wasm",
+  "jsEntry": "/wasm/soundcraft/soundcraft-web-61f90e9f8a895886.js",
+  "wasmEntry": "https://templates.gleedwave.ai/wasm/soundcraft/soundcraft-web-b8616f8d96f7e9ca_bg.wasm",
+  "totalBytes": 64789728,
+  "r2Routed": true,
+  "files": [
+    {
+      "name": "ai.storyteller.soundcraft-4f86cc0f1d19c49f.png",
+      "url": "/wasm/soundcraft/ai.storyteller.soundcraft-4f86cc0f1d19c49f.png",
+      "bytes": 4252,
+      "sha256": "b91bbf89680d702f8931d1a033465697ce814e2f62a9fdbadc4f4b76a1295dfe",
+      "storage": "static",
+      "contentType": "image/png"
+    },
+    {
+      "name": "index.html",
+      "url": "/wasm/soundcraft/index.html",
+      "bytes": 3009,
+      "sha256": "0914d776fa88b5d3188aec266b84608b4f5feb8469c017d68bc6412922281fda",
+      "storage": "static",
+      "contentType": "text/html; charset=utf-8"
+    },
+    {
+      "name": "snippets/eframe-d31a8450ea12dfc1/inline0.js",
+      "url": "/wasm/soundcraft/snippets/eframe-d31a8450ea12dfc1/inline0.js",
+      "bytes": 280,
+      "sha256": "22a98f9d0c5a0532d291bdc9a3050439420b3d11143b4568fcfd3c66fff36995",
+      "storage": "static",
+      "contentType": "text/javascript; charset=utf-8"
+    },
+    {
+      "name": "soundcraft-web-61f90e9f8a895886.js",
+      "url": "/wasm/soundcraft/soundcraft-web-61f90e9f8a895886.js",
+      "bytes": 185851,
+      "sha256": "9bd2bb1109b12e39d81a3798d5c0de869a702b5aa1d7f382b872b2978db06674",
+      "storage": "static",
+      "contentType": "text/javascript; charset=utf-8"
+    },
+    {
+      "name": "soundcraft-web-b8616f8d96f7e9ca_bg.wasm",
+      "url": "https://templates.gleedwave.ai/wasm/soundcraft/soundcraft-web-b8616f8d96f7e9ca_bg.wasm",
+      "bytes": 64596336,
+      "sha256": "881393625a905d3823bbc22a11456ce222bbffb6eadfe330fdfb545e101e1f43",
+      "storage": "r2",
+      "contentType": "application/wasm"
+    }
+  ]
+}

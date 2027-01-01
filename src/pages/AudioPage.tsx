@@ -22,10 +22,16 @@ import {
   loadSandboxedAudioWorkletFile,
 } from '../audio/dspProcessors';
 import {
+  exportSessionAudio,
+  slugifyFilename,
+  triggerDownloadBlob,
+} from '../audio/audioExporter';
+import {
   loadActiveSessionFromIdb,
   parseAudioProjectBundle,
   saveActiveSessionToIdb,
   saveAudioProjectWithDriveFallback,
+  type PersistedAudioSession,
 } from '../audio/sessionPersistence';
 import {
   getR2SoundClipById,
@@ -84,6 +90,7 @@ import {
   type EnhanceVoiceLoadState,
 } from '../audio/components/TrackDetailsPanel';
 import { TransportBar } from '../audio/components/TransportBar';
+import { AudioVisualizer, type VisualizerPresetId } from '../components/audio/AudioVisualizer';
 import '../audio/audioStudio.css';
 
 const AudioExportModal = lazy(() =>
@@ -128,25 +135,56 @@ export default function AudioPage() {
     projectNameRef.current = projectName;
   }, [projectName]);
 
-  // Restore last auto-saved IndexedDB session once on mount if present
+  const [visualizerPreset, setVisualizerPreset] = useState<VisualizerPresetId>('cyan-pulse');
+  const [pendingRestoreSession, setPendingRestoreSession] = useState<PersistedAudioSession | null>(null);
+  const [inlineToast, setInlineToast] = useState<{ message: string; kind: 'info' | 'error' } | null>(null);
+  const [exportProgressLabel, setExportProgressLabel] = useState<string | null>(null);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const inlineToastTimerRef = useRef<number | null>(null);
+
+  const showInlineToast = useCallback((message: string, kind: 'info' | 'error' = 'info') => {
+    setInlineToast({ message, kind });
+    if (inlineToastTimerRef.current !== null) {
+      window.clearTimeout(inlineToastTimerRef.current);
+    }
+    inlineToastTimerRef.current = window.setTimeout(() => {
+      setInlineToast(null);
+      inlineToastTimerRef.current = null;
+    }, 4200);
+  }, []);
+
+  // Check IndexedDB once on mount: restore visualizer preference immediately and offer non-blocking session restore banner
   const idbHydratedRef = useRef(false);
+  const idbAutosaveReadyRef = useRef(false);
   useEffect(() => {
     if (idbHydratedRef.current) return;
     idbHydratedRef.current = true;
     void loadActiveSessionFromIdb().then((saved) => {
-      if (saved && saved.state.tracks.length > 0) {
-        setProjectName(saved.projectName);
-        setProjectData(saved.state);
+      if (saved?.preferences?.visualizerPreset) {
+        setVisualizerPreset(saved.preferences.visualizerPreset as VisualizerPresetId);
       }
+      if (saved && saved.state.tracks.length > 0) {
+        setPendingRestoreSession(saved);
+      }
+      window.setTimeout(() => {
+        idbAutosaveReadyRef.current = true;
+      }, 600);
     });
-  }, [setProjectData, setProjectName]);
+  }, []);
 
-  // Auto-save active multi-track session to IndexedDB every 30 seconds
-  useEffect(() => {
-    const id = window.setInterval(() => {
-      void saveActiveSessionToIdb(projectNameRef.current, stateRef.current);
-    }, 30_000);
-    return () => window.clearInterval(id);
+  const handleRestoreSavedSession = useCallback(() => {
+    if (!pendingRestoreSession) return;
+    setProjectName(pendingRestoreSession.projectName);
+    setProjectData(pendingRestoreSession.state);
+    if (pendingRestoreSession.preferences?.visualizerPreset) {
+      setVisualizerPreset(pendingRestoreSession.preferences.visualizerPreset as VisualizerPresetId);
+    }
+    setPendingRestoreSession(null);
+    showInlineToast(`Restored "${pendingRestoreSession.projectName}"`, 'info');
+  }, [pendingRestoreSession, setProjectData, setProjectName, showInlineToast]);
+
+  const handleDismissSavedSession = useCallback(() => {
+    setPendingRestoreSession(null);
   }, []);
 
   // Default to Dark Obsidian (#0D0F14) with Light mode toggle
@@ -203,6 +241,9 @@ export default function AudioPage() {
   );
 
   const handleUndo = useCallback(() => {
+    if (wasmActiveRef.current) {
+      void soundcraftBridgeRef.current?.scUndo();
+    }
     setUndoStack((hist) => {
       if (hist.length === 0) return hist;
       const previous = hist[hist.length - 1];
@@ -216,6 +257,9 @@ export default function AudioPage() {
   }, [setProjectData]);
 
   const handleRedo = useCallback(() => {
+    if (wasmActiveRef.current) {
+      void soundcraftBridgeRef.current?.scRedo();
+    }
     setRedoStack((hist) => {
       if (hist.length === 0) return hist;
       const next = hist[hist.length - 1];
@@ -325,10 +369,162 @@ export default function AudioPage() {
     engineRef.current?.syncLiveState(state);
   }, [state]);
 
+  // SoundCraft WASM Engine (lazy-loaded only on /audio; Fast React UI stays default visual chrome)
+  const [engineMode, setEngineMode] = useState<'wasm' | 'react'>('wasm');
+  const [wasmStatus, setWasmStatus] = useState<'idle' | 'loading' | 'ready' | 'fallback'>('idle');
+  const [wasmLoadLabel, setWasmLoadLabel] = useState<string | null>(null);
+  const [scDirty, setScDirty] = useState(false);
+  const soundcraftModRef = useRef<typeof import('../lib/soundcraftWasm') | null>(null);
+  const soundcraftBridgeRef = useRef<typeof import('../lib/soundcraftBridge') | null>(null);
+  const wasmActiveRef = useRef(false);
+  wasmActiveRef.current = engineMode === 'wasm' && wasmStatus === 'ready';
+
+  // Short-debounced IndexedDB auto-save (session + visualizerPreset + engineMode)
+  useEffect(() => {
+    if (!idbAutosaveReadyRef.current) return;
+    const timer = window.setTimeout(() => {
+      void saveActiveSessionToIdb(projectNameRef.current, stateRef.current, {
+        visualizerPreset,
+        engineMode,
+      });
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [state, projectName, visualizerPreset, engineMode]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (engineMode !== 'wasm') {
+      void soundcraftBridgeRef.current?.scPause();
+      void soundcraftModRef.current?.suspendSoundCraftAudio();
+      return;
+    }
+
+    setWasmStatus((prev) => (prev === 'ready' ? 'ready' : 'loading'));
+    void Promise.all([
+      import('../lib/soundcraftWasm'),
+      import('../lib/soundcraftBridge'),
+    ]).then(async ([mod, bridge]) => {
+      if (cancelled) return;
+      soundcraftModRef.current = mod;
+      soundcraftBridgeRef.current = bridge;
+      mod.remountSoundCraftHostIfLoaded();
+      const result = await mod.loadSoundCraftWasm({
+        onProgress: (label) => {
+          if (!cancelled) setWasmLoadLabel(label);
+        },
+      });
+      if (cancelled) return;
+      setWasmLoadLabel(null);
+      if (result.status === 'ready') {
+        const snap = await bridge.refreshSoundCraftSnapshot();
+        if (!cancelled && snap) {
+          setScDirty(snap.dirty);
+        }
+      }
+      if (!cancelled) {
+        setWasmStatus(result.status);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [engineMode]);
+
+  // Throttled docInspect() sync loop (playhead, dirty flag, mute/solo readouts) — stops immediately on unmount/toggle
+  useEffect(() => {
+    if (engineMode !== 'wasm' || wasmStatus !== 'ready') return;
+    const bridge = soundcraftBridgeRef.current;
+    if (!bridge) return;
+
+    const stopSync = bridge.startSoundCraftSyncLoop((snap) => {
+      setScDirty(snap.dirty);
+      if (snap.playing) {
+        setCurrentTimeSec(snap.positionSec);
+      }
+    }, 180);
+
+    return () => {
+      stopSync();
+    };
+  }, [engineMode, wasmStatus]);
+
+  const handleToggleEngineMode = useCallback(() => {
+    setEngineMode((prev) => {
+      const next = prev === 'wasm' ? 'react' : 'wasm';
+      showInlineToast(
+        next === 'wasm'
+          ? 'SoundCraft WASM engine enabled'
+          : 'Switched to Fast React UI',
+        'info',
+      );
+      return next;
+    });
+  }, [showInlineToast]);
+
+  const handleOpenSoundCraftSession = useCallback(() => {
+    void soundcraftModRef.current?.openSoundCraftSessionDialog();
+  }, []);
+
+  const handleSaveSoundCraftSession = useCallback(async () => {
+    if (!wasmActiveRef.current) {
+      showInlineToast('Switch to WASM Ready to save a .scraftz project bundle.', 'error');
+      return;
+    }
+    setExportProgressLabel('Saving .scraftz…');
+    try {
+      const filename = `${slugifyFilename(projectNameRef.current)}.scraftz`;
+      const res = await soundcraftBridgeRef.current?.scSaveSession(filename);
+      if (res && res.ok === false) {
+        showInlineToast(res.error || 'Could not export .scraftz project.', 'error');
+      } else {
+        showInlineToast(`Exported ${filename}`, 'info');
+      }
+    } catch {
+      showInlineToast('Failed to export .scraftz project.', 'error');
+    } finally {
+      setExportProgressLabel(null);
+    }
+  }, [showInlineToast]);
+
+  const handleExportWavQuick = useCallback(
+    async ({ bitDepth, sampleRate }: { bitDepth: 16 | 24; sampleRate: 44100 | 48000 }) => {
+      setExportProgressLabel(`Exporting ${bitDepth}-bit WAV…`);
+      try {
+        const result = await exportSessionAudio(
+          stateRef.current,
+          {
+            format: 'wav',
+            bitDepth,
+            sampleRate,
+          },
+          (pct: number) => {
+            setExportProgressLabel(`Exporting WAV ${Math.round(pct)}%`);
+          },
+        );
+        const filename = `${slugifyFilename(projectNameRef.current)}-${bitDepth}bit-${sampleRate / 1000}khz.wav`;
+        triggerDownloadBlob(result.blob, filename);
+        showInlineToast(`Exported ${filename} (${(result.blob.size / (1024 * 1024)).toFixed(2)} MB)`, 'info');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'WAV export failed';
+        showInlineToast(`Export failed: ${msg}`, 'error');
+      } finally {
+        setExportProgressLabel(null);
+      }
+    },
+    [showInlineToast],
+  );
+
   // Cleanup on unmount
   useEffect(() => {
     return () => {
       engineRef.current?.dispose();
+      soundcraftBridgeRef.current?.clearBridgeThrottleTimers();
+      soundcraftModRef.current?.unmountSoundCraftRoute();
+      if (inlineToastTimerRef.current !== null) {
+        window.clearTimeout(inlineToastTimerRef.current);
+        inlineToastTimerRef.current = null;
+      }
       if (recordTimerRef.current !== null) window.clearInterval(recordTimerRef.current);
       mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
       if (micCtxRef.current) {
@@ -383,6 +579,9 @@ export default function AudioPage() {
     const engine = engineRef.current;
     if (!engine) return;
     if (isPlaying) {
+      if (wasmActiveRef.current) {
+        void soundcraftBridgeRef.current?.scPause();
+      }
       engine.stop();
       setIsPlaying(false);
       setMasterLevel(0);
@@ -394,6 +593,12 @@ export default function AudioPage() {
     }
     const startAt = currentTimeSec >= totalDurationSec - 0.1 ? 0 : currentTimeSec;
     setCurrentTimeSec(startAt);
+    if (wasmActiveRef.current) {
+      engine.stop();
+      await soundcraftBridgeRef.current?.scPlay(startAt);
+      setIsPlaying(true);
+      return;
+    }
     await engine.startPlayback(stateRef.current, startAt);
     setIsPlaying(true);
   }, [currentTimeSec, isPlaying, totalDurationSec]);
@@ -402,6 +607,10 @@ export default function AudioPage() {
     (sec: number) => {
       const clamped = Math.max(0, sec);
       setCurrentTimeSec(clamped);
+      if (wasmActiveRef.current) {
+        void soundcraftBridgeRef.current?.scSeek(clamped);
+        return;
+      }
       if (isPlaying && engineRef.current) {
         void engineRef.current.startPlayback(stateRef.current, clamped);
       }
@@ -409,32 +618,37 @@ export default function AudioPage() {
     [isPlaying],
   );
 
-  // Keyboard shortcuts
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const isEditable =
-        target?.tagName === 'INPUT' ||
-        target?.tagName === 'TEXTAREA' ||
-        target?.tagName === 'SELECT' ||
-        target?.isContentEditable;
-      if (isEditable) return;
-
-      if (e.code === 'Space') {
-        e.preventDefault();
-        void handleTogglePlay();
-      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
-        e.preventDefault();
-        if (e.shiftKey) handleRedo();
-        else handleUndo();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleRedo, handleTogglePlay, handleUndo]);
-
   const updateTrack = useCallback(
     (trackId: string, updater: (t: DawTrack) => DawTrack, recordUndo = true) => {
+      const tracks = stateRef.current.tracks;
+      const trackIdx = tracks.findIndex((t) => t.id === trackId);
+      const before = trackIdx >= 0 ? tracks[trackIdx] : null;
+      const after = before ? updater(before) : null;
+
+      if (wasmActiveRef.current && before && after && trackIdx >= 0) {
+        const bridge = soundcraftBridgeRef.current;
+        if (bridge) {
+          if (after.muted !== before.muted) {
+            void bridge.scSetTrackMute(trackIdx, after.muted);
+          }
+          if (after.solo !== before.solo) {
+            void bridge.scSetTrackSolo(trackIdx, after.solo);
+          }
+          if (after.armed !== before.armed) {
+            void bridge.scSetTrackRecordArm(trackIdx, after.armed);
+          }
+          if (after.name !== before.name) {
+            void bridge.scRenameTrack(trackIdx, after.name);
+          }
+          if (after.volumeDb !== before.volumeDb) {
+            bridge.scSetTrackVolumeThrottled(trackIdx, after.volumeDb);
+          }
+          if (after.pan !== before.pan) {
+            bridge.scSetTrackPanThrottled(trackIdx, after.pan);
+          }
+        }
+      }
+
       commitState(
         (prev) => ({
           ...prev,
@@ -445,6 +659,73 @@ export default function AudioPage() {
     },
     [commitState],
   );
+
+  // Studio DAW Keyboard Shortcuts (disabled inside inputs/textareas/selects)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isEditable =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT' ||
+        target?.isContentEditable;
+      if (isEditable) return;
+
+      const key = e.key.toLowerCase();
+      const mod = e.metaKey || e.ctrlKey;
+
+      if (e.code === 'Space' && !mod && !e.altKey) {
+        e.preventDefault();
+        void handleTogglePlay();
+      } else if (mod && key === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+      } else if (mod && key === 'y') {
+        e.preventDefault();
+        handleRedo();
+      } else if (mod && key === 's') {
+        e.preventDefault();
+        if (wasmActiveRef.current) {
+          void handleSaveSoundCraftSession();
+        } else {
+          void saveActiveSessionToIdb(projectNameRef.current, stateRef.current, {
+            visualizerPreset,
+            engineMode,
+          });
+          showInlineToast('Saved session to offline IndexedDB.', 'info');
+        }
+      } else if (!mod && !e.altKey && !e.shiftKey && key === 'm') {
+        const activeTrack =
+          stateRef.current.tracks.find((t) => t.id === selectedTrackId) ??
+          stateRef.current.tracks[0];
+        if (activeTrack) {
+          e.preventDefault();
+          updateTrack(activeTrack.id, (t) => ({ ...t, muted: !t.muted }));
+        }
+      } else if (!mod && !e.altKey && !e.shiftKey && key === 's') {
+        const activeTrack =
+          stateRef.current.tracks.find((t) => t.id === selectedTrackId) ??
+          stateRef.current.tracks[0];
+        if (activeTrack) {
+          e.preventDefault();
+          updateTrack(activeTrack.id, (t) => ({ ...t, solo: !t.solo }));
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    engineMode,
+    handleRedo,
+    handleSaveSoundCraftSession,
+    handleTogglePlay,
+    handleUndo,
+    selectedTrackId,
+    showInlineToast,
+    updateTrack,
+    visualizerPreset,
+  ]);
 
   // Track CRUD & Controls
   const handleAddTrack = useCallback(
@@ -483,6 +764,9 @@ export default function AudioPage() {
         spectrumVisible: false,
         spectralRegions: [],
       };
+      if (wasmActiveRef.current) {
+        void soundcraftBridgeRef.current?.scAddTrack(newTrack.name, kind);
+      }
       commitState((prev) => ({ ...prev, tracks: [...prev.tracks, newTrack] }), true, `Add ${newTrack.name}`);
       setSelectedTrackId(newTrack.id);
     },
@@ -491,6 +775,10 @@ export default function AudioPage() {
 
   const handleDeleteTrack = useCallback(
     (trackId: string) => {
+      const deleteIdx = stateRef.current.tracks.findIndex((t) => t.id === trackId);
+      if (wasmActiveRef.current && deleteIdx >= 0 && stateRef.current.tracks.length > 1) {
+        void soundcraftBridgeRef.current?.scDeleteTrack(deleteIdx);
+      }
       commitState((prev) => {
         if (prev.tracks.length <= 1) return prev;
         const nextTracks = prev.tracks.filter((t) => t.id !== trackId);
@@ -740,12 +1028,65 @@ export default function AudioPage() {
     [commitState],
   );
 
-  // Import Audio Files
+  // Import Audio Files (.wav, .mp3, .flac, .ogg, .m4a) & .scraftz sessions (100% client-side)
   const handleImportFiles = useCallback(
-    async (files: FileList) => {
+    async (files: FileList | File[]) => {
+      const fileArr = Array.from(files);
+      if (fileArr.length === 0) return;
+
+      const SUPPORTED_AUDIO_EXTS = new Set(['wav', 'mp3', 'flac', 'ogg', 'm4a']);
       const ctx = engineRef.current?.ensureContext();
-      if (!ctx) return;
-      for (const file of Array.from(files)) {
+      let importedCount = 0;
+
+      for (const file of fileArr) {
+        const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+
+        if (ext === 'scraftz' || ext === 'scraft') {
+          if (wasmActiveRef.current && soundcraftModRef.current) {
+            const sent = soundcraftModRef.current.forwardFileToSoundCraftCanvas(file);
+            if (sent) {
+              showInlineToast(`Loading SoundCraft session "${file.name}"…`, 'info');
+              window.setTimeout(() => {
+                void soundcraftBridgeRef.current?.refreshSoundCraftSnapshot();
+              }, 300);
+            } else {
+              void soundcraftBridgeRef.current?.scOpenSession();
+            }
+          } else {
+            showInlineToast('Enable WASM Ready to open .scraftz session files.', 'error');
+          }
+          continue;
+        }
+
+        if (file.name.endsWith('.gleedwave-audio.json') || ext === 'json') {
+          try {
+            const text = await file.text();
+            const { projectName: loadedName, state: loadedState } = parseAudioProjectBundle(text);
+            engineRef.current?.stop();
+            setIsPlaying(false);
+            setProjectName(loadedName);
+            setProjectData(loadedState);
+            showInlineToast(`Loaded project "${loadedName}"`, 'info');
+          } catch {
+            showInlineToast(`Could not parse project file "${file.name}".`, 'error');
+          }
+          continue;
+        }
+
+        const isAudioMime = file.type.startsWith('audio/');
+        if (!SUPPORTED_AUDIO_EXTS.has(ext) && !isAudioMime) {
+          showInlineToast(
+            `Unsupported file "${file.name}" — drop .wav, .mp3, .flac, .ogg, .m4a, or .scraftz.`,
+            'error',
+          );
+          continue;
+        }
+
+        if (!ctx) {
+          showInlineToast('WebAudio context unavailable in this browser.', 'error');
+          continue;
+        }
+
         try {
           const decoded = await decodeBlobToAudioBuffer(file, ctx);
           const peaks = extractWaveformPeaks(decoded, 96);
@@ -754,7 +1095,7 @@ export default function AudioPage() {
             {
               id: assetId,
               name: file.name,
-              mime: file.type || 'audio/wav',
+              mime: file.type || `audio/${ext || 'wav'}`,
               blob: file,
               durationSec: decoded.duration,
               peaks,
@@ -762,6 +1103,10 @@ export default function AudioPage() {
             },
             decoded,
           );
+
+          if (wasmActiveRef.current && soundcraftModRef.current) {
+            soundcraftModRef.current.forwardFileToSoundCraftCanvas(file);
+          }
 
           const libItem: LibraryAssetItem = {
             id: createId('lib'),
@@ -805,12 +1150,25 @@ export default function AudioPage() {
             clips: [...prev.clips, newClip],
           }));
           setSelectedClipId(newClip.id);
+          importedCount += 1;
         } catch {
-          // Ignore unsupported audio file cleanly
+          showInlineToast(
+            `Could not decode "${file.name}" — file may be unsupported or corrupted.`,
+            'error',
+          );
         }
       }
+
+      if (importedCount > 0) {
+        showInlineToast(
+          importedCount === 1
+            ? `Imported "${fileArr[0]?.name}" onto timeline.`
+            : `Imported ${importedCount} audio files onto timeline.`,
+          'info',
+        );
+      }
     },
-    [commitState, currentTimeSec, selectedTrack],
+    [commitState, currentTimeSec, selectedTrack, setProjectData, setProjectName, showInlineToast],
   );
 
   // Receive audio stem handoff from /cut (?handoff=<id>)
@@ -1171,6 +1529,9 @@ export default function AudioPage() {
   // Project Persistence (New, Manual Save, Save .gleedwave-audio.json, Open .gleedwave-audio.json)
   const handleNewSession = useCallback(() => {
     engineRef.current?.stop();
+    if (wasmActiveRef.current) {
+      void soundcraftBridgeRef.current?.scNewSession('blank', 'Untitled Session');
+    }
     setIsPlaying(false);
     setCurrentTimeSec(0);
     const fresh = createDefaultAudioProjectState();
@@ -1231,8 +1592,15 @@ export default function AudioPage() {
   const handleUpdateActiveEq = useCallback(
     (nextEq: ProEqConfig) => {
       if (eqTargetMode === 'master' || !selectedTrack) {
+        if (wasmActiveRef.current) {
+          soundcraftBridgeRef.current?.scApplyEqThrottled('master', 0, nextEq);
+        }
         commitState((prev) => ({ ...prev, masterEq: nextEq }), false);
       } else {
+        if (wasmActiveRef.current) {
+          const trackIdx = stateRef.current.tracks.findIndex((t) => t.id === selectedTrack.id);
+          soundcraftBridgeRef.current?.scApplyEqThrottled('track', Math.max(0, trackIdx), nextEq);
+        }
         updateTrack(selectedTrack.id, (t) => ({ ...t, eq: nextEq }), false);
       }
     },
@@ -1429,7 +1797,8 @@ export default function AudioPage() {
     [commitState],
   );
 
-  const saveLabel = saveToast ?? (saveStatus === 'saving' ? 'Saving…' : 'Save');
+  const saveLabel =
+    saveToast ?? (saveStatus === 'saving' ? 'Saving…' : scDirty && engineMode === 'wasm' ? 'Save*' : 'Save');
 
   const handleToggleEnhanceVoice = useCallback(
     (enabled: boolean) => {
@@ -1459,7 +1828,30 @@ export default function AudioPage() {
   );
 
   return (
-    <div id="audio-studio-root" className={`audio-studio-shell ${theme}`} data-theme={theme}>
+    <div
+      id="audio-studio-root"
+      className={`audio-studio-shell ${theme}`}
+      data-theme={theme}
+      onDragOver={(e) => {
+        if (e.dataTransfer?.types?.includes('Files')) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'copy';
+          if (!isDragOver) setIsDragOver(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) {
+          setIsDragOver(false);
+        }
+      }}
+      onDrop={(e) => {
+        if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+          e.preventDefault();
+          setIsDragOver(false);
+          void handleImportFiles(e.dataTransfer.files);
+        }
+      }}
+    >
       {/* Top Bar */}
       <AudioTopBar
         sessionTitle={projectName}
@@ -1468,6 +1860,15 @@ export default function AudioPage() {
         onNewSession={handleNewSession}
         onSaveProjectBundle={() => void handleSaveProjectBundle()}
         onOpenProjectBundle={(file) => void handleOpenProjectBundle(file)}
+        onImportAudioFiles={(files) => void handleImportFiles(files)}
+        onOpenSoundCraftSession={handleOpenSoundCraftSession}
+        onSaveSoundCraftSession={() => void handleSaveSoundCraftSession()}
+        onExportWavQuick={(opts) => void handleExportWavQuick(opts)}
+        exportProgressLabel={exportProgressLabel}
+        engineMode={engineMode}
+        wasmStatus={wasmStatus}
+        wasmLoadLabel={wasmLoadLabel}
+        onToggleEngineMode={handleToggleEngineMode}
         canUndo={undoStack.length > 0}
         canRedo={redoStack.length > 0}
         onUndo={handleUndo}
@@ -1480,6 +1881,34 @@ export default function AudioPage() {
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
       />
+
+      {/* Non-blocking IndexedDB Restore Prompt */}
+      {pendingRestoreSession && (
+        <div id="audio-restore-banner" className="audio-restore-banner" role="status">
+          <span>
+            Autosaved session available: <strong>{pendingRestoreSession.projectName}</strong> (
+            {pendingRestoreSession.state.tracks.length} tracks)
+          </span>
+          <div className="audio-restore-banner-actions">
+            <button
+              id="audio-restore-session-btn"
+              type="button"
+              className="audio-restore-btn"
+              onClick={handleRestoreSavedSession}
+            >
+              Restore last session
+            </button>
+            <button
+              id="audio-dismiss-session-btn"
+              type="button"
+              className="audio-dismiss-btn"
+              onClick={handleDismissSavedSession}
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Main Workspace */}
       <div className="audio-workspace-body">
@@ -1640,9 +2069,12 @@ export default function AudioPage() {
                 setSelectedTrackId(trackId);
                 setDetailsOpen(true);
               }}
-              onChangeMasterVolume={(db) =>
-                commitState((prev) => ({ ...prev, masterVolumeDb: db }), false)
-              }
+              onChangeMasterVolume={(db) => {
+                if (wasmActiveRef.current) {
+                  soundcraftBridgeRef.current?.scSetMasterVolumeThrottled(db);
+                }
+                commitState((prev) => ({ ...prev, masterVolumeDb: db }), false);
+              }}
               onClose={() => setActiveTab('tracks')}
             />
           ) : (
@@ -1690,7 +2122,12 @@ export default function AudioPage() {
                   onChangeGridResolution={(gridResolution: GridResolution) =>
                     commitState((prev) => ({ ...prev, gridResolution }), false)
                   }
-                  onChangeBpm={(bpm) => commitState((prev) => ({ ...prev, bpm }), false)}
+                  onChangeBpm={(bpm) => {
+                    if (wasmActiveRef.current) {
+                      void soundcraftBridgeRef.current?.scSetTempo(bpm);
+                    }
+                    commitState((prev) => ({ ...prev, bpm }), false);
+                  }}
                   onChangeMeter={(meter) => commitState((prev) => ({ ...prev, meter }), false)}
                   onJumpToMarker={(mk) => handleScrub(mk.timeSec)}
                   onAddMarkerAtPlayhead={() => handleAddMarker()}
@@ -1915,6 +2352,45 @@ export default function AudioPage() {
         )}
       </div>
 
+      {/* Native Aurora-Style Live Audio Visualizer */}
+      <AudioVisualizer
+        isPlaying={isPlaying}
+        preferSoundCraft={engineMode === 'wasm' && wasmStatus === 'ready'}
+        getFallbackAnalyser={() => engineRef.current?.getMasterAnalyserNode() ?? null}
+        presetId={visualizerPreset}
+        onChangePreset={setVisualizerPreset}
+        compact
+      />
+
+      {/* Drag-and-drop overlay */}
+      {isDragOver && (
+        <div id="audio-drop-overlay" className="audio-drop-overlay" aria-hidden="true">
+          <div className="audio-drop-overlay-card">
+            <strong>Drop Audio or SoundCraft Session</strong>
+            <span>Supports .wav, .mp3, .flac, .ogg, .m4a, and .scraftz (100% local)</span>
+          </div>
+        </div>
+      )}
+
+      {/* Inline import/export error & status toast */}
+      {inlineToast && (
+        <div
+          id="audio-inline-toast"
+          className={`audio-inline-toast ${inlineToast.kind}`}
+          role={inlineToast.kind === 'error' ? 'alert' : 'status'}
+        >
+          <span>{inlineToast.message}</span>
+          <button
+            type="button"
+            className="audio-inline-toast-close"
+            aria-label="Dismiss message"
+            onClick={() => setInlineToast(null)}
+          >
+            ×
+          </button>
+        </div>
+      )}
+
       {/* Bottom Transport Bar */}
       <TransportBar
         sessionTitle={projectName}
@@ -1934,9 +2410,13 @@ export default function AudioPage() {
         onTogglePlay={() => void handleTogglePlay()}
         onSkipStart={() => handleScrub(0)}
         onSkipEnd={() => handleScrub(totalDurationSec)}
-        onToggleLoop={() =>
-          commitState((prev) => ({ ...prev, loopEnabled: !prev.loopEnabled }), false)
-        }
+        onToggleLoop={() => {
+          const nextLoop = !stateRef.current.loopEnabled;
+          if (wasmActiveRef.current) {
+            void soundcraftBridgeRef.current?.scSetLoop(nextLoop);
+          }
+          commitState((prev) => ({ ...prev, loopEnabled: nextLoop }), false);
+        }}
         onToggleMetronome={() =>
           commitState(
             (prev) => ({ ...prev, metronomeEnabled: !prev.metronomeEnabled }),
@@ -1946,13 +2426,21 @@ export default function AudioPage() {
         onChangeZoom={(zoomPxPerSec) =>
           commitState((prev) => ({ ...prev, zoomPxPerSec }), false)
         }
-        onChangeBpm={(bpm) => commitState((prev) => ({ ...prev, bpm }), false)}
+        onChangeBpm={(bpm) => {
+          if (wasmActiveRef.current) {
+            void soundcraftBridgeRef.current?.scSetTempo(bpm);
+          }
+          commitState((prev) => ({ ...prev, bpm }), false);
+        }}
         onChangeKey={(musicalKey: MusicalKey) =>
           commitState((prev) => ({ ...prev, musicalKey }), false)
         }
-        onChangeMasterVolumeDb={(masterVolumeDb) =>
-          commitState((prev) => ({ ...prev, masterVolumeDb }), false)
-        }
+        onChangeMasterVolumeDb={(masterVolumeDb) => {
+          if (wasmActiveRef.current) {
+            soundcraftBridgeRef.current?.scSetMasterVolumeThrottled(masterVolumeDb);
+          }
+          commitState((prev) => ({ ...prev, masterVolumeDb }), false);
+        }}
       />
 
       {/* Export Modal */}

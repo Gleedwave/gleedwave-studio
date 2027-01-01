@@ -1281,6 +1281,10 @@ export class AudioDawEngine {
     return Math.min(1, rms * 3.6);
   }
 
+  getMasterAnalyserNode(): AnalyserNode | null {
+    return this.masterAnalyser;
+  }
+
   getMasterLevel(): number {
     return this.readPeakFromAnalyser(this.masterAnalyser);
   }
