@@ -1728,7 +1728,23 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
             data-category="effects"
             aria-label="Colorize"
           >
-            <div className="lr-m-status-note lr-m-status-wrap" role="status" aria-live="polite" data-testid="mobile-colorize-status">
+            <div
+              className="lr-m-status-note lr-m-status-wrap"
+              role="status"
+              aria-live="polite"
+              data-testid="mobile-colorize-status"
+              style={{
+                display: colorizeStatus ? 'block' : 'none',
+                width: '100%',
+                minWidth: 0,
+                maxWidth: '100%',
+                whiteSpace: 'normal',
+                overflowWrap: 'anywhere',
+                wordBreak: 'break-word',
+                overflow: 'visible',
+                textOverflow: 'clip',
+              }}
+            >
               {colorizeStatus ?? ''}
             </div>
             <MobilePhotoSlider
@@ -1798,7 +1814,23 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
             data-category="effects"
             aria-label="Auto Scratch Repair"
           >
-            <div className="lr-m-status-note lr-m-status-wrap" role="status" aria-live="polite" data-testid="mobile-scratch-status">
+            <div
+              className="lr-m-status-note lr-m-status-wrap"
+              role="status"
+              aria-live="polite"
+              data-testid="mobile-scratch-status"
+              style={{
+                display: scratchRepairStatus ? 'block' : 'none',
+                width: '100%',
+                minWidth: 0,
+                maxWidth: '100%',
+                whiteSpace: 'normal',
+                overflowWrap: 'anywhere',
+                wordBreak: 'break-word',
+                overflow: 'visible',
+                textOverflow: 'clip',
+              }}
+            >
               {scratchRepairStatus ?? ''}
             </div>
             <MobilePhotoSlider
@@ -1881,7 +1913,23 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
             data-category="effects"
             aria-label="Auto-Restore"
           >
-            <div className="lr-m-status-note lr-m-status-wrap" role="status" aria-live="polite" data-testid="mobile-auto-restore-status">
+            <div
+              className="lr-m-status-note lr-m-status-wrap"
+              role="status"
+              aria-live="polite"
+              data-testid="mobile-auto-restore-status"
+              style={{
+                display: autoRestoreStatus ? 'block' : 'none',
+                width: '100%',
+                minWidth: 0,
+                maxWidth: '100%',
+                whiteSpace: 'normal',
+                overflowWrap: 'anywhere',
+                wordBreak: 'break-word',
+                overflow: 'visible',
+                textOverflow: 'clip',
+              }}
+            >
               {autoRestoreStatus ?? ''}
             </div>
             <div className="lr-m-chip-scroll">

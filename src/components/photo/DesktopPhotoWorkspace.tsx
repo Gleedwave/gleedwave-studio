@@ -2920,6 +2920,17 @@ export function DesktopPhotoWorkspace({
                             role="status"
                             aria-live="polite"
                             data-testid="colorize-status"
+                            style={{
+                              display: 'block',
+                              width: '100%',
+                              minWidth: 0,
+                              maxWidth: '100%',
+                              whiteSpace: 'normal',
+                              overflowWrap: 'anywhere',
+                              wordBreak: 'break-word',
+                              overflow: 'visible',
+                              textOverflow: 'clip',
+                            }}
                           >
                             {colorizeStatus ?? ''}
                           </div>
@@ -3062,6 +3073,17 @@ export function DesktopPhotoWorkspace({
                             role="status"
                             aria-live="polite"
                             data-testid="scratch-repair-status"
+                            style={{
+                              display: 'block',
+                              width: '100%',
+                              minWidth: 0,
+                              maxWidth: '100%',
+                              whiteSpace: 'normal',
+                              overflowWrap: 'anywhere',
+                              wordBreak: 'break-word',
+                              overflow: 'visible',
+                              textOverflow: 'clip',
+                            }}
                           >
                             {scratchRepairStatus ?? ''}
                           </div>
@@ -3192,6 +3214,17 @@ export function DesktopPhotoWorkspace({
                             role="status"
                             aria-live="polite"
                             data-testid="auto-restore-status"
+                            style={{
+                              display: 'block',
+                              width: '100%',
+                              minWidth: 0,
+                              maxWidth: '100%',
+                              whiteSpace: 'normal',
+                              overflowWrap: 'anywhere',
+                              wordBreak: 'break-word',
+                              overflow: 'visible',
+                              textOverflow: 'clip',
+                            }}
                           >
                             {autoRestoreStatus ?? ''}
                           </div>

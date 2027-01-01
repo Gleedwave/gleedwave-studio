@@ -2375,15 +2375,17 @@
 
 .dp-topaz-status-row {
   min-height: 22px;
+  height: auto;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 6px;
+  min-width: 0;
 }
 
 .dp-topaz-status-left {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 6px;
   min-width: 0;
   flex: 1;
@@ -2392,18 +2394,26 @@
 .dp-topaz-status-dot {
   width: 7px;
   height: 7px;
+  margin-top: 4px;
   border-radius: 50%;
   background: #5b6cf9;
   flex-shrink: 0;
 }
 
 .dp-topaz-status-text {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
   font-size: 11px;
+  line-height: 1.35;
   font-weight: 500;
   color: #d4d4d8;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  overflow: visible;
+  text-overflow: clip;
 }
 
 .dp-topaz-status-actions {
@@ -2421,9 +2431,15 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .dp-topaz-row {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   background: #141418;
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 7px;
@@ -5050,18 +5066,54 @@
 
 .dp-left-flyout.dp-left-drawer .dp-inspector-scroll {
   padding: 10px 10px 16px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .dp-ai-drawer-stack {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .dp-ai-group {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.dp-left-flyout.dp-left-drawer .dp-topaz-row,
+.dp-left-flyout.dp-left-drawer .dp-topaz-row-body {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: visible;
+}
+
+.dp-left-flyout.dp-left-drawer .dp-ai-status-slot,
+.dp-left-flyout.dp-left-drawer .dp-ai-status-wrap {
+  display: block !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  height: auto !important;
+  max-height: none !important;
+  white-space: normal !important;
+  overflow-wrap: anywhere !important;
+  word-break: break-word !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+  line-height: 1.4 !important;
+  box-sizing: border-box !important;
 }
 
 .dp-ai-group-label {
