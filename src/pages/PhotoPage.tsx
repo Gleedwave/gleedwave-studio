@@ -68,7 +68,9 @@ import {
 import {
   DEFAULT_ADJUSTMENTS,
   DEFAULT_AI_DENOISE,
+  DEFAULT_AUTO_RESTORE,
   DEFAULT_BACKGROUND_GRADIENT,
+  DEFAULT_COLORIZE,
   DEFAULT_COPY_SETTINGS_MASK,
   DEFAULT_DEPTH_RELIGHT,
   DEFAULT_DOCUMENT_BORDER,
@@ -77,6 +79,7 @@ import {
   DEFAULT_LOCAL_MASK_ADJUSTMENTS,
   DEFAULT_POINT_COLOR,
   DEFAULT_RETOUCH_SETTINGS,
+  DEFAULT_SCRATCH_REPAIR,
   DEFAULT_SKIN_SMOOTH,
   createDefaultLocalMask,
   createLayerId,
@@ -85,7 +88,9 @@ import {
   type ActiveLutState,
   type AdjustmentLayer,
   type AiDenoiseState,
+  type AutoRestoreState,
   type ColorAdjustments,
+  type ColorizeState,
   type CopiedPhotoEdits,
   type CopySettingsMask,
   type CropAspectPreset,
@@ -116,6 +121,7 @@ import {
   type PhotoTemplatePreset,
   type RetouchBrushSettings,
   type RetouchTool,
+  type ScratchRepairState,
   type ShapeKind,
   type ShapeLayer,
   type SkinSmoothConfig,
@@ -823,12 +829,92 @@ export default function PhotoPage() {
     return upscaleSessionState.loadPromise;
   }, [upscaleSessionState]);
 
+  // DDColor-tiny B&W -> Color state & lazy loader (zero top-level ONNX imports)
+  const [colorize, setColorize] = useState<ColorizeState>(DEFAULT_COLORIZE);
+  const [colorizeStatus, setColorizeStatus] = useState<string | null>(null);
+  const [colorizeBusy, setColorizeBusy] = useState(false);
+  const [colorizePreview, setColorizePreview] = useState<{
+    layerId: string;
+    canvas: HTMLCanvasElement;
+    tick: number;
+  } | null>(null);
+  const [colorizeSession] = useState(() => ({
+    loaded: false,
+    mod: null as typeof import('../features/photo/colorizeClient') | null,
+    loadPromise: null as Promise<typeof import('../features/photo/colorizeClient')> | null,
+  }));
+  const colorizeAbortRef = useRef<AbortController | null>(null);
+  const colorizeSourceCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const colorizeLayerIdRef = useRef<string | null>(null);
+  const colorizeImageKeyRef = useRef<string | null>(null);
+  const colorizeTimerRef = useRef<number | null>(null);
+
+  const loadColorizeClient = useCallback(async () => {
+    if (colorizeSession.mod) return colorizeSession.mod;
+    if (!colorizeSession.loadPromise) {
+      colorizeSession.loaded = true;
+      colorizeSession.loadPromise = import('../features/photo/colorizeClient').then((mod) => {
+        colorizeSession.mod = mod;
+        return mod;
+      });
+    }
+    return colorizeSession.loadPromise;
+  }, [colorizeSession]);
+
+  // Automatic Scratch/Crack Detection + MI-GAN Repair state & lazy loader
+  const [scratchRepair, setScratchRepair] = useState<ScratchRepairState>(DEFAULT_SCRATCH_REPAIR);
+  const [scratchRepairStatus, setScratchRepairStatus] = useState<string | null>(null);
+  const [scratchRepairBusy, setScratchRepairBusy] = useState(false);
+  const [scratchRepairPreview, setScratchRepairPreview] = useState<{
+    layerId: string;
+    canvas: HTMLCanvasElement;
+    tick: number;
+  } | null>(null);
+  const [scratchRepairSession] = useState(() => ({
+    loaded: false,
+    mod: null as typeof import('../features/photo/scratchRepairClient') | null,
+    loadPromise: null as Promise<typeof import('../features/photo/scratchRepairClient')> | null,
+  }));
+  const scratchRepairAbortRef = useRef<AbortController | null>(null);
+  const scratchRepairSourceCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const scratchRepairRepairedCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const scratchRepairMaskRef = useRef<{
+    bytes: Uint8Array;
+    width: number;
+    height: number;
+  } | null>(null);
+  const scratchRepairLayerIdRef = useRef<string | null>(null);
+  const scratchRepairTimerRef = useRef<number | null>(null);
+
+  const loadScratchRepairClient = useCallback(async () => {
+    if (scratchRepairSession.mod) return scratchRepairSession.mod;
+    if (!scratchRepairSession.loadPromise) {
+      scratchRepairSession.loaded = true;
+      scratchRepairSession.loadPromise = import('../features/photo/scratchRepairClient').then(
+        (mod) => {
+          scratchRepairSession.mod = mod;
+          return mod;
+        },
+      );
+    }
+    return scratchRepairSession.loadPromise;
+  }, [scratchRepairSession]);
+
+  // Sequential Auto-Restore Pipeline (Scratch Repair -> GFPGAN -> DDColor -> SPAN 2x)
+  const [autoRestore, setAutoRestore] = useState<AutoRestoreState>(DEFAULT_AUTO_RESTORE);
+  const [autoRestoreStatus, setAutoRestoreStatus] = useState<string | null>(null);
+  const [autoRestoreBusy, setAutoRestoreBusy] = useState(false);
+  const autoRestoreAbortRef = useRef<AbortController | null>(null);
+
   useEffect(() => {
     return () => {
       samAbortRef.current?.abort();
       lamaAbortRef.current?.abort();
       depthAbortRef.current?.abort();
       upscaleAbortRef.current?.abort();
+      colorizeAbortRef.current?.abort();
+      scratchRepairAbortRef.current?.abort();
+      autoRestoreAbortRef.current?.abort();
       if (samSessionState.mod) {
         samSessionState.mod.disposeSamWorker();
       } else if (samSessionState.loaded && samSessionState.loadPromise) {
@@ -849,8 +935,25 @@ export default function PhotoPage() {
       } else if (upscaleSessionState.loaded && upscaleSessionState.loadPromise) {
         void upscaleSessionState.loadPromise.then((mod) => mod.disposeUpscaleWorker());
       }
+      if (colorizeSession.mod) {
+        colorizeSession.mod.disposeColorizeWorker();
+      } else if (colorizeSession.loaded && colorizeSession.loadPromise) {
+        void colorizeSession.loadPromise.then((mod) => mod.disposeColorizeWorker());
+      }
+      if (scratchRepairSession.mod) {
+        scratchRepairSession.mod.disposeScratchRepairWorker();
+      } else if (scratchRepairSession.loaded && scratchRepairSession.loadPromise) {
+        void scratchRepairSession.loadPromise.then((mod) => mod.disposeScratchRepairWorker());
+      }
     };
-  }, [samSessionState, lamaSessionState, depthSessionState, upscaleSessionState]);
+  }, [
+    samSessionState,
+    lamaSessionState,
+    depthSessionState,
+    upscaleSessionState,
+    colorizeSession,
+    scratchRepairSession,
+  ]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -2504,7 +2607,58 @@ export default function PhotoPage() {
     setAiDenoiseStatus(null);
     setAiDenoiseBusy(false);
     setAiDenoise((cur) => (cur.enabled ? { ...cur, enabled: false } : cur));
-  }, [activePhotoId, denoiseSession, targetImageLayer?.id]);
+
+    if (colorizeTimerRef.current) {
+      window.clearTimeout(colorizeTimerRef.current);
+      colorizeTimerRef.current = null;
+    }
+    colorizeAbortRef.current?.abort();
+    colorizeAbortRef.current = null;
+    colorizeSession.mod?.cancelPendingColorizeRequests();
+    colorizeSession.mod?.clearColorizeChromaCache();
+    if (colorizeSourceCanvasRef.current) {
+      colorizeSourceCanvasRef.current.width = 0;
+      colorizeSourceCanvasRef.current.height = 0;
+      colorizeSourceCanvasRef.current = null;
+    }
+    colorizeLayerIdRef.current = null;
+    colorizeImageKeyRef.current = null;
+    setColorizePreview(null);
+    setColorizeStatus(null);
+    setColorizeBusy(false);
+    setColorize((cur) => (cur.enabled ? { ...cur, enabled: false } : cur));
+
+    if (scratchRepairTimerRef.current) {
+      window.clearTimeout(scratchRepairTimerRef.current);
+      scratchRepairTimerRef.current = null;
+    }
+    scratchRepairAbortRef.current?.abort();
+    scratchRepairAbortRef.current = null;
+    scratchRepairSession.mod?.cancelPendingScratchRepairRequests();
+    if (scratchRepairSourceCanvasRef.current) {
+      scratchRepairSourceCanvasRef.current.width = 0;
+      scratchRepairSourceCanvasRef.current.height = 0;
+      scratchRepairSourceCanvasRef.current = null;
+    }
+    if (scratchRepairRepairedCanvasRef.current) {
+      scratchRepairRepairedCanvasRef.current.width = 0;
+      scratchRepairRepairedCanvasRef.current.height = 0;
+      scratchRepairRepairedCanvasRef.current = null;
+    }
+    scratchRepairMaskRef.current = null;
+    scratchRepairLayerIdRef.current = null;
+    setScratchRepairPreview(null);
+    setScratchRepairStatus(null);
+    setScratchRepairBusy(false);
+    setScratchRepair((cur) =>
+      cur.enabled || cur.showMask ? { ...cur, enabled: false, showMask: false, coveragePct: 0, dirtyTiles: 0 } : cur,
+    );
+
+    autoRestoreAbortRef.current?.abort();
+    autoRestoreAbortRef.current = null;
+    setAutoRestoreBusy(false);
+    setAutoRestoreStatus(null);
+  }, [activePhotoId, colorizeSession, denoiseSession, scratchRepairSession, targetImageLayer?.id]);
 
   const runFaceRestorePreview = useCallback(
     async (cfg: FaceRestoreState, srcCanvas: HTMLCanvasElement, layerId: string, imageKey: string) => {
@@ -2570,6 +2724,10 @@ export default function PhotoPage() {
       setDepthRelightPreview(null);
       setAiDenoise((cur) => (cur.enabled ? { ...cur, enabled: false } : cur));
       setAiDenoisePreview(null);
+      setColorize((cur) => (cur.enabled ? { ...cur, enabled: false } : cur));
+      setColorizePreview(null);
+      setScratchRepair((cur) => (cur.enabled ? { ...cur, enabled: false, showMask: false } : cur));
+      setScratchRepairPreview(null);
 
       const nextCfg: FaceRestoreState = { ...faceRestore, enabled: true };
       setFaceRestore(nextCfg);
@@ -2747,6 +2905,10 @@ export default function PhotoPage() {
       setDepthRelightPreview(null);
       setFaceRestore((cur) => (cur.enabled ? { ...cur, enabled: false } : cur));
       setFaceRestorePreview(null);
+      setColorize((cur) => (cur.enabled ? { ...cur, enabled: false } : cur));
+      setColorizePreview(null);
+      setScratchRepair((cur) => (cur.enabled ? { ...cur, enabled: false, showMask: false } : cur));
+      setScratchRepairPreview(null);
 
       const nextCfg: AiDenoiseState = { ...aiDenoise, enabled: true };
       setAiDenoise(nextCfg);
@@ -2960,6 +3122,620 @@ export default function PhotoPage() {
       upscaleSessionState.loaded,
     ],
   );
+
+  // ---------------- DDColor-tiny B&W -> Color ----------------
+  const runColorizePreview = useCallback(
+    async (
+      cfg: ColorizeState,
+      srcCanvas: HTMLCanvasElement,
+      layerId: string,
+      imageKey: string,
+    ) => {
+      colorizeAbortRef.current?.abort();
+      const controller = new AbortController();
+      colorizeAbortRef.current = controller;
+      setColorizeBusy(true);
+      setColorizeStatus('Preparing DDColor…');
+      try {
+        const client = await loadColorizeClient();
+        if (controller.signal.aborted) return;
+        const res = await client.runPhotoColorize(srcCanvas, {
+          intensity: cfg.intensity,
+          vibrance: cfg.vibrance,
+          maxDimension: 1280,
+          cacheKey: imageKey,
+          releaseAfterRun: false,
+          signal: controller.signal,
+          onProgress: (_pct, msg, backend) => {
+            if (controller.signal.aborted) return;
+            setColorizeStatus(msg);
+            if (backend) setActiveAiBackend(`DDColor · ${backend.toUpperCase()}`);
+          },
+        });
+        if (controller.signal.aborted) return;
+        if (res.status === 'unavailable') {
+          setColorizePreview(null);
+          setColorizeStatus(res.message);
+          return;
+        }
+        setActiveAiBackend(`DDColor · ${res.backend.toUpperCase()}`);
+        setColorizePreview({ layerId, canvas: res.canvas, tick: Date.now() });
+        setColorizeStatus(null);
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+        console.error('Colorize failed:', err);
+        setColorizePreview(null);
+        setColorizeStatus(err instanceof Error ? err.message : 'Colorize failed.');
+      } finally {
+        if (!controller.signal.aborted) {
+          setColorizeBusy(false);
+        }
+      }
+    },
+    [loadColorizeClient],
+  );
+
+  const handleToggleColorize = useCallback(
+    async (enabled: boolean) => {
+      if (!enabled) {
+        if (colorizeTimerRef.current) {
+          window.clearTimeout(colorizeTimerRef.current);
+          colorizeTimerRef.current = null;
+        }
+        colorizeAbortRef.current?.abort();
+        colorizeAbortRef.current = null;
+        colorizeSession.mod?.cancelPendingColorizeRequests();
+        setColorize((cur) => ({ ...cur, enabled: false }));
+        setColorizePreview(null);
+        setColorizeStatus(null);
+        setColorizeBusy(false);
+        return;
+      }
+      if (!targetImageLayer) return;
+
+      // Turn off competing live previews cleanly
+      setLensBlur((cur) => (cur.enabled ? { ...cur, enabled: false } : cur));
+      setLensBlurPreview(null);
+      setDepthRelight((cur) => (cur.enabled ? { ...cur, enabled: false } : cur));
+      setDepthRelightPreview(null);
+      setFaceRestore((cur) => (cur.enabled ? { ...cur, enabled: false } : cur));
+      setFaceRestorePreview(null);
+      setAiDenoise((cur) => (cur.enabled ? { ...cur, enabled: false } : cur));
+      setAiDenoisePreview(null);
+      setScratchRepair((cur) => (cur.enabled ? { ...cur, enabled: false, showMask: false } : cur));
+      setScratchRepairPreview(null);
+
+      const nextCfg: ColorizeState = { ...colorize, enabled: true };
+      setColorize(nextCfg);
+      setColorizeBusy(true);
+      setColorizeStatus('Preparing DDColor…');
+
+      try {
+        const srcSig = `${targetImageLayer.src.length}:${targetImageLayer.src.slice(0, 48)}:${targetImageLayer.src.slice(-48)}`;
+        const imageKey = `${targetImageLayer.id}:${srcSig}`;
+        let srcCanvas = colorizeSourceCanvasRef.current;
+        if (!srcCanvas || colorizeImageKeyRef.current !== imageKey) {
+          if (srcCanvas) {
+            srcCanvas.width = 0;
+            srcCanvas.height = 0;
+          }
+          const img = await loadHtmlImage(targetImageLayer.src);
+          srcCanvas = document.createElement('canvas');
+          srcCanvas.width = img.naturalWidth || img.width || targetImageLayer.naturalWidth || 1;
+          srcCanvas.height = img.naturalHeight || img.height || targetImageLayer.naturalHeight || 1;
+          const sctx = srcCanvas.getContext('2d');
+          if (!sctx) throw new Error('Canvas 2D context unavailable for Colorize.');
+          sctx.drawImage(img, 0, 0, srcCanvas.width, srcCanvas.height);
+          colorizeSourceCanvasRef.current = srcCanvas;
+          colorizeLayerIdRef.current = targetImageLayer.id;
+          colorizeImageKeyRef.current = imageKey;
+        }
+        await runColorizePreview(nextCfg, srcCanvas, targetImageLayer.id, imageKey);
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+        console.error('Colorize init failed:', err);
+        setColorize((cur) => ({ ...cur, enabled: false }));
+        setColorizeStatus(null);
+        setColorizeBusy(false);
+        showToast(err instanceof Error ? err.message : 'Colorize failed.');
+      }
+    },
+    [colorize, colorizeSession, runColorizePreview, showToast, targetImageLayer],
+  );
+
+  const handleCancelColorize = useCallback(() => {
+    if (colorizeTimerRef.current) {
+      window.clearTimeout(colorizeTimerRef.current);
+      colorizeTimerRef.current = null;
+    }
+    colorizeAbortRef.current?.abort();
+    colorizeAbortRef.current = null;
+    colorizeSession.mod?.cancelPendingColorizeRequests();
+    setColorizeBusy(false);
+    setColorizeStatus('Colorize cancelled');
+  }, [colorizeSession]);
+
+  const handleUpdateColorize = useCallback(
+    (patch: Partial<ColorizeState>) => {
+      setColorize((cur) => {
+        const next = { ...cur, ...patch };
+        if (
+          next.enabled &&
+          colorizeSourceCanvasRef.current &&
+          colorizeLayerIdRef.current &&
+          colorizeImageKeyRef.current
+        ) {
+          const src = colorizeSourceCanvasRef.current;
+          const lid = colorizeLayerIdRef.current;
+          const key = colorizeImageKeyRef.current;
+          if (colorizeTimerRef.current) window.clearTimeout(colorizeTimerRef.current);
+          colorizeTimerRef.current = window.setTimeout(() => {
+            void runColorizePreview(next, src, lid, key);
+          }, 90);
+        }
+        return next;
+      });
+    },
+    [runColorizePreview],
+  );
+
+  const handleResetColorize = useCallback(() => {
+    const resetCfg: ColorizeState = { ...DEFAULT_COLORIZE, enabled: colorize.enabled };
+    setColorize(resetCfg);
+    if (
+      resetCfg.enabled &&
+      colorizeSourceCanvasRef.current &&
+      colorizeLayerIdRef.current &&
+      colorizeImageKeyRef.current
+    ) {
+      void runColorizePreview(
+        resetCfg,
+        colorizeSourceCanvasRef.current,
+        colorizeLayerIdRef.current,
+        colorizeImageKeyRef.current,
+      );
+    }
+  }, [colorize.enabled, runColorizePreview]);
+
+  const handleApplyColorize = useCallback(async () => {
+    const srcCanvas = colorizeSourceCanvasRef.current;
+    const layerId = colorizeLayerIdRef.current;
+    const imageKey = colorizeImageKeyRef.current;
+    if (!srcCanvas || !layerId || !imageKey) return;
+    colorizeAbortRef.current?.abort();
+    const controller = new AbortController();
+    colorizeAbortRef.current = controller;
+    setColorizeBusy(true);
+    setColorizeStatus('Applying full-res Colorize...');
+    try {
+      const client = await loadColorizeClient();
+      const res = await client.runPhotoColorize(srcCanvas, {
+        intensity: colorize.intensity,
+        vibrance: colorize.vibrance,
+        maxDimension: 2560,
+        cacheKey: imageKey,
+        releaseAfterRun: false,
+        signal: controller.signal,
+        onProgress: (_pct, msg) => {
+          if (!controller.signal.aborted) setColorizeStatus(msg);
+        },
+      });
+      if (controller.signal.aborted) return;
+      if (res.status === 'unavailable') {
+        setColorizeStatus(res.message);
+        return;
+      }
+      const dataUrl = res.canvas.toDataURL('image/png');
+      res.canvas.width = 0;
+      res.canvas.height = 0;
+      handleUpdateLayer(layerId, { src: dataUrl }, true);
+      srcCanvas.width = 0;
+      srcCanvas.height = 0;
+      colorizeSourceCanvasRef.current = null;
+      colorizeLayerIdRef.current = null;
+      colorizeImageKeyRef.current = null;
+      client.clearColorizeChromaCache();
+      setColorizePreview(null);
+      setColorizeStatus(null);
+      setColorize((cur) => ({ ...cur, enabled: false }));
+      showToast('Colorize applied.');
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return;
+      showToast(err instanceof Error ? err.message : 'Colorize apply failed.');
+    } finally {
+      if (!controller.signal.aborted) {
+        setColorizeBusy(false);
+      }
+    }
+  }, [colorize.intensity, colorize.vibrance, handleUpdateLayer, loadColorizeClient, showToast]);
+
+  // ---------------- Automatic Scratch/Crack Detection & MI-GAN Repair ----------------
+  const runScratchRepairPreview = useCallback(
+    async (cfg: ScratchRepairState, srcCanvas: HTMLCanvasElement, layerId: string) => {
+      scratchRepairAbortRef.current?.abort();
+      const controller = new AbortController();
+      scratchRepairAbortRef.current = controller;
+      setScratchRepairBusy(true);
+      setScratchRepairStatus('Detecting scratches…');
+      try {
+        const client = await loadScratchRepairClient();
+        if (controller.signal.aborted) return;
+        const derivedDilation = cfg.sensitivity >= 60 ? 2 : 1;
+        const res = await client.runAutoScratchRepair(srcCanvas, {
+          sensitivity: cfg.sensitivity,
+          dilationPx: derivedDilation,
+          maxDimension: 1280,
+          releaseAfterRun: false,
+          returnMask: true,
+          signal: controller.signal,
+          onProgress: (_stage, _pct, msg, backend) => {
+            if (controller.signal.aborted) return;
+            setScratchRepairStatus(msg);
+            if (backend) setActiveAiBackend(`MI-GAN · ${backend.toUpperCase()}`);
+          },
+        });
+        if (controller.signal.aborted) return;
+        if (res.status === 'unavailable') {
+          setScratchRepairPreview(null);
+          setScratchRepairStatus(res.message);
+          return;
+        }
+        setActiveAiBackend(`MI-GAN · ${res.backend.toUpperCase()}`);
+        if (scratchRepairRepairedCanvasRef.current) {
+          scratchRepairRepairedCanvasRef.current.width = 0;
+          scratchRepairRepairedCanvasRef.current.height = 0;
+        }
+        scratchRepairRepairedCanvasRef.current = res.canvas;
+        scratchRepairMaskRef.current = res.maskBytes
+          ? { bytes: res.maskBytes, width: res.width, height: res.height }
+          : null;
+        setScratchRepair((cur) => ({
+          ...cur,
+          coveragePct: res.coveragePct,
+          dirtyTiles: res.dirtyTiles,
+        }));
+        if (res.maskedPixels === 0) {
+          setScratchRepairPreview(null);
+          setScratchRepairStatus('No scratches or cracks detected.');
+        } else {
+          const previewCanvas =
+            cfg.showMask && res.maskBytes
+              ? client.buildScratchMaskOverlayCanvas(srcCanvas, res.maskBytes, res.width, res.height)
+              : res.canvas;
+          setScratchRepairPreview({ layerId, canvas: previewCanvas, tick: Date.now() });
+          setScratchRepairStatus(
+            `Repaired ${res.dirtyTiles}/${res.totalTiles} tiles (${res.coveragePct}% area)`,
+          );
+        }
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+        console.error('Scratch Repair failed:', err);
+        setScratchRepairPreview(null);
+        setScratchRepairStatus(err instanceof Error ? err.message : 'Scratch Repair failed.');
+      } finally {
+        if (!controller.signal.aborted) {
+          setScratchRepairBusy(false);
+        }
+      }
+    },
+    [loadScratchRepairClient],
+  );
+
+  const handleToggleScratchRepair = useCallback(
+    async (enabled: boolean) => {
+      if (!enabled) {
+        if (scratchRepairTimerRef.current) {
+          window.clearTimeout(scratchRepairTimerRef.current);
+          scratchRepairTimerRef.current = null;
+        }
+        scratchRepairAbortRef.current?.abort();
+        scratchRepairAbortRef.current = null;
+        scratchRepairSession.mod?.cancelPendingScratchRepairRequests();
+        setScratchRepair((cur) => ({ ...cur, enabled: false, showMask: false }));
+        setScratchRepairPreview(null);
+        setScratchRepairStatus(null);
+        setScratchRepairBusy(false);
+        return;
+      }
+      if (!targetImageLayer) return;
+
+      // Turn off competing live previews cleanly
+      setLensBlur((cur) => (cur.enabled ? { ...cur, enabled: false } : cur));
+      setLensBlurPreview(null);
+      setDepthRelight((cur) => (cur.enabled ? { ...cur, enabled: false } : cur));
+      setDepthRelightPreview(null);
+      setFaceRestore((cur) => (cur.enabled ? { ...cur, enabled: false } : cur));
+      setFaceRestorePreview(null);
+      setAiDenoise((cur) => (cur.enabled ? { ...cur, enabled: false } : cur));
+      setAiDenoisePreview(null);
+      setColorize((cur) => (cur.enabled ? { ...cur, enabled: false } : cur));
+      setColorizePreview(null);
+
+      const nextCfg: ScratchRepairState = { ...scratchRepair, enabled: true };
+      setScratchRepair(nextCfg);
+      setScratchRepairBusy(true);
+      setScratchRepairStatus('Detecting scratches…');
+
+      try {
+        if (scratchRepairSourceCanvasRef.current) {
+          scratchRepairSourceCanvasRef.current.width = 0;
+          scratchRepairSourceCanvasRef.current.height = 0;
+        }
+        const img = await loadHtmlImage(targetImageLayer.src);
+        const srcCanvas = document.createElement('canvas');
+        srcCanvas.width = img.naturalWidth || img.width || targetImageLayer.naturalWidth || 1;
+        srcCanvas.height = img.naturalHeight || img.height || targetImageLayer.naturalHeight || 1;
+        const sctx = srcCanvas.getContext('2d');
+        if (!sctx) throw new Error('Canvas 2D context unavailable for Scratch Repair.');
+        sctx.drawImage(img, 0, 0, srcCanvas.width, srcCanvas.height);
+        scratchRepairSourceCanvasRef.current = srcCanvas;
+        scratchRepairLayerIdRef.current = targetImageLayer.id;
+        await runScratchRepairPreview(nextCfg, srcCanvas, targetImageLayer.id);
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+        console.error('Scratch Repair init failed:', err);
+        setScratchRepair((cur) => ({ ...cur, enabled: false }));
+        setScratchRepairStatus(null);
+        setScratchRepairBusy(false);
+        showToast(err instanceof Error ? err.message : 'Scratch Repair failed.');
+      }
+    },
+    [runScratchRepairPreview, scratchRepair, scratchRepairSession, showToast, targetImageLayer],
+  );
+
+  const handleCancelScratchRepair = useCallback(() => {
+    if (scratchRepairTimerRef.current) {
+      window.clearTimeout(scratchRepairTimerRef.current);
+      scratchRepairTimerRef.current = null;
+    }
+    scratchRepairAbortRef.current?.abort();
+    scratchRepairAbortRef.current = null;
+    scratchRepairSession.mod?.cancelPendingScratchRepairRequests();
+    setScratchRepairBusy(false);
+    setScratchRepairStatus('Scratch repair cancelled');
+  }, [scratchRepairSession]);
+
+  const handleUpdateScratchRepair = useCallback(
+    (patch: Partial<ScratchRepairState>) => {
+      setScratchRepair((cur) => {
+        const next = { ...cur, ...patch };
+        const lid = scratchRepairLayerIdRef.current;
+        const src = scratchRepairSourceCanvasRef.current;
+
+        // Instant mask overlay toggle without re-running ONNX
+        if (
+          patch.showMask !== undefined &&
+          patch.sensitivity === undefined &&
+          patch.dilationPx === undefined
+        ) {
+          if (lid && src && scratchRepairRepairedCanvasRef.current) {
+            if (next.showMask && scratchRepairMaskRef.current && scratchRepairSession.mod) {
+              const overlay = scratchRepairSession.mod.buildScratchMaskOverlayCanvas(
+                src,
+                scratchRepairMaskRef.current.bytes,
+                scratchRepairMaskRef.current.width,
+                scratchRepairMaskRef.current.height,
+              );
+              setScratchRepairPreview({ layerId: lid, canvas: overlay, tick: Date.now() });
+            } else {
+              setScratchRepairPreview({
+                layerId: lid,
+                canvas: scratchRepairRepairedCanvasRef.current,
+                tick: Date.now(),
+              });
+            }
+          }
+          return next;
+        }
+
+        if (next.enabled && src && lid) {
+          if (scratchRepairTimerRef.current) window.clearTimeout(scratchRepairTimerRef.current);
+          scratchRepairTimerRef.current = window.setTimeout(() => {
+            void runScratchRepairPreview(next, src, lid);
+          }, 180);
+        }
+        return next;
+      });
+    },
+    [runScratchRepairPreview, scratchRepairSession],
+  );
+
+  const handleResetScratchRepair = useCallback(() => {
+    const resetCfg: ScratchRepairState = {
+      ...DEFAULT_SCRATCH_REPAIR,
+      enabled: scratchRepair.enabled,
+    };
+    setScratchRepair(resetCfg);
+    if (
+      resetCfg.enabled &&
+      scratchRepairSourceCanvasRef.current &&
+      scratchRepairLayerIdRef.current
+    ) {
+      void runScratchRepairPreview(
+        resetCfg,
+        scratchRepairSourceCanvasRef.current,
+        scratchRepairLayerIdRef.current,
+      );
+    }
+  }, [runScratchRepairPreview, scratchRepair.enabled]);
+
+  const handleApplyScratchRepair = useCallback(async () => {
+    const srcCanvas = scratchRepairSourceCanvasRef.current;
+    const layerId = scratchRepairLayerIdRef.current;
+    if (!srcCanvas || !layerId) return;
+    scratchRepairAbortRef.current?.abort();
+    const controller = new AbortController();
+    scratchRepairAbortRef.current = controller;
+    setScratchRepairBusy(true);
+    setScratchRepairStatus('Applying full-res Scratch Repair…');
+    try {
+      const client = await loadScratchRepairClient();
+      const derivedDilation = scratchRepair.sensitivity >= 60 ? 2 : 1;
+      const res = await client.runAutoScratchRepair(srcCanvas, {
+        sensitivity: scratchRepair.sensitivity,
+        dilationPx: derivedDilation,
+        maxDimension: 2560,
+        releaseAfterRun: false,
+        returnMask: false,
+        signal: controller.signal,
+        onProgress: (_stage, _pct, msg) => {
+          if (!controller.signal.aborted) setScratchRepairStatus(msg);
+        },
+      });
+      if (controller.signal.aborted) return;
+      if (res.status === 'unavailable') {
+        setScratchRepairStatus(res.message);
+        return;
+      }
+      if (res.maskedPixels === 0) {
+        res.canvas.width = 0;
+        res.canvas.height = 0;
+        setScratchRepairStatus('No scratches or cracks detected.');
+        return;
+      }
+      const dataUrl = res.canvas.toDataURL('image/png');
+      res.canvas.width = 0;
+      res.canvas.height = 0;
+      handleUpdateLayer(layerId, { src: dataUrl }, true);
+      srcCanvas.width = 0;
+      srcCanvas.height = 0;
+      scratchRepairSourceCanvasRef.current = null;
+      if (scratchRepairRepairedCanvasRef.current) {
+        scratchRepairRepairedCanvasRef.current.width = 0;
+        scratchRepairRepairedCanvasRef.current.height = 0;
+        scratchRepairRepairedCanvasRef.current = null;
+      }
+      scratchRepairMaskRef.current = null;
+      scratchRepairLayerIdRef.current = null;
+      setScratchRepairPreview(null);
+      setScratchRepairStatus(null);
+      setScratchRepair((cur) => ({ ...cur, enabled: false, showMask: false, coveragePct: 0, dirtyTiles: 0 }));
+      showToast('Scratch Repair applied.');
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return;
+      showToast(err instanceof Error ? err.message : 'Scratch Repair apply failed.');
+    } finally {
+      if (!controller.signal.aborted) {
+        setScratchRepairBusy(false);
+      }
+    }
+  }, [
+    handleUpdateLayer,
+    loadScratchRepairClient,
+    scratchRepair.sensitivity,
+    showToast,
+  ]);
+
+  // ---------------- 1-Click Sequential Auto-Restore Pipeline ----------------
+  const handleUpdateAutoRestore = useCallback((patch: Partial<AutoRestoreState>) => {
+    setAutoRestore((cur) => ({ ...cur, ...patch }));
+  }, []);
+
+  const handleCancelAutoRestore = useCallback(() => {
+    autoRestoreAbortRef.current?.abort();
+    autoRestoreAbortRef.current = null;
+    setAutoRestoreBusy(false);
+    setAutoRestoreStatus('Auto-Restore cancelled');
+  }, []);
+
+  const handleRunAutoRestore = useCallback(async () => {
+    if (!targetImageLayer || autoRestoreBusy) return;
+    autoRestoreAbortRef.current?.abort();
+    const controller = new AbortController();
+    autoRestoreAbortRef.current = controller;
+
+    // Clear competing previews before running sequential pipeline
+    setLensBlur((cur) => (cur.enabled ? { ...cur, enabled: false } : cur));
+    setLensBlurPreview(null);
+    setDepthRelight((cur) => (cur.enabled ? { ...cur, enabled: false } : cur));
+    setDepthRelightPreview(null);
+    setFaceRestore((cur) => (cur.enabled ? { ...cur, enabled: false } : cur));
+    setFaceRestorePreview(null);
+    setAiDenoise((cur) => (cur.enabled ? { ...cur, enabled: false } : cur));
+    setAiDenoisePreview(null);
+    setColorize((cur) => (cur.enabled ? { ...cur, enabled: false } : cur));
+    setColorizePreview(null);
+    setScratchRepair((cur) => (cur.enabled ? { ...cur, enabled: false, showMask: false } : cur));
+    setScratchRepairPreview(null);
+
+    setAutoRestoreBusy(true);
+    setAutoRestoreStatus('Starting Auto-Restore…');
+
+    let srcCanvas: HTMLCanvasElement | null = null;
+    try {
+      const [pipelineMod, img] = await Promise.all([
+        import('../features/photo/photoRestorePipeline'),
+        loadHtmlImage(targetImageLayer.src),
+      ]);
+      if (controller.signal.aborted) return;
+
+      srcCanvas = document.createElement('canvas');
+      srcCanvas.width = img.naturalWidth || img.width || targetImageLayer.naturalWidth || 1;
+      srcCanvas.height = img.naturalHeight || img.height || targetImageLayer.naturalHeight || 1;
+      const sctx = srcCanvas.getContext('2d');
+      if (!sctx) throw new Error('Canvas 2D context unavailable for Auto-Restore.');
+      sctx.drawImage(img, 0, 0, srcCanvas.width, srcCanvas.height);
+
+      const srcSig = `${targetImageLayer.src.length}:${targetImageLayer.src.slice(0, 32)}`;
+      const result = await pipelineMod.runPhotoRestorePipeline(srcCanvas, {
+        enableScratchRepair: autoRestore.enableScratchRepair,
+        enableFaceRestore: autoRestore.enableFaceRestore,
+        enableUpscale2x: autoRestore.enableUpscale2x,
+        enableColorize: autoRestore.enableColorize,
+        scratchSensitivity: scratchRepair.sensitivity,
+        faceStrength: faceRestore.strength,
+        faceEyeCrispness: faceRestore.eyeCrispness,
+        colorizeStrength: colorize.intensity,
+        photoKey: `${targetImageLayer.id}:${srcSig}`,
+        signal: controller.signal,
+        onProgress: ({ message }) => {
+          if (!controller.signal.aborted) setAutoRestoreStatus(message);
+        },
+      });
+      if (controller.signal.aborted) return;
+
+      if (result.modified && result.canvas) {
+        const dataUrl = result.canvas.toDataURL('image/png');
+        const outW = result.canvas.width;
+        const outH = result.canvas.height;
+        result.canvas.width = 0;
+        result.canvas.height = 0;
+        // Push the entire Auto-Restore run as a single Ctrl+Z undo entry
+        handleUpdateLayer(
+          targetImageLayer.id,
+          { src: dataUrl, naturalWidth: outW, naturalHeight: outH },
+          true,
+        );
+        setAutoRestoreStatus(result.statusMessage);
+        showToast(result.statusMessage);
+      } else {
+        // Keep user's canvas completely untouched when all stages were skipped / unavailable (404)
+        setAutoRestoreStatus(result.statusMessage);
+      }
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return;
+      console.error('Auto-Restore failed:', err);
+      setAutoRestoreStatus(err instanceof Error ? err.message : 'Auto-Restore failed.');
+    } finally {
+      if (srcCanvas) {
+        srcCanvas.width = 0;
+        srcCanvas.height = 0;
+      }
+      if (!controller.signal.aborted) {
+        setAutoRestoreBusy(false);
+      }
+    }
+  }, [
+    autoRestore,
+    autoRestoreBusy,
+    colorize.intensity,
+    faceRestore.eyeCrispness,
+    faceRestore.strength,
+    handleUpdateLayer,
+    scratchRepair.sensitivity,
+    showToast,
+    targetImageLayer,
+  ]);
 
   const handleRemoveBackground = useCallback(async () => {
     if (!targetImageLayer) return;
@@ -6329,6 +7105,9 @@ export default function PhotoPage() {
       onMoveRelightPin={(nx, ny) => handleUpdateDepthRelight({ lightX: nx, lightY: ny })}
       faceRestorePreview={faceRestorePreview}
       aiDenoisePreview={aiDenoisePreview}
+      colorizePreview={colorizePreview}
+      scratchRepairPreview={scratchRepairPreview}
+      originalSrcByLayer={originalSrcByLayer}
       brushSettings={brushSettings}
       cloneSourcePickMode={cloneSourcePickMode}
       onCloneSourcePicked={() => {
@@ -6514,6 +7293,28 @@ export default function PhotoPage() {
           onChangeUpscaleScale={setUpscaleScale}
           onRunUpscale={(scale) => void handleRunUpscale(scale)}
           onCancelUpscale={handleCancelUpscale}
+          colorize={colorize}
+          colorizeStatus={colorizeStatus}
+          colorizeBusy={colorizeBusy}
+          onToggleColorize={(enabled) => void handleToggleColorize(enabled)}
+          onUpdateColorize={handleUpdateColorize}
+          onApplyColorize={() => void handleApplyColorize()}
+          onResetColorize={handleResetColorize}
+          onCancelColorize={handleCancelColorize}
+          scratchRepair={scratchRepair}
+          scratchRepairStatus={scratchRepairStatus}
+          scratchRepairBusy={scratchRepairBusy}
+          onToggleScratchRepair={(enabled) => void handleToggleScratchRepair(enabled)}
+          onUpdateScratchRepair={handleUpdateScratchRepair}
+          onApplyScratchRepair={() => void handleApplyScratchRepair()}
+          onResetScratchRepair={handleResetScratchRepair}
+          onCancelScratchRepair={handleCancelScratchRepair}
+          autoRestore={autoRestore}
+          autoRestoreStatus={autoRestoreStatus}
+          autoRestoreBusy={autoRestoreBusy}
+          onUpdateAutoRestore={handleUpdateAutoRestore}
+          onRunAutoRestore={() => void handleRunAutoRestore()}
+          onCancelAutoRestore={handleCancelAutoRestore}
           brushSettings={brushSettings}
           cloneSourcePickMode={cloneSourcePickMode}
           bgRemovalStatus={bgRemovalStatus}
@@ -6725,6 +7526,28 @@ export default function PhotoPage() {
           onChangeUpscaleScale={setUpscaleScale}
           onRunUpscale={(scale) => void handleRunUpscale(scale)}
           onCancelUpscale={handleCancelUpscale}
+          colorize={colorize}
+          colorizeStatus={colorizeStatus}
+          colorizeBusy={colorizeBusy}
+          onToggleColorize={(enabled) => void handleToggleColorize(enabled)}
+          onUpdateColorize={handleUpdateColorize}
+          onApplyColorize={() => void handleApplyColorize()}
+          onResetColorize={handleResetColorize}
+          onCancelColorize={handleCancelColorize}
+          scratchRepair={scratchRepair}
+          scratchRepairStatus={scratchRepairStatus}
+          scratchRepairBusy={scratchRepairBusy}
+          onToggleScratchRepair={(enabled) => void handleToggleScratchRepair(enabled)}
+          onUpdateScratchRepair={handleUpdateScratchRepair}
+          onApplyScratchRepair={() => void handleApplyScratchRepair()}
+          onResetScratchRepair={handleResetScratchRepair}
+          onCancelScratchRepair={handleCancelScratchRepair}
+          autoRestore={autoRestore}
+          autoRestoreStatus={autoRestoreStatus}
+          autoRestoreBusy={autoRestoreBusy}
+          onUpdateAutoRestore={handleUpdateAutoRestore}
+          onRunAutoRestore={() => void handleRunAutoRestore()}
+          onCancelAutoRestore={handleCancelAutoRestore}
           brushSettings={brushSettings}
           onUpdateBrushSettings={(patch) =>
             setBrushSettings((prev) => ({ ...prev, ...patch }))

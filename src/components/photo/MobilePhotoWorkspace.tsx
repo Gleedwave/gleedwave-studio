@@ -86,6 +86,12 @@ import {
   type FaceRestoreState,
   DEFAULT_AI_DENOISE,
   type AiDenoiseState,
+  DEFAULT_COLORIZE,
+  type ColorizeState,
+  DEFAULT_SCRATCH_REPAIR,
+  type ScratchRepairState,
+  DEFAULT_AUTO_RESTORE,
+  type AutoRestoreState,
   type ObjectRemovalMode,
   type PhotoLayer,
   type PhotoLocalMask,
@@ -329,6 +335,28 @@ export interface MobilePhotoWorkspaceProps {
   onChangeUpscaleScale?: (scale: 2 | 4) => void;
   onRunUpscale?: (scale?: 2 | 4) => void;
   onCancelUpscale?: () => void;
+  colorize?: ColorizeState;
+  colorizeStatus?: string | null;
+  colorizeBusy?: boolean;
+  onToggleColorize?: (enabled: boolean) => void;
+  onUpdateColorize?: (patch: Partial<ColorizeState>) => void;
+  onApplyColorize?: () => void;
+  onResetColorize?: () => void;
+  onCancelColorize?: () => void;
+  scratchRepair?: ScratchRepairState;
+  scratchRepairStatus?: string | null;
+  scratchRepairBusy?: boolean;
+  onToggleScratchRepair?: (enabled: boolean) => void;
+  onUpdateScratchRepair?: (patch: Partial<ScratchRepairState>) => void;
+  onApplyScratchRepair?: () => void;
+  onResetScratchRepair?: () => void;
+  onCancelScratchRepair?: () => void;
+  autoRestore?: AutoRestoreState;
+  autoRestoreStatus?: string | null;
+  autoRestoreBusy?: boolean;
+  onUpdateAutoRestore?: (patch: Partial<AutoRestoreState>) => void;
+  onRunAutoRestore?: () => void;
+  onCancelAutoRestore?: () => void;
   onUpdateBrushSettings: (patch: Partial<RetouchBrushSettings>) => void;
   onRequestCloneSourcePick: () => void;
   onUpdateSkinSmooth: (patch: Partial<SkinSmoothConfig>, recordHistory?: boolean) => void;
@@ -478,6 +506,28 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
     onChangeUpscaleScale,
     onRunUpscale,
     onCancelUpscale,
+    colorize = DEFAULT_COLORIZE,
+    colorizeStatus = null,
+    colorizeBusy = false,
+    onToggleColorize,
+    onUpdateColorize,
+    onApplyColorize,
+    onResetColorize,
+    onCancelColorize,
+    scratchRepair = DEFAULT_SCRATCH_REPAIR,
+    scratchRepairStatus = null,
+    scratchRepairBusy = false,
+    onToggleScratchRepair,
+    onUpdateScratchRepair,
+    onApplyScratchRepair,
+    onResetScratchRepair,
+    onCancelScratchRepair,
+    autoRestore = DEFAULT_AUTO_RESTORE,
+    autoRestoreStatus = null,
+    autoRestoreBusy = false,
+    onUpdateAutoRestore,
+    onRunAutoRestore,
+    onCancelAutoRestore,
     onUpdateBrushSettings,
     onRequestCloneSourcePick,
     onUpdateSkinSmooth,
@@ -515,7 +565,15 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
   const [lightSub, setLightSub] = useState<string>('exposure');
   const [colorSub, setColorSub] = useState<string>('temperature');
   const [effectsMode, setEffectsMode] = useState<
-    'standard' | 'creative' | 'lens-blur' | 'relight' | 'face-restore' | 'denoise'
+    | 'standard'
+    | 'creative'
+    | 'lens-blur'
+    | 'relight'
+    | 'face-restore'
+    | 'denoise'
+    | 'colorize'
+    | 'scratch-repair'
+    | 'auto-restore'
   >('standard');
   const [lensBlurParam, setLensBlurParam] = useState<
     'blurStrength' | 'focusDistance' | 'focusRange'
@@ -674,6 +732,8 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
       lensBlur.enabled ||
         faceRestore.enabled ||
         aiDenoise.enabled ||
+        colorize.enabled ||
+        scratchRepair.enabled ||
         targetImageLayer?.mask?.enabled ||
         skyLayer ||
         autopilotReport,
@@ -701,6 +761,8 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
     lensBlur.enabled,
     faceRestore.enabled,
     aiDenoise.enabled,
+    colorize.enabled,
+    scratchRepair.enabled,
     autopilotReport,
   ]);
 
@@ -1652,6 +1714,239 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
                     </button>
                   </>
                 )
+              )}
+            </div>
+          </section>
+        );
+      }
+
+      if (effectsMode === 'colorize' && onToggleColorize) {
+        return (
+          <section
+            className="lr-m-context-strip"
+            data-testid="mobile-context-strip"
+            data-category="effects"
+            aria-label="Colorize"
+          >
+            <div className="lr-m-status-note" role="status" aria-live="polite" data-testid="mobile-colorize-status">
+              {colorizeStatus ?? ''}
+            </div>
+            <MobilePhotoSlider
+              id="photo-mobile-slider-colorize-strength"
+              label="Color Strength"
+              value={colorize.intensity}
+              min={0}
+              max={100}
+              defaultValue={DEFAULT_COLORIZE.intensity}
+              disabled={!targetImageLayer || colorizeBusy}
+              onChange={(v) => onUpdateColorize?.({ intensity: v })}
+            />
+            <div className="lr-m-chip-scroll">
+              <button
+                type="button"
+                className="lr-m-sub-chip"
+                onClick={() => setEffectsMode('standard')}
+              >
+                ← Back
+              </button>
+              {colorizeBusy && onCancelColorize ? (
+                <button type="button" className="lr-m-sub-chip" onClick={onCancelColorize}>
+                  <X size={12} />
+                  <span>Cancel</span>
+                </button>
+              ) : !colorize.enabled ? (
+                <button
+                  type="button"
+                  className="lr-m-sub-chip active"
+                  disabled={!targetImageLayer}
+                  onClick={() => onToggleColorize(true)}
+                >
+                  <span>Colorize</span>
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="lr-m-sub-chip"
+                    disabled={colorizeBusy}
+                    onClick={onResetColorize}
+                  >
+                    <RotateCcw size={12} />
+                    <span>Reset</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="lr-m-sub-chip active"
+                    disabled={colorizeBusy}
+                    onClick={onApplyColorize}
+                  >
+                    <Check size={12} />
+                    <span>Apply</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </section>
+        );
+      }
+
+      if (effectsMode === 'scratch-repair' && onToggleScratchRepair) {
+        return (
+          <section
+            className="lr-m-context-strip"
+            data-testid="mobile-context-strip"
+            data-category="effects"
+            aria-label="Auto Scratch Repair"
+          >
+            <div className="lr-m-status-note" role="status" aria-live="polite" data-testid="mobile-scratch-status">
+              {scratchRepairStatus ?? ''}
+            </div>
+            <MobilePhotoSlider
+              id="photo-mobile-slider-scratch-sensitivity"
+              label="Mask Sensitivity"
+              value={scratchRepair.sensitivity}
+              min={0}
+              max={100}
+              defaultValue={DEFAULT_SCRATCH_REPAIR.sensitivity}
+              disabled={!targetImageLayer || scratchRepairBusy}
+              onChange={(v) => onUpdateScratchRepair?.({ sensitivity: v })}
+            />
+            <div className="lr-m-chip-scroll">
+              <button
+                type="button"
+                className="lr-m-sub-chip"
+                onClick={() => setEffectsMode('standard')}
+              >
+                ← Back
+              </button>
+              <button
+                type="button"
+                className={`lr-m-sub-chip is-toggle ${scratchRepair.showMask ? 'active' : ''}`}
+                disabled={scratchRepairBusy || scratchRepair.coveragePct === 0}
+                onClick={() => onUpdateScratchRepair?.({ showMask: !scratchRepair.showMask })}
+              >
+                <span>Show Mask Preview</span>
+              </button>
+              {scratchRepairBusy && onCancelScratchRepair ? (
+                <button type="button" className="lr-m-sub-chip" onClick={onCancelScratchRepair}>
+                  <X size={12} />
+                  <span>Cancel</span>
+                </button>
+              ) : !scratchRepair.enabled ? (
+                <button
+                  type="button"
+                  className="lr-m-sub-chip active"
+                  disabled={!targetImageLayer}
+                  onClick={() => onToggleScratchRepair(true)}
+                >
+                  <span>Repair Scratches</span>
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="lr-m-sub-chip"
+                    disabled={scratchRepairBusy}
+                    onClick={onResetScratchRepair}
+                  >
+                    <RotateCcw size={12} />
+                    <span>Reset</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="lr-m-sub-chip active"
+                    disabled={scratchRepairBusy || scratchRepair.coveragePct === 0}
+                    onClick={onApplyScratchRepair}
+                  >
+                    <Check size={12} />
+                    <span>Apply</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </section>
+        );
+      }
+
+      if (effectsMode === 'auto-restore' && onRunAutoRestore) {
+        const hasStageSelected =
+          autoRestore.enableScratchRepair ||
+          autoRestore.enableFaceRestore ||
+          autoRestore.enableUpscale2x ||
+          autoRestore.enableColorize;
+        return (
+          <section
+            className="lr-m-context-strip"
+            data-testid="mobile-context-strip"
+            data-category="effects"
+            aria-label="Auto-Restore"
+          >
+            <div className="lr-m-status-note" role="status" aria-live="polite" data-testid="mobile-auto-restore-status">
+              {autoRestoreStatus ?? ''}
+            </div>
+            <div className="lr-m-chip-scroll">
+              <button
+                type="button"
+                className="lr-m-sub-chip"
+                onClick={() => setEffectsMode('standard')}
+              >
+                ← Back
+              </button>
+              <button
+                type="button"
+                className={`lr-m-sub-chip is-toggle ${autoRestore.enableScratchRepair ? 'active' : ''}`}
+                disabled={autoRestoreBusy}
+                onClick={() =>
+                  onUpdateAutoRestore?.({ enableScratchRepair: !autoRestore.enableScratchRepair })
+                }
+              >
+                <span>Fix Scratches</span>
+              </button>
+              <button
+                type="button"
+                className={`lr-m-sub-chip is-toggle ${autoRestore.enableFaceRestore ? 'active' : ''}`}
+                disabled={autoRestoreBusy}
+                onClick={() =>
+                  onUpdateAutoRestore?.({ enableFaceRestore: !autoRestore.enableFaceRestore })
+                }
+              >
+                <span>Restore Faces (GFPGAN)</span>
+              </button>
+              <button
+                type="button"
+                className={`lr-m-sub-chip is-toggle ${autoRestore.enableUpscale2x ? 'active' : ''}`}
+                disabled={autoRestoreBusy}
+                onClick={() =>
+                  onUpdateAutoRestore?.({ enableUpscale2x: !autoRestore.enableUpscale2x })
+                }
+              >
+                <span>Upscale 2× (SPAN)</span>
+              </button>
+              <button
+                type="button"
+                className={`lr-m-sub-chip is-toggle ${autoRestore.enableColorize ? 'active' : ''}`}
+                disabled={autoRestoreBusy}
+                onClick={() =>
+                  onUpdateAutoRestore?.({ enableColorize: !autoRestore.enableColorize })
+                }
+              >
+                <span>Colorize (DDColor)</span>
+              </button>
+              {autoRestoreBusy && onCancelAutoRestore ? (
+                <button type="button" className="lr-m-sub-chip" onClick={onCancelAutoRestore}>
+                  <X size={12} />
+                  <span>Cancel</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="lr-m-sub-chip active"
+                  disabled={!targetImageLayer || !hasStageSelected || autoRestoreBusy}
+                  onClick={onRunAutoRestore}
+                >
+                  <Sparkles size={12} />
+                  <span>Auto-Restore</span>
+                </button>
               )}
             </div>
           </section>
@@ -2774,6 +3069,48 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
                     <span>Face Recovery</span>
                   </button>
                 )}
+                {onToggleColorize && (
+                  <button
+                    type="button"
+                    className={`lr-m-chip ${colorize.enabled ? 'active' : ''}`}
+                    disabled={!targetImageLayer}
+                    onClick={() => {
+                      setEffectsMode('colorize');
+                      onChangeActiveCategory('effects');
+                    }}
+                    data-testid="mobile-ai-colorize-btn"
+                  >
+                    <span>Colorize</span>
+                  </button>
+                )}
+                {onToggleScratchRepair && (
+                  <button
+                    type="button"
+                    className={`lr-m-chip ${scratchRepair.enabled ? 'active' : ''}`}
+                    disabled={!targetImageLayer}
+                    onClick={() => {
+                      setEffectsMode('scratch-repair');
+                      onChangeActiveCategory('effects');
+                    }}
+                    data-testid="mobile-ai-scratch-btn"
+                  >
+                    <span>Repair Scratches</span>
+                  </button>
+                )}
+                {onRunAutoRestore && (
+                  <button
+                    type="button"
+                    className={`lr-m-chip ${autoRestoreBusy ? 'active' : ''}`}
+                    disabled={!targetImageLayer}
+                    onClick={() => {
+                      setEffectsMode('auto-restore');
+                      onChangeActiveCategory('effects');
+                    }}
+                    data-testid="mobile-ai-auto-restore-btn"
+                  >
+                    <span>{autoRestoreBusy ? 'Restoring…' : 'Auto-Restore'}</span>
+                  </button>
+                )}
                 {onRunAutopilot && (
                   <button
                     type="button"
@@ -2786,6 +3123,16 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
                   </button>
                 )}
               </div>
+              {autoRestoreStatus && (
+                <div
+                  className="lr-m-status-note"
+                  role="status"
+                  aria-live="polite"
+                  data-testid="mobile-auto-restore-status"
+                >
+                  {autoRestoreStatus}
+                </div>
+              )}
             </div>
 
             <div className="lr-m-ai-group">

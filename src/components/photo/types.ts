@@ -133,6 +133,57 @@ export const DEFAULT_AI_DENOISE: AiDenoiseState = {
   colorNoise: 60,
 };
 
+export interface ColorizeState {
+  enabled: boolean;
+  /** Blend intensity 0..100 (default 100 = full DDColor-tiny chroma) */
+  intensity: number;
+  /** CIELAB chroma vibrance 0..100 (50 = 1.0x neutral) */
+  vibrance: number;
+}
+
+export const DEFAULT_COLORIZE: ColorizeState = {
+  enabled: false,
+  intensity: 100,
+  vibrance: 50,
+};
+
+export interface ScratchRepairState {
+  enabled: boolean;
+  /** Detection sensitivity 0..100 (default 50) */
+  sensitivity: number;
+  /** Morphological mask dilation in pixels (0..4, default 2) */
+  dilationPx: number;
+  /** Toggle Rubylith overlay of detected scratches/cracks */
+  showMask: boolean;
+  /** Detected scratch mask coverage % */
+  coveragePct: number;
+  /** Number of dirty tiles repaired vs total */
+  dirtyTiles: number;
+}
+
+export const DEFAULT_SCRATCH_REPAIR: ScratchRepairState = {
+  enabled: false,
+  sensitivity: 50,
+  dilationPx: 2,
+  showMask: false,
+  coveragePct: 0,
+  dirtyTiles: 0,
+};
+
+export interface AutoRestoreState {
+  enableScratchRepair: boolean;
+  enableFaceRestore: boolean;
+  enableColorize: boolean;
+  enableUpscale2x: boolean;
+}
+
+export const DEFAULT_AUTO_RESTORE: AutoRestoreState = {
+  enableScratchRepair: true,
+  enableFaceRestore: true,
+  enableUpscale2x: true,
+  enableColorize: true,
+};
+
 export interface RetouchBrushSettings {
   size: number; // 2..200 px
   hardness: number; // 0..100 %

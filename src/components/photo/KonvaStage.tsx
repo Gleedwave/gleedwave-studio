@@ -144,6 +144,9 @@ interface KonvaStageProps {
   onMoveRelightPin?: (normalizedX: number, normalizedY: number) => void;
   faceRestorePreview?: { layerId: string; canvas: HTMLCanvasElement; tick: number } | null;
   aiDenoisePreview?: { layerId: string; canvas: HTMLCanvasElement; tick: number } | null;
+  colorizePreview?: { layerId: string; canvas: HTMLCanvasElement; tick: number } | null;
+  scratchRepairPreview?: { layerId: string; canvas: HTMLCanvasElement; tick: number } | null;
+  originalSrcByLayer?: Record<string, string>;
   brushSettings: RetouchBrushSettings;
   cloneSourcePickMode: boolean;
   onCloneSourcePicked: () => void;
@@ -250,6 +253,7 @@ interface LayerNodeProps {
   isSelectTool: boolean;
   allowTransform?: boolean;
   liveRetouchCanvas: HTMLCanvasElement | null;
+  originalSrc?: string;
   straightenDeg: number;
   registerNode: (id: string, node: Konva.Group | null) => void;
   onSelect: (id: string) => void;
@@ -266,14 +270,17 @@ function ImageLayerContent({
   globalAdjustments,
   bypassAdjustments,
   liveRetouchCanvas,
+  originalSrc,
 }: {
   layer: ImageLayer;
   globalAdjustments: ColorAdjustments;
   bypassAdjustments: boolean;
   liveRetouchCanvas: HTMLCanvasElement | null;
+  originalSrc?: string;
 }) {
+  const effectiveSrc = bypassAdjustments && originalSrc ? originalSrc : layer.src;
   const surface = useProcessedLayerImage(
-    layer.src,
+    effectiveSrc,
     globalAdjustments,
     layer.adjustments,
     layer.mask,
@@ -288,7 +295,7 @@ function ImageLayerContent({
   const [fallbackImg, setFallbackImg] = useState<HTMLImageElement | null>(null);
   useEffect(() => {
     let active = true;
-    loadHtmlImage(layer.src)
+    loadHtmlImage(effectiveSrc)
       .then((img) => {
         if (active) setFallbackImg(img);
       })
@@ -298,7 +305,7 @@ function ImageLayerContent({
     return () => {
       active = false;
     };
-  }, [layer.src]);
+  }, [effectiveSrc]);
 
   const validSurface = useMemo(() => {
     if (!surface) return null;
@@ -307,7 +314,8 @@ function ImageLayerContent({
     return sw > 0 && sh > 0 ? surface : null;
   }, [surface]);
 
-  const imageSource = liveRetouchCanvas ?? validSurface ?? fallbackImg ?? undefined;
+  const imageSource =
+    (bypassAdjustments ? null : liveRetouchCanvas) ?? validSurface ?? fallbackImg ?? undefined;
   const clipFunc = useMemo(
     () => buildFrameMaskClipFunc(layer.frameMask, layer.width, layer.height),
     [layer.frameMask, layer.width, layer.height],
@@ -606,6 +614,7 @@ function PhotoLayerNode({
   isSelectTool,
   allowTransform = true,
   liveRetouchCanvas,
+  originalSrc,
   straightenDeg,
   registerNode,
   onSelect,
@@ -680,6 +689,7 @@ function PhotoLayerNode({
           globalAdjustments={globalAdjustments}
           bypassAdjustments={bypassAdjustments}
           liveRetouchCanvas={liveRetouchCanvas}
+          originalSrc={originalSrc}
         />
       )}
 
@@ -727,6 +737,9 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
     onMoveRelightPin,
     faceRestorePreview = null,
     aiDenoisePreview = null,
+    colorizePreview = null,
+    scratchRepairPreview = null,
+    originalSrcByLayer,
     brushSettings,
     cloneSourcePickMode,
     onCloneSourcePicked,
@@ -2231,16 +2244,21 @@ export const KonvaStage = forwardRef<KonvaStageHandle, KonvaStageProps>(function
                 liveRetouchCanvas={
                   liveRetouchState?.layerId === layer.id
                     ? liveRetouchState.canvas
-                    : faceRestorePreview?.layerId === layer.id
-                      ? faceRestorePreview.canvas
-                      : aiDenoisePreview?.layerId === layer.id
-                        ? aiDenoisePreview.canvas
-                        : depthRelightPreview?.layerId === layer.id
-                          ? depthRelightPreview.canvas
-                          : lensBlurPreview?.layerId === layer.id
-                            ? lensBlurPreview.canvas
-                            : null
+                    : scratchRepairPreview?.layerId === layer.id
+                      ? scratchRepairPreview.canvas
+                      : colorizePreview?.layerId === layer.id
+                        ? colorizePreview.canvas
+                        : faceRestorePreview?.layerId === layer.id
+                          ? faceRestorePreview.canvas
+                          : aiDenoisePreview?.layerId === layer.id
+                            ? aiDenoisePreview.canvas
+                            : depthRelightPreview?.layerId === layer.id
+                              ? depthRelightPreview.canvas
+                              : lensBlurPreview?.layerId === layer.id
+                                ? lensBlurPreview.canvas
+                                : null
                 }
+                originalSrc={originalSrcByLayer?.[layer.id]}
                 straightenDeg={
                   targetImageLayer?.id === layer.id ? straightenPreviewDeg : 0
                 }

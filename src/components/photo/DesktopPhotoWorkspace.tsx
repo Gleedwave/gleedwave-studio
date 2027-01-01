@@ -45,6 +45,7 @@ import {
   MousePointerClick,
   PanelRightClose,
   PanelRightOpen,
+  Palette,
   Pipette,
   Plus,
   Redo2,
@@ -104,17 +105,22 @@ import {
   createDefaultHslMixer,
   DEFAULT_ADJUSTMENTS,
   DEFAULT_AI_DENOISE,
+  DEFAULT_AUTO_RESTORE,
+  DEFAULT_COLORIZE,
   DEFAULT_COPY_SETTINGS_MASK,
   DEFAULT_DEPTH_RELIGHT,
   DEFAULT_FACE_RESTORE,
   DEFAULT_POINT_COLOR,
+  DEFAULT_SCRATCH_REPAIR,
   DEFAULT_SKIN_SMOOTH,
   HSL_CHANNELS,
   RELIGHT_COLOR_PRESETS,
   WHITE_BALANCE_PRESETS,
   type AiDenoiseState,
+  type AutoRestoreState,
   type BackgroundGradientConfig,
   type ColorAdjustments,
+  type ColorizeState,
   type CopySettingsMask,
   type CropAspectPreset,
   type CropRect,
@@ -137,6 +143,7 @@ import {
   type PhotoMeta,
   type RetouchBrushSettings,
   type RetouchTool,
+  type ScratchRepairState,
   type SkinSmoothConfig,
   type SkyLayerConfig,
   type ToneCurveData,
@@ -366,6 +373,28 @@ export interface DesktopPhotoWorkspaceProps {
   onChangeUpscaleScale?: (scale: 2 | 4) => void;
   onRunUpscale?: (scale?: 2 | 4) => void;
   onCancelUpscale?: () => void;
+  colorize?: ColorizeState;
+  colorizeStatus?: string | null;
+  colorizeBusy?: boolean;
+  onToggleColorize?: (enabled: boolean) => void;
+  onUpdateColorize?: (patch: Partial<ColorizeState>) => void;
+  onApplyColorize?: () => void;
+  onResetColorize?: () => void;
+  onCancelColorize?: () => void;
+  scratchRepair?: ScratchRepairState;
+  scratchRepairStatus?: string | null;
+  scratchRepairBusy?: boolean;
+  onToggleScratchRepair?: (enabled: boolean) => void;
+  onUpdateScratchRepair?: (patch: Partial<ScratchRepairState>) => void;
+  onApplyScratchRepair?: () => void;
+  onResetScratchRepair?: () => void;
+  onCancelScratchRepair?: () => void;
+  autoRestore?: AutoRestoreState;
+  autoRestoreStatus?: string | null;
+  autoRestoreBusy?: boolean;
+  onUpdateAutoRestore?: (patch: Partial<AutoRestoreState>) => void;
+  onRunAutoRestore?: () => void;
+  onCancelAutoRestore?: () => void;
   brushSettings: RetouchBrushSettings;
   onUpdateBrushSettings: (patch: Partial<RetouchBrushSettings>) => void;
   cropRect: CropRect | null;
@@ -693,6 +722,28 @@ export function DesktopPhotoWorkspace({
   onChangeUpscaleScale,
   onRunUpscale,
   onCancelUpscale,
+  colorize = DEFAULT_COLORIZE,
+  colorizeStatus = null,
+  colorizeBusy = false,
+  onToggleColorize,
+  onUpdateColorize,
+  onApplyColorize,
+  onResetColorize,
+  onCancelColorize,
+  scratchRepair = DEFAULT_SCRATCH_REPAIR,
+  scratchRepairStatus = null,
+  scratchRepairBusy = false,
+  onToggleScratchRepair,
+  onUpdateScratchRepair,
+  onApplyScratchRepair,
+  onResetScratchRepair,
+  onCancelScratchRepair,
+  autoRestore = DEFAULT_AUTO_RESTORE,
+  autoRestoreStatus = null,
+  autoRestoreBusy = false,
+  onUpdateAutoRestore,
+  onRunAutoRestore,
+  onCancelAutoRestore,
   brushSettings,
   onUpdateBrushSettings,
   cropRect,
@@ -822,6 +873,9 @@ export function DesktopPhotoWorkspace({
 
   // Topaz right sidebar inline switch-row expansion states
   const [upscaleRowOpen, setUpscaleRowOpen] = useState(false);
+  const [colorizeRowOpen, setColorizeRowOpen] = useState(false);
+  const [scratchRowOpen, setScratchRowOpen] = useState(false);
+  const [autoRestoreRowOpen, setAutoRestoreRowOpen] = useState(false);
   const [bgRemoveRowOpen, setBgRemoveRowOpen] = useState(false);
   const [skyReplaceRowOpen, setSkyReplaceRowOpen] = useState(false);
   const [skyCategory, setSkyCategory] = useState<'all' | SkyCategory>('all');
@@ -2750,6 +2804,396 @@ export function DesktopPhotoWorkspace({
                             data-testid="face-restore-status"
                           >
                             {faceRestoreStatus ?? ''}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* Row 4e: B&W -> Color (DDColor-tiny fp16 with CIELAB full-res L compositing) */}
+                {onToggleColorize && (() => {
+                  const isOpen = colorizeRowOpen || colorize.enabled || Boolean(colorizeStatus);
+                  return (
+                    <div
+                      className={`dp-topaz-row ${isOpen ? 'expanded' : ''}`}
+                      data-testid="topaz-row-colorize"
+                    >
+                      <div className="dp-topaz-row-head">
+                        <button
+                          type="button"
+                          className="dp-topaz-row-label"
+                          disabled={!targetImageLayer}
+                          onClick={() => setColorizeRowOpen((v) => !v)}
+                        >
+                          <Palette size={13} className="dp-topaz-icon dp-icon-ai" />
+                          <span>Colorize (B&amp;W → Color)</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={isOpen}
+                          disabled={!targetImageLayer}
+                          className={`dp-topaz-switch ${isOpen ? 'on' : ''}`}
+                          onClick={() => {
+                            if (colorize.enabled) {
+                              setColorizeRowOpen(false);
+                              onToggleColorize(false);
+                            } else {
+                              setColorizeRowOpen((v) => !v);
+                            }
+                          }}
+                          aria-label="Toggle Colorize"
+                          data-testid="topaz-colorize-toggle"
+                        />
+                      </div>
+                      {isOpen && (
+                        <div className="dp-topaz-row-body" data-testid="desktop-colorize-card">
+                          <div className="dp-slider-row">
+                            <div className="dp-slider-head">
+                              <span className="dp-slider-label">Color Strength</span>
+                              <span className="dp-slider-val mono">
+                                {Math.round(colorize.intensity)}%
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={100}
+                              value={colorize.intensity}
+                              disabled={colorizeBusy}
+                              onDoubleClick={() =>
+                                onUpdateColorize?.({ intensity: DEFAULT_COLORIZE.intensity })
+                              }
+                              onChange={(e) =>
+                                onUpdateColorize?.({ intensity: Number(e.target.value) })
+                              }
+                              className="dp-range"
+                              data-testid="colorize-strength-slider"
+                              style={{ '--dp-pct': `${colorize.intensity}%` } as React.CSSProperties}
+                            />
+                          </div>
+                          <div className="dp-pill-group full">
+                            {colorizeBusy && onCancelColorize ? (
+                              <button
+                                type="button"
+                                className="dp-pill-btn"
+                                onClick={onCancelColorize}
+                                data-testid="colorize-cancel-btn"
+                              >
+                                <X size={12} /> Cancel
+                              </button>
+                            ) : !colorize.enabled ? (
+                              <button
+                                type="button"
+                                className="dp-pill-btn active"
+                                disabled={!targetImageLayer}
+                                onClick={() => onToggleColorize(true)}
+                                data-testid="colorize-run-btn"
+                              >
+                                <Palette size={12} /> Colorize
+                              </button>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  className="dp-pill-btn"
+                                  disabled={colorizeBusy}
+                                  onClick={onResetColorize}
+                                >
+                                  <RotateCcw size={12} /> Reset
+                                </button>
+                                <button
+                                  type="button"
+                                  className="dp-pill-btn active"
+                                  disabled={colorizeBusy}
+                                  onClick={onApplyColorize}
+                                  data-testid="colorize-apply-btn"
+                                >
+                                  <Check size={12} /> Apply
+                                </button>
+                              </>
+                            )}
+                          </div>
+                          <div
+                            className="dp-ai-status-slot"
+                            role="status"
+                            aria-live="polite"
+                            data-testid="colorize-status"
+                          >
+                            {colorizeStatus ?? ''}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* Row 4f: Auto Scratch Repair (Scratch Detector + Tiled MI-GAN) */}
+                {onToggleScratchRepair && (() => {
+                  const isOpen = scratchRowOpen || scratchRepair.enabled || Boolean(scratchRepairStatus);
+                  return (
+                    <div
+                      className={`dp-topaz-row ${isOpen ? 'expanded' : ''}`}
+                      data-testid="topaz-row-scratch-repair"
+                    >
+                      <div className="dp-topaz-row-head">
+                        <button
+                          type="button"
+                          className="dp-topaz-row-label"
+                          disabled={!targetImageLayer}
+                          onClick={() => setScratchRowOpen((v) => !v)}
+                        >
+                          <Wand2 size={13} className="dp-topaz-icon dp-icon-ai" />
+                          <span>Auto Scratch Repair</span>
+                          {scratchRepair.enabled && scratchRepair.coveragePct > 0 && (
+                            <span
+                              className="dp-face-count-badge mono"
+                              data-testid="scratch-repair-coverage"
+                            >
+                              {scratchRepair.coveragePct}%
+                            </span>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={isOpen}
+                          disabled={!targetImageLayer}
+                          className={`dp-topaz-switch ${isOpen ? 'on' : ''}`}
+                          onClick={() => {
+                            if (scratchRepair.enabled) {
+                              setScratchRowOpen(false);
+                              onToggleScratchRepair(false);
+                            } else {
+                              setScratchRowOpen((v) => !v);
+                            }
+                          }}
+                          aria-label="Toggle Auto Scratch Repair"
+                          data-testid="topaz-scratch-repair-toggle"
+                        />
+                      </div>
+                      {isOpen && (
+                        <div className="dp-topaz-row-body" data-testid="desktop-scratch-repair-card">
+                          <div className="dp-slider-row">
+                            <div className="dp-slider-head">
+                              <span className="dp-slider-label">Mask Sensitivity</span>
+                              <span className="dp-slider-val mono">
+                                {Math.round(scratchRepair.sensitivity)}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={100}
+                              value={scratchRepair.sensitivity}
+                              disabled={scratchRepairBusy}
+                              onDoubleClick={() =>
+                                onUpdateScratchRepair?.({
+                                  sensitivity: DEFAULT_SCRATCH_REPAIR.sensitivity,
+                                })
+                              }
+                              onChange={(e) =>
+                                onUpdateScratchRepair?.({ sensitivity: Number(e.target.value) })
+                              }
+                              className="dp-range"
+                              data-testid="scratch-sensitivity-slider"
+                              style={
+                                { '--dp-pct': `${scratchRepair.sensitivity}%` } as React.CSSProperties
+                              }
+                            />
+                          </div>
+                          <label className="dp-restore-check" data-testid="scratch-show-mask-label">
+                            <input
+                              type="checkbox"
+                              checked={scratchRepair.showMask}
+                              disabled={scratchRepairBusy || scratchRepair.coveragePct === 0}
+                              onChange={(e) =>
+                                onUpdateScratchRepair?.({ showMask: e.target.checked })
+                              }
+                              data-testid="scratch-show-mask-btn"
+                            />
+                            <span>Show Mask Preview</span>
+                          </label>
+                          <div className="dp-pill-group full">
+                            {scratchRepairBusy && onCancelScratchRepair ? (
+                              <button
+                                type="button"
+                                className="dp-pill-btn"
+                                onClick={onCancelScratchRepair}
+                                data-testid="scratch-cancel-btn"
+                              >
+                                <X size={12} /> Cancel
+                              </button>
+                            ) : !scratchRepair.enabled ? (
+                              <button
+                                type="button"
+                                className="dp-pill-btn active"
+                                disabled={!targetImageLayer}
+                                onClick={() => onToggleScratchRepair(true)}
+                                data-testid="scratch-run-btn"
+                              >
+                                <Wand2 size={12} /> Repair Scratches
+                              </button>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  className="dp-pill-btn"
+                                  disabled={scratchRepairBusy}
+                                  onClick={onResetScratchRepair}
+                                >
+                                  <RotateCcw size={12} /> Reset
+                                </button>
+                                <button
+                                  type="button"
+                                  className="dp-pill-btn active"
+                                  disabled={scratchRepairBusy || scratchRepair.coveragePct === 0}
+                                  onClick={onApplyScratchRepair}
+                                  data-testid="scratch-apply-btn"
+                                >
+                                  <Check size={12} /> Apply
+                                </button>
+                              </>
+                            )}
+                          </div>
+                          <div
+                            className="dp-ai-status-slot"
+                            role="status"
+                            aria-live="polite"
+                            data-testid="scratch-repair-status"
+                          >
+                            {scratchRepairStatus ?? ''}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* Row 4g: Auto-Restore (One-Click Sequential: Scratches -> GFPGAN -> SPAN 2x -> DDColor) */}
+                {onRunAutoRestore && (() => {
+                  const isOpen = autoRestoreRowOpen || autoRestoreBusy || Boolean(autoRestoreStatus);
+                  const hasStageSelected =
+                    autoRestore.enableScratchRepair ||
+                    autoRestore.enableFaceRestore ||
+                    autoRestore.enableUpscale2x ||
+                    autoRestore.enableColorize;
+                  return (
+                    <div
+                      className={`dp-topaz-row ${isOpen ? 'expanded' : ''}`}
+                      data-testid="topaz-row-auto-restore"
+                    >
+                      <div className="dp-topaz-row-head">
+                        <button
+                          type="button"
+                          className="dp-topaz-row-label"
+                          disabled={!targetImageLayer}
+                          onClick={() => setAutoRestoreRowOpen((v) => !v)}
+                        >
+                          <Sparkles size={13} className="dp-topaz-icon dp-icon-ai" />
+                          <span>Auto-Restore</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={isOpen}
+                          disabled={!targetImageLayer}
+                          className={`dp-topaz-switch ${isOpen ? 'on' : ''}`}
+                          onClick={() => setAutoRestoreRowOpen((v) => !v)}
+                          aria-label="Toggle Auto-Restore"
+                          data-testid="topaz-auto-restore-toggle"
+                        />
+                      </div>
+                      {isOpen && (
+                        <div className="dp-topaz-row-body" data-testid="desktop-auto-restore-card">
+                          <div className="dp-restore-checklist">
+                            <label className="dp-restore-check">
+                              <input
+                                type="checkbox"
+                                checked={autoRestore.enableScratchRepair}
+                                disabled={autoRestoreBusy}
+                                onChange={(e) =>
+                                  onUpdateAutoRestore?.({
+                                    enableScratchRepair: e.target.checked,
+                                  })
+                                }
+                                data-testid="auto-restore-stage-scratch"
+                              />
+                              <span>Fix Scratches</span>
+                            </label>
+                            <label className="dp-restore-check">
+                              <input
+                                type="checkbox"
+                                checked={autoRestore.enableFaceRestore}
+                                disabled={autoRestoreBusy}
+                                onChange={(e) =>
+                                  onUpdateAutoRestore?.({
+                                    enableFaceRestore: e.target.checked,
+                                  })
+                                }
+                                data-testid="auto-restore-stage-face"
+                              />
+                              <span>Restore Faces (GFPGAN)</span>
+                            </label>
+                            <label className="dp-restore-check">
+                              <input
+                                type="checkbox"
+                                checked={autoRestore.enableUpscale2x}
+                                disabled={autoRestoreBusy}
+                                onChange={(e) =>
+                                  onUpdateAutoRestore?.({
+                                    enableUpscale2x: e.target.checked,
+                                  })
+                                }
+                                data-testid="auto-restore-stage-upscale"
+                              />
+                              <span>Upscale 2× (SPAN)</span>
+                            </label>
+                            <label className="dp-restore-check">
+                              <input
+                                type="checkbox"
+                                checked={autoRestore.enableColorize}
+                                disabled={autoRestoreBusy}
+                                onChange={(e) =>
+                                  onUpdateAutoRestore?.({
+                                    enableColorize: e.target.checked,
+                                  })
+                                }
+                                data-testid="auto-restore-stage-colorize"
+                              />
+                              <span>Colorize (DDColor)</span>
+                            </label>
+                          </div>
+                          <div className="dp-pill-group full">
+                            {autoRestoreBusy && onCancelAutoRestore ? (
+                              <button
+                                type="button"
+                                className="dp-pill-btn"
+                                onClick={onCancelAutoRestore}
+                                data-testid="auto-restore-cancel-btn"
+                              >
+                                <X size={12} /> Cancel
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="dp-pill-btn active"
+                                disabled={!targetImageLayer || !hasStageSelected || autoRestoreBusy}
+                                onClick={onRunAutoRestore}
+                                data-testid="auto-restore-run-btn"
+                              >
+                                <Sparkles size={12} /> Auto-Restore
+                              </button>
+                            )}
+                          </div>
+                          <div
+                            className="dp-ai-status-slot"
+                            role="status"
+                            aria-live="polite"
+                            data-testid="auto-restore-status"
+                          >
+                            {autoRestoreStatus ?? ''}
                           </div>
                         </div>
                       )}
@@ -6085,6 +6529,9 @@ export function DesktopPhotoWorkspace({
                       depthRelightStatus ||
                       faceRestoreStatus ||
                       aiDenoiseStatus ||
+                      colorizeStatus ||
+                      scratchRepairStatus ||
+                      autoRestoreStatus ||
                       expandStatus ||
                       bgRemovalStatus ||
                       skyReplaceStatus ||
