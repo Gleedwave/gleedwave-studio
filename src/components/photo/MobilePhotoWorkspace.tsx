@@ -1728,7 +1728,7 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
             data-category="effects"
             aria-label="Colorize"
           >
-            <div className="lr-m-status-note" role="status" aria-live="polite" data-testid="mobile-colorize-status">
+            <div className="lr-m-status-note lr-m-status-wrap" role="status" aria-live="polite" data-testid="mobile-colorize-status">
               {colorizeStatus ?? ''}
             </div>
             <MobilePhotoSlider
@@ -1798,7 +1798,7 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
             data-category="effects"
             aria-label="Auto Scratch Repair"
           >
-            <div className="lr-m-status-note" role="status" aria-live="polite" data-testid="mobile-scratch-status">
+            <div className="lr-m-status-note lr-m-status-wrap" role="status" aria-live="polite" data-testid="mobile-scratch-status">
               {scratchRepairStatus ?? ''}
             </div>
             <MobilePhotoSlider
@@ -1881,7 +1881,7 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
             data-category="effects"
             aria-label="Auto-Restore"
           >
-            <div className="lr-m-status-note" role="status" aria-live="polite" data-testid="mobile-auto-restore-status">
+            <div className="lr-m-status-note lr-m-status-wrap" role="status" aria-live="polite" data-testid="mobile-auto-restore-status">
               {autoRestoreStatus ?? ''}
             </div>
             <div className="lr-m-chip-scroll">
@@ -3125,7 +3125,7 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
               </div>
               {autoRestoreStatus && (
                 <div
-                  className="lr-m-status-note"
+                  className="lr-m-status-note lr-m-status-wrap"
                   role="status"
                   aria-live="polite"
                   data-testid="mobile-auto-restore-status"

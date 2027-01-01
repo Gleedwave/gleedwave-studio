@@ -1696,15 +1696,22 @@
 }
 
 .dp-ai-status-slot {
-  min-height: 18px;
-  display: flex;
-  align-items: center;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
   font-size: 11px;
-  line-height: 1.3;
+  line-height: 1.4;
   color: #93c5fd;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+.dp-ai-status-slot:empty {
+  min-height: 0;
 }
 
 .dp-autopilot-card {
@@ -2545,7 +2552,22 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
   border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.dp-ai-status-wrap {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  overflow: visible;
+  text-overflow: clip;
+  line-height: 1.4;
 }
 
 .dp-topaz-desc {

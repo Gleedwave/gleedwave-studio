@@ -2916,7 +2916,7 @@ export function DesktopPhotoWorkspace({
                             )}
                           </div>
                           <div
-                            className="dp-ai-status-slot"
+                            className="dp-ai-status-slot dp-ai-status-wrap"
                             role="status"
                             aria-live="polite"
                             data-testid="colorize-status"
@@ -3058,7 +3058,7 @@ export function DesktopPhotoWorkspace({
                             )}
                           </div>
                           <div
-                            className="dp-ai-status-slot"
+                            className="dp-ai-status-slot dp-ai-status-wrap"
                             role="status"
                             aria-live="polite"
                             data-testid="scratch-repair-status"
@@ -3188,7 +3188,7 @@ export function DesktopPhotoWorkspace({
                             )}
                           </div>
                           <div
-                            className="dp-ai-status-slot"
+                            className="dp-ai-status-slot dp-ai-status-wrap"
                             role="status"
                             aria-live="polite"
                             data-testid="auto-restore-status"

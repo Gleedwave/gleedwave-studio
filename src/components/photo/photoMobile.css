@@ -1033,3 +1033,29 @@
   color: var(--lrm-muted, #94a3b8);
 }
 
+.lr-m-status-note,
+.lr-m-status-wrap {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 14px;
+  box-sizing: border-box;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #93c5fd;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+.lr-m-context-strip .lr-m-status-note {
+  padding: 0;
+}
+
+.lr-m-status-note:empty {
+  display: none;
+}
+
