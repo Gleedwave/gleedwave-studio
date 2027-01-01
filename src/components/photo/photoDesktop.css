@@ -5020,6 +5020,38 @@
   }
 }
 
+/* ---- 5. Dedicated AI & Enhance Left Drawer Groupings ---- */
+.dp-left-flyout.dp-left-drawer {
+  background: var(--obs-topbar-bg, #12151c) !important;
+  border-right: 1px solid var(--obs-border, #1f2430) !important;
+}
+
+.dp-left-flyout.dp-left-drawer .dp-inspector-scroll {
+  padding: 10px 10px 16px;
+}
+
+.dp-ai-drawer-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.dp-ai-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dp-ai-group-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--obs-ink-muted, #94a3b8);
+  padding: 0 2px;
+}
+
+
 
 
 

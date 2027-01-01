@@ -100,6 +100,7 @@ import { ToneCurveEditor } from './ToneCurveEditor';
 import { MobilePhotoSlider } from './MobilePhotoSlider';
 
 export type MobilePhotoCategory =
+  | 'ai'
   | 'presets'
   | 'crop'
   | 'light'
@@ -669,7 +670,16 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
         targetImageLayer?.mask?.maskDataUrl ||
         skyLayer,
     );
+    const hasAi = Boolean(
+      lensBlur.enabled ||
+        faceRestore.enabled ||
+        aiDenoise.enabled ||
+        targetImageLayer?.mask?.enabled ||
+        skyLayer ||
+        autopilotReport,
+    );
     return {
+      ai: hasAi,
       presets: hasPresets,
       crop: hasCrop,
       light: hasLight,
@@ -680,7 +690,19 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
       retouch: hasRetouch,
       mask: hasMask,
     };
-  }, [adj, targetImageLayer, skinSmooth.enabled, cropRect, straightenDeg, localMasks.length, skyLayer]);
+  }, [
+    adj,
+    targetImageLayer,
+    skinSmooth.enabled,
+    cropRect,
+    straightenDeg,
+    localMasks.length,
+    skyLayer,
+    lensBlur.enabled,
+    faceRestore.enabled,
+    aiDenoise.enabled,
+    autopilotReport,
+  ]);
 
   const hasAnyEdits =
     !isNeutralAdjustments(adj) ||
@@ -2698,6 +2720,155 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
       );
     }
 
+    if (activeCategory === 'ai') {
+      return (
+        <section
+          className="lr-m-context-strip lr-m-ai-strip"
+          data-testid="mobile-ai-enhance-strip"
+          data-category="ai"
+          aria-label="AI and Enhance Tools"
+        >
+          <div className="lr-m-ai-groups">
+            <div className="lr-m-ai-group">
+              <span className="lr-m-ai-group-label">Enhance &amp; Restore</span>
+              <div className="lr-m-chip-row">
+                {onRunUpscale && (
+                  <button
+                    type="button"
+                    className={`lr-m-chip ${upscaleBusy ? 'active' : ''}`}
+                    disabled={!targetImageLayer || upscaleBusy}
+                    onClick={() => onRunUpscale(upscaleScale)}
+                    data-testid="mobile-ai-upscale-btn"
+                  >
+                    <Sparkles size={13} />
+                    <span>{upscaleBusy ? 'Upscaling…' : `Upscale ${upscaleScale}×`}</span>
+                  </button>
+                )}
+                {onToggleAiDenoise && (
+                  <button
+                    type="button"
+                    className={`lr-m-chip ${aiDenoise.enabled ? 'active' : ''}`}
+                    disabled={!targetImageLayer}
+                    onClick={() => {
+                      setEffectsMode('denoise');
+                      onChangeActiveCategory('effects');
+                      if (!aiDenoise.enabled) onToggleAiDenoise(true);
+                    }}
+                    data-testid="mobile-ai-denoise-btn"
+                  >
+                    <span>AI Denoise</span>
+                  </button>
+                )}
+                {onToggleFaceRestore && (
+                  <button
+                    type="button"
+                    className={`lr-m-chip ${faceRestore.enabled ? 'active' : ''}`}
+                    disabled={!targetImageLayer}
+                    onClick={() => {
+                      setEffectsMode('face-restore');
+                      onChangeActiveCategory('effects');
+                      if (!faceRestore.enabled) onToggleFaceRestore(true);
+                    }}
+                    data-testid="mobile-ai-face-btn"
+                  >
+                    <span>Face Recovery</span>
+                  </button>
+                )}
+                {onRunAutopilot && (
+                  <button
+                    type="button"
+                    className={`lr-m-chip ${autopilotReport ? 'active' : ''}`}
+                    disabled={!targetImageLayer || autopilotBusy}
+                    onClick={onRunAutopilot}
+                    data-testid="mobile-ai-autopilot-btn"
+                  >
+                    <span>{autopilotBusy ? 'Scanning…' : 'Autopilot'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="lr-m-ai-group">
+              <span className="lr-m-ai-group-label">Scene &amp; Background</span>
+              <div className="lr-m-chip-row">
+                <button
+                  type="button"
+                  className={`lr-m-chip ${targetImageLayer?.mask?.enabled ? 'active' : ''}`}
+                  disabled={!targetImageLayer}
+                  onClick={() => {
+                    onRemoveBackground();
+                  }}
+                  data-testid="mobile-ai-bg-remove-btn"
+                >
+                  <span>BG Remove</span>
+                </button>
+                <button
+                  type="button"
+                  className={`lr-m-chip ${skyLayer ? 'active' : ''}`}
+                  disabled={!targetImageLayer}
+                  onClick={() => {
+                    onChangeActiveCategory('mask');
+                    if (!skyLayer) onReplaceSky();
+                  }}
+                  data-testid="mobile-ai-sky-btn"
+                >
+                  <span>Sky Replace</span>
+                </button>
+                {onToggleLensBlur && (
+                  <button
+                    type="button"
+                    className={`lr-m-chip ${lensBlur.enabled ? 'active' : ''}`}
+                    disabled={!targetImageLayer}
+                    onClick={() => {
+                      setEffectsMode('lens-blur');
+                      onChangeActiveCategory('effects');
+                      if (!lensBlur.enabled) onToggleLensBlur(true);
+                    }}
+                    data-testid="mobile-ai-lens-blur-btn"
+                  >
+                    <span>Lens Blur</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="lr-m-ai-group">
+              <span className="lr-m-ai-group-label">Retouch / Generative</span>
+              <div className="lr-m-chip-row">
+                <button
+                  type="button"
+                  className={`lr-m-chip ${activeTool === 'spot-heal' ? 'active' : ''}`}
+                  disabled={!targetImageLayer}
+                  onClick={() => {
+                    setRetouchSub('heal');
+                    onSelectTool('spot-heal');
+                    onChangeActiveCategory('retouch');
+                  }}
+                  data-testid="mobile-ai-object-remove-btn"
+                >
+                  <span>Object Remove</span>
+                </button>
+                {onToggleExpand && (
+                  <button
+                    type="button"
+                    className={`lr-m-chip ${expandActive ? 'active' : ''}`}
+                    disabled={!targetImageLayer}
+                    onClick={() => {
+                      onToggleExpand(true);
+                      onChangeActiveCategory('crop');
+                    }}
+                    data-testid="mobile-ai-extend-btn"
+                  >
+                    <span>BG Extend</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </section>
+      );
+    }
+
     return null;
   };
 
@@ -2708,6 +2879,7 @@ export function MobilePhotoWorkspace(props: MobilePhotoWorkspaceProps) {
     hasEdit?: boolean;
   }[] = [
     { id: 'auto', label: 'Auto', Icon: Sparkles, hasEdit: false },
+    { id: 'ai', label: 'AI', Icon: Sparkles, hasEdit: editedDots.ai },
     { id: 'presets', label: 'Presets', Icon: SlidersHorizontal, hasEdit: editedDots.presets },
     { id: 'crop', label: 'Crop', Icon: Crop, hasEdit: editedDots.crop },
     { id: 'light', label: 'Light', Icon: Sun, hasEdit: editedDots.light },

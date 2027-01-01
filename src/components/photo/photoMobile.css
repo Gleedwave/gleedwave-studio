@@ -1003,3 +1003,33 @@
     pointer-events: none;
   }
 }
+
+/* Dedicated Mobile AI & Enhance grouped strip */
+.lr-m-ai-strip {
+  max-height: 210px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 8px 0 6px;
+}
+
+.lr-m-ai-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lr-m-ai-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.lr-m-ai-group-label {
+  padding: 0 14px;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--lrm-muted, #94a3b8);
+}
+
