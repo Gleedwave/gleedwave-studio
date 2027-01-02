@@ -440,19 +440,23 @@ export function renderVideoScope(
     return;
   }
 
-  // Vectorscope (Cb/Cr chroma wheel)
+  // Vectorscope (DaVinci Resolve-style Cb/Cr chroma graticule)
+  ctx.fillStyle = '#050507';
+  ctx.fillRect(0, 0, w, h);
+
   const cx = w / 2;
   const cy = h / 2;
-  const radius = Math.min(w, h) * 0.42;
+  const radius = Math.min(w, h) * 0.44;
 
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+  // Outer circle & radial degree tick marks
+  ctx.strokeStyle = 'rgba(212, 168, 92, 0.36)';
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.arc(cx, cy, radius, 0, Math.PI * 2);
   ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(cx, cy, radius * 0.5, 0, Math.PI * 2);
-  ctx.stroke();
+
+  // Crosshair axes
+  ctx.strokeStyle = 'rgba(212, 168, 92, 0.24)';
   ctx.beginPath();
   ctx.moveTo(cx - radius, cy);
   ctx.lineTo(cx + radius, cy);
@@ -460,24 +464,66 @@ export function renderVideoScope(
   ctx.lineTo(cx, cy + radius);
   ctx.stroke();
 
-  const targets: [string, number, number, string][] = [
-    ['R', -0.25, -0.78, '#f87171'],
-    ['Mg', 0.55, -0.64, '#e879f9'],
-    ['B', 0.8, 0.16, '#60a5fa'],
-    ['Cy', 0.25, 0.78, '#22d3ee'],
-    ['G', -0.55, 0.64, '#4ade80'],
-    ['Yl', -0.8, -0.16, '#facc15'],
-  ];
-  ctx.font = '700 8px ui-monospace, monospace';
-  for (const [label, tx, ty, col] of targets) {
-    const px = cx + tx * radius * 0.9;
-    const py = cy + ty * radius * 0.9;
-    ctx.strokeStyle = col;
-    ctx.strokeRect(px - 3, py - 3, 6, 6);
-    ctx.fillStyle = col;
-    ctx.fillText(label, px + 5, py + 3);
+  // Subtle radial ticks around perimeter (every 10 deg)
+  ctx.strokeStyle = 'rgba(212, 168, 92, 0.32)';
+  for (let deg = 0; deg < 360; deg += 10) {
+    const rad = (deg * Math.PI) / 180;
+    const inner = deg % 30 === 0 ? radius - 6 : radius - 3;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(rad) * inner, cy + Math.sin(rad) * inner);
+    ctx.lineTo(cx + Math.cos(rad) * radius, cy + Math.sin(rad) * radius);
+    ctx.stroke();
   }
 
+  // Skin-tone I-line indicator
+  ctx.strokeStyle = 'rgba(212, 168, 92, 0.16)';
+  const skinAngle = (-123 * Math.PI) / 180;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(cx + Math.cos(skinAngle) * radius, cy + Math.sin(skinAngle) * radius);
+  ctx.stroke();
+
+  // Resolve-style corner-bracket R / M / B / C / G / Y target boxes
+  const targets: [string, number, number][] = [
+    ['R', -0.22, -0.74],
+    ['M', 0.56, -0.62],
+    ['B', 0.78, 0.18],
+    ['C', 0.22, 0.74],
+    ['G', -0.56, 0.62],
+    ['Y', -0.78, -0.18],
+  ];
+  const box = Math.max(5, Math.round(radius * 0.095));
+  const arm = Math.max(2.5, Math.round(box * 0.45));
+  ctx.font = '600 9px ui-monospace, monospace';
+  ctx.strokeStyle = 'rgba(212, 168, 92, 0.52)';
+  ctx.fillStyle = 'rgba(212, 168, 92, 0.72)';
+  for (const [label, tx, ty] of targets) {
+    const px = cx + tx * radius * 0.86;
+    const py = cy + ty * radius * 0.86;
+    // 4 corner brackets
+    ctx.beginPath();
+    // top-left
+    ctx.moveTo(px - box, py - box + arm);
+    ctx.lineTo(px - box, py - box);
+    ctx.lineTo(px - box + arm, py - box);
+    // top-right
+    ctx.moveTo(px + box - arm, py - box);
+    ctx.lineTo(px + box, py - box);
+    ctx.lineTo(px + box, py - box + arm);
+    // bottom-right
+    ctx.moveTo(px + box, py + box - arm);
+    ctx.lineTo(px + box, py + box);
+    ctx.lineTo(px + box - arm, py + box);
+    // bottom-left
+    ctx.moveTo(px - box + arm, py + box);
+    ctx.lineTo(px - box, py + box);
+    ctx.lineTo(px - box, py + box - arm);
+    ctx.stroke();
+    ctx.fillText(label, px + box + 2, py + box + 1);
+  }
+
+  // Live Cb/Cr chroma trace
+  ctx.globalCompositeOperation = 'lighter';
   for (let x = 0; x < sampleW; x += 2) {
     for (let y = 0; y < sampleH; y += 2) {
       const idx = (y * sampleW + x) * 4;
@@ -489,12 +535,13 @@ export function renderVideoScope(
       );
       const cb = -0.168736 * r - 0.331264 * g + 0.5 * b;
       const cr = 0.5 * r - 0.418688 * g - 0.081312 * b;
-      const px = cx + cb * 2.1 * radius;
-      const py = cy - cr * 2.1 * radius;
-      ctx.fillStyle = `rgba(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)}, 0.45)`;
+      const px = cx + cb * 2.0 * radius;
+      const py = cy - cr * 2.0 * radius;
+      ctx.fillStyle = `rgba(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)}, 0.42)`;
       ctx.fillRect(px, py, 1.8, 1.8);
     }
   }
+  ctx.globalCompositeOperation = 'source-over';
 }
 
 export function buildChromaKeyCssFilter(

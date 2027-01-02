@@ -27,7 +27,6 @@ import {
   FolderOpen,
   Gauge,
   Home,
-  Image as ImageIcon,
   Layers,
   Link2,
   List,
@@ -38,6 +37,7 @@ import {
   MousePointer2,
   MoveHorizontal,
   Music,
+  Palette,
   Pause,
   Play,
   Plus,
@@ -69,7 +69,6 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { GleedwaveEmblem } from '../components/GleedwaveBrand';
-import { renderVideoScope } from './colorUtils';
 import { ClipContextMenu, type ClipContextMenuTarget } from './ClipContextMenu';
 import { ClipWaveformCanvas } from './ClipWaveformCanvas';
 import {
@@ -84,6 +83,7 @@ import {
 import { CutMixerPanel } from './CutMixerPanel';
 import { EffectsLibraryPanel, type EffectsTreeCategory } from './EffectsLibraryPanel';
 import { ResolveAudioInspector } from './ResolveAudioInspector';
+import { ResolveColorInspector } from './ResolveColorInspector';
 import { ResolveTitleInspector } from './ResolveTitleInspector';
 import { SPEED_RAMP_PRESETS } from './keyframeEngine';
 import {
@@ -100,7 +100,7 @@ import {
 import { STOCK_4K_CLIPS, type Stock4kClip } from './stock4kCatalog';
 import {
   DEFAULT_COLOR_GRADE,
-  DEFAULT_COLOR_WHEEL,
+  DEFAULT_HSL_QUALIFIER,
   DEFAULT_TRANSFORM,
   OVERLAY_ELEMENT_PRESETS,
   TRACK_HEIGHT_PRESETS,
@@ -111,14 +111,12 @@ import {
   type AudioClip,
   type ClipColorGrade,
   type ClipTransform,
-  type ColorWheelValue,
   type DeliverSettings,
   type ExtraTrack,
   type ExtraTrackKind,
   type LaneId,
   type MediaAsset,
   type OverlayClip,
-  type ScopeMode,
   type SpeedRampPresetId,
   type TextClip,
   type TimelineMarker,
@@ -138,8 +136,7 @@ import './cutDesktop.css';
 
 type DesktopModeTab = 'media' | 'color' | 'timeline';
 type DesktopLeftTab = 'media' | 'lut' | 'effect' | 'index' | 'sound';
-type DesktopInspectorTab = 'video' | 'audio' | 'effects' | 'transition' | 'image' | 'file' | 'color' | 'masks' | 'export';
-type DesktopScopeView = 'all' | 'parade' | 'waveform' | 'vectorscope';
+type DesktopInspectorTab = 'video' | 'audio' | 'effects' | 'transition' | 'color' | 'file' | 'masks' | 'export';
 
 const DEDICATED_SLIDER_FX_IDS = new Set<VideoEffectId>([
   'vignette',
@@ -254,117 +251,6 @@ const MASK_SHAPES: { id: VideoMaskShape; label: string }[] = [
   { id: 'split-left', label: 'Half Left' },
 ];
 
-interface DesktopColorWheelProps {
-  id: string;
-  label: string;
-  value: ColorWheelValue;
-  onStartEdit?: () => void;
-  onChange: (next: ColorWheelValue) => void;
-}
-
-function DesktopColorWheel({
-  id,
-  label,
-  value,
-  onStartEdit,
-  onChange,
-}: DesktopColorWheelProps) {
-  const discRef = useRef<HTMLDivElement | null>(null);
-  const draggingRef = useRef(false);
-
-  const puckX = Math.max(-0.88, Math.min(0.88, (value.b - value.r) * 0.72));
-  const puckY = Math.max(-0.88, Math.min(0.88, (value.g - (value.r + value.b) * 0.5) * 0.85));
-
-  const updateFromPointer = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const el = discRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
-    const radius = rect.width / 2;
-    let nx = (e.clientX - cx) / radius;
-    let ny = (e.clientY - cy) / radius;
-    const mag = Math.hypot(nx, ny);
-    if (mag > 1) {
-      nx /= mag;
-      ny /= mag;
-    }
-    const r = Number(Math.max(-1, Math.min(1, -nx * 0.85 - ny * 0.45)).toFixed(2));
-    const g = Number(Math.max(-1, Math.min(1, ny * 0.95)).toFixed(2));
-    const b = Number(Math.max(-1, Math.min(1, nx * 0.85 - ny * 0.45)).toFixed(2));
-    onChange({ ...value, r, g, b });
-  };
-
-  const formattedY = value.y >= 0 ? `+${value.y.toFixed(2)}` : value.y.toFixed(2);
-
-  return (
-    <div className="cut-desk-wheel-col">
-      <div className="cut-desk-wheel-top">
-        <span>{label}</span>
-        <button
-          id={`${id}-reset`}
-          type="button"
-          className="cut-desk-wheel-reset"
-          title={`Reset ${label}`}
-          aria-label={`Reset ${label}`}
-          onClick={() => {
-            onStartEdit?.();
-            onChange({ ...DEFAULT_COLOR_WHEEL });
-          }}
-        >
-          <RotateCcw size={10} />
-        </button>
-      </div>
-      <div
-        ref={discRef}
-        id={id}
-        className="cut-desk-wheel-disc"
-        role="slider"
-        aria-label={`${label} color wheel`}
-        aria-valuenow={Math.round(value.y * 100)}
-        tabIndex={0}
-        onDoubleClick={() => {
-          onStartEdit?.();
-          onChange({ ...DEFAULT_COLOR_WHEEL });
-        }}
-        onPointerDown={(e) => {
-          onStartEdit?.();
-          draggingRef.current = true;
-          e.currentTarget.setPointerCapture(e.pointerId);
-          updateFromPointer(e);
-        }}
-        onPointerMove={(e) => {
-          if (draggingRef.current) updateFromPointer(e);
-        }}
-        onPointerUp={() => {
-          draggingRef.current = false;
-        }}
-      >
-        <div className="cut-desk-wheel-cross-h" />
-        <div className="cut-desk-wheel-cross-v" />
-        <div
-          className="cut-desk-wheel-puck"
-          style={{ left: `${50 + puckX * 42}%`, top: `${50 + puckY * 42}%` }}
-        />
-      </div>
-      <input
-        id={`${id}-y`}
-        type="range"
-        min={-1}
-        max={1}
-        step={0.01}
-        value={value.y}
-        aria-label={`${label} luminance`}
-        className="cut-desk-wheel-luma"
-        onPointerDown={() => onStartEdit?.()}
-        onChange={(e) => onChange({ ...value, y: Number(e.target.value) })}
-      />
-      <span className="cut-desk-wheel-val cut-desk-mono">
-        {label}: {formattedY}
-      </span>
-    </div>
-  );
-}
 
 export interface DesktopCutWorkspaceProps {
   projectName: string;
@@ -609,7 +495,7 @@ export function DesktopCutWorkspace({
   linkToggleState = 'disabled',
   masterGainDb = 0,
   masterMuted = false,
-  activeV1Clip,
+  activeV1Clip: _activeV1Clip,
   activeV1Asset,
   gradingTargetV1,
   selectedKeys,
@@ -739,7 +625,6 @@ export function DesktopCutWorkspace({
   const [subEmptyAudioWarning, setSubEmptyAudioWarning] = useState<string | null>(null);
 
   const [inspectorTab, setInspectorTab] = useState<DesktopInspectorTab>('video');
-  const [scopeView, setScopeView] = useState<DesktopScopeView>('all');
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [rightCollapsed, setRightCollapsed] = useState(false);
   const [timelineCollapsed, setTimelineCollapsed] = useState(false);
@@ -826,10 +711,6 @@ export function DesktopCutWorkspace({
   }, []);
 
   const cubeInputRef = useRef<HTMLInputElement | null>(null);
-  const paradeCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const waveformCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const vectorCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const singleScopeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const timelineScrollRef = useRef<HTMLDivElement | null>(null);
   const headersScrollRef = useRef<HTMLDivElement | null>(null);
   const workspaceRootRef = useRef<HTMLDivElement | null>(null);
@@ -1134,50 +1015,6 @@ export function DesktopCutWorkspace({
     [gradingTargetV1],
   );
 
-  // Live Multi-Scope rendering directly from active video/image frame + grade
-  useEffect(() => {
-    if (rightCollapsed || isFullScreen) return;
-    let rafId = 0;
-
-    const drawScopes = () => {
-      const src =
-        activeV1Clip?.kind === 'image' ? imageRef.current : videoRef.current;
-      if (scopeView === 'all') {
-        if (paradeCanvasRef.current) {
-          renderVideoScope(paradeCanvasRef.current, src, 'parade', activeGrade);
-        }
-        if (waveformCanvasRef.current) {
-          renderVideoScope(waveformCanvasRef.current, src, 'waveform', activeGrade);
-        }
-        if (vectorCanvasRef.current) {
-          renderVideoScope(vectorCanvasRef.current, src, 'vectorscope', activeGrade);
-        }
-      } else if (singleScopeCanvasRef.current) {
-        renderVideoScope(singleScopeCanvasRef.current, src, scopeView as ScopeMode, activeGrade);
-      }
-      if (shuttleRate !== 0) {
-        rafId = requestAnimationFrame(drawScopes);
-      }
-    };
-
-    drawScopes();
-    const settle = window.setTimeout(drawScopes, 140);
-    return () => {
-      cancelAnimationFrame(rafId);
-      window.clearTimeout(settle);
-    };
-  }, [
-    scopeView,
-    activeGrade,
-    activeV1Clip,
-    playhead,
-    shuttleRate,
-    scopeRedrawTick,
-    rightCollapsed,
-    isFullScreen,
-    videoRef,
-    imageRef,
-  ]);
 
   // Ensure a target clip exists when applying color/effect changes
   const ensureColorTarget = useCallback((): VideoClip | null => {
@@ -2397,7 +2234,7 @@ export function DesktopCutWorkspace({
                         onPatchV1Color(target.id, grade, false);
                       }
                       setRightCollapsed(false);
-                      setInspectorTab('image');
+                      setInspectorTab('color');
                     }}
                     onApplySpeedPreset={(speed) => {
                       const target = ensureColorTarget();
@@ -2814,7 +2651,6 @@ export function DesktopCutWorkspace({
                       : 'No Clip Selected';
                 const isAudioOnly = Boolean(selectedAudio && !selectedTitleClip);
                 const isTitleSel = Boolean(selectedTitleClip);
-                const hasVideo = Boolean(gradingTargetV1 && !isAudioOnly);
 
                 const primaryTabs: Array<{
                   id: DesktopInspectorTab;
@@ -2826,13 +2662,12 @@ export function DesktopCutWorkspace({
                   { id: 'audio', label: 'Audio', icon: Music, disabled: isTitleSel },
                   { id: 'effects', label: 'Effects', icon: Sparkles, disabled: false },
                   { id: 'transition', label: 'Transition', icon: Wand2, disabled: isAudioOnly },
-                  { id: 'image', label: 'Image', icon: ImageIcon, disabled: !hasVideo },
+                  { id: 'color', label: 'Color', icon: Palette, disabled: isAudioOnly },
                   { id: 'file', label: 'File', icon: FileText, disabled: false },
                 ];
 
                 const isTabActive = (id: DesktopInspectorTab) =>
-                  inspectorTab === id ||
-                  (id === 'image' && (inspectorTab === 'color' || inspectorTab === 'masks'));
+                  inspectorTab === id || (id === 'color' && inspectorTab === 'masks');
 
                 return (
                   <>
@@ -2888,56 +2723,6 @@ export function DesktopCutWorkspace({
 
               {/* Tab Body (overflow-x: hidden, overflow-y: auto) */}
               <div className="cut-desk-insp-scroll r21-insp-scroll">
-                {/* Video Scopes shown when in Image / Color tab */}
-                {(inspectorTab === 'image' || inspectorTab === 'color') && (
-                  <div className="cut-desk-scopes-box" style={{ marginBottom: 6 }}>
-                    <div className="cut-desk-scopes-head">
-                      <span className="cut-desk-section-title">Video Scopes</span>
-                      <div className="cut-desk-scope-pills" role="group" aria-label="Scope Mode">
-                        {(
-                          [
-                            ['parade', 'Parade'],
-                            ['waveform', 'Wave'],
-                            ['vectorscope', 'Vec'],
-                            ['all', 'All'],
-                          ] as const
-                        ).map(([id, label]) => (
-                          <button
-                            key={id}
-                            id={`cut-desk-scope-${id}`}
-                            type="button"
-                            className={`cut-desk-scope-pill ${scopeView === id ? 'active' : ''}`}
-                            onClick={() => setScopeView(id)}
-                          >
-                            {label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    {scopeView === 'all' ? (
-                      <div className="cut-desk-scopes-grid all">
-                        <div className="cut-desk-scope-canvas-wrap">
-                          <canvas ref={paradeCanvasRef} width={96} height={76} className="cut-desk-scope-canvas" />
-                          <span className="cut-desk-scope-tag">RGB</span>
-                        </div>
-                        <div className="cut-desk-scope-canvas-wrap">
-                          <canvas ref={waveformCanvasRef} width={96} height={76} className="cut-desk-scope-canvas" />
-                          <span className="cut-desk-scope-tag">LUMA</span>
-                        </div>
-                        <div className="cut-desk-scope-canvas-wrap">
-                          <canvas ref={vectorCanvasRef} width={96} height={76} className="cut-desk-scope-canvas" />
-                          <span className="cut-desk-scope-tag">VEC</span>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="cut-desk-scopes-grid single">
-                        <div className="cut-desk-scope-canvas-wrap">
-                          <canvas ref={singleScopeCanvasRef} width={260} height={80} className="cut-desk-scope-canvas" />
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
 
                 {/* TAB 1: VIDEO (Title Inspector if a Title clip is selected, else Video Transform/Composite/Speed) */}
                 {inspectorTab === 'video' && selectedTitleClip && onPatchT1 && (
@@ -3571,346 +3356,31 @@ export function DesktopCutWorkspace({
                 );
               })()}
 
-              {/* TAB 2: COLOR / IMAGE (Primary Wheels, Balance, Tonal Range & FX) */}
-              {(inspectorTab === 'color' || inspectorTab === 'image') && (
+              {/* TAB 2: COLOR (DaVinci Resolve Primaries, Qualifier - HSL, Scopes & FX) */}
+              {inspectorTab === 'color' && (
                 <>
-                  {/* 3-Way Color Wheels (Lift / Gamma / Gain) */}
-                  <div className="cut-desk-card" data-testid="inspector-card-color-wheels">
-                    <div className="cut-desk-card-head">
-                      <span className="cut-desk-card-title">3-Way Color Wheels</span>
-                      <button
-                        id="cut-desk-reset-wheels-btn"
-                        type="button"
-                        className="cut-desk-mini-btn"
-                        disabled={!gradingTargetV1}
-                        onClick={() => {
-                          const target = ensureColorTarget();
-                          if (target) onResetGrade(target.id);
-                          setInputLutId('none');
-                        }}
-                      >
-                        <RotateCcw size={10} /> Reset All
-                      </button>
-                    </div>
-
-                    <div className="cut-desk-wheels-grid">
-                      <DesktopColorWheel
-                        id="cut-desk-wheel-lift"
-                        label="Lift"
-                        value={activeGrade.lift}
-                        onStartEdit={() => onRecordHistory?.()}
-                        onChange={(next) => {
-                          const target = ensureColorTarget();
-                          if (target) onPatchV1Color(target.id, { lift: next }, false);
-                        }}
-                      />
-                      <DesktopColorWheel
-                        id="cut-desk-wheel-gamma"
-                        label="Gamma"
-                        value={activeGrade.gamma}
-                        onStartEdit={() => onRecordHistory?.()}
-                        onChange={(next) => {
-                          const target = ensureColorTarget();
-                          if (target) onPatchV1Color(target.id, { gamma: next }, false);
-                        }}
-                      />
-                      <DesktopColorWheel
-                        id="cut-desk-wheel-gain"
-                        label="Gain"
-                        value={activeGrade.gain}
-                        onStartEdit={() => onRecordHistory?.()}
-                        onChange={(next) => {
-                          const target = ensureColorTarget();
-                          if (target) onPatchV1Color(target.id, { gain: next }, false);
-                        }}
-                      />
-                    </div>
-                  </div>
-
-                  {/* Primary Balance: Exposure, Contrast, Saturation, Temperature, Tint */}
-                  <div className="cut-desk-card" data-testid="inspector-card-primary-balance">
-                    <div className="cut-desk-card-head">
-                      <span className="cut-desk-card-title">
-                        <Sliders size={12} /> Primary Balance
-                      </span>
-                      <button
-                        type="button"
-                        className="cut-desk-mini-btn"
-                        disabled={!gradingTargetV1}
-                        onClick={() => {
-                          const target = ensureColorTarget();
-                          if (!target) return;
-                          onRecordHistory?.();
-                          onPatchV1Color(
-                            target.id,
-                            {
-                              exposure: 0,
-                              contrast: 100,
-                              saturation: 100,
-                              temperature: 0,
-                              tint: 0,
-                            },
-                            false,
-                          );
-                        }}
-                      >
-                        <RotateCcw size={10} /> Reset
-                      </button>
-                    </div>
-
-                    <div className="cut-desk-slider-row">
-                      <div className="cut-desk-slider-top">
-                        <span>Exposure</span>
-                        <span className="cut-desk-mono">{activeGrade.exposure.toFixed(2)} EV</span>
-                      </div>
-                      <input
-                        id="cut-desk-color-exposure"
-                        type="range"
-                        min={-2}
-                        max={2}
-                        step={0.05}
-                        disabled={!gradingTargetV1}
-                        value={activeGrade.exposure}
-                        className="cut-desk-range"
-                        onPointerDown={() => onRecordHistory?.()}
-                        onChange={(e) => {
-                          const target = ensureColorTarget();
-                          if (target)
-                            onPatchV1Color(target.id, { exposure: Number(e.target.value) }, false);
-                        }}
-                      />
-                    </div>
-
-                    <div className="cut-desk-grid-2">
-                      <div className="cut-desk-slider-row">
-                        <div className="cut-desk-slider-top">
-                          <span>Contrast</span>
-                          <span className="cut-desk-mono">{activeGrade.contrast}%</span>
-                        </div>
-                        <input
-                          id="cut-desk-color-contrast"
-                          type="range"
-                          min={50}
-                          max={160}
-                          step={1}
-                          disabled={!gradingTargetV1}
-                          value={activeGrade.contrast}
-                          className="cut-desk-range"
-                          onPointerDown={() => onRecordHistory?.()}
-                          onChange={(e) => {
-                            const target = ensureColorTarget();
-                            if (target)
-                              onPatchV1Color(target.id, { contrast: Number(e.target.value) }, false);
-                          }}
-                        />
-                      </div>
-
-                      <div className="cut-desk-slider-row">
-                        <div className="cut-desk-slider-top">
-                          <span>Saturation</span>
-                          <span className="cut-desk-mono">{activeGrade.saturation}%</span>
-                        </div>
-                        <input
-                          id="cut-desk-color-saturation"
-                          type="range"
-                          min={0}
-                          max={200}
-                          step={1}
-                          disabled={!gradingTargetV1}
-                          value={activeGrade.saturation}
-                          className="cut-desk-range"
-                          onPointerDown={() => onRecordHistory?.()}
-                          onChange={(e) => {
-                            const target = ensureColorTarget();
-                            if (target)
-                              onPatchV1Color(
-                                target.id,
-                                { saturation: Number(e.target.value) },
-                                false,
-                              );
-                          }}
-                        />
-                      </div>
-
-                      <div className="cut-desk-slider-row">
-                        <div className="cut-desk-slider-top">
-                          <span>Temperature</span>
-                          <span className="cut-desk-mono">
-                            {activeGrade.temperature > 0
-                              ? `+${activeGrade.temperature}`
-                              : activeGrade.temperature}
-                          </span>
-                        </div>
-                        <input
-                          id="cut-desk-color-temperature"
-                          type="range"
-                          min={-100}
-                          max={100}
-                          step={1}
-                          disabled={!gradingTargetV1}
-                          value={activeGrade.temperature}
-                          className="cut-desk-range"
-                          onPointerDown={() => onRecordHistory?.()}
-                          onChange={(e) => {
-                            const target = ensureColorTarget();
-                            if (target)
-                              onPatchV1Color(
-                                target.id,
-                                { temperature: Number(e.target.value) },
-                                false,
-                              );
-                          }}
-                        />
-                      </div>
-
-                      <div className="cut-desk-slider-row">
-                        <div className="cut-desk-slider-top">
-                          <span>Tint</span>
-                          <span className="cut-desk-mono">
-                            {activeGrade.tint > 0 ? `+${activeGrade.tint}` : activeGrade.tint}
-                          </span>
-                        </div>
-                        <input
-                          id="cut-desk-color-tint"
-                          type="range"
-                          min={-100}
-                          max={100}
-                          step={1}
-                          disabled={!gradingTargetV1}
-                          value={activeGrade.tint}
-                          className="cut-desk-range"
-                          onPointerDown={() => onRecordHistory?.()}
-                          onChange={(e) => {
-                            const target = ensureColorTarget();
-                            if (target)
-                              onPatchV1Color(target.id, { tint: Number(e.target.value) }, false);
-                          }}
-                        />
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Tonal Range: Highlights, Shadows, Whites, Blacks */}
-                  <div className="cut-desk-card" data-testid="inspector-card-tonal-range">
-                    <div className="cut-desk-card-head">
-                      <span className="cut-desk-card-title">Tonal Range</span>
-                      <button
-                        type="button"
-                        className="cut-desk-mini-btn"
-                        disabled={!gradingTargetV1}
-                        onClick={() => {
-                          const target = ensureColorTarget();
-                          if (!target) return;
-                          onRecordHistory?.();
-                          onPatchV1Color(
-                            target.id,
-                            { highlights: 0, shadows: 0, whites: 0, blacks: 0 },
-                            false,
-                          );
-                        }}
-                      >
-                        <RotateCcw size={10} /> Reset
-                      </button>
-                    </div>
-
-                    <div className="cut-desk-grid-2">
-                      <div className="cut-desk-slider-row">
-                        <div className="cut-desk-slider-top">
-                          <span>Highlights</span>
-                          <span className="cut-desk-mono">{activeGrade.highlights}</span>
-                        </div>
-                        <input
-                          id="cut-desk-color-highlights"
-                          type="range"
-                          min={-100}
-                          max={100}
-                          step={1}
-                          disabled={!gradingTargetV1}
-                          value={activeGrade.highlights}
-                          className="cut-desk-range"
-                          onPointerDown={() => onRecordHistory?.()}
-                          onChange={(e) => {
-                            const target = ensureColorTarget();
-                            if (target)
-                              onPatchV1Color(
-                                target.id,
-                                { highlights: Number(e.target.value) },
-                                false,
-                              );
-                          }}
-                        />
-                      </div>
-
-                      <div className="cut-desk-slider-row">
-                        <div className="cut-desk-slider-top">
-                          <span>Shadows</span>
-                          <span className="cut-desk-mono">{activeGrade.shadows}</span>
-                        </div>
-                        <input
-                          id="cut-desk-color-shadows"
-                          type="range"
-                          min={-100}
-                          max={100}
-                          step={1}
-                          disabled={!gradingTargetV1}
-                          value={activeGrade.shadows}
-                          className="cut-desk-range"
-                          onPointerDown={() => onRecordHistory?.()}
-                          onChange={(e) => {
-                            const target = ensureColorTarget();
-                            if (target)
-                              onPatchV1Color(target.id, { shadows: Number(e.target.value) }, false);
-                          }}
-                        />
-                      </div>
-
-                      <div className="cut-desk-slider-row">
-                        <div className="cut-desk-slider-top">
-                          <span>Whites</span>
-                          <span className="cut-desk-mono">{activeGrade.whites ?? 0}</span>
-                        </div>
-                        <input
-                          id="cut-desk-color-whites"
-                          type="range"
-                          min={-100}
-                          max={100}
-                          step={1}
-                          disabled={!gradingTargetV1}
-                          value={activeGrade.whites ?? 0}
-                          className="cut-desk-range"
-                          onPointerDown={() => onRecordHistory?.()}
-                          onChange={(e) => {
-                            const target = ensureColorTarget();
-                            if (target)
-                              onPatchV1Color(target.id, { whites: Number(e.target.value) }, false);
-                          }}
-                        />
-                      </div>
-
-                      <div className="cut-desk-slider-row">
-                        <div className="cut-desk-slider-top">
-                          <span>Blacks</span>
-                          <span className="cut-desk-mono">{activeGrade.blacks ?? 0}</span>
-                        </div>
-                        <input
-                          id="cut-desk-color-blacks"
-                          type="range"
-                          min={-100}
-                          max={100}
-                          step={1}
-                          disabled={!gradingTargetV1}
-                          value={activeGrade.blacks ?? 0}
-                          className="cut-desk-range"
-                          onPointerDown={() => onRecordHistory?.()}
-                          onChange={(e) => {
-                            const target = ensureColorTarget();
-                            if (target)
-                              onPatchV1Color(target.id, { blacks: Number(e.target.value) }, false);
-                          }}
-                        />
-                      </div>
-                    </div>
-                  </div>
+                  <ResolveColorInspector
+                    clip={gradingTargetV1}
+                    grade={activeGrade}
+                    videoRef={videoRef}
+                    imageRef={imageRef}
+                    playhead={playhead}
+                    shuttleRate={shuttleRate}
+                    scopeRedrawTick={scopeRedrawTick}
+                    onPatchColor={(clipId, patch, record) => onPatchV1Color(clipId, patch, record)}
+                    onResetGrade={(clipId) => {
+                      onResetGrade(clipId);
+                      setInputLutId('none');
+                    }}
+                    onPatchQualifier={(clipId, patch, record) => {
+                      const clip =
+                        v1Clips.find((c) => c.id === clipId) ??
+                        v2Clips.find((c) => c.id === clipId);
+                      const prev = clip?.hslQualifier ?? DEFAULT_HSL_QUALIFIER;
+                      onPatchV1(clipId, { hslQualifier: { ...prev, ...patch } }, record ?? false);
+                    }}
+                    onRecordHistory={onRecordHistory}
+                  />
 
                   {/* FX & Look Sliders + Backed Creative FX Stack */}
                   <div className="cut-desk-card" data-testid="inspector-card-color-fx">

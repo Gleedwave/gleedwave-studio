@@ -315,6 +315,9 @@ export interface ClipColorGrade {
   blur?: number; // 0 .. 100 (%)
   vignette: number; // 0 .. 100 (%)
   grain?: number; // 0 .. 100 (%)
+  colorBoost?: number; // -100 .. 100 (Resolve Color Boost)
+  midDetail?: number; // -100 .. 100 (Resolve Mid/Detail)
+  lumMix?: number; // 0 .. 100 (Resolve Lum Mix, default 100)
   curves?: ColorCurvesState;
   chromaKey?: ChromaKeyState;
 }
@@ -362,6 +365,40 @@ export interface AppliedVideoEffect {
   speed?: number; // 0.25 .. 3.0
 }
 
+export interface MatteFinesseState {
+  preFilter: number; // 0 .. 100
+  cleanBlack: number; // 0 .. 100
+  cleanWhite: number; // 0 .. 100
+  blurRadius: number; // 0 .. 100
+  morphOp: 'shrink' | 'grow' | 'none';
+  morphRadius: number; // 0 .. 100
+  denoise: number; // 0 .. 100
+  postFilter: number; // 0 .. 100
+  blackClip: number; // 0 .. 100
+  whiteClip: number; // 0 .. 100
+  inOutRatio: number; // -100 .. 100
+  shadow: number; // 0 .. 100
+  midtone: number; // 0 .. 100
+  highlight: number; // 0 .. 100
+}
+
+export const DEFAULT_MATTE_FINESSE: MatteFinesseState = {
+  preFilter: 0,
+  cleanBlack: 0,
+  cleanWhite: 0,
+  blurRadius: 0,
+  morphOp: 'shrink',
+  morphRadius: 0,
+  denoise: 0,
+  postFilter: 0,
+  blackClip: 0,
+  whiteClip: 100,
+  inOutRatio: 0,
+  shadow: 100,
+  midtone: 100,
+  highlight: 100,
+};
+
 export interface HslQualifierState {
   enabled: boolean;
   hueCenter: number; // 0 .. 360
@@ -375,21 +412,43 @@ export interface HslQualifierState {
   hueShift: number; // -180 .. 180
   satBoost: number; // -100 .. 100
   lumShift: number; // -100 .. 100
+  hueEnabled?: boolean;
+  satEnabled?: boolean;
+  lumEnabled?: boolean;
+  hueSym?: number; // 0 .. 100 (default 50)
+  satLowSoft?: number; // 0 .. 100
+  satHighSoft?: number; // 0 .. 100
+  lumLowSoft?: number; // 0 .. 100
+  lumHighSoft?: number; // 0 .. 100
+  invert?: boolean;
+  pickerMode?: 'pick' | 'add' | 'sub';
+  matteFinesse?: MatteFinesseState;
 }
 
 export const DEFAULT_HSL_QUALIFIER: HslQualifierState = {
   enabled: false,
-  hueCenter: 30,
-  hueWidth: 50,
-  satMin: 15,
+  hueCenter: 180,
+  hueWidth: 100,
+  satMin: 0,
   satMax: 100,
-  lumMin: 10,
-  lumMax: 95,
-  softness: 25,
+  lumMin: 0,
+  lumMax: 100,
+  softness: 0,
   highlightMask: false,
   hueShift: 0,
   satBoost: 0,
   lumShift: 0,
+  hueEnabled: true,
+  satEnabled: true,
+  lumEnabled: true,
+  hueSym: 50,
+  satLowSoft: 0,
+  satHighSoft: 0,
+  lumLowSoft: 0,
+  lumHighSoft: 0,
+  invert: false,
+  pickerMode: 'pick',
+  matteFinesse: { ...DEFAULT_MATTE_FINESSE },
 };
 
 export interface ColorPipelineNode {
