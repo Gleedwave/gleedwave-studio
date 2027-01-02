@@ -87,6 +87,7 @@ import {
 import { ProEqEditor } from '../audio/components/ProEqEditor';
 import { ProMixerView } from '../audio/components/ProMixerView';
 import { SpatialRendererPanel } from '../audio/components/SpatialRendererPanel';
+import { HybridDawStage } from '../audio/components/HybridDawStage';
 import { TimelineWorkspace } from '../audio/components/TimelineWorkspace';
 import {
   TrackDetailsPanel,
@@ -386,11 +387,12 @@ export default function AudioPage() {
   const soundcraftStageRef = useRef<HTMLDivElement | null>(null);
   const soundcraftModRef = useRef<typeof import('../lib/soundcraftWasm') | null>(null);
   const soundcraftBridgeRef = useRef<typeof import('../lib/soundcraftBridge') | null>(null);
-  const showNativeSoundCraftCanvas = engineMode === 'wasm' && wasmStatus === 'ready';
+  // Native egui canvas is only attached visibly in 'native' mode; in 'hybrid' mode SoundCraft runs headless offscreen
+  const showNativeSoundCraftCanvas = viewMode === 'native' && wasmStatus === 'ready';
   const isHybridLayout = viewMode === 'hybrid' && wasmStatus !== 'fallback';
   const effectiveTheme: 'dark' | 'light' = viewMode === 'react' ? theme : 'dark';
   const wasmActiveRef = useRef(false);
-  wasmActiveRef.current = showNativeSoundCraftCanvas;
+  wasmActiveRef.current = engineMode === 'wasm' && wasmStatus === 'ready';
 
   // Short-debounced IndexedDB auto-save (session + visualizerPreset + engineMode)
   useEffect(() => {
@@ -704,7 +706,6 @@ export default function AudioPage() {
   useEffect(() => {
     if (showNativeSoundCraftCanvas) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (wasmActiveRef.current) return;
       const target = e.target as HTMLElement | null;
       const isEditable =
         target?.tagName === 'INPUT' ||
@@ -2144,19 +2145,92 @@ export default function AudioPage() {
           )}
 
           <div className="audio-hybrid-center">
-            <div
-              id="soundcraft-ui-stage"
-              ref={soundcraftStageRef}
-              className="soundcraft-ui-stage hybrid-framed"
-              aria-label="SoundCraft Native DAW Canvas"
-            >
-              {wasmStatus !== 'ready' && (
-                <div className="audio-hybrid-loading-overlay" role="status">
-                  <span className="audio-hybrid-loading-dot" aria-hidden="true" />
-                  <span>{wasmLoadLabel || 'Loading SoundCraft WASM engine…'}</span>
-                </div>
-              )}
-            </div>
+            <HybridDawStage
+              tracks={state.tracks}
+              clips={state.clips}
+              markers={state.markers}
+              selectedTrackId={selectedTrack?.id ?? null}
+              selectedClipId={selectedClipId}
+              currentTimeSec={currentTimeSec}
+              totalDurationSec={totalDurationSec}
+              zoomPxPerSec={state.zoomPxPerSec}
+              bpm={state.bpm}
+              meter={state.meter}
+              musicalKey={state.musicalKey}
+              editMode={state.editMode}
+              isPlaying={isPlaying || scPlaying}
+              isRecording={isRecording}
+              loopEnabled={state.loopEnabled}
+              trackLevels={trackLevels}
+              onSelectTrack={(id) => setSelectedTrackId(id)}
+              onSelectClip={(clipId, trackId) => {
+                setSelectedClipId(clipId);
+                setSelectedTrackId(trackId);
+              }}
+              onScrub={handleScrub}
+              onTogglePlay={() => void handleTogglePlay()}
+              onPause={() => {
+                if (wasmActiveRef.current) {
+                  void soundcraftBridgeRef.current?.scPause();
+                }
+                engineRef.current?.stop();
+                setIsPlaying(false);
+              }}
+              onSkipStart={() => {
+                if (wasmActiveRef.current) {
+                  void soundcraftBridgeRef.current?.scReturnToZero();
+                }
+                handleScrub(0);
+              }}
+              onToggleRecord={() => {
+                if (wasmActiveRef.current) {
+                  void soundcraftBridgeRef.current?.scRecord();
+                }
+                if (isRecording) stopMicRecording();
+                else void startMicRecording();
+              }}
+              onToggleLoop={() => {
+                const nextLoop = !stateRef.current.loopEnabled;
+                if (wasmActiveRef.current) {
+                  void soundcraftBridgeRef.current?.scSetLoop(nextLoop);
+                }
+                commitState((prev) => ({ ...prev, loopEnabled: nextLoop }), false);
+              }}
+              onChangeEditMode={(editMode: EditMode) =>
+                commitState(
+                  (prev) => ({
+                    ...prev,
+                    editMode,
+                    snapEnabled: editMode === 'grid',
+                  }),
+                  false,
+                )
+              }
+              onChangeBpm={(bpm) => {
+                if (wasmActiveRef.current) {
+                  void soundcraftBridgeRef.current?.scSetTempo(bpm);
+                }
+                commitState((prev) => ({ ...prev, bpm }), false);
+              }}
+              onChangeMeter={(meter) => commitState((prev) => ({ ...prev, meter }), false)}
+              onChangeKey={(musicalKey: MusicalKey) =>
+                commitState((prev) => ({ ...prev, musicalKey }), false)
+              }
+              onToggleMute={(id) => updateTrack(id, (t) => ({ ...t, muted: !t.muted }))}
+              onToggleSolo={(id) => updateTrack(id, (t) => ({ ...t, solo: !t.solo }))}
+              onToggleArm={handleToggleTrackArm}
+              onChangeTrackVolume={(id, volumeDb) =>
+                updateTrack(id, (t) => ({ ...t, volumeDb }), false)
+              }
+              onChangeTrackPan={(id, pan) => updateTrack(id, (t) => ({ ...t, pan }), false)}
+              onMoveClip={handleMoveClip}
+              onJumpToMarker={(mk) => handleScrub(mk.timeSec)}
+              onOpenTrackEqDrawer={(trackId) => {
+                setSelectedTrackId(trackId);
+                setEqTargetMode('track');
+                setHybridDrawer('eq');
+              }}
+            />
 
             {visualizerDockOpen && (
               <div

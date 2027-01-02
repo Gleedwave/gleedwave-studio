@@ -233,6 +233,14 @@ export function scTogglePlay(): Promise<SoundCraftControlResponse> {
   return exec(SOUNDCRAFT_COMMANDS.TRANSPORT_TOGGLE, {});
 }
 
+export function scReturnToZero(): Promise<SoundCraftControlResponse> {
+  return exec(SOUNDCRAFT_COMMANDS.TRANSPORT_RTZ, {});
+}
+
+export function scRecord(): Promise<SoundCraftControlResponse> {
+  return exec('transport.record', {});
+}
+
 export function scSeek(seconds: number): Promise<SoundCraftControlResponse> {
   const sr = cachedSnapshot?.sampleRate ?? 48000;
   const samples = Math.max(0, Math.round(seconds * sr));
@@ -245,6 +253,15 @@ export function scSetLoop(enabled: boolean): Promise<SoundCraftControlResponse> 
 
 export function scSetTempo(bpm: number): Promise<SoundCraftControlResponse> {
   return exec(SOUNDCRAFT_COMMANDS.TEMPO_SET, { bpm: clamp(Math.round(bpm * 100) / 100, 20, 300) });
+}
+
+export function scAddMarker(name: string, seconds?: number): Promise<SoundCraftControlResponse> {
+  const sr = cachedSnapshot?.sampleRate ?? 48000;
+  const params: Record<string, unknown> = { name };
+  if (typeof seconds === 'number' && Number.isFinite(seconds) && seconds >= 0) {
+    params.at = Math.round(seconds * sr);
+  }
+  return exec('marker.add', params);
 }
 
 // ---------------------------------------------------------------------------
