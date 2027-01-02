@@ -74,9 +74,12 @@ const PRESET_IDS: DeliverPresetId[] = [
 
 const FORMAT_OPTIONS: { id: ExportFormatId; label: string; ext: string }[] = [
   { id: 'mp4', label: 'MP4 (H.264)', ext: 'mp4' },
+  { id: 'mov', label: 'MOV (QuickTime)', ext: 'mov' },
   { id: 'webm', label: 'WebM (VP9)', ext: 'webm' },
+  { id: 'mkv', label: 'MKV (Matroska)', ext: 'mkv' },
   { id: 'gif', label: 'Animated GIF', ext: 'gif' },
   { id: 'mp3', label: 'MP3 Audio', ext: 'mp3' },
+  { id: 'flac', label: 'FLAC Lossless', ext: 'flac' },
   { id: 'wav', label: 'WAV Audio', ext: 'wav' },
 ];
 

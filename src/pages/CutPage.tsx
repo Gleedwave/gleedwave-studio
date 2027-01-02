@@ -123,10 +123,11 @@ import {
 } from '../cut/mediaUtils';
 import { buildLiveGradeCss, renderVideoScope } from '../cut/colorUtils';
 import { STOCK_4K_CLIPS, type Stock4kClip } from '../cut/stock4kCatalog';
-import { loadSelfHostedFfmpeg, runDeliverExport } from '../cut/ffmpegExport';
 import { getVoiceEffectPreset, makeDistortionCurve } from '../cut/voiceEffects';
 import {
   computeSpeedRampedSourceOffset,
+  evaluateAudioClipVolumeAtTime,
+  evaluateClipMotionAtTime,
   evaluateSpeedRamp,
 } from '../cut/keyframeEngine';
 import {
@@ -148,9 +149,10 @@ import {
   type WebCodecsCapabilities,
 } from '../cut/webCodecsPipeline';
 import {
-  canUseMediaBunnyExport,
-  exportTimelineWithMediaBunny,
-} from '../cut/mediaBunnyExport';
+  exportTimelineWithMediaEngine,
+  loadFfmpegFallbackModule,
+  type ExportProgressMetrics,
+} from '../cut/mediaEngine';
 import {
   collectDialogueIntervals,
   computeRippleDeletePlan,
@@ -477,6 +479,7 @@ export default function CutPage() {
   const [proxyUrlMap, setProxyUrlMap] = useState<Record<string, string>>({});
   const [webCodecsCaps, setWebCodecsCaps] = useState<WebCodecsCapabilities | null>(null);
   const [activeExportEngine, setActiveExportEngine] = useState<'webcodecs' | 'ffmpeg' | null>(null);
+  const [exportMetrics, setExportMetrics] = useState<ExportProgressMetrics | null>(null);
   const exportAbortRef = useRef<AbortController | null>(null);
   const [activeCompoundId, setActiveCompoundId] = useState<string | null>(null);
   const [activeCompoundName, setActiveCompoundName] = useState<string | null>(null);
@@ -1344,13 +1347,14 @@ export default function CutPage() {
           viewerClip.fadeIn,
           viewerClip.fadeOut,
         );
+        const v1Eval = evaluateClipMotionAtTime(viewerClip, localTime);
         const chGain = dbToGain(channels.V1.gainDb);
         const v1Routed = Boolean(audioNodesRef.current.V1);
         video.volume = v1Routed
-          ? Math.max(0, Math.min(1, viewerClip.volume * fade))
+          ? Math.max(0, Math.min(1, v1Eval.volume * fade))
           : Math.max(
               0,
-              Math.min(1, viewerClip.volume * chGain * fade * masterVolumeRef.current),
+              Math.min(1, v1Eval.volume * chGain * fade * masterVolumeRef.current),
             );
 
         const hasRamp =
@@ -1436,12 +1440,7 @@ export default function CutPage() {
             el.src = asset.url;
           }
           const localTime = Math.max(0, playhead - clip.start);
-          const fade = computeFadeMultiplier(
-            localTime,
-            clip.duration,
-            clip.fadeIn,
-            clip.fadeOut,
-          );
+          const easedClipVol = evaluateAudioClipVolumeAtTime(clip, localTime);
           const chGain = dbToGain(channels[track].gainDb);
           const duckEnabled = Boolean(clip.autoDuck || channels[track].duckingEnabled);
           let duckGain = 1;
@@ -1464,10 +1463,10 @@ export default function CutPage() {
           }
           const routed = Boolean(audioNodesRef.current[nodeKey]);
           el.volume = routed
-            ? Math.max(0, Math.min(1, clip.volume * fade * duckGain))
+            ? Math.max(0, Math.min(1, easedClipVol * duckGain))
             : Math.max(
                 0,
-                Math.min(1, clip.volume * chGain * fade * duckGain * masterVolumeRef.current),
+                Math.min(1, easedClipVol * chGain * duckGain * masterVolumeRef.current),
               );
 
           const fx = getVoiceEffectPreset(clip.voiceEffect);
@@ -4852,10 +4851,11 @@ export default function CutPage() {
     window.addEventListener('pointerup', onUp);
   };
 
-  // Self-hosted FFmpeg.wasm loader & Deliver execution
+  // Self-hosted FFmpeg.wasm lazy fallback loader & Deliver execution
   const ensureFfmpegLoaded = useCallback(async (): Promise<FFmpeg> => {
     if (ffmpegRef.current && ffmpegRef.current.loaded) return ffmpegRef.current;
     setFfmpegStatus('loading');
+    const { loadSelfHostedFfmpeg } = await loadFfmpegFallbackModule();
     const instance = await loadSelfHostedFfmpeg(
       setStatusMessage,
       setProgress,
@@ -4882,6 +4882,7 @@ export default function CutPage() {
     renderStartTsRef.current = null;
     setRenderEtaSeconds(null);
     setActiveExportEngine(null);
+    setExportMetrics(null);
     setFfmpegStatus('idle');
     setProgress(0);
     setQueue((prev) =>
@@ -4900,6 +4901,7 @@ export default function CutPage() {
       try {
         setFfmpegStatus('processing');
         setProgress(4);
+        setExportMetrics(null);
         renderStartTsRef.current = performance.now();
         setRenderEtaSeconds(null);
         if (jobId) {
@@ -4924,85 +4926,43 @@ export default function CutPage() {
           }
         };
 
-        let res: { blob: Blob; ext: string } | null = null;
-        let usedEngine: 'webcodecs' | 'ffmpeg' = 'ffmpeg';
-
-        // 1. Primary path: Hardware-accelerated WebCodecs + MediaBunny for MP4/WebM
-        if (canUseMediaBunnyExport(jobSettings) && webCodecsCaps?.engineMode === 'webcodecs') {
-          try {
-            setActiveExportEngine('webcodecs');
-            const mbRes = await exportTimelineWithMediaBunny({
-              mediaBin: mediaBinMapRef.current,
-              v1Clips,
-              v2Clips,
-              a1Clips,
-              a2Clips,
-              t1Clips,
-              o1Clips,
-              trackOrder,
-              extraTracks,
-              t1Visible,
-              v2Visible,
-              o1Visible,
-              hiddenTracks,
-              captionCues,
-              captionStyle,
-              captionsVisible,
-              reframeMode,
-              inPoint,
-              outPoint,
-              channels,
-              settings: jobSettings,
-              signal: abortCtrl.signal,
-              onStatus: setStatusMessage,
-              onProgress: reportProgress,
-            });
-            res = { blob: mbRes.blob, ext: mbRes.ext };
-            usedEngine = 'webcodecs';
-          } catch (mbErr) {
-            if (abortCtrl.signal.aborted) throw mbErr;
-            setStatusMessage('WebCodecs codec unavailable — switching to FFmpeg.wasm fallback…');
-          }
-        }
-
-        // 2. Automatic Fallback: Chunked FFmpeg.wasm pipeline
-        if (!res) {
-          setActiveExportEngine('ffmpeg');
-          const ffmpeg = await ensureFfmpegLoaded();
-          setFfmpegStatus('processing');
-          res = await runDeliverExport({
-            ffmpeg,
-            mediaBin: mediaBinMapRef.current,
-            v1Clips,
-            a1Clips,
-            a2Clips,
-            t1Clips,
-            t1Visible,
-            v2Clips,
-            o1Clips,
-            trackOrder,
-            extraTracks,
-            v2Visible,
-            o1Visible,
-            hiddenTracks,
-            captionCues,
-            captionStyle,
-            captionsVisible,
-            brandAccentColor: activeBrandKit.accentColor,
-            reframeMode,
-            reframeFocusX,
-            reframeFocusY,
-            inPoint,
-            outPoint,
-            channels,
-            settings: jobSettings,
-            selectedV1Clip: selectedV1 ?? activeV1Clip ?? v1Clips[0] ?? null,
-            onStatus: setStatusMessage,
-            onProgress: reportProgress,
-          });
-          usedEngine = 'ffmpeg';
-        }
-        void usedEngine;
+        const engineRes = await exportTimelineWithMediaEngine({
+          mediaBin: mediaBinMapRef.current,
+          v1Clips,
+          v2Clips,
+          a1Clips,
+          a2Clips,
+          t1Clips,
+          o1Clips,
+          trackOrder,
+          extraTracks,
+          t1Visible,
+          v2Visible,
+          o1Visible,
+          hiddenTracks,
+          captionCues,
+          captionStyle,
+          captionsVisible,
+          brandAccentColor: activeBrandKit.accentColor,
+          reframeMode,
+          reframeFocusX,
+          reframeFocusY,
+          inPoint,
+          outPoint,
+          channels,
+          settings: jobSettings,
+          selectedV1Clip: selectedV1 ?? activeV1Clip ?? v1Clips[0] ?? null,
+          signal: abortCtrl.signal,
+          ensureFfmpeg: ensureFfmpegLoaded,
+          onStatus: setStatusMessage,
+          onProgress: reportProgress,
+          onMetrics: (metrics) => {
+            setActiveExportEngine(metrics.engine);
+            setExportMetrics(metrics);
+          },
+        });
+        setActiveExportEngine(engineRes.engine);
+        const res = { blob: engineRes.blob, ext: engineRes.ext };
 
         const slug = (projectName.trim() || 'gleedwave-cut')
           .toLowerCase()
@@ -7090,6 +7050,7 @@ export default function CutPage() {
         isolated={isolated}
         webCodecsCaps={webCodecsCaps}
         activeExportEngine={activeExportEngine}
+        exportMetrics={exportMetrics}
         ffmpegStatus={ffmpegStatus}
         progress={progress}
         etaSeconds={renderEtaSeconds}

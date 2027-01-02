@@ -1,5 +1,10 @@
 import type { MediaAsset, MediaKind, SampleClipId } from './types';
 import { makeId } from './types';
+import {
+  extractFilmstripWithMediaBunny,
+  extractWaveformWithMediaBunny,
+  probeMediaWithMediaBunny,
+} from './mediaEngine';
 
 export interface SampleClipMeta {
   id: SampleClipId;
@@ -299,21 +304,53 @@ export async function createMediaAssetFromBlob(
         : 'video');
 
   const url = URL.createObjectURL(blob);
-  const codec = inferCodecLabel(mime, name, kind);
+  const fallbackCodec = inferCodecLabel(mime, name, kind);
 
   if (kind === 'video') {
-    const meta = await probeVideoMetadata(url);
-    const thumbnails = await extractVideoThumbnails(url, meta.duration, 6);
+    // 1. Primary path: Streaming MediaBunny demux over local File/Blob (no full-file RAM read)
+    const mbMeta = await probeMediaWithMediaBunny(blob);
+    let duration = mbMeta?.duration ?? 0;
+    let width = mbMeta?.width ?? 0;
+    let height = mbMeta?.height ?? 0;
+    const fps = mbMeta && mbMeta.fps > 1 ? mbMeta.fps : 30;
+    const codec = mbMeta?.codecLabel || fallbackCodec;
+    let hintedAudio = Boolean(mbMeta?.hasAudio);
 
-    let hasAudio = Boolean(extra?.hasAudio);
+    if (!mbMeta || width <= 0 || height <= 0 || duration <= 0.05) {
+      const htmlMeta = await probeVideoMetadata(url);
+      if (duration <= 0.05) duration = htmlMeta.duration;
+      if (width <= 0) width = htmlMeta.width;
+      if (height <= 0) height = htmlMeta.height;
+      hintedAudio = hintedAudio || htmlMeta.hintedAudio;
+    }
+
+    let thumbnails =
+      mbMeta?.canDecodeVideo
+        ? await extractFilmstripWithMediaBunny(blob, duration, 6, 160, 90)
+        : [];
+    if (thumbnails.length === 0) {
+      thumbnails = await extractVideoThumbnails(url, duration, 6);
+    }
+
+    let hasAudio = Boolean(extra?.hasAudio || mbMeta?.hasAudio);
     let waveform = extra?.waveform ?? [];
 
     if (!extra?.linkedAudioAssetId && waveform.length === 0) {
-      const probedAudio = await tryExtractVideoAudioWaveform(blob, 84);
-      if (probedAudio.hasAudio) {
-        hasAudio = true;
-        waveform = probedAudio.peaks;
-      } else if (meta.hintedAudio) {
+      if (mbMeta?.canDecodeAudio) {
+        const mbWave = await extractWaveformWithMediaBunny(blob, 84);
+        if (mbWave?.hasAudio && mbWave.peaks.length > 0) {
+          hasAudio = true;
+          waveform = mbWave.peaks;
+        }
+      }
+      if (waveform.length === 0 && blob.size <= 96 * 1024 * 1024) {
+        const probedAudio = await tryExtractVideoAudioWaveform(blob, 84);
+        if (probedAudio.hasAudio) {
+          hasAudio = true;
+          waveform = probedAudio.peaks;
+        }
+      }
+      if (waveform.length === 0 && (hasAudio || hintedAudio)) {
         hasAudio = true;
         waveform = Array.from(
           { length: 84 },
@@ -328,10 +365,10 @@ export async function createMediaAssetFromBlob(
       kind: 'video',
       blob,
       url,
-      duration: Number(meta.duration.toFixed(2)),
-      width: meta.width,
-      height: meta.height,
-      fps: 30,
+      duration: Number(duration.toFixed(2)),
+      width,
+      height,
+      fps,
       codec,
       sizeBytes: blob.size,
       thumbnails,
@@ -342,7 +379,25 @@ export async function createMediaAssetFromBlob(
   }
 
   if (kind === 'audio') {
-    const { duration, peaks } = await extractAudioWaveform(blob, 84);
+    const mbMeta = await probeMediaWithMediaBunny(blob);
+    const mbWave = mbMeta?.canDecodeAudio
+      ? await extractWaveformWithMediaBunny(blob, 84)
+      : null;
+    const fallbackWave =
+      mbWave && mbWave.peaks.length > 0
+        ? null
+        : await extractAudioWaveform(blob, 84);
+    const duration =
+      mbWave?.duration && mbWave.duration > 0.05
+        ? mbWave.duration
+        : mbMeta?.duration && mbMeta.duration > 0.05
+          ? mbMeta.duration
+          : fallbackWave?.duration ?? 4;
+    const peaks =
+      mbWave && mbWave.peaks.length > 0
+        ? mbWave.peaks
+        : fallbackWave?.peaks ?? [];
+
     return {
       id: makeId('aud'),
       name,
@@ -353,7 +408,7 @@ export async function createMediaAssetFromBlob(
       width: 0,
       height: 0,
       fps: 0,
-      codec,
+      codec: mbMeta?.codecLabel || fallbackCodec,
       sizeBytes: blob.size,
       thumbnails: [],
       waveform: peaks,
@@ -372,7 +427,7 @@ export async function createMediaAssetFromBlob(
     width: imgMeta.width,
     height: imgMeta.height,
     fps: 0,
-    codec,
+    codec: fallbackCodec,
     sizeBytes: blob.size,
     thumbnails: [imgMeta.thumbnail],
     waveform: [],

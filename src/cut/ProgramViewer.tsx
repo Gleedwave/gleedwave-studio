@@ -30,6 +30,7 @@ import {
   DEFAULT_CAPTION_STYLE,
   DEFAULT_COLOR_GRADE,
   DEFAULT_TRANSFORM,
+  blendModeToCss,
   type AppliedVideoEffect,
   type AspectRatioPreset,
   type CaptionCue,
@@ -688,7 +689,7 @@ export function ProgramViewer({
       imageRendering: fxPixelateActive ? 'pixelated' : undefined,
       mixBlendMode:
         activeV1Clip.blendMode && activeV1Clip.blendMode !== 'normal'
-          ? activeV1Clip.blendMode
+          ? blendModeToCss(activeV1Clip.blendMode)
           : undefined,
     };
 
@@ -2066,7 +2067,6 @@ function LaneVideoLayer({
     }
   }, [clip, playhead, playing]);
 
-  const t = clip.transform ?? DEFAULT_TRANSFORM;
   const local = Math.max(0, playhead - clip.start);
   const fade = computeFadeMultiplier(local, clip.duration, clip.fadeIn, clip.fadeOut);
 
@@ -2113,8 +2113,10 @@ function LaneVideoLayer({
     }
   }
 
-  const sx = (clip.flipH ? -1 : 1) * t.scale * transScaleExtra;
-  const sy = (clip.flipV ? -1 : 1) * t.scale * transScaleExtra;
+  const evaluated = evaluateClipMotionAtTime(clip, local);
+  const tr = evaluated.transform;
+  const sx = (clip.flipH ? -1 : 1) * tr.scale * transScaleExtra;
+  const sy = (clip.flipV ? -1 : 1) * tr.scale * transScaleExtra;
   const gradeCss = buildLiveGradeCss(clip.color ?? DEFAULT_COLOR_GRADE);
   const fxFilters: string[] = [];
   for (const fx of clip.effects ?? []) {
@@ -2135,13 +2137,31 @@ function LaneVideoLayer({
 
   let clipPath =
     transWipeClip ??
-    `inset(${t.cropTop}% ${t.cropRight}% ${t.cropBottom}% ${t.cropLeft}%)`;
+    `inset(${tr.cropTop}% ${tr.cropRight}% ${tr.cropBottom}% ${tr.cropLeft}%)`;
+  let maskImage: string | undefined;
+  const feather = Math.max(0, Math.min(100, clip.maskFeather ?? 12));
+  const inv = Boolean(clip.maskInvert);
   if (!transWipeClip) {
     if (clip.maskShape === 'circle') clipPath = 'circle(42% at 50% 50%)';
     else if (clip.maskShape === 'oval') clipPath = 'ellipse(44% 36% at 50% 50%)';
     else if (clip.maskShape === 'rectangle') clipPath = 'inset(10% 10% 10% 10%)';
     else if (clip.maskShape === 'rounded')
-      clipPath = `inset(${Math.max(4, t.cropTop)}% ${Math.max(4, t.cropRight)}% ${Math.max(4, t.cropBottom)}% ${Math.max(4, t.cropLeft)}% round 20px)`;
+      clipPath = `inset(${Math.max(4, tr.cropTop)}% ${Math.max(4, tr.cropRight)}% ${Math.max(4, tr.cropBottom)}% ${Math.max(4, tr.cropLeft)}% round 20px)`;
+    else if (clip.maskShape === 'split-left')
+      clipPath = inv ? 'inset(0% 0% 0% 50%)' : 'inset(0% 50% 0% 0%)';
+    else if (clip.maskShape === 'linear') {
+      const stopA = Math.max(5, 50 - feather * 0.45);
+      const stopB = Math.min(95, 50 + feather * 0.45);
+      maskImage = inv
+        ? `linear-gradient(to bottom, transparent ${stopA}%, black ${stopB}%)`
+        : `linear-gradient(to bottom, black ${stopA}%, transparent ${stopB}%)`;
+    } else if (clip.maskShape === 'radial') {
+      const inner = Math.max(10, 56 - feather * 0.45);
+      const outer = Math.min(98, 56 + feather * 0.4);
+      maskImage = inv
+        ? `radial-gradient(circle, transparent ${inner}%, black ${outer}%)`
+        : `radial-gradient(circle, black ${inner}%, transparent ${outer}%)`;
+    }
   }
 
   return (
@@ -2151,12 +2171,16 @@ function LaneVideoLayer({
       data-lane-clip={clip.id}
       style={{
         zIndex: 'auto',
-        opacity: Math.max(0, Math.min(1, clip.opacity * fade * transOpacity)),
-        transform: `translate(${t.posX + transSlideX}%, ${t.posY}%) scale(${sx.toFixed(3)}, ${sy.toFixed(3)}) rotate(${(t.rotation + transRotExtra).toFixed(1)}deg)`,
+        opacity: Math.max(0, Math.min(1, evaluated.opacity * fade * transOpacity)),
+        transform: `translate(${tr.posX + transSlideX}%, ${tr.posY}%) scale(${sx.toFixed(3)}, ${sy.toFixed(3)}) rotate(${(tr.rotation + transRotExtra).toFixed(1)}deg)`,
         filter: filterStr,
         clipPath,
+        WebkitMaskImage: maskImage,
+        maskImage,
         mixBlendMode:
-          clip.blendMode && clip.blendMode !== 'normal' ? clip.blendMode : undefined,
+          clip.blendMode && clip.blendMode !== 'normal'
+            ? blendModeToCss(clip.blendMode)
+            : undefined,
       }}
     >
       {clip.kind === 'image' ? (

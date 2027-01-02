@@ -3226,10 +3226,16 @@ export function DesktopCutWorkspace({
                               );
                           }}
                         >
-                          {VIDEO_BLEND_MODES.map((bm) => (
-                            <option key={bm.id} value={bm.id}>
-                              {bm.label}
-                            </option>
+                          {(
+                            ['Normal', 'Darken', 'Lighten', 'Contrast', 'Inversion', 'Component'] as const
+                          ).map((group) => (
+                            <optgroup key={group} label={group}>
+                              {VIDEO_BLEND_MODES.filter((bm) => bm.group === group).map((bm) => (
+                                <option key={bm.id} value={bm.id}>
+                                  {bm.label}
+                                </option>
+                              ))}
+                            </optgroup>
                           ))}
                         </select>
                       </div>

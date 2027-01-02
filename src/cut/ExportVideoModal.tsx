@@ -23,6 +23,7 @@ import {
   fmtShortTime,
 } from './types';
 import type { WebCodecsCapabilities } from './webCodecsPipeline';
+import type { ExportProgressMetrics } from './mediaEngine';
 
 interface ExportVideoModalProps {
   open: boolean;
@@ -33,6 +34,7 @@ interface ExportVideoModalProps {
   isolated: boolean;
   webCodecsCaps?: WebCodecsCapabilities | null;
   activeExportEngine?: 'webcodecs' | 'ffmpeg' | null;
+  exportMetrics?: ExportProgressMetrics | null;
   ffmpegStatus: 'idle' | 'loading' | 'ready' | 'processing' | 'error';
   progress: number;
   etaSeconds?: number | null;
@@ -82,6 +84,7 @@ export function ExportVideoModal({
   isolated,
   webCodecsCaps = null,
   activeExportEngine = null,
+  exportMetrics = null,
   ffmpegStatus,
   progress,
   etaSeconds,
@@ -102,15 +105,17 @@ export function ExportVideoModal({
 
   const dims = useMemo(() => computeDims(aspectRatio, currentRes), [aspectRatio, currentRes]);
   const isBusy = ffmpegStatus === 'loading' || ffmpegStatus === 'processing';
-  const pct = Math.max(0, Math.min(100, Math.round(progress * 100)));
+  const pct = Math.max(0, Math.min(100, Math.round(progress)));
 
   const resolvedEngine: 'webcodecs' | 'ffmpeg' =
+    exportMetrics?.engine ??
     activeExportEngine ??
     (webCodecsCaps?.engineMode === 'webcodecs' && (currentFormat === 'mp4' || currentFormat === 'webm')
       ? 'webcodecs'
       : 'ffmpeg');
   const engineLabel =
-    resolvedEngine === 'webcodecs' ? 'Hardware: WebCodecs' : 'Fallback: FFmpeg WASM';
+    resolvedEngine === 'webcodecs' ? 'Hardware WebCodecs' : 'Compatibility Mode';
+  const liveFps = exportMetrics?.fps ?? null;
 
   if (!open) return null;
 
@@ -147,8 +152,8 @@ export function ExportVideoModal({
               <small>
                 {projectName || 'Untitled Video Project'} ·{' '}
                 {resolvedEngine === 'webcodecs'
-                  ? 'MediaBunny + WebCodecs (FFmpeg.wasm fallback)'
-                  : 'Chunked FFmpeg.wasm Fallback'}
+                  ? 'Hardware WebCodecs · MediaBunny (FFmpeg.wasm fallback)'
+                  : 'Compatibility Mode · FFmpeg.wasm Fallback'}
               </small>
             </div>
           </div>
@@ -178,8 +183,8 @@ export function ExportVideoModal({
               className={`cut-shell-engine-pill ${resolvedEngine === 'webcodecs' ? 'hw' : 'fallback'}`}
               title={
                 resolvedEngine === 'webcodecs'
-                  ? 'Hardware-accelerated WebCodecs + MediaBunny pipeline (automatic FFmpeg.wasm fallback if unsupported)'
-                  : 'FFmpeg.wasm software fallback active'
+                  ? 'Hardware WebCodecs + MediaBunny fast path (lazy FFmpeg.wasm fallback if needed)'
+                  : 'Compatibility Mode: lazy FFmpeg.wasm software fallback'
               }
             >
               {resolvedEngine === 'webcodecs' ? <Zap size={11} /> : <Cpu size={11} />}
@@ -287,7 +292,7 @@ export function ExportVideoModal({
             </div>
           </div>
 
-          {/* Live Progress Bar */}
+          {/* Live Progress Bar & Encoding FPS Readout */}
           {(isBusy || pct > 0 || latestExport?.outputUrl) && (
             <div className="cut-shell-export-progress-card">
               <div className="cut-shell-export-progress-head">
@@ -299,7 +304,8 @@ export function ExportVideoModal({
                   )}
                   <span>{statusMessage || (isBusy ? 'Rendering video…' : 'Export complete')}</span>
                 </span>
-                <span className="mono">
+                <span id="cut-export-live-metrics" className="mono">
+                  {liveFps != null ? `${liveFps.toFixed(1)} fps · ` : ''}
                   {pct}%{etaSeconds && isBusy ? ` · ~${Math.ceil(etaSeconds)}s` : ''}
                 </span>
               </div>
@@ -312,6 +318,25 @@ export function ExportVideoModal({
               >
                 <div className="cut-shell-progress-fill" style={{ width: `${pct}%` }} />
               </div>
+              {exportMetrics && (exportMetrics.totalFrames > 0 || liveFps != null) && (
+                <div
+                  className="cut-shell-export-done-row"
+                  style={{ opacity: 0.78, fontSize: '0.7rem', paddingTop: 2 }}
+                >
+                  <span className="mono">
+                    {exportMetrics.engineLabel}
+                    {exportMetrics.compositorBackend
+                      ? ` · ${exportMetrics.compositorBackend.toUpperCase()} Blend`
+                      : ''}
+                  </span>
+                  <span id="cut-export-fps-readout" className="mono">
+                    {liveFps != null ? `${liveFps.toFixed(1)} fps` : `${currentFps} fps target`}
+                    {exportMetrics.totalFrames > 0
+                      ? ` · Frame ${exportMetrics.encodedFrames}/${exportMetrics.totalFrames}`
+                      : ''}
+                  </span>
+                </div>
+              )}
               {latestExport?.outputUrl && !isBusy && (
                 <div className="cut-shell-export-done-row">
                   <span className="mono">

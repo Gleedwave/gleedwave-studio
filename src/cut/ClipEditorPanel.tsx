@@ -31,6 +31,7 @@ import {
   type VideoClip,
   makeId,
 } from './types';
+import { KEYFRAME_EASING_OPTIONS } from './keyframeEasing';
 import type { BrandKit } from '../utils/brainStore';
 import type { TitlePresetItem } from './VnMediaLibrary';
 import { TextInspector } from './TextInspector';
@@ -353,10 +354,11 @@ export function ClipEditorPanel({
                     aria-label="Keyframe Interpolation Curve"
                     onChange={(e) => setKfEasing(e.target.value as KeyframeEasing)}
                   >
-                    <option value="bezier">Bezier</option>
-                    <option value="ease-in">Ease-In</option>
-                    <option value="ease-out">Ease-Out</option>
-                    <option value="linear">Linear</option>
+                    {KEYFRAME_EASING_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div className="cut-shell-pill-row" style={{ flexWrap: 'wrap', gap: 4 }}>

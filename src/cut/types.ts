@@ -3,6 +3,11 @@ import {
   type CaptionCue,
   type CaptionStyle,
 } from './srtUtils';
+import {
+  evaluateEasedFade,
+  type CubicBezierControlPoints,
+  type EasingPresetName,
+} from './keyframeEasing';
 
 export type MediaKind = 'video' | 'audio' | 'image';
 export type TrackId = 'V2' | 'V1' | 'A1' | 'A2' | 'T1' | 'O1';
@@ -58,7 +63,14 @@ export type SpeedRampPresetId =
   | 'flash-in'
   | 'flash-out'
   | 'custom';
-export type KeyframeEasing = 'linear' | 'ease-in' | 'ease-out' | 'bezier';
+export type KeyframeEasing =
+  | 'linear'
+  | 'ease-in'
+  | 'ease-out'
+  | 'ease-in-out'
+  | 'bezier'
+  | 'overshoot'
+  | 'custom';
 export type AnimatableProp =
   | 'posX'
   | 'posY'
@@ -74,7 +86,7 @@ export type TitleAnimationId =
   | 'slide'
   | 'typewriter'
   | 'glitch';
-export type ExportFormatId = 'mp4' | 'webm' | 'gif' | 'mp3' | 'wav';
+export type ExportFormatId = 'mp4' | 'webm' | 'mov' | 'mkv' | 'gif' | 'mp3' | 'flac' | 'wav';
 export type ResolutionTier = '720p' | '1080p' | '2k' | '4k';
 export type ExportQualityPreset = 'draft' | 'web' | 'high' | 'master';
 export type ExportRangeMode = 'entire' | 'inout';
@@ -89,6 +101,8 @@ export interface KeyframePoint {
   time: number; // local seconds from clip start
   value: number;
   easing: KeyframeEasing;
+  /** Optional custom cubic-bezier(x1, y1, x2, y2) control points. */
+  bezier?: [number, number, number, number];
 }
 
 export interface CurvePoint {
@@ -144,7 +158,40 @@ export type VideoMaskShape =
   | 'circle'
   | 'oval'
   | 'split-left';
+export type VideoBlendModeGroup =
+  | 'Normal'
+  | 'Darken'
+  | 'Lighten'
+  | 'Contrast'
+  | 'Inversion'
+  | 'Component';
+
 export type VideoBlendMode =
+  | 'normal'
+  | 'darken'
+  | 'multiply'
+  | 'color-burn'
+  | 'linear-burn'
+  | 'lighten'
+  | 'screen'
+  | 'color-dodge'
+  | 'add'
+  | 'overlay'
+  | 'soft-light'
+  | 'hard-light'
+  | 'vivid-light'
+  | 'linear-light'
+  | 'pin-light'
+  | 'difference'
+  | 'exclusion'
+  | 'subtract'
+  | 'divide'
+  | 'hue'
+  | 'saturation'
+  | 'color'
+  | 'luminosity';
+
+export type CssMixBlendMode =
   | 'normal'
   | 'multiply'
   | 'screen'
@@ -153,29 +200,50 @@ export type VideoBlendMode =
   | 'lighten'
   | 'color-dodge'
   | 'color-burn'
-  | 'soft-light'
   | 'hard-light'
+  | 'soft-light'
   | 'difference'
-  | 'exclusion';
+  | 'exclusion'
+  | 'hue'
+  | 'saturation'
+  | 'color'
+  | 'luminosity'
+  | 'plus-lighter';
 
-export const VIDEO_BLEND_MODES: readonly {
+export interface VideoBlendModeSpec {
   id: VideoBlendMode;
   label: string;
+  group: VideoBlendModeGroup;
+  shaderId: number;
+  cssOp: CssMixBlendMode;
   canvasOp: GlobalCompositeOperation;
   ffmpegMode: string;
-}[] = [
-  { id: 'normal', label: 'Normal', canvasOp: 'source-over', ffmpegMode: 'normal' },
-  { id: 'multiply', label: 'Multiply', canvasOp: 'multiply', ffmpegMode: 'multiply' },
-  { id: 'screen', label: 'Screen', canvasOp: 'screen', ffmpegMode: 'screen' },
-  { id: 'overlay', label: 'Overlay', canvasOp: 'overlay', ffmpegMode: 'overlay' },
-  { id: 'darken', label: 'Darken', canvasOp: 'darken', ffmpegMode: 'darken' },
-  { id: 'lighten', label: 'Lighten', canvasOp: 'lighten', ffmpegMode: 'lighten' },
-  { id: 'color-dodge', label: 'Color Dodge', canvasOp: 'color-dodge', ffmpegMode: 'dodge' },
-  { id: 'color-burn', label: 'Color Burn', canvasOp: 'color-burn', ffmpegMode: 'burn' },
-  { id: 'soft-light', label: 'Soft Light', canvasOp: 'soft-light', ffmpegMode: 'softlight' },
-  { id: 'hard-light', label: 'Hard Light', canvasOp: 'hard-light', ffmpegMode: 'hardlight' },
-  { id: 'difference', label: 'Difference', canvasOp: 'difference', ffmpegMode: 'difference' },
-  { id: 'exclusion', label: 'Exclusion', canvasOp: 'exclusion', ffmpegMode: 'exclusion' },
+}
+
+export const VIDEO_BLEND_MODES: readonly VideoBlendModeSpec[] = [
+  { id: 'normal', label: 'Normal', group: 'Normal', shaderId: 0, cssOp: 'normal', canvasOp: 'source-over', ffmpegMode: 'normal' },
+  { id: 'darken', label: 'Darken', group: 'Darken', shaderId: 1, cssOp: 'darken', canvasOp: 'darken', ffmpegMode: 'darken' },
+  { id: 'multiply', label: 'Multiply', group: 'Darken', shaderId: 2, cssOp: 'multiply', canvasOp: 'multiply', ffmpegMode: 'multiply' },
+  { id: 'color-burn', label: 'Color Burn', group: 'Darken', shaderId: 3, cssOp: 'color-burn', canvasOp: 'color-burn', ffmpegMode: 'burn' },
+  { id: 'linear-burn', label: 'Linear Burn', group: 'Darken', shaderId: 4, cssOp: 'multiply', canvasOp: 'multiply', ffmpegMode: 'burn' },
+  { id: 'lighten', label: 'Lighten', group: 'Lighten', shaderId: 5, cssOp: 'lighten', canvasOp: 'lighten', ffmpegMode: 'lighten' },
+  { id: 'screen', label: 'Screen', group: 'Lighten', shaderId: 6, cssOp: 'screen', canvasOp: 'screen', ffmpegMode: 'screen' },
+  { id: 'color-dodge', label: 'Color Dodge', group: 'Lighten', shaderId: 7, cssOp: 'color-dodge', canvasOp: 'color-dodge', ffmpegMode: 'dodge' },
+  { id: 'add', label: 'Add (Linear Dodge)', group: 'Lighten', shaderId: 8, cssOp: 'plus-lighter', canvasOp: 'lighter', ffmpegMode: 'addition' },
+  { id: 'overlay', label: 'Overlay', group: 'Contrast', shaderId: 9, cssOp: 'overlay', canvasOp: 'overlay', ffmpegMode: 'overlay' },
+  { id: 'soft-light', label: 'Soft Light', group: 'Contrast', shaderId: 10, cssOp: 'soft-light', canvasOp: 'soft-light', ffmpegMode: 'softlight' },
+  { id: 'hard-light', label: 'Hard Light', group: 'Contrast', shaderId: 11, cssOp: 'hard-light', canvasOp: 'hard-light', ffmpegMode: 'hardlight' },
+  { id: 'vivid-light', label: 'Vivid Light', group: 'Contrast', shaderId: 12, cssOp: 'hard-light', canvasOp: 'hard-light', ffmpegMode: 'vividlight' },
+  { id: 'linear-light', label: 'Linear Light', group: 'Contrast', shaderId: 13, cssOp: 'hard-light', canvasOp: 'hard-light', ffmpegMode: 'linearlight' },
+  { id: 'pin-light', label: 'Pin Light', group: 'Contrast', shaderId: 14, cssOp: 'hard-light', canvasOp: 'hard-light', ffmpegMode: 'pinlight' },
+  { id: 'difference', label: 'Difference', group: 'Inversion', shaderId: 15, cssOp: 'difference', canvasOp: 'difference', ffmpegMode: 'difference' },
+  { id: 'exclusion', label: 'Exclusion', group: 'Inversion', shaderId: 16, cssOp: 'exclusion', canvasOp: 'exclusion', ffmpegMode: 'exclusion' },
+  { id: 'subtract', label: 'Subtract', group: 'Inversion', shaderId: 17, cssOp: 'difference', canvasOp: 'difference', ffmpegMode: 'subtract' },
+  { id: 'divide', label: 'Divide', group: 'Inversion', shaderId: 18, cssOp: 'color-dodge', canvasOp: 'color-dodge', ffmpegMode: 'divide' },
+  { id: 'hue', label: 'Hue', group: 'Component', shaderId: 19, cssOp: 'hue', canvasOp: 'hue', ffmpegMode: 'normal' },
+  { id: 'saturation', label: 'Saturation', group: 'Component', shaderId: 20, cssOp: 'saturation', canvasOp: 'saturation', ffmpegMode: 'normal' },
+  { id: 'color', label: 'Color', group: 'Component', shaderId: 21, cssOp: 'color', canvasOp: 'color', ffmpegMode: 'normal' },
+  { id: 'luminosity', label: 'Luminosity', group: 'Component', shaderId: 22, cssOp: 'luminosity', canvasOp: 'luminosity', ffmpegMode: 'normal' },
 ] as const;
 
 export function blendModeToCanvasOp(mode?: VideoBlendMode): GlobalCompositeOperation {
@@ -183,8 +251,15 @@ export function blendModeToCanvasOp(mode?: VideoBlendMode): GlobalCompositeOpera
   return found ? found.canvasOp : 'source-over';
 }
 
-export function blendModeToCss(mode?: VideoBlendMode): VideoBlendMode {
-  return mode && VIDEO_BLEND_MODES.some((m) => m.id === mode) ? mode : 'normal';
+export function blendModeToCss(mode?: VideoBlendMode): CssMixBlendMode {
+  const found = VIDEO_BLEND_MODES.find((m) => m.id === mode);
+  return found ? found.cssOp : 'normal';
+}
+
+export function blendModeToFfmpeg(mode?: VideoBlendMode): string | undefined {
+  if (!mode || mode === 'normal') return undefined;
+  const found = VIDEO_BLEND_MODES.find((m) => m.id === mode);
+  return found && found.ffmpegMode !== 'normal' ? found.ffmpegMode : undefined;
 }
 export type VoiceEffectId =
   | 'none'
@@ -886,16 +961,10 @@ export function computeFadeMultiplier(
   duration: number,
   fadeIn: number,
   fadeOut: number,
+  easing: EasingPresetName = 'easeInOut',
+  customControlPoints?: CubicBezierControlPoints,
 ): number {
-  let mult = 1;
-  if (fadeIn > 0.01 && localTime < fadeIn) {
-    mult *= Math.max(0, Math.min(1, localTime / fadeIn));
-  }
-  const timeLeft = duration - localTime;
-  if (fadeOut > 0.01 && timeLeft < fadeOut) {
-    mult *= Math.max(0, Math.min(1, timeLeft / fadeOut));
-  }
-  return mult;
+  return evaluateEasedFade(localTime, duration, fadeIn, fadeOut, easing, customControlPoints);
 }
 
 export const CUT_SCHEMA_VERSION = 4;
@@ -1338,8 +1407,11 @@ export function normalizeCutPersistedState(raw: unknown): CutPersistedState {
   const format: ExportFormatId =
     rawFormat === 'mp4' ||
     rawFormat === 'webm' ||
+    rawFormat === 'mov' ||
+    rawFormat === 'mkv' ||
     rawFormat === 'gif' ||
     rawFormat === 'mp3' ||
+    rawFormat === 'flac' ||
     rawFormat === 'wav'
       ? rawFormat
       : presetId === 'wav-audio'

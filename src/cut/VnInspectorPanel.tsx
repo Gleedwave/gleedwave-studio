@@ -1556,10 +1556,16 @@ export function VnInspectorPanel({
                       onStatus(`Set blend mode to ${meta?.label ?? nextMode}.`);
                     }}
                   >
-                    {VIDEO_BLEND_MODES.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.label}
-                      </option>
+                    {(
+                      ['Normal', 'Darken', 'Lighten', 'Contrast', 'Inversion', 'Component'] as const
+                    ).map((group) => (
+                      <optgroup key={group} label={group}>
+                        {VIDEO_BLEND_MODES.filter((b) => b.group === group).map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.label}
+                          </option>
+                        ))}
+                      </optgroup>
                     ))}
                   </select>
                 </div>

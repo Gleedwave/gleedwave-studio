@@ -8,7 +8,13 @@ import {
 } from './compositing';
 import { drawOverlayClip, loadOverlayImage } from './overlayRender';
 import { drawTextClip, ensureClipFontLoaded, textScaleForWidth } from './textEngine';
-import type { MediaAsset, OverlayClip, TextClip, VideoClip } from './types';
+import {
+  blendModeToFfmpeg,
+  type MediaAsset,
+  type OverlayClip,
+  type TextClip,
+  type VideoClip,
+} from './types';
 
 /** A span of the clip timeline rendered either as one static PNG or a per-frame PNG sequence. */
 export interface TextSegment {
@@ -221,21 +227,7 @@ export async function compositeLanes(args: LaneCompositeArgs): Promise<LaneCompo
         state.filterSteps.push(`[${idx}:v]${chain.join(',')}${sl}`);
         const x = `(W-w)/2+(${(t.posX / 100).toFixed(4)})*W`;
         const y = `(H-h)/2+(${(t.posY / 100).toFixed(4)})*H`;
-        const blendEntry = clip.blendMode && clip.blendMode !== 'normal'
-          ? {
-              multiply: 'multiply',
-              screen: 'screen',
-              overlay: 'overlay',
-              darken: 'darken',
-              lighten: 'lighten',
-              'color-dodge': 'dodge',
-              'color-burn': 'burn',
-              'soft-light': 'softlight',
-              'hard-light': 'hardlight',
-              difference: 'difference',
-              exclusion: 'exclusion',
-            }[clip.blendMode]
-          : undefined;
+        const blendEntry = blendModeToFfmpeg(clip.blendMode);
         if (blendEntry) {
           const placed = newLabel();
           state.filterSteps.push(

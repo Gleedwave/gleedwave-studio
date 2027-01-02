@@ -1,5 +1,11 @@
+import {
+  evaluateEasing,
+  evaluateEasedFade,
+  type CubicBezierControlPoints,
+} from './keyframeEasing';
 import type {
   AnimatableProp,
+  AudioClip,
   ClipTransform,
   KeyframeEasing,
   KeyframePoint,
@@ -93,20 +99,12 @@ export const SPEED_RAMP_PRESETS: Record<
   },
 };
 
-export function applyEasing(t: number, easing: KeyframeEasing): number {
-  const x = Math.max(0, Math.min(1, t));
-  switch (easing) {
-    case 'ease-in':
-      return x * x * x;
-    case 'ease-out':
-      return 1 - Math.pow(1 - x, 3);
-    case 'bezier':
-      // Smooth cubic S-curve (0.42, 0, 0.58, 1)
-      return x * x * (3 - 2 * x);
-    case 'linear':
-    default:
-      return x;
-  }
+export function applyEasing(
+  t: number,
+  easing: KeyframeEasing,
+  customControlPoints?: CubicBezierControlPoints,
+): number {
+  return evaluateEasing(t, easing, customControlPoints);
 }
 
 export function evaluateKeyframes(
@@ -125,7 +123,7 @@ export function evaluateKeyframes(
     const b = sorted[i + 1];
     if (localTime >= a.time && localTime <= b.time) {
       const span = Math.max(0.0001, b.time - a.time);
-      const frac = applyEasing((localTime - a.time) / span, a.easing);
+      const frac = applyEasing((localTime - a.time) / span, a.easing, a.bezier);
       return a.value + (b.value - a.value) * frac;
     }
   }
@@ -159,14 +157,26 @@ export function evaluateClipMotionAtTime(
       scale: evaluateKeyframes(kf.scale, localTime, baseT.scale),
       rotation: evaluateKeyframes(kf.rotation, localTime, baseT.rotation),
     },
-    opacity: evaluateKeyframes(kf.opacity, localTime, clip.opacity),
-    volume: evaluateKeyframes(kf.volume, localTime, clip.volume),
-    filterIntensity: evaluateKeyframes(
-      kf.filterIntensity,
-      localTime,
-      clip.colorPresetIntensity ?? 100,
+    opacity: Math.max(0, Math.min(1, evaluateKeyframes(kf.opacity, localTime, clip.opacity))),
+    volume: Math.max(0, Math.min(2, evaluateKeyframes(kf.volume, localTime, clip.volume))),
+    filterIntensity: Math.max(
+      0,
+      Math.min(100, evaluateKeyframes(kf.filterIntensity, localTime, clip.colorPresetIntensity ?? 100)),
     ),
   };
+}
+
+/**
+ * Evaluates an audio clip's effective gain at `localTime`, combining volume keyframes
+ * (if present) with smooth cubic-bezier fade-in and fade-out curves.
+ */
+export function evaluateAudioClipVolumeAtTime(
+  clip: Pick<AudioClip, 'volume' | 'duration' | 'fadeIn' | 'fadeOut' | 'keyframes'>,
+  localTime: number,
+): number {
+  const keyframedVol = evaluateKeyframes(clip.keyframes?.volume, localTime, clip.volume);
+  const fade = evaluateEasedFade(localTime, clip.duration, clip.fadeIn, clip.fadeOut, 'easeInOut');
+  return Math.max(0, Math.min(2, keyframedVol * fade));
 }
 
 export function hasKeyframeNear(
