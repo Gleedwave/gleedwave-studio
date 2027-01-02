@@ -302,9 +302,11 @@ export function buildShapeInnerSvg(
     }
     case 'svg-path': {
       if (!pathData) return '';
-      const sx = w / 100;
-      const sy = h / 100;
-      return `<g transform="scale(${sx.toFixed(4)} ${sy.toFixed(4)})"><path d="${escapeAttr(pathData)}" fill="${safeFill}" stroke="${safeStroke}" stroke-width="${sw}" /></g>`;
+      const sx = Math.max(0.0001, w / 100);
+      const sy = Math.max(0.0001, h / 100);
+      const avgScale = (sx + sy) / 2;
+      const scaledSw = sw > 0 ? +(sw / avgScale).toFixed(3) : 0;
+      return `<g transform="scale(${sx.toFixed(4)} ${sy.toFixed(4)})"><path d="${escapeAttr(pathData)}" fill="${safeFill}" fill-rule="evenodd" stroke="${safeStroke}" stroke-width="${scaledSw}" stroke-linejoin="round" stroke-linecap="round" /></g>`;
     }
     case 'custom-svg': {
       if (!customSvg) return '';

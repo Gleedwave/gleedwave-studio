@@ -344,6 +344,20 @@ export async function fetchFontBytes(
 }
 
 /**
+ * Synchronously returns cached font bytes if previously loaded in memory.
+ */
+export function getCachedFontBytes(
+  familyOrStack: string,
+  weight = 400,
+): Uint8Array | null {
+  const entry = findCuratedFont(familyOrStack);
+  const id = entry ? entry.id : slugifyFamily(extractPrimaryFontFamily(familyOrStack));
+  if (!id) return null;
+  const w = entry ? nearestWeight(entry, weight) : weight;
+  return fontBytesCache.get(`${id}@${w}`) ?? fontBytesCache.get(`${id}@400`) ?? null;
+}
+
+/**
  * Lazily loads a Google Font into `document.fonts` on demand.
  * 100% safe under `Cross-Origin-Embedder-Policy: require-corp` (uses bundled
  * `@fontsource` offline fallback first, then Worker proxy or CORS `fetch` +

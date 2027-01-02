@@ -1,6 +1,21 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Search, Shapes, Sparkles, Type, X } from 'lucide-react';
+import {
+  Check,
+  Combine,
+  Diff,
+  Layers2,
+  Loader2,
+  Search,
+  Shapes,
+  Sparkles,
+  Spline,
+  SquareMinus,
+  Type,
+  Wand2,
+  X,
+} from 'lucide-react';
 import type { CanvasLayer, InterlockingMonogramConfig } from './types';
+import type { VectorBooleanOp } from '../../design/vectorBooleans';
 import {
   ensureFontLoaded,
   extractPrimaryFontFamily,
@@ -154,8 +169,11 @@ const LazyFontRow = memo(function LazyFontRow({
 
 interface RightContextInspectorProps {
   layer: CanvasLayer;
+  selectedVectorLayers?: CanvasLayer[];
   hasQuickFill: boolean;
   focusSearchSeq?: number;
+  vectorBooleanBusy?: VectorBooleanOp | null;
+  outliningLayerId?: string | null;
   onSwitchToQuickFill: () => void;
   onClose: () => void;
   onUpdateLayer: (layerId: string, patch: Partial<CanvasLayer>) => void;
@@ -164,26 +182,40 @@ interface RightContextInspectorProps {
     patch: Partial<InterlockingMonogramConfig>,
   ) => void;
   onSwapLogoMark?: (mark: LogoMarkItem) => void;
+  onRunVectorBoolean?: (op: VectorBooleanOp) => void;
+  onConvertToOutlines?: (layerId: string) => void;
 }
 
 export function RightContextInspector({
   layer,
+  selectedVectorLayers = [],
   hasQuickFill,
   focusSearchSeq = 0,
+  vectorBooleanBusy = null,
+  outliningLayerId = null,
   onSwitchToQuickFill,
   onClose,
   onUpdateLayer,
   onUpdateInterlockingMonogram,
   onSwapLogoMark,
+  onRunVectorBoolean,
+  onConvertToOutlines,
 }: RightContextInspectorProps) {
-  const isText = layer.kind === 'text';
-  const isIconOrShape = layer.kind === 'shape';
+  const isMultiVectorBooleans = selectedVectorLayers.length >= 2;
+  const isText = !isMultiVectorBooleans && layer.kind === 'text';
+  const isIconOrShape = !isMultiVectorBooleans && layer.kind === 'shape';
   const isLogoMark =
     isIconOrShape &&
     (layer.smartRole === 'logo-icon' ||
       Boolean(layer.logoMarkId) ||
       Boolean(layer.logoMarkUrl));
-  const isMonogramLayer = Boolean(layer.interlockingMonogram);
+  const isMonogramLayer = !isMultiVectorBooleans && Boolean(layer.interlockingMonogram);
+  const canSimplifySingle =
+    isIconOrShape &&
+    !layer.circularBadge &&
+    !layer.interlockingMonogram &&
+    !layer.editableLetterMark &&
+    (layer.shapeType === 'svg-path' || layer.shapeType === 'custom-svg');
 
   // Fonts catalog state
   const [fontCatalog, setFontCatalog] = useState<CuratedFontEntry[]>(
@@ -206,7 +238,7 @@ export function RightContextInspector({
   const [activeMarkCategory, setActiveMarkCategory] = useState<LogoMarkCategory>(
     LOGO_MARK_CATEGORIES[0],
   );
-  const isCircularSeal = Boolean(layer.circularBadge);
+  const isCircularSeal = !isMultiVectorBooleans && Boolean(layer.circularBadge);
   const [markQuery, setMarkQuery] = useState('');
   const [swappingMarkId, setSwappingMarkId] = useState<string | null>(null);
   const [letterFontMode, setLetterFontMode] = useState(false);
@@ -217,7 +249,8 @@ export function RightContextInspector({
   }, [layer.id, layer.editableLetterMark, layer.circularBadge]);
 
   const showFontsBrowser =
-    isText || ((Boolean(layer.editableLetterMark) || isCircularSeal) && letterFontMode);
+    !isMultiVectorBooleans &&
+    (isText || ((Boolean(layer.editableLetterMark) || isCircularSeal) && letterFontMode));
 
   // Focus search input when triggered from TopPropertyBar ("Font Name" pill or "Swap Mark" button)
   useEffect(() => {
@@ -449,22 +482,46 @@ export function RightContextInspector({
     [isLogoMark, onSwapLogoMark, layer.id, layer.editableLetterMark, onUpdateLayer],
   );
 
+  const targetVectorLayer = isMultiVectorBooleans ? selectedVectorLayers[0] : layer;
+
   return (
     <aside
       id="design-right-context-inspector"
       className="cnv-smart-inspector cnv-ctx-inspector"
-      aria-label={isText ? 'Fonts Browser' : 'Swap Mark Browser'}
-      data-context-mode={isText ? 'text' : 'icon'}
+      aria-label={
+        isMultiVectorBooleans
+          ? 'Vector Boolean Tools'
+          : isText
+            ? 'Fonts Browser'
+            : 'Swap Mark Browser'
+      }
+      data-context-mode={isMultiVectorBooleans ? 'vector-booleans' : isText ? 'text' : 'icon'}
       data-fonts-tick={fontsLoadedTick}
     >
       <div className="cnv-si-head">
         <div className="cnv-si-title-wrap">
           <span className="cnv-si-badge">
-            {isText ? <Type size={11} /> : <Shapes size={11} />}
-            {isText ? 'Fonts' : isMonogramLayer ? 'Letter Mark' : 'Swap Mark'}
+            {isMultiVectorBooleans ? (
+              <Combine size={11} />
+            ) : isText ? (
+              <Type size={11} />
+            ) : (
+              <Shapes size={11} />
+            )}
+            {isMultiVectorBooleans
+              ? 'Vector Path'
+              : isText
+                ? 'Fonts'
+                : isMonogramLayer
+                  ? 'Letter Mark'
+                  : 'Swap Mark'}
           </span>
           <h3 className="cnv-si-title" data-testid="ctx-active-font-label">
-            {isText ? activeFontFamily : layer.name || 'Logo Mark'}
+            {isMultiVectorBooleans
+              ? `Boolean Tools (${selectedVectorLayers.length})`
+              : isText
+                ? activeFontFamily
+                : layer.name || 'Logo Mark'}
           </h3>
         </div>
         <button
@@ -486,8 +543,16 @@ export function RightContextInspector({
             aria-selected="true"
             className="cnv-ctx-mode-tab active"
           >
-            {isText ? <Type size={12} /> : <Shapes size={12} />}
-            <span>{isText ? 'Fonts' : 'Swap Mark'}</span>
+            {isMultiVectorBooleans ? (
+              <Combine size={12} />
+            ) : isText ? (
+              <Type size={12} />
+            ) : (
+              <Shapes size={12} />
+            )}
+            <span>
+              {isMultiVectorBooleans ? 'Path Ops' : isText ? 'Fonts' : 'Swap Mark'}
+            </span>
           </button>
           <button
             type="button"
@@ -502,6 +567,107 @@ export function RightContextInspector({
         </div>
       )}
 
+      {/* ==================== VECTOR BOOLEAN OPERATIONS (2+ SHAPES) ==================== */}
+      {isMultiVectorBooleans && (
+        <div className="cnv-si-scroll" data-testid="ctx-vector-booleans-section">
+          <section className="cnv-si-section">
+            <div className="cnv-si-sec-head">
+              <span>Boolean Operations</span>
+              <span className="cnv-ctx-meta">{selectedVectorLayers.length} shapes</span>
+            </div>
+
+            <div className="cnv-vec-bool-grid" role="group" aria-label="Vector boolean operations">
+              {(
+                [
+                  {
+                    op: 'unite' as const,
+                    label: 'Unite',
+                    hint: 'Combine all shapes into one',
+                    Icon: Combine,
+                  },
+                  {
+                    op: 'subtract' as const,
+                    label: 'Subtract',
+                    hint: 'Cut upper shapes from target',
+                    Icon: SquareMinus,
+                  },
+                  {
+                    op: 'intersect' as const,
+                    label: 'Intersect',
+                    hint: 'Keep overlapping region only',
+                    Icon: Layers2,
+                  },
+                  {
+                    op: 'exclude' as const,
+                    label: 'Exclude',
+                    hint: 'Punch out overlapping regions',
+                    Icon: Diff,
+                  },
+                ] as const
+              ).map(({ op, label, hint, Icon }) => {
+                const isBusy = vectorBooleanBusy === op;
+                return (
+                  <button
+                    key={op}
+                    id={`ctx-boolean-${op}-btn`}
+                    type="button"
+                    className={`cnv-vec-bool-btn${isBusy ? ' busy' : ''}`}
+                    title={hint}
+                    disabled={Boolean(vectorBooleanBusy) || !onRunVectorBoolean}
+                    onClick={() => onRunVectorBoolean?.(op)}
+                  >
+                    {isBusy ? <Loader2 size={15} className="spin" /> : <Icon size={15} />}
+                    <span className="cnv-vec-bool-label">{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              id="ctx-boolean-simplify-btn"
+              type="button"
+              className="cnv-vec-action-btn"
+              style={{ marginTop: 8 }}
+              disabled={Boolean(vectorBooleanBusy) || !onRunVectorBoolean}
+              onClick={() => onRunVectorBoolean?.('simplify')}
+              title="Smooth and reduce Bézier anchor points across selected shapes"
+            >
+              {vectorBooleanBusy === 'simplify' ? (
+                <Loader2 size={14} className="spin" />
+              ) : (
+                <Wand2 size={14} />
+              )}
+              <span>Simplify Paths</span>
+            </button>
+          </section>
+
+          <section className="cnv-si-section">
+            <div className="cnv-si-sec-head">
+              <span>Target Style Layer</span>
+              <span className="cnv-ctx-meta">Preserved</span>
+            </div>
+            <div className="cnv-vec-target-card">
+              <span
+                className="cnv-vec-target-swatch"
+                style={{
+                  background:
+                    targetVectorLayer.fill && targetVectorLayer.fill !== 'transparent'
+                      ? targetVectorLayer.fill
+                      : '#2563eb',
+                }}
+              />
+              <div className="cnv-vec-target-meta">
+                <strong>{targetVectorLayer.name || 'Vector Shape'}</strong>
+                <span>
+                  Fill, stroke &amp; opacity ({Math.round(targetVectorLayer.opacity * 100)}%) kept
+                  in one undoable step.
+                </span>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
+
       {/* ==================== FULL CANVA-STYLE FONTS BROWSER ==================== */}
       {showFontsBrowser && (
         <div className="cnv-ctx-browser-body" data-testid="ctx-font-picker-section">
@@ -513,6 +679,27 @@ export function RightContextInspector({
                 onClick={() => setLetterFontMode(false)}
               >
                 ← Back to {isCircularSeal ? 'Circular Seal' : 'Swap Mark'}
+              </button>
+            </div>
+          )}
+          {isText && onConvertToOutlines && (
+            <div className="cnv-ctx-outline-bar">
+              <button
+                id="ctx-convert-outlines-btn"
+                type="button"
+                className="cnv-vec-action-btn"
+                disabled={outliningLayerId === layer.id}
+                onClick={() => onConvertToOutlines(layer.id)}
+                title="Convert text glyphs into raw editable SVG Bézier paths"
+              >
+                {outliningLayerId === layer.id ? (
+                  <Loader2 size={14} className="spin" />
+                ) : (
+                  <Spline size={14} />
+                )}
+                <span>
+                  {outliningLayerId === layer.id ? 'Converting…' : 'Convert to Outlines'}
+                </span>
               </button>
             </div>
           )}
@@ -774,6 +961,29 @@ export function RightContextInspector({
                     />
                   </div>
                 </div>
+
+                {onConvertToOutlines && (
+                  <button
+                    id="ctx-seal-convert-outlines-btn"
+                    type="button"
+                    className="cnv-vec-action-btn"
+                    style={{ marginTop: 10 }}
+                    disabled={outliningLayerId === layer.id}
+                    onClick={() => onConvertToOutlines(layer.id)}
+                    title="Bake circular arc text into editable SVG Bézier paths"
+                  >
+                    {outliningLayerId === layer.id ? (
+                      <Loader2 size={14} className="spin" />
+                    ) : (
+                      <Spline size={14} />
+                    )}
+                    <span>
+                      {outliningLayerId === layer.id
+                        ? 'Outlining Seal…'
+                        : 'Convert to Outlines'}
+                    </span>
+                  </button>
+                )}
               </section>
             );
           })()}
@@ -880,6 +1090,50 @@ export function RightContextInspector({
                   />
                 </div>
               </div>
+              {onConvertToOutlines && (
+                <button
+                  id="ctx-monogram-convert-outlines-btn"
+                  type="button"
+                  className="cnv-vec-action-btn"
+                  style={{ marginTop: 10 }}
+                  disabled={outliningLayerId === layer.id}
+                  onClick={() => onConvertToOutlines(layer.id)}
+                  title="Convert monogram letters into pure SVG vector paths"
+                >
+                  {outliningLayerId === layer.id ? (
+                    <Loader2 size={14} className="spin" />
+                  ) : (
+                    <Spline size={14} />
+                  )}
+                  <span>
+                    {outliningLayerId === layer.id ? 'Converting…' : 'Convert to Outlines'}
+                  </span>
+                </button>
+              )}
+            </section>
+          )}
+
+          {canSimplifySingle && onRunVectorBoolean && (
+            <section className="cnv-si-section" data-testid="ctx-vector-simplify-section">
+              <div className="cnv-si-sec-head">
+                <span>Vector Path</span>
+                <span className="cnv-ctx-meta">Paper.js</span>
+              </div>
+              <button
+                id="ctx-boolean-simplify-btn"
+                type="button"
+                className="cnv-vec-action-btn"
+                disabled={Boolean(vectorBooleanBusy)}
+                onClick={() => onRunVectorBoolean('simplify')}
+                title="Smooth and simplify vector path anchor points"
+              >
+                {vectorBooleanBusy === 'simplify' ? (
+                  <Loader2 size={14} className="spin" />
+                ) : (
+                  <Wand2 size={14} />
+                )}
+                <span>Simplify Path</span>
+              </button>
             </section>
           )}
 

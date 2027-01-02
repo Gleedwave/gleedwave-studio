@@ -4649,3 +4649,128 @@
 .cnv-logo-creator-submit:hover {
   background: #4338ca;
 }
+
+/* ===== VECTOR BOOLEAN TOOLS & CONVERT TO OUTLINES (DARK CHARCOAL SHELL) ===== */
+
+.cnv-vec-bool-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.cnv-vec-bool-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 10px 8px;
+  border-radius: 9px;
+  border: 1px solid #2e3545;
+  background: #18181b;
+  color: #f1f5f9;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+
+.cnv-vec-bool-btn:hover:not(:disabled) {
+  background: #272e3e;
+  border-color: #818cf8;
+  color: #ffffff;
+}
+
+.cnv-vec-bool-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.cnv-vec-bool-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.cnv-vec-bool-label {
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+.cnv-vec-action-btn {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(129, 140, 248, 0.42);
+  background: rgba(79, 70, 229, 0.18);
+  color: #f8fafc;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.cnv-vec-action-btn:hover:not(:disabled) {
+  background: rgba(79, 70, 229, 0.34);
+  border-color: #818cf8;
+}
+
+.cnv-vec-action-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.cnv-ctx-outline-bar {
+  padding: 10px 12px 2px;
+}
+
+.cnv-vec-target-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 9px 10px;
+  border-radius: 9px;
+  border: 1px solid #2e3545;
+  background: #18181b;
+}
+
+.cnv-vec-target-swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.cnv-vec-target-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cnv-vec-target-meta strong {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cnv-vec-target-meta span {
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: #94a3b8;
+}
+
+.cnv-export-outline-hint {
+  margin: 6px 0 0;
+  font-size: 0.7rem;
+  line-height: 1.4;
+  color: #64748b;
+}
+

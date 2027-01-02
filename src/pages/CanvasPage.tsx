@@ -126,6 +126,7 @@ import { canAccessTier } from '../utils/entitlements';
 import { ProUpgradeModal } from '../components/canvas/ProUpgradeModal';
 import { preloadGoogleFonts } from '../lib/googleFonts';
 import type { TextPreset } from '../lib/textPresets';
+import type { VectorBooleanOp } from '../design/vectorBooleans';
 import '../components/canvas/canvas.css';
 
 const MAX_HISTORY = 50;
@@ -2205,6 +2206,128 @@ export default function CanvasPage() {
     [activePage.layers, updateActivePage, showToast],
   );
 
+  const [vectorBooleanBusy, setVectorBooleanBusy] = useState<VectorBooleanOp | null>(null);
+  const [outliningLayerId, setOutliningLayerId] = useState<string | null>(null);
+
+  const selectedVectorLayers = useMemo(
+    () =>
+      selectedLayers.filter(
+        (l) =>
+          l.kind === 'shape' &&
+          !l.locked &&
+          !l.circularBadge &&
+          !l.interlockingMonogram &&
+          !l.editableLetterMark,
+      ),
+    [selectedLayers],
+  );
+
+  const handleRunVectorBoolean = useCallback(
+    async (op: VectorBooleanOp) => {
+      if (vectorBooleanBusy) return;
+      const targets =
+        selectedVectorLayers.length > 0
+          ? selectedVectorLayers
+          : selectedLayers.filter((l) => l.kind === 'shape' && !l.locked);
+      if (op !== 'simplify' && targets.length < 2) {
+        showToast('Select at least 2 vector shapes to run boolean operations.');
+        return;
+      }
+      if (targets.length === 0) {
+        showToast('Select a vector shape to simplify.');
+        return;
+      }
+      setVectorBooleanBusy(op);
+      try {
+        const { runVectorBooleanOp } = await import('../design/vectorBooleans');
+        const res = await runVectorBooleanOp(targets, op);
+        if (!res.ok) {
+          showToast(res.reason);
+          return;
+        }
+        const consumed = new Set(res.consumedLayerIds);
+        updateActivePage((p) => {
+          const insertIdx = p.layers.findIndex((l) => consumed.has(l.id));
+          const remaining = p.layers.filter((l) => !consumed.has(l.id));
+          const pos = insertIdx >= 0 ? Math.min(insertIdx, remaining.length) : remaining.length;
+          remaining.splice(pos, 0, res.layer);
+          return { ...p, layers: remaining };
+        });
+        setSelectedIds([res.layer.id]);
+        const opVerb: Record<VectorBooleanOp, string> = {
+          unite: 'United',
+          subtract: 'Subtracted',
+          intersect: 'Intersected',
+          exclude: 'Excluded',
+          simplify: 'Simplified',
+        };
+        showToast(`${opVerb[op]} ${res.consumedLayerIds.length} vector path${res.consumedLayerIds.length === 1 ? '' : 's'} (undoable).`);
+      } catch {
+        showToast('Could not complete vector boolean operation.');
+      } finally {
+        setVectorBooleanBusy(null);
+      }
+    },
+    [vectorBooleanBusy, selectedVectorLayers, selectedLayers, updateActivePage, showToast],
+  );
+
+  const handleConvertLayerToOutlines = useCallback(
+    async (layerId: string) => {
+      if (outliningLayerId) return;
+      const target = activePage.layers.find((l) => l.id === layerId);
+      if (!target) return;
+      setOutliningLayerId(layerId);
+      try {
+        const { convertLayerTextToOutlines } = await import('../design/textToPath');
+        const res = await convertLayerTextToOutlines(target);
+        if (!res.ok) {
+          showToast(res.reason);
+          return;
+        }
+        updateActivePage((p) => ({
+          ...p,
+          layers: p.layers.map((l) => (l.id === layerId ? res.layer : l)),
+        }));
+        setSelectedIds([res.layer.id]);
+        showToast(
+          res.usedFallbackFont
+            ? `Converted to outlines using bundled ${res.resolvedFont} (undoable).`
+            : `Converted "${target.name}" to vector outlines (${res.resolvedFont}).`,
+        );
+      } catch {
+        showToast('Could not convert layer to vector outlines.');
+      } finally {
+        setOutliningLayerId(null);
+      }
+    },
+    [outliningLayerId, activePage.layers, updateActivePage, showToast],
+  );
+
+  const handleConvertPageToOutlines = useCallback(async () => {
+    const { convertPageTextToOutlines } = await import('../design/textToPath');
+    const res = await convertPageTextToOutlines(activePage);
+    if (res.convertedCount > 0) {
+      updateActivePage(() => res.page);
+      setSelectedIds([]);
+    }
+    let message: string;
+    if (res.convertedCount > 0 && res.missingFonts.length === 0) {
+      message = `Converted ${res.convertedCount} ${res.convertedCount === 1 ? 'layer' : 'layers'} to font-independent SVG outlines (undoable).`;
+    } else if (res.convertedCount > 0 && res.missingFonts.length > 0) {
+      message = `Converted ${res.convertedCount} layer(s). Missing local font file for: ${res.missingFonts.join(', ')}.`;
+    } else if (res.missingFonts.length > 0) {
+      message = `Font file unavailable locally for: ${res.missingFonts.join(', ')}. Switch to a bundled font or upload it in My Fonts.`;
+    } else {
+      message = 'No editable text or circular seal layers found on this page.';
+    }
+    showToast(message);
+    return {
+      convertedCount: res.convertedCount,
+      missingFonts: res.missingFonts,
+      message,
+    };
+  }, [activePage, updateActivePage, showToast]);
+
   const selectedImageLayer = useMemo(() => {
     if (selectedIds.length !== 1) return null;
     const found = activePage.layers.find((l) => l.id === selectedIds[0]);
@@ -2896,24 +3019,30 @@ export default function CanvasPage() {
           />
         </div>
 
-        {/* Right Context Inspector (Fonts Browser & Swap Mark Browser — keeps left rail fixed) */}
+        {/* Right Context Inspector (Vector Boolean Tools, Fonts Browser & Swap Mark Browser) */}
         {(() => {
+          const isMultiVector = selectedVectorLayers.length >= 2;
           const singleCtx =
+            !isMultiVector &&
             selectedLayers.length === 1 &&
             (selectedLayers[0].kind === 'text' || selectedLayers[0].kind === 'shape')
               ? selectedLayers[0]
               : null;
+          const activeCtxLayer = isMultiVector ? selectedVectorLayers[0] : singleCtx;
           const showContext =
-            Boolean(singleCtx) &&
+            Boolean(activeCtxLayer) &&
             rightPanelOverride === 'auto' &&
             !smartTrendInspectorOpen &&
             !isFullScreen;
-          if (!showContext || !singleCtx) return null;
+          if (!showContext || !activeCtxLayer) return null;
           return (
             <RightContextInspector
-              layer={singleCtx}
+              layer={activeCtxLayer}
+              selectedVectorLayers={isMultiVector ? selectedVectorLayers : []}
               hasQuickFill={Boolean(doc.quickFill)}
               focusSearchSeq={ctxSearchFocusSeq}
+              vectorBooleanBusy={vectorBooleanBusy}
+              outliningLayerId={outliningLayerId}
               onSwitchToQuickFill={() => {
                 setRightPanelOverride('quickfill');
                 setQuickFillOpen(true);
@@ -2930,6 +3059,12 @@ export default function CanvasPage() {
               onUpdateInterlockingMonogram={handleQuickFillUpdateMonogram}
               onSwapLogoMark={(mark) => {
                 void handleQuickFillSwapLogoMark(mark);
+              }}
+              onRunVectorBoolean={(op) => {
+                void handleRunVectorBoolean(op);
+              }}
+              onConvertToOutlines={(layerId) => {
+                void handleConvertLayerToOutlines(layerId);
               }}
             />
           );
@@ -3023,8 +3158,9 @@ export default function CanvasPage() {
           !smartTrendInspectorOpen &&
           !isFullScreen &&
           !(
-            selectedLayers.length === 1 &&
-            (selectedLayers[0].kind === 'text' || selectedLayers[0].kind === 'shape') &&
+            (selectedVectorLayers.length >= 2 ||
+              (selectedLayers.length === 1 &&
+                (selectedLayers[0].kind === 'text' || selectedLayers[0].kind === 'shape'))) &&
             rightPanelOverride === 'auto'
           ) && (
             <QuickFillInspector
@@ -3073,6 +3209,7 @@ export default function CanvasPage() {
         doc={doc}
         pages={doc.pages}
         activePage={activePage}
+        onConvertPageToOutlines={handleConvertPageToOutlines}
       />
 
       <ProUpgradeModal
