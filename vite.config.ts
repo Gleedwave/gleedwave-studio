@@ -33,6 +33,7 @@ function studioSelfHostedAssets(): Plugin {
   );
   const ORT_MJS_FILES = new Set([
     'ort.webgpu.min.mjs',
+    'ort-wasm-simd-threaded.asyncify.mjs',
     'ort-wasm-simd-threaded.jsep.mjs',
     'ort-wasm-simd-threaded.mjs',
   ]);
@@ -263,8 +264,20 @@ export default defineConfig({
   define: {
     'process.env.IS_PREACT': JSON.stringify('false'),
   },
+  resolve: {
+    dedupe: ['@huggingface/transformers'],
+    alias: {
+      '@huggingface/transformers': path.resolve(
+        import.meta.dirname,
+        'node_modules/@huggingface/transformers/dist/transformers.web.js',
+      ),
+    },
+  },
   optimizeDeps: {
     exclude: ['@ffmpeg/ffmpeg', '@ffmpeg/util', 'onnxruntime-web'],
+  },
+  worker: {
+    format: 'es',
   },
   server: {
     headers: COOP_COEP_HEADERS,

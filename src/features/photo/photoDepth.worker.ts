@@ -18,8 +18,9 @@ import {
   type Tensor,
 } from '@huggingface/transformers';
 
-const MODEL_ID = 'onnx-community/depth-anything-v2-small';
-const CACHE_NAME = 'gleedwave-photo-depth-v1';
+const R2_MODELS_BASE = 'https://templates.gleedwave.ai/models/';
+const MODEL_ID = 'depth-anything-v2-small';
+const CACHE_NAME = 'gleedwave-photo-depth-v2';
 const IDB_NAME = 'gleedwave-photo-depth-idb';
 const IDB_STORE = 'model-files';
 
@@ -75,6 +76,7 @@ export interface DepthWorkerErrorEvent {
   type: 'error';
   id: number;
   error: string;
+  code?: 'MODEL_UNAVAILABLE' | 'REMOTE_HOST_BLOCKED' | 'CANCELLED' | 'INFERENCE_ERROR';
   cancelled?: boolean;
 }
 
@@ -257,15 +259,85 @@ function createHybridModelCache() {
 }
 
 // ============================================================
-// Environment & Backend Setup
+// Environment, Fetch Guard & Backend Setup (R2-Only)
 // ============================================================
 
+class DepthModelUnavailableError extends Error {
+  readonly code = 'MODEL_UNAVAILABLE' as const;
+
+  constructor(message: string) {
+    super(message);
+    this.name = 'DepthModelUnavailableError';
+  }
+}
+
+class BlockedRemoteHostError extends Error {
+  readonly code = 'REMOTE_HOST_BLOCKED' as const;
+
+  constructor(url: string) {
+    super(`Blocked external model host request (${url}). Models must load from Gleedwave R2.`);
+    this.name = 'BlockedRemoteHostError';
+  }
+}
+
+let fetchGuardInstalled = false;
+
+function isBlockedHostname(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  return (
+    h === 'huggingface.co' ||
+    h.endsWith('.huggingface.co') ||
+    h === 'hf.co' ||
+    h.endsWith('.hf.co') ||
+    h === 'cdn.jsdelivr.net'
+  );
+}
+
+function installR2OnlyFetchGuard(): void {
+  if (fetchGuardInstalled) return;
+  fetchGuardInstalled = true;
+  const nativeFetch = self.fetch.bind(self);
+  const r2Host = new URL(R2_MODELS_BASE).host.toLowerCase();
+
+  self.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const rawUrl =
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url;
+
+    try {
+      const parsed = new URL(rawUrl, self.location.origin);
+      if (isBlockedHostname(parsed.hostname)) {
+        throw new BlockedRemoteHostError(rawUrl);
+      }
+      if (parsed.host.toLowerCase() === r2Host) {
+        const corsInit: RequestInit = {
+          ...init,
+          mode: 'cors',
+          credentials: 'omit',
+        };
+        return input instanceof Request
+          ? nativeFetch(new Request(input, corsInit))
+          : nativeFetch(input, corsInit);
+      }
+    } catch (err) {
+      if (err instanceof BlockedRemoteHostError) throw err;
+    }
+
+    return nativeFetch(input, init);
+  };
+}
+
 function configureTransformersEnv(): void {
+  installR2OnlyFetchGuard();
   if (envConfigured) return;
   envConfigured = true;
 
-  env.allowLocalModels = false;
-  env.allowRemoteModels = true;
+  env.allowLocalModels = true;
+  env.allowRemoteModels = false;
+  env.localModelPath = R2_MODELS_BASE;
   env.useBrowserCache = true;
   env.useCustomCache = true;
   env.customCache = createHybridModelCache();
@@ -283,6 +355,33 @@ function configureTransformersEnv(): void {
     env.backends.onnx.wasm.numThreads = self.crossOriginIsolated
       ? Math.min(maxThreads, Math.max(1, hw))
       : 1;
+    env.backends.onnx.wasm.wasmPaths = {
+      mjs: `${self.location.origin}/ort/ort-wasm-simd-threaded.asyncify.mjs`,
+      wasm: `${R2_MODELS_BASE}ort/ort-wasm-simd-threaded.asyncify.wasm`,
+    };
+  }
+}
+
+async function verifyR2DepthModelAvailable(): Promise<void> {
+  const configUrl = `${R2_MODELS_BASE}${MODEL_ID}/config.json`;
+  try {
+    const res = await self.fetch(configUrl, {
+      method: 'HEAD',
+      mode: 'cors',
+      credentials: 'omit',
+    });
+    if (!res.ok) {
+      throw new DepthModelUnavailableError(
+        'AI depth model (Depth Anything V2) is not currently mirrored on Gleedwave R2. Using radial lens blur fallback.',
+      );
+    }
+  } catch (err) {
+    if (err instanceof DepthModelUnavailableError || err instanceof BlockedRemoteHostError) {
+      throw err;
+    }
+    throw new DepthModelUnavailableError(
+      'Unable to reach AI depth model on Gleedwave R2. Using radial lens blur fallback.',
+    );
   }
 }
 
@@ -406,6 +505,7 @@ async function ensureModelLoaded(reqId: number): Promise<{
 
   modelLoadPromise = (async () => {
     postProgress(reqId, 'loading-model', 3, 'Preparing lens blur (one-time)...');
+    await verifyR2DepthModelAvailable();
     const canWebGpu = await detectWebGpu();
 
     if (canWebGpu) {
@@ -415,7 +515,10 @@ async function ensureModelLoaded(reqId: number): Promise<{
         loadedProcessor = res.processor;
         activeBackend = 'webgpu';
         return res;
-      } catch {
+      } catch (err) {
+        if (err instanceof DepthModelUnavailableError || err instanceof BlockedRemoteHostError) {
+          throw err;
+        }
         // Fall back cleanly to WASM
       }
     }
@@ -637,10 +740,25 @@ self.onmessage = (event: MessageEvent<DepthWorkerRequest>) => {
     } catch (err) {
       const isCancelled =
         cancelledIds.has(req.id) || (err instanceof Error && err.name === 'AbortError');
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      const isMissing =
+        err instanceof DepthModelUnavailableError ||
+        (err instanceof Error && err.name === 'ModelFileNotFoundError') ||
+        /404|not found|could not locate file/i.test(rawMsg);
+      const code: DepthWorkerErrorEvent['code'] = isCancelled
+        ? 'CANCELLED'
+        : err instanceof BlockedRemoteHostError
+          ? 'REMOTE_HOST_BLOCKED'
+          : isMissing
+            ? 'MODEL_UNAVAILABLE'
+            : 'INFERENCE_ERROR';
       const errMsg: DepthWorkerErrorEvent = {
         type: 'error',
         id: req.id,
-        error: err instanceof Error ? err.message : String(err),
+        code,
+        error: isMissing
+          ? 'AI depth model (Depth Anything V2) is not currently mirrored on Gleedwave R2. Using radial lens blur fallback.'
+          : rawMsg,
         cancelled: isCancelled,
       };
       self.postMessage(errMsg);

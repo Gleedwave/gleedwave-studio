@@ -89,7 +89,9 @@ function getWorker(): Worker {
       if (data.type === 'error') {
         const err = data.cancelled
           ? createAbortError(data.error)
-          : new Error(data.error || 'Depth estimation failed');
+          : Object.assign(new Error(data.error || 'Depth estimation failed'), {
+              code: data.code,
+            });
         job.reject(err);
         return;
       }
