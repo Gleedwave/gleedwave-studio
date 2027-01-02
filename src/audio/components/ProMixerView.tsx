@@ -6,17 +6,16 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {
-  ArrowDown,
-  ArrowUp,
-  Eye,
-  EyeOff,
-  Power,
+  ChevronRight,
+  LayoutGrid,
+  List,
+  Plus,
   Radio,
-  SlidersHorizontal,
+  Search,
+  Star,
   X,
 } from 'lucide-react';
 import {
-  MIXER_INSERT_META,
   type AudioBus,
   type DawTrack,
   type MixerInsertPluginId,
@@ -26,6 +25,7 @@ import {
 import { SpatialRendererPanel } from './SpatialRendererPanel';
 
 interface ProMixerViewProps {
+  sessionTitle?: string;
   tracks: DawTrack[];
   buses: AudioBus[];
   selectedTrackId: string | null;
@@ -65,91 +65,130 @@ interface ProMixerViewProps {
   onClose: () => void;
 }
 
-const INSERT_PLUGIN_LIST: MixerInsertPluginId[] = [
-  'eq',
-  'compressor',
-  'rnnoise',
-  'convolutionReverb',
-  'delay',
-  'chorus',
-  'saturation',
-  'deEsser',
-  'noiseGate',
-  'limiter',
-];
-
-const INPUT_SOURCES = [
-  'Off',
-  '1 Line 0',
-  '2 Line 0',
-  'In 1',
-  'In 2',
-  'In 1-2',
-  'Mic 1',
-  'Inst 1',
-];
-
-const FADER_TICKS = ['0', '-6', '-12', '-24', '-48'];
-const MASTER_TICKS = ['0', '-6', '-12', '-24', '-36', '-48'];
-const PHYSICAL_OUTS = ['1 Out', '2 Out', '3 Out', '4 Out', 'Off'];
-
-function formatDbPill(db: number): string {
-  if (db <= -59.5) return '-inf dB';
-  return `${db > 0 ? '+' : ''}${db.toFixed(1)} dB`;
+interface SoundCraftPluginEntry {
+  id: string;
+  name: string;
+  shortLabel: string;
+  category: 'DELAY' | 'DITHER' | 'DYNAMICS' | 'EQ' | 'HARMONIC' | 'MODULATION';
+  maker: 'SoundCraft';
+  color: string;
+  mappedInsertId: MixerInsertPluginId;
 }
 
-function estimateTrackLatencySamples(track: DawTrack): number {
-  let samples = 0;
-  if (track.fx.enhanceVoiceEnabled && !track.fx.enhanceVoiceBypass) samples += 480;
-  if (track.fx.reverbMix > 0.01) samples += 256;
-  if (track.fx.limiterEnabled || track.eq.limiterEnabled) samples += 64;
-  return samples;
+const SOUNDCRAFT_PLUGINS: SoundCraftPluginEntry[] = [
+  { id: 'sc-mod-delay', name: 'Mod Delay', shortLabel: 'Delay', category: 'DELAY', maker: 'SoundCraft', color: '#f472b6', mappedInsertId: 'delay' },
+  { id: 'sc-dither', name: 'Dither', shortLabel: 'Dith', category: 'DITHER', maker: 'SoundCraft', color: '#38bdf8', mappedInsertId: 'limiter' },
+  { id: 'sc-channel-strip', name: 'Channel Strip', shortLabel: 'Strip', category: 'DYNAMICS', maker: 'SoundCraft', color: '#a78bfa', mappedInsertId: 'compressor' },
+  { id: 'sc-comp', name: 'Compressor/Limiter', shortLabel: 'Comp', category: 'DYNAMICS', maker: 'SoundCraft', color: '#a78bfa', mappedInsertId: 'compressor' },
+  { id: 'sc-deesser', name: 'De-Esser', shortLabel: 'DeEss', category: 'DYNAMICS', maker: 'SoundCraft', color: '#a78bfa', mappedInsertId: 'deEsser' },
+  { id: 'sc-gate', name: 'Expander/Gate', shortLabel: 'Gate', category: 'DYNAMICS', maker: 'SoundCraft', color: '#a78bfa', mappedInsertId: 'noiseGate' },
+  { id: 'sc-max', name: 'Maximizer', shortLabel: 'Max', category: 'DYNAMICS', maker: 'SoundCraft', color: '#a78bfa', mappedInsertId: 'limiter' },
+  { id: 'sc-cleanq', name: 'CleanQ', shortLabel: 'CleanQ', category: 'EQ', maker: 'SoundCraft', color: '#60a5fa', mappedInsertId: 'eq' },
+  { id: 'sc-eq1', name: 'EQ 1-Band', shortLabel: 'EQ1', category: 'EQ', maker: 'SoundCraft', color: '#60a5fa', mappedInsertId: 'eq' },
+  { id: 'sc-eq7', name: 'EQ 7-Band', shortLabel: 'EQ7', category: 'EQ', maker: 'SoundCraft', color: '#60a5fa', mappedInsertId: 'eq' },
+  { id: 'sc-bitcrusher', name: 'Bit Crusher', shortLabel: 'Crush', category: 'HARMONIC', maker: 'SoundCraft', color: '#4ade80', mappedInsertId: 'saturation' },
+  { id: 'sc-amp', name: 'Captured Amp', shortLabel: 'Amp', category: 'HARMONIC', maker: 'SoundCraft', color: '#4ade80', mappedInsertId: 'saturation' },
+  { id: 'sc-rectifier', name: 'Rectifier', shortLabel: 'Rect', category: 'HARMONIC', maker: 'SoundCraft', color: '#4ade80', mappedInsertId: 'saturation' },
+  { id: 'sc-saturator', name: 'Saturator', shortLabel: 'Satur', category: 'HARMONIC', maker: 'SoundCraft', color: '#4ade80', mappedInsertId: 'saturation' },
+  { id: 'sc-subharmonic', name: 'Subharmonic', shortLabel: 'SubH', category: 'HARMONIC', maker: 'SoundCraft', color: '#4ade80', mappedInsertId: 'saturation' },
+  { id: 'sc-autopan', name: 'Auto Pan', shortLabel: 'APan', category: 'MODULATION', maker: 'SoundCraft', color: '#facc15', mappedInsertId: 'chorus' },
+  { id: 'sc-chorus', name: 'Chorus', shortLabel: 'Chorus', category: 'MODULATION', maker: 'SoundCraft', color: '#facc15', mappedInsertId: 'chorus' },
+  { id: 'sc-flanger', name: 'Flanger', shortLabel: 'Flang', category: 'MODULATION', maker: 'SoundCraft', color: '#facc15', mappedInsertId: 'chorus' },
+  { id: 'sc-freqshift', name: 'Frequency Shifter', shortLabel: 'FShft', category: 'MODULATION', maker: 'SoundCraft', color: '#facc15', mappedInsertId: 'chorus' },
+  { id: 'sc-phaser', name: 'Phaser', shortLabel: 'Phase', category: 'MODULATION', maker: 'SoundCraft', color: '#facc15', mappedInsertId: 'chorus' },
+  { id: 'sc-ringmod', name: 'Ring Modulator', shortLabel: 'Ring', category: 'MODULATION', maker: 'SoundCraft', color: '#facc15', mappedInsertId: 'chorus' },
+];
+
+const PLUGIN_CATEGORIES: SoundCraftPluginEntry['category'][] = [
+  'DELAY',
+  'DITHER',
+  'DYNAMICS',
+  'EQ',
+  'HARMONIC',
+  'MODULATION',
+];
+
+const SLOT_LETTERS = ['A', 'B', 'C', 'D', 'E'] as const;
+const SEND_LETTERS = ['a', 'b', 'c', 'd', 'e'] as const;
+const FADER_SCALE = ['12', '6', '0', '5', '10', '15', '20', '30', '40', '60'];
+const INPUT_SOURCES = ['In 1', 'In 2', 'In 1-2', 'All MIDI', 'Verb', 'Off'];
+
+function formatShortPlugin(pluginId: MixerInsertPluginId | null): string {
+  if (!pluginId) return '';
+  switch (pluginId) {
+    case 'eq':
+      return 'EQ7';
+    case 'compressor':
+      return 'Comp';
+    case 'saturation':
+      return 'Satur';
+    case 'chorus':
+      return 'Chorus';
+    case 'convolutionReverb':
+      return 'Plate';
+    case 'limiter':
+      return 'Max';
+    case 'delay':
+      return 'Delay';
+    case 'deEsser':
+      return 'DeEss';
+    case 'noiseGate':
+      return 'Gate';
+    case 'rnnoise':
+      return 'Voice';
+    default:
+      return '';
+  }
 }
 
-function isStereoTrack(track: DawTrack): boolean {
+function getTrackTypeLabel(track: DawTrack): string {
+  if (track.kind === 'keys' || track.kind === 'synth') return 'inst';
+  return 'audio';
+}
+
+function isStereoStrip(track: DawTrack): boolean {
   return (
     track.inputSource === 'In 1-2' ||
-    track.kind === 'drums' ||
     track.kind === 'synth' ||
-    track.kind === 'keys'
+    track.kind === 'keys' ||
+    track.name.toLowerCase().includes('pad') ||
+    track.name.toLowerCase().includes('lead')
   );
 }
 
-/**
- * Interactive Rotary Pan Knob (vertical drag to rotate, double-click to reset to center).
- */
-function RotaryPanKnob({
+function MixPanKnob({
   value,
   onChange,
   defaultValue = 0,
   ariaLabel,
-  tintColor,
+  ringColor = '#4ade80',
+  caption,
 }: {
-  value: number; // -1..+1
+  value: number;
   onChange: (next: number) => void;
   defaultValue?: number;
   ariaLabel: string;
-  tintColor?: string;
+  ringColor?: string;
+  caption: string;
 }) {
   const dragRef = useRef<{ startY: number; startVal: number } | null>(null);
   const clamped = Math.max(-1, Math.min(1, value));
-  const angleDeg = clamped * 135; // -135deg .. +135deg
-  const numericVal = Math.round(clamped * 64);
+  const angleDeg = clamped * 135;
 
-  const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
     dragRef.current = { startY: e.clientY, startVal: clamped };
   };
 
-  const handlePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+  const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (!dragRef.current) return;
     const dy = dragRef.current.startY - e.clientY;
-    const next = Math.max(-1, Math.min(1, dragRef.current.startVal + dy / 72));
+    const next = Math.max(-1, Math.min(1, dragRef.current.startVal + dy / 68));
     onChange(Number(next.toFixed(2)));
   };
 
-  const handlePointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+  const onPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (!dragRef.current) return;
     dragRef.current = null;
     try {
@@ -161,58 +200,35 @@ function RotaryPanKnob({
 
   return (
     <div
-      className="desk-knob-wrap"
+      className="sc-mix-knob-wrap"
       role="slider"
       tabIndex={0}
       aria-label={ariaLabel}
-      aria-valuemin={-64}
-      aria-valuemax={64}
-      aria-valuenow={numericVal}
-      title={`${ariaLabel}: ${numericVal === 0 ? 'Center' : numericVal < 0 ? `${Math.abs(numericVal)} L` : `${numericVal} R`} (drag vertically, double-click to reset)`}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
+      aria-valuemin={-100}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(clamped * 100)}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
       onDoubleClick={(e) => {
         e.stopPropagation();
         onChange(defaultValue);
       }}
-      onKeyDown={(e) => {
-        if (e.key === 'ArrowUp' || e.key === 'ArrowRight') {
-          e.preventDefault();
-          onChange(Number(Math.min(1, clamped + 0.05).toFixed(2)));
-        } else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') {
-          e.preventDefault();
-          onChange(Number(Math.max(-1, clamped - 0.05).toFixed(2)));
-        } else if (e.key === '0' || e.key === 'Home') {
-          e.preventDefault();
-          onChange(defaultValue);
-        }
-      }}
     >
-      <svg className="desk-knob-svg" viewBox="0 0 32 32" aria-hidden="true">
-        <circle cx="16" cy="16" r="13" className="desk-knob-ring" />
-        <circle cx="16" cy="16" r="10.5" className="desk-knob-body" />
-        <g transform={`rotate(${angleDeg} 16 16)`}>
-          <line
-            x1="16"
-            y1="16"
-            x2="16"
-            y2="6.5"
-            stroke={tintColor ?? '#22d3ee'}
-            strokeWidth="2"
-            strokeLinecap="round"
-          />
+      <svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true">
+        <circle cx="14" cy="14" r="11" fill="#181a20" stroke={ringColor} strokeOpacity="0.6" strokeWidth="1.5" />
+        <circle cx="14" cy="14" r="8.2" fill="#111318" />
+        <g transform={`rotate(${angleDeg} 14 14)`}>
+          <line x1="14" y1="14" x2="14" y2="6" stroke="#e2e8f0" strokeWidth="1.8" strokeLinecap="round" />
         </g>
-        <circle cx="16" cy="16" r="2" className="desk-knob-cap" />
       </svg>
-      <span className="desk-knob-val mono">
-        {numericVal === 0 ? 'C' : numericVal < 0 ? `${numericVal}` : `+${numericVal}`}
-      </span>
+      <span className="sc-mix-knob-cap mono">{caption}</span>
     </div>
   );
 }
 
 export function ProMixerView({
+  sessionTitle = 'Midnight Session',
   tracks,
   buses,
   selectedTrackId,
@@ -222,1030 +238,858 @@ export function ProMixerView({
   masterVolumeDb,
   masterLevel,
   masterStereoLevel,
-  masterLoudness,
   onSelectTrack,
   onToggleMute,
   onToggleSolo,
   onTogglePfl,
-  onTogglePhaseInvert,
-  onToggleTrackVisibility,
   onChangeTrackVolume,
   onChangeTrackPan,
   onUpdateTrackSpatialPos,
   onChangeTrackIo,
   onSetTrackInsertSlot,
   onToggleTrackInsertBypass,
-  onMoveTrackInsertSlot,
   onChangeTrackSendLevel,
-  onChangeTrackFx,
   onOpenTrackEq,
   onOpenMasterEq,
-  onOpenTrackDetails,
   onChangeMasterVolume,
   onClose,
 }: ProMixerViewProps) {
   const [rendererOpen, setRendererOpen] = useState(false);
-  const [masterLinked, setMasterLinked] = useState(true);
-  const [masterTrimR, setMasterTrimR] = useState(0); // dB offset for R when unlinked
-  const [masterOutL, setMasterOutL] = useState('1 Out');
-  const [masterOutR, setMasterOutR] = useState('2 Out');
-  const [stereoPanWidth, setStereoPanWidth] = useState<Record<string, number>>({});
-  const [peakHolds, setPeakHolds] = useState<Record<string, { l: number; r: number }>>({});
-  const [masterPeakHold, setMasterPeakHold] = useState<{ l: number; r: number }>({ l: 0, r: 0 });
-
-  const [activeInsertModal, setActiveInsertModal] = useState<{
+  const [trackSearch, setTrackSearch] = useState('');
+  const [groupSearch, setGroupSearch] = useState('');
+  const [pluginSearch, setPluginSearch] = useState('');
+  const [pluginGroupBy, setPluginGroupBy] = useState<'maker' | 'category' | 'az'>('category');
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [selectedPluginId, setSelectedPluginId] = useState<string>('sc-eq7');
+  const [activeInsertTarget, setActiveInsertTarget] = useState<{
+    trackId: string;
+    trackName: string;
+    slotIndex: number;
+  }>(() => ({
+    trackId: tracks[0]?.id ?? 'master',
+    trackName: tracks[0]?.name ?? 'Kick',
+    slotIndex: 2,
+  }));
+  const [sendPopover, setSendPopover] = useState<{
     trackId: string;
     slotIndex: number;
   } | null>(null);
-  const [activeAuxModalTrackId, setActiveAuxModalTrackId] = useState<string | null>(null);
-
+  const [sendSearch, setSendSearch] = useState('');
+  const [verbMuted, setVerbMuted] = useState(false);
+  const [verbSolo, setVerbSolo] = useState(false);
+  const [verbVolumeDb, setVerbVolumeDb] = useState(-4.0);
   const stripRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
-  // Scroll selected strip into view when requested from Track Details "Open Mixer"
   useEffect(() => {
-    if (!selectedTrackId || focusRequestSeq === 0) return;
-    const el = stripRefs.current[selectedTrackId];
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
-    }
-  }, [selectedTrackId, focusRequestSeq]);
-
-  // Smooth peak-hold decay synced to 60fps stereo level updates
-  useEffect(() => {
-    setPeakHolds((prev) => {
-      let changed = false;
-      const next: Record<string, { l: number; r: number }> = { ...prev };
-      for (const track of tracks) {
-        const st = trackStereoLevels[track.id];
-        const fallback = trackLevels[track.id] ?? 0;
-        const l = st ? st.l : fallback;
-        const r = st ? st.r : fallback * 0.95;
-        const cur = prev[track.id] ?? { l: 0, r: 0 };
-        const nl = l >= cur.l ? l : Math.max(0, cur.l - 0.014);
-        const nr = r >= cur.r ? r : Math.max(0, cur.r - 0.014);
-        if (Math.abs(nl - cur.l) > 0.001 || Math.abs(nr - cur.r) > 0.001) {
-          next[track.id] = { l: nl, r: nr };
-          changed = true;
-        }
-      }
-      return changed ? next : prev;
+    if (!focusRequestSeq || !selectedTrackId) return;
+    stripRefs.current[selectedTrackId]?.scrollIntoView({
+      behavior: 'smooth',
+      inline: 'center',
+      block: 'nearest',
     });
+  }, [focusRequestSeq, selectedTrackId]);
 
-    const ml = masterStereoLevel.l || masterLevel;
-    const mr = masterStereoLevel.r || masterLevel * 0.96;
-    setMasterPeakHold((prev) => ({
-      l: ml >= prev.l ? ml : Math.max(0, prev.l - 0.014),
-      r: mr >= prev.r ? mr : Math.max(0, prev.r - 0.014),
-    }));
-  }, [tracks, trackLevels, trackStereoLevels, masterLevel, masterStereoLevel]);
+  const filteredTracks = useMemo(() => {
+    const q = trackSearch.trim().toLowerCase();
+    if (!q) return tracks;
+    return tracks.filter((t) => t.name.toLowerCase().includes(q));
+  }, [tracks, trackSearch]);
 
-  const visibleTracks = useMemo(
-    () => tracks.filter((t) => !t.hiddenInMixer),
-    [tracks],
-  );
-
-  const objectCount = useMemo(
-    () => tracks.filter((t) => t.spatialMode === 'object').length,
-    [tracks],
-  );
-
-  const pflTracksCount = useMemo(
-    () => tracks.filter((t) => Boolean(t.pfl)).length,
-    [tracks],
-  );
-
-  const modalTrack = useMemo(() => {
-    const id = activeInsertModal?.trackId ?? activeAuxModalTrackId;
-    return id ? tracks.find((t) => t.id === id) ?? null : null;
-  }, [activeInsertModal, activeAuxModalTrackId, tracks]);
-
-  const activeInsertPluginId =
-    activeInsertModal && modalTrack
-      ? modalTrack.insertSlots[activeInsertModal.slotIndex] ?? null
-      : null;
-
-  const activeInsertBypassed =
-    activeInsertModal && modalTrack
-      ? Boolean(modalTrack.insertBypassed?.[activeInsertModal.slotIndex])
-      : false;
-
-  const masterDbL = masterVolumeDb;
-  const masterDbR = masterLinked
-    ? masterVolumeDb
-    : Math.max(-60, Math.min(6, masterVolumeDb + masterTrimR));
-
-  const masterMeterL = Math.round(Math.min(100, (masterStereoLevel.l || masterLevel) * 100));
-  const masterMeterR = Math.round(
-    Math.min(100, (masterStereoLevel.r || masterLevel * 0.96) * 100),
-  );
-
-  const scrollToTrack = (trackId: string, openDetails = false) => {
-    onSelectTrack(trackId, openDetails);
-    const el = stripRefs.current[trackId];
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+  const filteredPlugins = useMemo(() => {
+    const q = pluginSearch.trim().toLowerCase();
+    let list = SOUNDCRAFT_PLUGINS;
+    if (favoritesOnly) {
+      list = list.filter((p) => ['sc-eq7', 'sc-comp', 'sc-saturator', 'sc-chorus', 'sc-max'].includes(p.id));
     }
+    if (q) {
+      list = list.filter(
+        (p) =>
+          p.name.toLowerCase().includes(q) ||
+          p.category.toLowerCase().includes(q) ||
+          p.maker.toLowerCase().includes(q),
+      );
+    }
+    if (pluginGroupBy === 'az') {
+      return [...list].sort((a, b) => a.name.localeCompare(b.name));
+    }
+    return list;
+  }, [pluginSearch, favoritesOnly, pluginGroupBy]);
+
+  const applySelectedPlugin = (pluginEntry?: SoundCraftPluginEntry) => {
+    const entry =
+      pluginEntry ?? SOUNDCRAFT_PLUGINS.find((p) => p.id === selectedPluginId) ?? SOUNDCRAFT_PLUGINS[0];
+    if (!entry) return;
+    if (activeInsertTarget.trackId === 'master') {
+      onOpenMasterEq();
+      return;
+    }
+    onSetTrackInsertSlot(
+      activeInsertTarget.trackId,
+      activeInsertTarget.slotIndex,
+      entry.mappedInsertId,
+    );
   };
+
+  const sendDestinations = useMemo(() => {
+    const q = sendSearch.trim().toLowerCase();
+    const busList = [
+      { id: 'bus-reverb', label: 'Verb' },
+      ...buses.filter((b) => b.id !== 'bus-reverb').map((b) => ({ id: b.id, label: b.name })),
+    ];
+    return {
+      outputs: ['Out 1-2'].filter((o) => !q || o.toLowerCase().includes(q)),
+      buses: busList.filter((b) => !q || b.label.toLowerCase().includes(q)),
+    };
+  }, [buses, sendSearch]);
+
+  const masterLvlL = Math.round(Math.min(100, Math.max(0, (masterStereoLevel?.l ?? masterLevel) * 100)));
+  const masterLvlR = Math.round(Math.min(100, Math.max(0, (masterStereoLevel?.r ?? masterLevel) * 100)));
 
   return (
     <section
-      id="audio-mixer-view"
-      className="audio-mixer-shell desk-console"
-      aria-label="Pro Channel-Strip Mixer Console"
+      id="soundcraft-mix-window"
+      className="sc-mix-window"
+      aria-label="SoundCraft Mix Window"
+      onClick={() => setSendPopover(null)}
     >
-      {/* Top Console Header Bar */}
-      <div className="audio-mixer-head desk-head">
-        <div className="audio-drawer-title">
-          <SlidersHorizontal size={15} />
-          <span>SoundCraft Mix Console</span>
-          <span className="desk-head-sub mono">
-            {visibleTracks.length}/{tracks.length} Channels · 48 kHz
-          </span>
+      {/* Top SoundCraft Mix Header */}
+      <div className="sc-mix-titlebar">
+        <div className="sc-mix-titlebar-left">
+          <span className="sc-mix-brand-badge">SoundCraft</span>
         </div>
-
-        <div className="audio-mixer-head-right">
-          {pflTracksCount > 0 && (
-            <span className="desk-pfl-active-badge mono">PFL ACTIVE ({pflTracksCount})</span>
-          )}
-
+        <h2 id="sc-mix-window-title" className="sc-mix-title">
+          {sessionTitle || 'Midnight Session'} — Mix
+        </h2>
+        <div className="sc-mix-titlebar-right">
           <button
-            id="audio-mixer-renderer-btn"
             type="button"
-            className={`audio-renderer-toggle-btn ${rendererOpen ? 'active' : ''}`}
+            className={`sc-mix-top-btn ${rendererOpen ? 'active' : ''}`}
             onClick={() => setRendererOpen((v) => !v)}
-            aria-pressed={rendererOpen}
+            title="7.1.4 Spatial Renderer"
           >
-            <Radio size={13} />
-            <span>7.1.4 Renderer</span>
-            <em className="mono">{objectCount}</em>
+            <Radio size={12} />
+            <span>Spatial</span>
           </button>
-
-          <div className="audio-mixer-lufs-badge mono">
-            <span>
-              {masterLoudness.lufs <= -58 ? '--.-' : masterLoudness.lufs.toFixed(1)} LUFS
-            </span>
-            <span>·</span>
-            <span>
-              {masterLoudness.truePeakDb <= -58 ? '--.-' : masterLoudness.truePeakDb.toFixed(1)}{' '}
-              dBTP
-            </span>
-          </div>
-
           <button
             type="button"
-            className="audio-mini-close-btn"
+            className="sc-mix-top-btn"
             onClick={onClose}
-            aria-label="Close Mixer"
+            title="Return to Edit View"
           >
-            <X size={15} />
+            <X size={13} />
           </button>
         </div>
       </div>
 
-      {/* 3-Column Desk Layout: Far-left Tracks List | Horizontal Scrolling Strips | Pinned Master Strip */}
-      <div className="desk-body">
-        {/* 1. Far-Left Tracks Sidebar */}
-        <aside id="audio-mixer-tracks-list" className="desk-tracks-sidebar" aria-label="Mixer Tracks">
-          <div className="desk-sidebar-head">
-            <span>Tracks</span>
-            <span className="mono">{tracks.length}</span>
+      {/* Main 3-Pane Mix Console */}
+      <div className="sc-mix-body">
+        {/* 1. LEFT: Tracks and Groups Sidebar */}
+        <aside id="sc-mix-tracks-sidebar" className="sc-mix-left-sidebar" aria-label="Tracks and Groups">
+          <div className="sc-mix-sidebar-tab">Tracks and Groups</div>
+
+          <div className="sc-mix-sidebar-section-head">
+            <span>TRACKS</span>
+            <div className="sc-mix-sidebar-head-btns">
+              <Search size={11} />
+              <Plus size={12} />
+            </div>
           </div>
-          <div className="desk-sidebar-list">
-            {tracks.map((track, idx) => {
-              const selected = track.id === selectedTrackId;
-              const hidden = Boolean(track.hiddenInMixer);
+
+          <div className="sc-mix-search-wrap">
+            <Search size={11} className="sc-mix-search-ico" />
+            <input
+              type="text"
+              className="sc-mix-search-input"
+              placeholder="Find tracks"
+              value={trackSearch}
+              onChange={(e) => setTrackSearch(e.target.value)}
+              aria-label="Find tracks"
+            />
+          </div>
+
+          <div className="sc-mix-track-list">
+            {filteredTracks.map((track) => {
+              const lvl = Math.round(Math.min(100, (trackLevels[track.id] ?? 0.2) * 100));
+              const active = track.id === selectedTrackId;
               return (
-                <div
+                <button
                   key={track.id}
-                  id={`audio-mixer-track-row-${track.id}`}
-                  className={`desk-sidebar-item ${selected ? 'selected' : ''} ${hidden ? 'hidden-strip' : ''}`}
+                  type="button"
+                  className={`sc-mix-track-row ${active ? 'active' : ''}`}
+                  onClick={() => {
+                    onSelectTrack(track.id, false);
+                    setActiveInsertTarget({ trackId: track.id, trackName: track.name, slotIndex: 2 });
+                  }}
                 >
-                  <button
-                    type="button"
-                    className="desk-sidebar-select"
-                    onClick={() => scrollToTrack(track.id, false)}
-                    title={`Channel ${idx + 1}: ${track.name}`}
-                  >
-                    <span
-                      className="desk-sidebar-dot"
-                      style={{ backgroundColor: track.color }}
-                    />
-                    <span className="desk-sidebar-label">
-                      <em className="mono">Ch {idx + 1}</em> {track.name}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="desk-sidebar-eye"
-                    onClick={() => onToggleTrackVisibility(track.id)}
-                    title={hidden ? 'Show channel strip' : 'Hide channel strip'}
-                    aria-label={`${hidden ? 'Show' : 'Hide'} ${track.name} in mixer`}
-                  >
-                    {hidden ? <EyeOff size={11} /> : <Eye size={11} />}
-                  </button>
-                </div>
+                  <span className="sc-mix-track-dot" style={{ backgroundColor: track.color }} />
+                  <span className="sc-mix-track-row-name">{track.name}</span>
+                  <span className="sc-mix-mini-activity" aria-hidden="true">
+                    <em style={{ width: `${lvl}%` }} />
+                  </span>
+                </button>
               );
             })}
+            <button
+              type="button"
+              className="sc-mix-track-row"
+              onClick={() => setActiveInsertTarget({ trackId: 'verb', trackName: 'Verb', slotIndex: 0 })}
+            >
+              <span className="sc-mix-track-dot" style={{ backgroundColor: '#94a3b8' }} />
+              <span className="sc-mix-track-row-name">Verb</span>
+            </button>
+            <button
+              type="button"
+              className="sc-mix-track-row"
+              onClick={() => setActiveInsertTarget({ trackId: 'master', trackName: 'Master 1', slotIndex: 0 })}
+            >
+              <span className="sc-mix-track-dot" style={{ backgroundColor: '#cbd5e1' }} />
+              <span className="sc-mix-track-row-name">Master 1</span>
+            </button>
+          </div>
+
+          <div className="sc-mix-groups-section">
+            <div className="sc-mix-sidebar-section-head">
+              <span>GROUPS</span>
+              <div className="sc-mix-sidebar-head-btns mono">
+                <span>a-z</span>
+                <Plus size={12} />
+              </div>
+            </div>
+            <div className="sc-mix-search-wrap">
+              <Search size={11} className="sc-mix-search-ico" />
+              <input
+                type="text"
+                className="sc-mix-search-input"
+                placeholder="Find groups"
+                value={groupSearch}
+                onChange={(e) => setGroupSearch(e.target.value)}
+                aria-label="Find groups"
+              />
+            </div>
+            <div className="sc-mix-group-item">&lt;ALL&gt;</div>
           </div>
         </aside>
 
-        {/* 2. Main Horizontal Scrolling Channel Strips Area */}
-        <div id="audio-mixer-strips-scroll" className="desk-strips-scroll">
-          {visibleTracks.map((track, visIdx) => {
-            const trackIndex = tracks.findIndex((t) => t.id === track.id);
-            const selected = track.id === selectedTrackId;
-            const stereo = trackStereoLevels[track.id];
-            const fallbackLvl = trackLevels[track.id] ?? 0;
-            const lvlL = Math.round(Math.min(100, (stereo ? stereo.l : fallbackLvl) * 100));
-            const lvlR = Math.round(
-              Math.min(100, (stereo ? stereo.r : fallbackLvl * 0.94) * 100),
-            );
-            const hold = peakHolds[track.id] ?? { l: 0, r: 0 };
-            const dualPan = isStereoTrack(track);
-            const panSpread = stereoPanWidth[track.id] ?? 0.5;
-            const panLVal = Math.max(-1, Math.min(1, track.pan - (dualPan ? panSpread * 0.5 : 0)));
-            const panRVal = Math.max(-1, Math.min(1, track.pan + (dualPan ? panSpread * 0.5 : 0)));
-            const activeSendsCount = buses.filter((b) => (track.sends?.[b.id] ?? 0) > 0.01).length;
-            const latencySamples = estimateTrackLatencySamples(track);
+        {/* 2. CENTER: SoundCraft Channel Strips */}
+        <div className="sc-mix-strips-scroll">
+          <div className="sc-mix-strips-row">
+            {tracks.map((track) => {
+              const selected = track.id === selectedTrackId;
+              const stereo = isStereoStrip(track);
+              const stereoLvl = trackStereoLevels[track.id] ?? {
+                l: trackLevels[track.id] ?? 0,
+                r: trackLevels[track.id] ?? 0,
+              };
+              const lvlL = Math.round(Math.min(100, Math.max(0, stereoLvl.l * 100)));
+              const lvlR = Math.round(Math.min(100, Math.max(0, stereoLvl.r * 100)));
+              const verbSendLvl = track.sends['bus-reverb'] ?? 0;
 
-            return (
-              <div
-                key={track.id}
-                ref={(el) => {
-                  stripRefs.current[track.id] = el;
-                }}
-                id={`audio-mixer-strip-${track.id}`}
-                className={`desk-strip ${selected ? 'selected' : ''}`}
-                style={{ '--strip-tint': track.color } as React.CSSProperties}
-                onClick={() => onSelectTrack(track.id, false)}
-              >
-                {/* Color-Coded Top Header Bar (click to select & open Track Details) */}
-                <button
-                  id={`audio-mixer-strip-header-${track.id}`}
-                  type="button"
-                  className="desk-strip-header"
-                  style={{
-                    borderTopColor: track.color,
-                    background: `linear-gradient(180deg, ${track.color}38 0%, ${track.color}14 100%)`,
+              return (
+                <div
+                  key={track.id}
+                  id={`sc-mix-strip-${track.id}`}
+                  ref={(el) => {
+                    stripRefs.current[track.id] = el;
                   }}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onSelectTrack(track.id, true);
-                  }}
-                  title={`Click to select ${track.name} and open Track Details`}
+                  className={`sc-mix-strip ${selected ? 'selected' : ''}`}
+                  onClick={() => onSelectTrack(track.id, false)}
                 >
-                  <span className="desk-strip-ch mono">Ch {trackIndex >= 0 ? trackIndex + 1 : visIdx + 1}</span>
-                  <span className="desk-strip-name">{track.name}</span>
-                </button>
+                  <div className="sc-mix-strip-cap" style={{ backgroundColor: track.color }} />
 
-                {/* 1. Input / Routing Slots (A / B) */}
-                <div className="desk-io-pair" onClick={(e) => e.stopPropagation()}>
-                  <div className="desk-io-row">
-                    <span className="desk-io-tag mono">A</span>
-                    <select
-                      className="desk-io-select"
-                      value={track.inputSource || 'In 1'}
-                      onChange={(e) => onChangeTrackIo(track.id, { inputSource: e.target.value })}
-                      aria-label={`${track.name} Input A`}
-                    >
-                      {INPUT_SOURCES.map((src) => (
-                        <option key={src} value={src}>
-                          {src}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="desk-io-row">
-                    <span className="desk-io-tag mono">B</span>
-                    <select
-                      className="desk-io-select"
-                      value={track.inputSourceB ?? 'Off'}
-                      onChange={(e) => onChangeTrackIo(track.id, { inputSourceB: e.target.value })}
-                      aria-label={`${track.name} Input B`}
-                    >
-                      {INPUT_SOURCES.map((src) => (
-                        <option key={src} value={src}>
-                          {src}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                {/* 2. Insert Slots Rack */}
-                <div className="desk-inserts-rack" onClick={(e) => e.stopPropagation()}>
-                  <button
-                    type="button"
-                    className="desk-utilities-bar"
-                    onClick={() => onOpenTrackDetails(track.id)}
-                    title="Open Track Details & Utilities"
-                  >
-                    Utilities
-                  </button>
-                  <div className="desk-insert-slots">
-                    {[0, 1, 2, 3, 4, 5].map((slotIdx) => {
+                  {/* INSERTS A-E */}
+                  <div className="sc-mix-block-title">INSERTS A-E</div>
+                  <div className="sc-mix-slots">
+                    {SLOT_LETTERS.map((letter, slotIdx) => {
                       const pluginId = track.insertSlots[slotIdx] ?? null;
                       const bypassed = Boolean(track.insertBypassed?.[slotIdx]);
+                      const isTarget =
+                        activeInsertTarget.trackId === track.id &&
+                        activeInsertTarget.slotIndex === slotIdx;
                       return (
                         <div
-                          key={slotIdx}
-                          className={`desk-insert-slot ${pluginId ? 'filled' : 'empty'} ${bypassed ? 'bypassed' : ''}`}
+                          key={letter}
+                          className={`sc-mix-insert-row ${pluginId ? 'filled' : ''} ${
+                            bypassed ? 'bypassed' : ''
+                          } ${isTarget ? 'target' : ''}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSendPopover(null);
+                            onSelectTrack(track.id, false);
+                            setActiveInsertTarget({
+                              trackId: track.id,
+                              trackName: track.name,
+                              slotIndex: slotIdx,
+                            });
+                          }}
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            if (pluginId === 'eq') onOpenTrackEq(track.id);
+                          }}
                         >
                           <button
-                            id={`audio-insert-${track.id}-${slotIdx}`}
                             type="button"
-                            className="desk-insert-slot-btn"
-                            onClick={() => {
-                              onSelectTrack(track.id, false);
-                              setActiveAuxModalTrackId(null);
-                              setActiveInsertModal({ trackId: track.id, slotIndex: slotIdx });
+                            className={`sc-mix-slot-dot ${pluginId && !bypassed ? 'on' : ''}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (pluginId) onToggleTrackInsertBypass(track.id, slotIdx);
                             }}
-                            title={
-                              pluginId
-                                ? `${MIXER_INSERT_META[pluginId].fullName}${bypassed ? ' (Bypassed)' : ''} — click to configure`
-                                : `Insert Slot ${slotIdx + 1}: None (click to add plugin)`
-                            }
+                            title={pluginId ? 'Toggle bypass' : `Insert ${letter}`}
+                            aria-label={`Insert ${letter} bypass`}
+                          />
+                          <span className="sc-mix-slot-label">
+                            {pluginId ? formatShortPlugin(pluginId) : ''}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* SENDS A-E */}
+                  <div className="sc-mix-block-title">SENDS A-E</div>
+                  <div className="sc-mix-slots sends">
+                    {SEND_LETTERS.map((letter, sIdx) => {
+                      const isVerbSlot = sIdx === 0 && verbSendLvl > 0.01;
+                      const isPopoverHere =
+                        sendPopover?.trackId === track.id && sendPopover?.slotIndex === sIdx;
+                      return (
+                        <div
+                          key={letter}
+                          className="sc-mix-send-row-wrap"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            id={`sc-send-${track.id}-${letter}`}
+                            type="button"
+                            className={`sc-mix-send-row ${isVerbSlot ? 'active' : ''}`}
+                            onClick={() => {
+                              setSendSearch('');
+                              setSendPopover((prev) =>
+                                prev?.trackId === track.id && prev?.slotIndex === sIdx
+                                  ? null
+                                  : { trackId: track.id, slotIndex: sIdx },
+                              );
+                            }}
                           >
-                            <span>{pluginId ? MIXER_INSERT_META[pluginId].shortLabel : 'None'}</span>
+                            <span className="sc-mix-send-letter">{letter}</span>
+                            <span className="sc-mix-send-name">{isVerbSlot ? 'Verb' : ''}</span>
+                            {isVerbSlot && (
+                              <span className="sc-mix-send-bar" aria-hidden="true">
+                                <em style={{ width: `${Math.round(verbSendLvl * 100)}%` }} />
+                              </span>
+                            )}
                           </button>
-                          {pluginId && (
-                            <button
-                              type="button"
-                              className={`desk-insert-bypass-dot ${bypassed ? 'off' : 'on'}`}
-                              onClick={() => onToggleTrackInsertBypass(track.id, slotIdx)}
-                              title={bypassed ? 'Enable plugin' : 'Bypass plugin'}
-                              aria-label={`${bypassed ? 'Enable' : 'Bypass'} ${MIXER_INSERT_META[pluginId].shortLabel}`}
-                            />
+
+                          {/* Searchable Send Destination Popover */}
+                          {isPopoverHere && (
+                            <div
+                              id="sc-send-destination-popover"
+                              className="sc-send-popover"
+                              role="dialog"
+                              aria-label={`Send ${SLOT_LETTERS[sIdx]} Choose destination`}
+                            >
+                              <div className="sc-send-popover-title">
+                                Send {SLOT_LETTERS[sIdx]} · Choose destination
+                              </div>
+                              <input
+                                type="text"
+                                className="sc-send-popover-search"
+                                placeholder="Search outputs and buses..."
+                                value={sendSearch}
+                                onChange={(e) => setSendSearch(e.target.value)}
+                                autoFocus
+                              />
+                              <div className="sc-send-popover-group">Output</div>
+                              {sendDestinations.outputs.map((out) => (
+                                <button
+                                  key={out}
+                                  type="button"
+                                  className="sc-send-popover-item"
+                                  onClick={() => {
+                                    onChangeTrackSendLevel(track.id, 'bus-submix', 0.35);
+                                    setSendPopover(null);
+                                  }}
+                                >
+                                  <span>{out}</span>
+                                </button>
+                              ))}
+                              <div className="sc-send-popover-group">Bus</div>
+                              {sendDestinations.buses.map((b) => (
+                                <button
+                                  key={b.id}
+                                  type="button"
+                                  className="sc-send-popover-item"
+                                  onClick={() => {
+                                    onChangeTrackSendLevel(track.id, b.id, 0.4);
+                                    setSendPopover(null);
+                                  }}
+                                >
+                                  <span>{b.label}</span>
+                                </button>
+                              ))}
+                              <button
+                                type="button"
+                                className="sc-send-popover-item muted"
+                                onClick={() => setSendPopover(null)}
+                              >
+                                <span>new mono bus</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="sc-send-popover-item muted"
+                                onClick={() => setSendPopover(null)}
+                              >
+                                <span>new stereo bus</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="sc-send-popover-item"
+                                onClick={() => setSendPopover(null)}
+                              >
+                                <span>Track</span>
+                                <ChevronRight size={11} />
+                              </button>
+                              <button
+                                type="button"
+                                className="sc-send-popover-item muted"
+                                onClick={() => setSendPopover(null)}
+                              >
+                                <span>new track...</span>
+                              </button>
+                            </div>
                           )}
                         </div>
                       );
                     })}
                   </div>
-                </div>
 
-                {/* 3. Aux Send Slot */}
-                <div className="desk-aux-wrap" onClick={(e) => e.stopPropagation()}>
-                  <button
-                    id={`audio-aux-send-${track.id}`}
-                    type="button"
-                    className={`desk-aux-btn ${activeSendsCount > 0 ? 'has-sends' : ''}`}
-                    onClick={() => {
-                      onSelectTrack(track.id, false);
-                      setActiveInsertModal(null);
-                      setActiveAuxModalTrackId((prev) => (prev === track.id ? null : track.id));
-                    }}
-                    title="Configure Aux Sends & Buses"
-                  >
-                    <span>Aux Send</span>
-                    {activeSendsCount > 0 && <em className="mono">{activeSendsCount}</em>}
-                  </button>
-                </div>
-
-                {/* Lower Tinted Channel Control Body (M/S, Pan, dB, Fader + Meter, PFL) */}
-                <div className="desk-strip-lower">
-                  {/* 4. Mute / Solo Row */}
-                  <div className="desk-ms-row" onClick={(e) => e.stopPropagation()}>
-                    <button
-                      id={`audio-mixer-mute-${track.id}`}
-                      type="button"
-                      className={`desk-ms-btn mute ${track.muted ? 'active' : ''}`}
-                      onClick={() => onToggleMute(track.id)}
-                      aria-pressed={track.muted}
-                      title="Mute"
+                  {/* I/O + Auto Read + Group */}
+                  <div className="sc-mix-block-title">I/O</div>
+                  <div className="sc-mix-io-stack" onClick={(e) => e.stopPropagation()}>
+                    <select
+                      className="sc-mix-io-select"
+                      value={track.inputSource || 'In 1'}
+                      onChange={(e) => onChangeTrackIo(track.id, { inputSource: e.target.value })}
+                      aria-label={`${track.name} input`}
                     >
-                      M
-                    </button>
-                    <button
-                      id={`audio-mixer-solo-${track.id}`}
-                      type="button"
-                      className={`desk-ms-btn solo ${track.solo ? 'active' : ''}`}
-                      onClick={() => onToggleSolo(track.id)}
-                      aria-pressed={track.solo}
-                      title="Solo"
+                      {INPUT_SOURCES.map((src) => (
+                        <option key={src} value={src}>
+                          {src}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      className="sc-mix-io-select"
+                      value={track.outputBusId || 'master'}
+                      onChange={(e) => onChangeTrackIo(track.id, { outputBusId: e.target.value })}
+                      aria-label={`${track.name} output`}
                     >
-                      S
-                    </button>
+                      <option value="master">Out 1-2</option>
+                      {buses.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.name}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="sc-mix-auto-pill">auto {track.automationMode || 'read'}</div>
+                    <div className="sc-mix-group-pill">no group</div>
                   </div>
 
-                  {/* 5. Rotary Pan Knob(s) */}
-                  <div
-                    className={`desk-pan-row ${dualPan ? 'dual' : 'single'}`}
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    {dualPan ? (
+                  {/* Pan Knobs */}
+                  <div className={`sc-mix-pan-row ${stereo ? 'dual' : 'single'}`}>
+                    {stereo ? (
                       <>
-                        <RotaryPanKnob
-                          value={panLVal}
-                          defaultValue={-0.5}
+                        <MixPanKnob
+                          value={Math.max(-1, track.pan - 0.5)}
+                          defaultValue={-1}
                           ariaLabel={`${track.name} Left Pan`}
-                          tintColor={track.color}
-                          onChange={(nextL) => {
-                            const nextPan = Number(((nextL + panRVal) / 2).toFixed(2));
-                            const nextSpread = Math.max(0, Math.min(1, panRVal - nextL));
-                            setStereoPanWidth((prev) => ({ ...prev, [track.id]: nextSpread }));
-                            onChangeTrackPan(track.id, nextPan);
-                          }}
+                          caption="<100"
+                          onChange={(v) => onChangeTrackPan(track.id, v)}
                         />
-                        <RotaryPanKnob
-                          value={panRVal}
-                          defaultValue={0.5}
+                        <MixPanKnob
+                          value={Math.min(1, track.pan + 0.5)}
+                          defaultValue={1}
                           ariaLabel={`${track.name} Right Pan`}
-                          tintColor={track.color}
-                          onChange={(nextR) => {
-                            const nextPan = Number(((panLVal + nextR) / 2).toFixed(2));
-                            const nextSpread = Math.max(0, Math.min(1, nextR - panLVal));
-                            setStereoPanWidth((prev) => ({ ...prev, [track.id]: nextSpread }));
-                            onChangeTrackPan(track.id, nextPan);
-                          }}
+                          caption="100>"
+                          onChange={(v) => onChangeTrackPan(track.id, v)}
                         />
                       </>
                     ) : (
-                      <RotaryPanKnob
+                      <MixPanKnob
                         value={track.pan}
                         defaultValue={0}
                         ariaLabel={`${track.name} Pan`}
-                        tintColor={track.color}
-                        onChange={(nextPan) => onChangeTrackPan(track.id, nextPan)}
+                        ringColor="#94a3b8"
+                        caption={track.pan === 0 ? '0' : `${Math.round(track.pan * 100)}`}
+                        onChange={(v) => onChangeTrackPan(track.id, v)}
                       />
                     )}
                   </div>
 
-                  {/* 6. Digital dB Readout Pill */}
-                  <div
-                    id={`audio-mixer-db-${track.id}`}
-                    className="desk-db-pill mono"
-                    title="Double-click fader to reset to 0.0 dB"
-                  >
-                    {formatDbPill(track.volumeDb)}
+                  {/* I / R + S / M Buttons */}
+                  <div className="sc-mix-btn-grid" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      type="button"
+                      className={`sc-mix-mini-btn ${track.pfl ? 'active' : ''}`}
+                      onClick={() => onTogglePfl(track.id)}
+                      title="Input Monitor / PFL"
+                    >
+                      I
+                    </button>
+                    <button
+                      type="button"
+                      className={`sc-mix-mini-btn rec ${track.armed ? 'active' : ''}`}
+                      title="Record Arm"
+                    >
+                      ●
+                    </button>
+                    <button
+                      type="button"
+                      className={`sc-mix-mini-btn solo ${track.solo ? 'active' : ''}`}
+                      onClick={() => onToggleSolo(track.id)}
+                      aria-pressed={track.solo}
+                    >
+                      S
+                    </button>
+                    <button
+                      type="button"
+                      className={`sc-mix-mini-btn mute ${track.muted ? 'active' : ''}`}
+                      onClick={() => onToggleMute(track.id)}
+                      aria-pressed={track.muted}
+                    >
+                      M
+                    </button>
                   </div>
 
-                  {/* 7. Tall Vertical Fader + Live Stereo Meter + PFL */}
-                  <div className="desk-fader-meter-zone" onClick={(e) => e.stopPropagation()}>
-                    <div className="desk-fader-col">
-                      <div className="desk-fader-ticks mono" aria-hidden="true">
-                        {FADER_TICKS.map((t) => (
-                          <span key={t}>{t}</span>
-                        ))}
-                      </div>
-                      <div className="desk-fader-slot">
-                        <input
-                          id={`audio-mixer-fader-${track.id}`}
-                          type="range"
-                          min={-60}
-                          max={6}
-                          step={0.1}
-                          value={track.volumeDb}
-                          onChange={(e) => onChangeTrackVolume(track.id, Number(e.target.value))}
-                          onDoubleClick={() => onChangeTrackVolume(track.id, 0)}
-                          className="desk-vslider"
-                          aria-label={`${track.name} volume fader`}
-                        />
-                      </div>
+                  {/* Calibrated Vertical Fader + Dual Meter */}
+                  <div className="sc-mix-fader-zone" onClick={(e) => e.stopPropagation()}>
+                    <div className="sc-mix-fader-scale mono" aria-hidden="true">
+                      {FADER_SCALE.map((t) => (
+                        <span key={t}>{t}</span>
+                      ))}
                     </div>
-
-                    <div className="desk-right-col">
-                      <button
-                        id={`audio-mixer-pfl-${track.id}`}
-                        type="button"
-                        className={`desk-pfl-btn ${track.pfl ? 'active' : ''}`}
-                        onClick={() => onTogglePfl(track.id)}
-                        aria-pressed={Boolean(track.pfl)}
-                        title="Pre-Fader Listen (PFL)"
-                      >
-                        PFL
-                      </button>
-                      <button
-                        type="button"
-                        className={`desk-phase-btn ${track.phaseInvert ? 'active' : ''}`}
-                        onClick={() => onTogglePhaseInvert(track.id)}
-                        aria-pressed={Boolean(track.phaseInvert)}
-                        title="Phase Invert (Polarity Ø)"
-                      >
-                        Ø
-                      </button>
-
-                      {/* Dual L/R Live LED Peak Meter */}
-                      <div className="desk-led-meter" aria-hidden="true">
-                        <div className="desk-led-bar">
-                          <div className="desk-led-fill" style={{ height: `${lvlL}%` }} />
-                          {hold.l > 0.02 && (
-                            <span
-                              className="desk-led-peak"
-                              style={{ bottom: `${Math.min(98, Math.round(hold.l * 100))}%` }}
-                            />
-                          )}
-                        </div>
-                        <div className="desk-led-bar">
-                          <div className="desk-led-fill" style={{ height: `${lvlR}%` }} />
-                          {hold.r > 0.02 && (
-                            <span
-                              className="desk-led-peak"
-                              style={{ bottom: `${Math.min(98, Math.round(hold.r * 100))}%` }}
-                            />
-                          )}
-                        </div>
+                    <div className="sc-mix-fader-track">
+                      <input
+                        type="range"
+                        min={-60}
+                        max={12}
+                        step={0.1}
+                        value={track.volumeDb}
+                        onChange={(e) => onChangeTrackVolume(track.id, Number(e.target.value))}
+                        onDoubleClick={() => onChangeTrackVolume(track.id, 0)}
+                        className="sc-mix-vslider"
+                        aria-label={`${track.name} volume fader`}
+                      />
+                    </div>
+                    <div className="sc-mix-meter-pair" aria-hidden="true">
+                      <div className="sc-mix-meter-col">
+                        <div className="sc-mix-meter-fill" style={{ height: `${lvlL}%` }} />
+                      </div>
+                      <div className="sc-mix-meter-col">
+                        <div className="sc-mix-meter-fill" style={{ height: `${lvlR}%` }} />
                       </div>
                     </div>
                   </div>
-                </div>
 
-                {/* 8. Latency & Output Footer */}
-                <div className="desk-footer" onClick={(e) => e.stopPropagation()}>
-                  <div className="desk-latency-pill mono">{latencySamples} samples</div>
-                  <div className="desk-io-row">
-                    <span className="desk-io-tag mono">A</span>
-                    <select
-                      id={`audio-mixer-out-a-${track.id}`}
-                      className="desk-io-select"
-                      value={track.outputBusId || 'master'}
-                      onChange={(e) => onChangeTrackIo(track.id, { outputBusId: e.target.value })}
-                      aria-label={`${track.name} Output Bus A`}
-                    >
-                      <option value="master">Master</option>
-                      {buses.map((b) => (
-                        <option key={b.id} value={b.id}>
-                          {b.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="desk-io-row">
-                    <span className="desk-io-tag mono">B</span>
-                    <select
-                      className="desk-io-select"
-                      value={track.outputBusIdB ?? 'master'}
-                      onChange={(e) => onChangeTrackIo(track.id, { outputBusIdB: e.target.value })}
-                      aria-label={`${track.name} Output Bus B`}
-                    >
-                      <option value="master">Master</option>
-                      <option value="off">Off</option>
-                      {buses.map((b) => (
-                        <option key={b.id} value={b.id}>
-                          {b.name}
-                        </option>
-                      ))}
-                    </select>
+                  {/* Bottom Readout & Track Name */}
+                  <div className="sc-mix-bottom-readout">
+                    <span className="sc-mix-db-val mono">{track.volumeDb.toFixed(1)}</span>
+                    <span className="sc-mix-kind-lbl">{getTrackTypeLabel(track)}</span>
+                    <div className="sc-mix-name-pill">{track.name}</div>
+                    <div className="sc-mix-strip-foot" style={{ backgroundColor: track.color }} />
                   </div>
                 </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
 
-        {/* 3. Pinned Right-Side Master / Stereo Out Strip */}
-        <aside id="audio-mixer-strip-master" className="desk-master-strip" aria-label="Master Stereo Out">
-          <div className="desk-master-header">
-            <span className="desk-master-title">Master</span>
-            <span className="desk-master-sub mono">Stereo Out</span>
-          </div>
-
-          {/* Master Top Grid: Master Inserts + PFL / Stereo Out Monitor */}
-          <div className="desk-master-top">
-            <div className="desk-master-inserts">
-              <button
-                id="audio-master-eq-insert"
-                type="button"
-                className="desk-insert-slot filled master-slot"
-                onClick={onOpenMasterEq}
-                title="Open Master Pro EQ"
-              >
-                <span>Master EQ</span>
-              </button>
-              <div className="desk-insert-slot filled master-slot static">
-                <span>Limiter</span>
-              </div>
-              <div className="desk-insert-slot empty master-slot static">
-                <span>None</span>
-              </div>
-              <div className="desk-insert-slot empty master-slot static">
-                <span>None</span>
-              </div>
-            </div>
-
-            <div className="desk-master-mon">
-              <div className="desk-mon-block">
-                <span className="desk-mon-label">PFL Out</span>
-                <span className="desk-mon-val mono">
-                  {pflTracksCount > 0 ? '0.0 dB' : 'Off'}
-                </span>
-              </div>
-              <div className="desk-mon-block">
-                <span className="desk-mon-label">Stereo Out</span>
-                <span className="desk-mon-val mono">
-                  {masterLoudness.truePeakDb <= -58
-                    ? '-inf dBFS'
-                    : `${masterLoudness.truePeakDb.toFixed(1)} dBFS`}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Link Toggle */}
-          <label className="desk-master-link-row">
-            <input
-              id="audio-master-link-toggle"
-              type="checkbox"
-              checked={masterLinked}
-              onChange={(e) => {
-                setMasterLinked(e.target.checked);
-                if (e.target.checked) setMasterTrimR(0);
-              }}
-            />
-            <span>Link L/R</span>
-          </label>
-
-          {/* Master L / R Digital dB Readout Pills */}
-          <div className="desk-master-db-row">
-            <div className="desk-db-pill mono">{formatDbPill(masterDbL)}</div>
-            <div className="desk-db-pill mono">{formatDbPill(masterDbR)}</div>
-          </div>
-
-          {/* Tall Stereo L/R Master Faders + Calibrated dBFS Peak Meters */}
-          <div className="desk-master-fader-zone">
-            <div className="desk-fader-slot">
-              <input
-                id="audio-master-fader-l"
-                type="range"
-                min={-60}
-                max={6}
-                step={0.1}
-                value={masterDbL}
-                onChange={(e) => onChangeMasterVolume(Number(e.target.value))}
-                onDoubleClick={() => onChangeMasterVolume(0)}
-                className="desk-vslider master"
-                aria-label="Master Left volume"
-              />
-            </div>
-
-            <div className="desk-master-meter-wrap" aria-hidden="true">
-              <div className="desk-led-bar master">
-                <div className="desk-led-fill master" style={{ height: `${masterMeterL}%` }} />
-                {masterPeakHold.l > 0.02 && (
-                  <span
-                    className="desk-led-peak"
-                    style={{ bottom: `${Math.min(98, Math.round(masterPeakHold.l * 100))}%` }}
-                  />
-                )}
-              </div>
-              <div className="desk-master-ticks mono">
-                {MASTER_TICKS.map((t) => (
-                  <span key={t}>{t}</span>
+            {/* Verb Aux Strip */}
+            <div className="sc-mix-strip aux">
+              <div className="sc-mix-strip-cap" style={{ backgroundColor: '#94a3b8' }} />
+              <div className="sc-mix-block-title">INSERTS A-E</div>
+              <div className="sc-mix-slots">
+                {SLOT_LETTERS.map((l, idx) => (
+                  <div key={l} className={`sc-mix-insert-row ${idx === 0 ? 'filled' : ''}`}>
+                    <span className={`sc-mix-slot-dot ${idx === 0 ? 'on' : ''}`} />
+                    <span className="sc-mix-slot-label">{idx === 0 ? 'Plate' : ''}</span>
+                  </div>
                 ))}
               </div>
-              <div className="desk-led-bar master">
-                <div className="desk-led-fill master" style={{ height: `${masterMeterR}%` }} />
-                {masterPeakHold.r > 0.02 && (
-                  <span
-                    className="desk-led-peak"
-                    style={{ bottom: `${Math.min(98, Math.round(masterPeakHold.r * 100))}%` }}
+              <div className="sc-mix-block-title">SENDS A-E</div>
+              <div className="sc-mix-slots sends">
+                {SEND_LETTERS.map((l) => (
+                  <div key={l} className="sc-mix-send-row">
+                    <span className="sc-mix-send-letter">{l}</span>
+                  </div>
+                ))}
+              </div>
+              <div className="sc-mix-block-title">I/O</div>
+              <div className="sc-mix-io-stack">
+                <div className="sc-mix-io-static">Verb</div>
+                <div className="sc-mix-io-static">Out 1-2</div>
+                <div className="sc-mix-auto-pill">auto read</div>
+                <div className="sc-mix-group-pill">no group</div>
+              </div>
+              <div className="sc-mix-pan-row dual">
+                <MixPanKnob value={-1} defaultValue={-1} ariaLabel="Verb Left Pan" caption="<100" onChange={() => {}} />
+                <MixPanKnob value={1} defaultValue={1} ariaLabel="Verb Right Pan" caption="100>" onChange={() => {}} />
+              </div>
+              <div className="sc-mix-btn-grid">
+                <button
+                  type="button"
+                  className={`sc-mix-mini-btn solo ${verbSolo ? 'active' : ''}`}
+                  onClick={() => setVerbSolo((v) => !v)}
+                >
+                  S
+                </button>
+                <button
+                  type="button"
+                  className={`sc-mix-mini-btn mute ${verbMuted ? 'active' : ''}`}
+                  onClick={() => setVerbMuted((v) => !v)}
+                >
+                  M
+                </button>
+              </div>
+              <div className="sc-mix-fader-zone">
+                <div className="sc-mix-fader-scale mono" aria-hidden="true">
+                  {FADER_SCALE.map((t) => (
+                    <span key={t}>{t}</span>
+                  ))}
+                </div>
+                <div className="sc-mix-fader-track">
+                  <input
+                    type="range"
+                    min={-60}
+                    max={12}
+                    step={0.1}
+                    value={verbVolumeDb}
+                    onChange={(e) => setVerbVolumeDb(Number(e.target.value))}
+                    className="sc-mix-vslider"
+                    aria-label="Verb Aux fader"
                   />
-                )}
+                </div>
+                <div className="sc-mix-meter-pair" aria-hidden="true">
+                  <div className="sc-mix-meter-col">
+                    <div className="sc-mix-meter-fill" style={{ height: `${Math.round(masterLvlL * 0.55)}%` }} />
+                  </div>
+                  <div className="sc-mix-meter-col">
+                    <div className="sc-mix-meter-fill" style={{ height: `${Math.round(masterLvlR * 0.55)}%` }} />
+                  </div>
+                </div>
+              </div>
+              <div className="sc-mix-bottom-readout">
+                <span className="sc-mix-db-val mono">{verbVolumeDb.toFixed(1)}</span>
+                <span className="sc-mix-kind-lbl">aux</span>
+                <div className="sc-mix-name-pill">Verb</div>
+                <div className="sc-mix-strip-foot" style={{ backgroundColor: '#94a3b8' }} />
               </div>
             </div>
 
-            <div className="desk-fader-slot">
-              <input
-                id="audio-master-fader-r"
-                type="range"
-                min={-60}
-                max={6}
-                step={0.1}
-                value={masterDbR}
-                onChange={(e) => {
-                  const val = Number(e.target.value);
-                  if (masterLinked) {
-                    onChangeMasterVolume(val);
-                  } else {
-                    setMasterTrimR(Number((val - masterVolumeDb).toFixed(1)));
-                  }
-                }}
-                onDoubleClick={() => {
-                  if (masterLinked) onChangeMasterVolume(0);
-                  else setMasterTrimR(0);
-                }}
-                className="desk-vslider master"
-                aria-label="Master Right volume"
-              />
-            </div>
-          </div>
-
-          {/* Physical Output Routing Footer (1 Out / 2 Out) */}
-          <div className="desk-master-footer">
-            <select
-              className="desk-io-select"
-              value={masterOutL}
-              onChange={(e) => setMasterOutL(e.target.value)}
-              aria-label="Master Physical Output Left"
-            >
-              {PHYSICAL_OUTS.map((o) => (
-                <option key={o} value={o}>
-                  {o}
-                </option>
-              ))}
-            </select>
-            <select
-              className="desk-io-select"
-              value={masterOutR}
-              onChange={(e) => setMasterOutR(e.target.value)}
-              aria-label="Master Physical Output Right"
-            >
-              {PHYSICAL_OUTS.map((o) => (
-                <option key={o} value={o}>
-                  {o}
-                </option>
-              ))}
-            </select>
-          </div>
-        </aside>
-
-        {/* Optional Floating 7.1.4 Spatial Renderer */}
-        <SpatialRendererPanel
-          open={rendererOpen}
-          tracks={tracks}
-          selectedTrackId={selectedTrackId}
-          onSelectTrack={(id) => onSelectTrack(id, false)}
-          onUpdateSpatialPos={onUpdateTrackSpatialPos}
-          onClose={() => setRendererOpen(false)}
-        />
-
-        {/* Insert Slot Editor Popover */}
-        {activeInsertModal && modalTrack && (
-          <div
-            id="audio-insert-modal"
-            className="audio-mixer-popover"
-            role="dialog"
-            aria-label="Insert Slot Editor"
-          >
-            <div className="audio-mixer-pop-head">
-              <span>
-                {modalTrack.name} · Slot {activeInsertModal.slotIndex + 1}
-              </span>
-              <button
-                type="button"
-                className="audio-mini-close-btn"
-                onClick={() => setActiveInsertModal(null)}
-                aria-label="Close Insert Editor"
-              >
-                <X size={13} />
-              </button>
-            </div>
-
-            <div className="audio-mixer-pop-body">
-              <label className="audio-pop-field">
-                <span>Insert Plugin</span>
-                <select
-                  id="audio-insert-plugin-select"
-                  className="audio-sub-select full"
-                  value={activeInsertPluginId ?? ''}
-                  onChange={(e) => {
-                    const val = e.target.value as MixerInsertPluginId | '';
-                    onSetTrackInsertSlot(
-                      modalTrack.id,
-                      activeInsertModal.slotIndex,
-                      val || null,
-                    );
-                  }}
-                >
-                  <option value="">None (Empty)</option>
-                  {INSERT_PLUGIN_LIST.map((pid) => (
-                    <option key={pid} value={pid}>
-                      {MIXER_INSERT_META[pid].fullName}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              {/* Reorder & Bypass Row */}
-              {activeInsertPluginId && (
-                <div className="desk-pop-actions">
-                  <button
-                    type="button"
-                    className={`audio-mini-pill ${activeInsertBypassed ? 'active warn' : ''}`}
-                    onClick={() =>
-                      onToggleTrackInsertBypass(modalTrack.id, activeInsertModal.slotIndex)
-                    }
+            {/* Master 1 Strip */}
+            <div className="sc-mix-strip master">
+              <div className="sc-mix-strip-cap" style={{ backgroundColor: '#cbd5e1' }} />
+              <div className="sc-mix-block-title">INSERTS A-E</div>
+              <div className="sc-mix-slots">
+                {SLOT_LETTERS.map((l, idx) => (
+                  <div
+                    key={l}
+                    className={`sc-mix-insert-row ${idx === 0 ? 'filled' : ''}`}
+                    onClick={() => {
+                      if (idx === 0) onOpenMasterEq();
+                    }}
                   >
-                    <Power size={11} />
-                    <span>{activeInsertBypassed ? 'Bypassed' : 'Active'}</span>
-                  </button>
-                  <div className="desk-pop-reorder">
-                    <button
-                      type="button"
-                      className="audio-mini-pill"
-                      disabled={activeInsertModal.slotIndex === 0}
-                      onClick={() => {
-                        onMoveTrackInsertSlot(modalTrack.id, activeInsertModal.slotIndex, -1);
-                        setActiveInsertModal({
-                          trackId: modalTrack.id,
-                          slotIndex: Math.max(0, activeInsertModal.slotIndex - 1),
-                        });
-                      }}
-                      title="Move insert up"
-                    >
-                      <ArrowUp size={11} />
-                    </button>
-                    <button
-                      type="button"
-                      className="audio-mini-pill"
-                      disabled={activeInsertModal.slotIndex >= 5}
-                      onClick={() => {
-                        onMoveTrackInsertSlot(modalTrack.id, activeInsertModal.slotIndex, 1);
-                        setActiveInsertModal({
-                          trackId: modalTrack.id,
-                          slotIndex: Math.min(5, activeInsertModal.slotIndex + 1),
-                        });
-                      }}
-                      title="Move insert down"
-                    >
-                      <ArrowDown size={11} />
-                    </button>
+                    <span className={`sc-mix-slot-dot ${idx === 0 ? 'on' : ''}`} />
+                    <span className="sc-mix-slot-label">{idx === 0 ? 'Max' : ''}</span>
                   </div>
+                ))}
+              </div>
+              <div className="sc-mix-block-title">I/O</div>
+              <div className="sc-mix-io-stack">
+                <div className="sc-mix-io-static">Out 1-2</div>
+                <div className="sc-mix-auto-pill">auto read</div>
+                <div className="sc-mix-group-pill">no group</div>
+              </div>
+              <div className="sc-mix-fader-zone master-tall">
+                <div className="sc-mix-fader-scale mono" aria-hidden="true">
+                  {FADER_SCALE.map((t) => (
+                    <span key={t}>{t}</span>
+                  ))}
                 </div>
-              )}
-
-              {/* Quick Inline Controls for Selected Plugin */}
-              {activeInsertPluginId === 'eq' && (
-                <button
-                  type="button"
-                  className="audio-dock-primary-btn full"
-                  onClick={() => {
-                    setActiveInsertModal(null);
-                    onOpenTrackEq(modalTrack.id);
-                  }}
-                >
-                  Open Pro EQ Editor
-                </button>
-              )}
-
-              {activeInsertPluginId === 'rnnoise' && (
-                <div className="audio-slider-row">
-                  <div className="audio-slider-head">
-                    <span>Voice Enhance Strength</span>
-                    <span className="mono">
-                      {Math.round((modalTrack.fx.enhanceVoiceStrength ?? 0.75) * 100)}%
-                    </span>
-                  </div>
+                <div className="sc-mix-fader-track">
                   <input
                     type="range"
-                    min={0}
-                    max={100}
-                    value={Math.round((modalTrack.fx.enhanceVoiceStrength ?? 0.75) * 100)}
-                    onChange={(e) =>
-                      onChangeTrackFx(modalTrack.id, {
-                        enhanceVoiceEnabled: true,
-                        enhanceVoiceStrength: Number(e.target.value) / 100,
-                      })
-                    }
-                    className="audio-range"
+                    min={-60}
+                    max={12}
+                    step={0.1}
+                    value={masterVolumeDb}
+                    onChange={(e) => onChangeMasterVolume(Number(e.target.value))}
+                    onDoubleClick={() => onChangeMasterVolume(0)}
+                    className="sc-mix-vslider"
+                    aria-label="Master 1 volume fader"
                   />
                 </div>
-              )}
-
-              {activeInsertPluginId === 'compressor' && (
-                <div className="audio-slider-row">
-                  <div className="audio-slider-head">
-                    <span>Compressor Amount</span>
-                    <span className="mono">{Math.round(modalTrack.fx.compAmount * 100)}%</span>
+                <div className="sc-mix-meter-pair" aria-hidden="true">
+                  <div className="sc-mix-meter-col">
+                    <div className="sc-mix-meter-fill" style={{ height: `${masterLvlL}%` }} />
                   </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={Math.round(modalTrack.fx.compAmount * 100)}
-                    onChange={(e) =>
-                      onChangeTrackFx(modalTrack.id, { compAmount: Number(e.target.value) / 100 })
-                    }
-                    className="audio-range"
-                  />
-                </div>
-              )}
-
-              {activeInsertPluginId === 'convolutionReverb' && (
-                <div className="audio-slider-row">
-                  <div className="audio-slider-head">
-                    <span>Reverb Mix</span>
-                    <span className="mono">{Math.round(modalTrack.fx.reverbMix * 100)}%</span>
+                  <div className="sc-mix-meter-col">
+                    <div className="sc-mix-meter-fill" style={{ height: `${masterLvlR}%` }} />
                   </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={Math.round(modalTrack.fx.reverbMix * 100)}
-                    onChange={(e) =>
-                      onChangeTrackFx(modalTrack.id, { reverbMix: Number(e.target.value) / 100 })
-                    }
-                    className="audio-range"
-                  />
                 </div>
-              )}
-
-              {activeInsertPluginId === 'delay' && (
-                <div className="audio-slider-row">
-                  <div className="audio-slider-head">
-                    <span>Delay Mix</span>
-                    <span className="mono">{Math.round(modalTrack.fx.delayMix * 100)}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={Math.round(modalTrack.fx.delayMix * 100)}
-                    onChange={(e) =>
-                      onChangeTrackFx(modalTrack.id, { delayMix: Number(e.target.value) / 100 })
-                    }
-                    className="audio-range"
-                  />
-                </div>
-              )}
-
-              {activeInsertPluginId === 'chorus' && (
-                <div className="audio-slider-row">
-                  <div className="audio-slider-head">
-                    <span>Chorus Mix</span>
-                    <span className="mono">{Math.round(modalTrack.fx.chorusMix * 100)}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={Math.round(modalTrack.fx.chorusMix * 100)}
-                    onChange={(e) =>
-                      onChangeTrackFx(modalTrack.id, { chorusMix: Number(e.target.value) / 100 })
-                    }
-                    className="audio-range"
-                  />
-                </div>
-              )}
-
-              {activeInsertPluginId && activeInsertPluginId !== 'eq' && (
-                <button
-                  type="button"
-                  className="audio-details-add-fx-btn"
-                  onClick={() => {
-                    setActiveInsertModal(null);
-                    onOpenTrackDetails(modalTrack.id);
-                  }}
-                >
-                  Open Full Controls in Track Details
-                </button>
-              )}
+              </div>
+              <div className="sc-mix-bottom-readout">
+                <span className="sc-mix-db-val mono">{masterVolumeDb.toFixed(1)}</span>
+                <span className="sc-mix-kind-lbl">master</span>
+                <div className="sc-mix-name-pill">Master 1</div>
+                <div className="sc-mix-strip-foot" style={{ backgroundColor: '#cbd5e1' }} />
+              </div>
             </div>
           </div>
-        )}
+        </div>
 
-        {/* Aux Send Popover */}
-        {activeAuxModalTrackId && modalTrack && (
-          <div
-            id="audio-aux-modal"
-            className="audio-mixer-popover"
-            role="dialog"
-            aria-label="Aux Sends"
-          >
-            <div className="audio-mixer-pop-head">
-              <span>{modalTrack.name} · Aux Sends</span>
+        {/* 3. RIGHT: SoundCraft Insert Plugin Browser Sidebar */}
+        <aside id="sc-mix-plugin-browser" className="sc-mix-right-browser" aria-label="Insert Plugin Browser">
+          <div className="sc-mix-sidebar-tab">Insert Plugin</div>
+
+          <div className="sc-mix-browser-slot-head">
+            <span>
+              {activeInsertTarget.trackName} · Insert {SLOT_LETTERS[activeInsertTarget.slotIndex]}
+            </span>
+            <button type="button" className="sc-mix-browser-x" onClick={onClose} aria-label="Close">
+              <X size={12} />
+            </button>
+          </div>
+
+          <div className="sc-mix-browser-controls">
+            <input
+              type="text"
+              className="sc-mix-browser-search"
+              placeholder="Search plugins and presets"
+              value={pluginSearch}
+              onChange={(e) => setPluginSearch(e.target.value)}
+              aria-label="Search plugins and presets"
+            />
+            <div className="sc-mix-browser-filters">
               <button
                 type="button"
-                className="audio-mini-close-btn"
-                onClick={() => setActiveAuxModalTrackId(null)}
-                aria-label="Close Aux Sends"
+                className={`sc-mix-filter-pill ${favoritesOnly ? 'active' : ''}`}
+                onClick={() => setFavoritesOnly((v) => !v)}
               >
-                <X size={13} />
+                <Star size={10} />
+                <span>Favorites</span>
               </button>
+              <span className="sc-mix-filter-pill">Recent</span>
+              <span className="sc-mix-filter-pill select">Effects ▾</span>
             </div>
-            <div className="audio-mixer-pop-body">
-              {buses.map((bus) => {
-                const pct = Math.round((modalTrack.sends?.[bus.id] ?? 0) * 100);
+            <div className="sc-mix-browser-groupby">
+              <span className="sc-mix-groupby-lbl">Group by</span>
+              <div className="sc-mix-groupby-pills">
+                <button
+                  type="button"
+                  className={pluginGroupBy === 'maker' ? 'active' : ''}
+                  onClick={() => setPluginGroupBy('maker')}
+                >
+                  Maker
+                </button>
+                <button
+                  type="button"
+                  className={pluginGroupBy === 'category' ? 'active' : ''}
+                  onClick={() => setPluginGroupBy('category')}
+                >
+                  Category
+                </button>
+                <button
+                  type="button"
+                  className={pluginGroupBy === 'az' ? 'active' : ''}
+                  onClick={() => setPluginGroupBy('az')}
+                >
+                  A-Z
+                </button>
+              </div>
+              <div className="sc-mix-view-icons">
+                <span className="active"><List size={11} /></span>
+                <span><LayoutGrid size={11} /></span>
+              </div>
+            </div>
+          </div>
+
+          <div className="sc-mix-plugin-list">
+            {pluginGroupBy === 'category' ? (
+              PLUGIN_CATEGORIES.map((cat) => {
+                const items = filteredPlugins.filter((p) => p.category === cat);
+                if (items.length === 0) return null;
                 return (
-                  <div key={bus.id} className="audio-slider-row">
-                    <div className="audio-slider-head">
-                      <span className="desk-bus-label">
-                        <em className="audio-color-dot" style={{ backgroundColor: bus.color }} />
-                        {bus.name}
-                      </span>
-                      <span className="mono">{pct}%</span>
+                  <div key={cat} className="sc-mix-plugin-cat">
+                    <div className="sc-mix-plugin-cat-head">
+                      ▾ {cat} · {items.length}
                     </div>
-                    <input
-                      id={`audio-mixer-send-${modalTrack.id}-${bus.id}`}
-                      type="range"
-                      min={0}
-                      max={100}
-                      value={pct}
-                      onChange={(e) =>
-                        onChangeTrackSendLevel(
-                          modalTrack.id,
-                          bus.id,
-                          Number(e.target.value) / 100,
-                        )
-                      }
-                      className="audio-range"
-                    />
+                    {items.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className={`sc-mix-plugin-row ${selectedPluginId === p.id ? 'selected' : ''}`}
+                        onClick={() => setSelectedPluginId(p.id)}
+                        onDoubleClick={() => applySelectedPlugin(p)}
+                      >
+                        <span className="sc-mix-plugin-left">
+                          <span className="sc-mix-plugin-dot" style={{ backgroundColor: p.color }} />
+                          <span>{p.name}</span>
+                        </span>
+                        <span className="sc-mix-plugin-maker">{p.maker}</span>
+                      </button>
+                    ))}
                   </div>
                 );
-              })}
-            </div>
+              })
+            ) : (
+              filteredPlugins.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  className={`sc-mix-plugin-row ${selectedPluginId === p.id ? 'selected' : ''}`}
+                  onClick={() => setSelectedPluginId(p.id)}
+                  onDoubleClick={() => applySelectedPlugin(p)}
+                >
+                  <span className="sc-mix-plugin-left">
+                    <span className="sc-mix-plugin-dot" style={{ backgroundColor: p.color }} />
+                    <span>{p.name}</span>
+                  </span>
+                  <span className="sc-mix-plugin-maker">{p.maker}</span>
+                </button>
+              ))
+            )}
           </div>
-        )}
+
+          <div className="sc-mix-browser-footer">
+            <button
+              id="sc-mix-insert-confirm-btn"
+              type="button"
+              className="sc-mix-insert-btn primary"
+              onClick={() => applySelectedPlugin()}
+            >
+              Insert
+            </button>
+            <button
+              type="button"
+              className="sc-mix-insert-btn"
+              onClick={() => {
+                setPluginSearch('');
+                setFavoritesOnly(false);
+              }}
+            >
+              Full browser
+            </button>
+          </div>
+        </aside>
       </div>
+
+      {/* Optional 7.1.4 Spatial Renderer Overlay */}
+      <SpatialRendererPanel
+        open={rendererOpen}
+        tracks={tracks}
+        selectedTrackId={selectedTrackId}
+        onSelectTrack={(id) => onSelectTrack(id, false)}
+        onUpdateSpatialPos={onUpdateTrackSpatialPos}
+        onClose={() => setRendererOpen(false)}
+      />
     </section>
   );
 }

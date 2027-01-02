@@ -825,9 +825,30 @@ export function TimelineWorkspace({
             </div>
             <div className="audio-ruler-label-row tempo">
               <span>Tempo</span>
+              <button
+                type="button"
+                className="audio-marker-add-mini"
+                onClick={() => onChangeBpm(Math.min(240, bpm + 2))}
+                title="Add tempo point"
+                aria-label="Add tempo point"
+              >
+                <Plus size={10} />
+              </button>
             </div>
             <div className="audio-ruler-label-row meter">
               <span>Meter</span>
+              <button
+                type="button"
+                className="audio-marker-add-mini"
+                onClick={() => {
+                  const idx = METER_OPTIONS.indexOf(meter);
+                  onChangeMeter(METER_OPTIONS[(idx + 1) % METER_OPTIONS.length]);
+                }}
+                title="Cycle time signature"
+                aria-label="Cycle time signature"
+              >
+                <Plus size={10} />
+              </button>
             </div>
             <div className="audio-ruler-label-row markers">
               <span>Markers</span>
@@ -849,22 +870,31 @@ export function TimelineWorkspace({
               const lvl = trackLevels[track.id] ?? 0;
               const meterPct = Math.round(Math.min(100, lvl * 100));
               const isEditing = editingTrackId === track.id;
+              const defaultView =
+                track.kind === 'keys' || track.name.toLowerCase().includes('lead')
+                  ? 'notes'
+                  : 'waveform';
 
               return (
                 <div key={track.id} className="audio-track-header-group">
                   <div
                     id={`audio-track-header-${track.id}`}
-                    className={`audio-track-header ${selected ? 'selected' : ''} ${
+                    className={`audio-track-header sc-track-header ${selected ? 'selected' : ''} ${
                       track.muted ? 'muted' : ''
                     }`}
                     onClick={() => onSelectTrack(track.id)}
                   >
+                    <span
+                      className="sc-track-edge-stripe"
+                      style={{ backgroundColor: track.color }}
+                      aria-hidden="true"
+                    />
                     <div className="audio-th-top">
                       <span
                         className="audio-th-icon"
-                        style={{ color: track.color, borderColor: `${track.color}44` }}
+                        style={{ color: track.color, borderColor: `${track.color}55`, background: `${track.color}18` }}
                       >
-                        <TrackKindIcon kind={track.kind} size={14} />
+                        <TrackKindIcon kind={track.kind} size={13} />
                       </span>
 
                       <div className="audio-th-title-wrap">
@@ -916,15 +946,15 @@ export function TimelineWorkspace({
                       <div className="audio-th-actions">
                         <button
                           type="button"
-                          className="audio-th-mini-btn mobile-details-trigger"
-                          title="Track Details"
-                          aria-label={`Inspect ${track.name}`}
+                          className="audio-th-mini-btn"
+                          title="Open Track EQ"
+                          aria-label={`Open EQ for ${track.name}`}
                           onClick={(e) => {
                             e.stopPropagation();
-                            onOpenTrackDetailsMobile(track.id);
+                            onOpenTrackEq(track.id);
                           }}
                         >
-                          <Sliders size={12} />
+                          <Sliders size={11} />
                         </button>
                         <button
                           type="button"
@@ -937,7 +967,7 @@ export function TimelineWorkspace({
                             onMoveTrack(track.id, -1);
                           }}
                         >
-                          <ArrowUp size={12} />
+                          <ArrowUp size={11} />
                         </button>
                         <button
                           type="button"
@@ -950,7 +980,7 @@ export function TimelineWorkspace({
                             onMoveTrack(track.id, 1);
                           }}
                         >
-                          <ArrowDown size={12} />
+                          <ArrowDown size={11} />
                         </button>
                         <button
                           id={`audio-track-delete-${track.id}`}
@@ -964,7 +994,7 @@ export function TimelineWorkspace({
                             onDeleteTrack(track.id);
                           }}
                         >
-                          <Trash2 size={12} />
+                          <Trash2 size={11} />
                         </button>
                       </div>
                     </div>
@@ -985,17 +1015,15 @@ export function TimelineWorkspace({
                       </button>
 
                       <button
-                        id={`audio-track-mute-${track.id}`}
                         type="button"
-                        className={`audio-ms-btn mute ${track.muted ? 'active' : ''}`}
+                        className={`audio-ms-btn input-mon ${track.inputMonitor ? 'active' : ''}`}
                         onClick={(e) => {
                           e.stopPropagation();
-                          onToggleMute(track.id);
+                          onOpenTrackDetailsMobile(track.id);
                         }}
-                        aria-pressed={track.muted}
-                        title="Mute track"
+                        title="Input Monitor / Track Inspector"
                       >
-                        M
+                        I
                       </button>
 
                       <button
@@ -1010,6 +1038,20 @@ export function TimelineWorkspace({
                         title="Solo track"
                       >
                         S
+                      </button>
+
+                      <button
+                        id={`audio-track-mute-${track.id}`}
+                        type="button"
+                        className={`audio-ms-btn mute ${track.muted ? 'active' : ''}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleMute(track.id);
+                        }}
+                        aria-pressed={track.muted}
+                        title="Mute track"
+                      >
+                        M
                       </button>
 
                       <button
@@ -1067,7 +1109,25 @@ export function TimelineWorkspace({
                         style={{ accentColor: track.color }}
                         aria-label={`${track.name} volume`}
                       />
+                    </div>
 
+                    <div className="sc-track-meta-row" onClick={(e) => e.stopPropagation()}>
+                      <select
+                        className="sc-track-view-select"
+                        defaultValue={defaultView}
+                        aria-label={`${track.name} view mode`}
+                        onChange={(e) => {
+                          if (e.target.value === 'volume' && !track.automationVisible) {
+                            onToggleAutomationLane(track.id);
+                          }
+                        }}
+                      >
+                        <option value="waveform">waveform</option>
+                        <option value="notes">notes</option>
+                        <option value="volume">volume</option>
+                      </select>
+                      <span className="sc-track-pill dyn">dyn</span>
+                      <span className="sc-track-pill read">{track.automationMode || 'read'}</span>
                       <span className="audio-th-db mono">{track.volumeDb.toFixed(1)}</span>
                     </div>
 
@@ -1189,6 +1249,35 @@ export function TimelineWorkspace({
                 </div>
               );
             })}
+
+            {/* Aux & Master Volume Lane Headers */}
+            <div className="audio-track-header-group">
+              <div className="audio-track-header sc-track-header sc-bus-header">
+                <span className="sc-track-edge-stripe" style={{ backgroundColor: '#8b94a5' }} aria-hidden="true" />
+                <div className="audio-th-top">
+                  <span className="audio-th-name">Verb</span>
+                  <span className="audio-th-type">Aux</span>
+                </div>
+                <div className="sc-track-meta-row">
+                  <span className="sc-track-pill">volume</span>
+                  <span className="sc-track-pill dyn">dyn</span>
+                  <span className="sc-track-pill read">read</span>
+                </div>
+              </div>
+            </div>
+            <div className="audio-track-header-group">
+              <div className="audio-track-header sc-track-header sc-bus-header">
+                <span className="sc-track-edge-stripe" style={{ backgroundColor: '#94a3b8' }} aria-hidden="true" />
+                <div className="audio-th-top">
+                  <span className="audio-th-name">Master 1</span>
+                  <span className="audio-th-type">Master</span>
+                </div>
+                <div className="sc-track-meta-row">
+                  <span className="sc-track-pill">volume</span>
+                  <span className="sc-track-pill read">read</span>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -1245,7 +1334,7 @@ export function TimelineWorkspace({
 
               {/* Row 3: Tempo Lane */}
               <div
-                className="audio-ruler-row tempo"
+                className="audio-ruler-row tempo sc-tempo-bar"
                 onPointerDown={(e) => e.stopPropagation()}
               >
                 <button
@@ -1259,13 +1348,13 @@ export function TimelineWorkspace({
                   }}
                   title="Click to cycle project tempo"
                 >
-                  ▸ {bpm} BPM
+                  ♩ {bpm}
                 </button>
               </div>
 
               {/* Row 4: Meter Lane */}
               <div
-                className="audio-ruler-row meter"
+                className="audio-ruler-row meter sc-meter-bar"
                 onPointerDown={(e) => e.stopPropagation()}
               >
                 <button
@@ -1282,26 +1371,34 @@ export function TimelineWorkspace({
                 </button>
               </div>
 
-              {/* Row 5: Clickable Markers Lane */}
+              {/* Row 5: Clickable Yellow Markers Span Lane */}
               <div
                 id="audio-markers-lane"
-                className="audio-ruler-row markers"
+                className="audio-ruler-row markers sc-markers-bar"
                 onPointerDown={(e) => e.stopPropagation()}
               >
-                {markers.map((mk) => (
-                  <button
-                    key={mk.id}
-                    id={`audio-marker-${mk.id}`}
-                    type="button"
-                    className="audio-marker-flag"
-                    style={{ left: `${mk.timeSec * zoomPxPerSec}px` }}
-                    onClick={() => onJumpToMarker(mk)}
-                    title={`Jump to ${mk.name} (${formatShortTime(mk.timeSec)})`}
-                  >
-                    <Flag size={9} style={{ color: mk.color }} />
-                    <span>{mk.name}</span>
-                  </button>
-                ))}
+                {(() => {
+                  const sorted = [...markers].sort((a, b) => a.timeSec - b.timeSec);
+                  return sorted.map((mk, mIdx) => {
+                    const nextSec = sorted[mIdx + 1]?.timeSec ?? Math.max(mk.timeSec + 12, totalDurationSec);
+                    const leftPx = mk.timeSec * zoomPxPerSec;
+                    const widthPx = Math.max(64, (nextSec - mk.timeSec) * zoomPxPerSec - 2);
+                    return (
+                      <button
+                        key={mk.id}
+                        id={`audio-marker-${mk.id}`}
+                        type="button"
+                        className="audio-marker-flag sc-marker-span"
+                        style={{ left: `${leftPx}px`, width: `${widthPx}px` }}
+                        onClick={() => onJumpToMarker(mk)}
+                        title={`Jump to ${mk.name} (${formatShortTime(mk.timeSec)})`}
+                      >
+                        <Flag size={9} />
+                        <span>{mk.name}</span>
+                      </button>
+                    );
+                  });
+                })()}
               </div>
             </div>
 
@@ -1484,8 +1581,44 @@ export function TimelineWorkspace({
                             </div>
 
                             <div className="audio-clip-wave-wrap">
-                              <ClipWaveformSvg peaks={clip.peaks} color={track.color} />
+                              {track.kind === 'keys' || track.name.toLowerCase().includes('lead') ? (
+                                <svg
+                                  className="audio-clip-wave-svg"
+                                  viewBox="0 0 120 44"
+                                  preserveAspectRatio="none"
+                                  aria-hidden="true"
+                                >
+                                  {[
+                                    { x: 4, y: 10, w: 12 },
+                                    { x: 10, y: 24, w: 14 },
+                                    { x: 22, y: 16, w: 11 },
+                                    { x: 35, y: 8, w: 15 },
+                                    { x: 42, y: 28, w: 12 },
+                                    { x: 56, y: 18, w: 14 },
+                                    { x: 72, y: 12, w: 13 },
+                                    { x: 80, y: 26, w: 16 },
+                                    { x: 98, y: 14, w: 18 },
+                                  ].map((n, ni) => (
+                                    <rect
+                                      key={ni}
+                                      x={n.x}
+                                      y={n.y}
+                                      width={n.w}
+                                      height={4}
+                                      rx={1}
+                                      fill={track.color}
+                                      opacity={0.92}
+                                    />
+                                  ))}
+                                </svg>
+                              ) : (
+                                <ClipWaveformSvg peaks={clip.peaks} color={track.color} />
+                              )}
                             </div>
+
+                            <span className="sc-clip-gain-badge mono">
+                              {`${(clip.gainDb ?? 0) >= 0 ? '+' : ''}${(clip.gainDb ?? 0).toFixed(1)} dB`}
+                            </span>
                           </div>
                         );
                       })}
@@ -1606,6 +1739,20 @@ export function TimelineWorkspace({
                   </div>
                 );
               })}
+
+              {/* Verb Aux & Master 1 Volume Lanes */}
+              <div className="audio-track-lane-group">
+                <div className="audio-track-lane sc-bus-volume-lane">
+                  <span className="sc-bus-lane-tag">volume</span>
+                  <div className="sc-bus-volume-line" aria-hidden="true" />
+                </div>
+              </div>
+              <div className="audio-track-lane-group">
+                <div className="audio-track-lane sc-bus-volume-lane">
+                  <span className="sc-bus-lane-tag">volume</span>
+                  <div className="sc-bus-volume-line" aria-hidden="true" />
+                </div>
+              </div>
             </div>
 
             {/* Playhead Needle */}

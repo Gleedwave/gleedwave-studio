@@ -384,6 +384,25 @@ export default function AudioPage() {
   const [scBpm, setScBpm] = useState<number | null>(null);
   const [hybridDrawer, setHybridDrawer] = useState<HybridDrawerTab | null>(null);
   const [visualizerDockOpen, setVisualizerDockOpen] = useState<boolean>(true);
+  const [visualizerDockHeight, setVisualizerDockHeight] = useState<number>(208);
+  const handleVisualizerResizeStart = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      const startY = e.clientY;
+      const origH = visualizerDockHeight;
+      const onMove = (ev: PointerEvent) => {
+        const dy = startY - ev.clientY;
+        setVisualizerDockHeight(Math.max(130, Math.min(360, Math.round(origH + dy))));
+      };
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    },
+    [visualizerDockHeight],
+  );
   const soundcraftStageRef = useRef<HTMLDivElement | null>(null);
   const soundcraftModRef = useRef<typeof import('../lib/soundcraftWasm') | null>(null);
   const soundcraftBridgeRef = useRef<typeof import('../lib/soundcraftBridge') | null>(null);
@@ -2236,8 +2255,17 @@ export default function AudioPage() {
               <div
                 id="audio-hybrid-visualizer-dock"
                 className="audio-hybrid-visualizer-dock"
+                style={{ height: `${visualizerDockHeight}px`, minHeight: `${visualizerDockHeight}px` }}
                 aria-label="Aurora Scope Audio Visualizer Dock"
               >
+                <div
+                  className="audio-visualizer-resize-handle"
+                  role="separator"
+                  aria-orientation="horizontal"
+                  aria-label="Resize Aurora Scope dock"
+                  onPointerDown={handleVisualizerResizeStart}
+                  title="Drag to resize Aurora Scope"
+                />
                 <AudioVisualizer
                   variant="aurora-dock"
                   isPlaying={isPlaying || scPlaying}
@@ -2358,6 +2386,7 @@ export default function AudioPage() {
             />
           ) : activeTab === 'mixer' ? (
             <ProMixerView
+              sessionTitle={projectName}
               tracks={state.tracks}
               buses={state.buses}
               selectedTrackId={selectedTrack?.id ?? null}
@@ -2700,15 +2729,30 @@ export default function AudioPage() {
         )}
       </div>
 
-          {/* Native Aurora-Style Live Audio Visualizer */}
-          <AudioVisualizer
-            isPlaying={isPlaying}
-            preferSoundCraft={engineMode === 'wasm' && wasmStatus === 'ready'}
-            getFallbackAnalyser={() => engineRef.current?.getMasterAnalyserNode() ?? null}
-            presetId={visualizerPreset}
-            onChangePreset={setVisualizerPreset}
-            compact
-          />
+          {/* Expanded Resizable AURORA SCOPE Dock */}
+          <div
+            id="audio-react-visualizer-dock"
+            className="audio-hybrid-visualizer-dock audio-react-visualizer-dock"
+            style={{ height: `${visualizerDockHeight}px`, minHeight: `${visualizerDockHeight}px` }}
+            aria-label="Aurora Scope Audio Visualizer Dock"
+          >
+            <div
+              className="audio-visualizer-resize-handle"
+              role="separator"
+              aria-orientation="horizontal"
+              aria-label="Resize Aurora Scope dock"
+              onPointerDown={handleVisualizerResizeStart}
+              title="Drag to resize Aurora Scope"
+            />
+            <AudioVisualizer
+              variant="aurora-dock"
+              isPlaying={isPlaying}
+              preferSoundCraft={engineMode === 'wasm' && wasmStatus === 'ready'}
+              getFallbackAnalyser={() => engineRef.current?.getMasterAnalyserNode() ?? null}
+              presetId={visualizerPreset}
+              onChangePreset={setVisualizerPreset}
+            />
+          </div>
         </>
       )}
 
