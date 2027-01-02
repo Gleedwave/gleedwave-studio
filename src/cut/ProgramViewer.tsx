@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
@@ -53,6 +54,10 @@ import type { CompositeLayer } from './compositing';
 import { buildLiveGradeCss } from './colorUtils';
 import { drawTextClip, ensureClipFontLoaded, measureTextClip, textScaleForWidth } from './textEngine';
 import { evaluateClipMotionAtTime } from './keyframeEngine';
+import {
+  compileColorGrade,
+  WebGL2ColorGrader,
+} from '../lib/cut/colorPipeline';
 
 interface ProgramViewerProps {
   videoRef: RefObject<HTMLVideoElement | null>;
@@ -301,6 +306,65 @@ export function ProgramViewer({
   }, [fontKey]);
 
   const isPlaying = shuttleRate !== 0;
+
+  // Live WebGL2 GPU Color Grading Pipeline (all 6 Resolve panels: Primaries, Log, Curves, ColorSlice, Warper)
+  const gradeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const graderRef = useRef<WebGL2ColorGrader | null>(null);
+  const [gpuGradeActive, setGpuGradeActive] = useState(false);
+
+  const effectiveGrade = useMemo(() => {
+    if (hoverPreviewGrade) return hoverPreviewGrade;
+    const nodes = activeV1Clip?.colorNodes ?? [];
+    const primariesEnabled = nodes.find((n) => n.kind === 'primaries')?.enabled ?? true;
+    return primariesEnabled ? (activeV1Clip?.color ?? DEFAULT_COLOR_GRADE) : DEFAULT_COLOR_GRADE;
+  }, [hoverPreviewGrade, activeV1Clip]);
+
+  const compiledGrade = useMemo(() => compileColorGrade(effectiveGrade), [effectiveGrade]);
+
+  useEffect(() => {
+    const canvas = gradeCanvasRef.current;
+    if (!canvas) return;
+    const grader = new WebGL2ColorGrader(canvas);
+    graderRef.current = grader;
+    return () => {
+      grader.dispose();
+      graderRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const grader = graderRef.current;
+    if (!grader || !grader.isWebGL2 || !compiledGrade.active || !activeV1Clip || !activeV1Asset) {
+      setGpuGradeActive(false);
+      return;
+    }
+
+    let rafId = 0;
+    const renderFrame = () => {
+      const src = activeV1Clip.kind === 'image' ? imageRef.current : videoRef.current;
+      const ready =
+        src instanceof HTMLVideoElement
+          ? src.readyState >= 2 && src.videoWidth > 0
+          : src instanceof HTMLImageElement
+            ? src.complete && src.naturalWidth > 0
+            : false;
+      if (src && ready && grader.render(src, compiledGrade)) {
+        setGpuGradeActive(true);
+      } else {
+        setGpuGradeActive(false);
+      }
+      if (isPlaying) {
+        rafId = requestAnimationFrame(renderFrame);
+      }
+    };
+
+    rafId = requestAnimationFrame(renderFrame);
+    const settle = window.setTimeout(renderFrame, 90);
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.clearTimeout(settle);
+    };
+  }, [compiledGrade, activeV1Clip, activeV1Asset, playhead, isPlaying, videoRef, imageRef]);
 
   const handleToggleFullscreen = () => {
     const el = stageSectionRef.current;
@@ -1097,6 +1161,24 @@ export function ProgramViewer({
                 </div>
               </>
             )}
+
+            {/* Live WebGL2 GPU Color Grading Surface (all 6 Resolve panels) */}
+            <canvas
+              ref={gradeCanvasRef}
+              data-testid="program-webgl2-grade-canvas"
+              className="cut-preview-video"
+              style={{
+                ...(mediaStyle ?? {}),
+                filter: undefined,
+                position: 'absolute',
+                inset: 0,
+                width: '100%',
+                height: '100%',
+                pointerEvents: 'none',
+                display: gpuGradeActive && activeV1Clip && activeV1Asset ? 'block' : 'none',
+                zIndex: 2,
+              }}
+            />
 
             {/* Multi-lane compositing: lanes below V1 (z 1) and above V1 (z 12), ordered by timeline track order */}
             {[true, false].map((below) => {

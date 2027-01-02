@@ -292,6 +292,80 @@ export interface ColorWheelValue {
   y: number; // -1 .. 1 master luminance offset
 }
 
+export interface LogColorWheelsState {
+  shadow: ColorWheelValue;
+  midtone: ColorWheelValue;
+  highlights: ColorWheelValue;
+  lowRange: number; // 0 .. 1 (default 0.333)
+  highRange: number; // 0 .. 1 (default 0.550)
+}
+
+export interface CustomCurvesState {
+  linked: boolean;
+  activeChannels: { y: boolean; r: boolean; g: boolean; b: boolean };
+  y: CurvePoint[];
+  r: CurvePoint[];
+  g: CurvePoint[];
+  b: CurvePoint[];
+  yGain: number; // 0 .. 100 (default 100)
+  rGain: number; // 0 .. 100 (default 100)
+  gGain: number; // 0 .. 100 (default 100)
+  bGain: number; // 0 .. 100 (default 100)
+  softClipLinked: boolean;
+  softClipChannels: { r: boolean; g: boolean; b: boolean };
+  softClip: {
+    low: number; // 0 .. 100 (default 50)
+    lowSoft: number; // 0 .. 100 (default 0)
+    high: number; // 0 .. 100 (default 50)
+    highSoft: number; // 0 .. 100 (default 0)
+  };
+}
+
+export type ColorSliceVectorId =
+  | 'red'
+  | 'skin'
+  | 'yellow'
+  | 'green'
+  | 'cyan'
+  | 'blue'
+  | 'magenta';
+
+export interface ColorSliceVector {
+  enabled: boolean;
+  center: number; // -0.5 .. 0.5 (default 0.000)
+  hue: number; // -0.5 .. 0.5 (default 0.000)
+  density: number; // -1 .. 1 (default 0.00)
+  saturation: number; // 0 .. 2 (default 1.00)
+}
+
+export interface ColorSliceState {
+  density: number; // -1 .. 1 (default 0.00)
+  denDepth: number; // -1 .. 1 (default 0.00)
+  saturation: number; // 0 .. 2 (default 1.00)
+  satBalance: number; // -1 .. 1 (default 0.00)
+  satDepth: number; // -1 .. 1 (default 0.00)
+  hue: number; // -1 .. 1 (default 0.00)
+  slices: Record<ColorSliceVectorId, ColorSliceVector>;
+}
+
+export interface ColorWarperPin {
+  id: string;
+  srcU: number; // -1 .. 1
+  srcV: number; // -1 .. 1
+  dstU: number; // -1 .. 1
+  dstV: number; // -1 .. 1
+  locked?: boolean;
+}
+
+export interface ColorWarperState {
+  pins: ColorWarperPin[];
+  chromaRange: number; // 0.01 .. 0.50 (default 0.040)
+  tonalRangeLow: number; // 0 .. 1 (default 1.000)
+  tonalRangeHigh: number; // 0 .. 1 (default 1.000)
+  tonalRangePivot: number; // 0 .. 1 (default 0.500)
+  exposure: number; // -2 .. 2 (default 0.000)
+}
+
 export interface ClipColorGrade {
   lift: ColorWheelValue;
   gamma: ColorWheelValue;
@@ -320,6 +394,10 @@ export interface ClipColorGrade {
   lumMix?: number; // 0 .. 100 (Resolve Lum Mix, default 100)
   curves?: ColorCurvesState;
   chromaKey?: ChromaKeyState;
+  logWheels?: LogColorWheelsState;
+  customCurves?: CustomCurvesState;
+  colorSlice?: ColorSliceState;
+  colorWarper?: ColorWarperState;
 }
 
 export interface ClipTransform {
@@ -848,6 +926,82 @@ export const DEFAULT_CHROMA_KEY: ChromaKeyState = {
   threshold: 38,
   feather: 18,
   spill: 25,
+};
+
+export const DEFAULT_LOG_WHEELS: LogColorWheelsState = {
+  shadow: { ...DEFAULT_COLOR_WHEEL },
+  midtone: { ...DEFAULT_COLOR_WHEEL },
+  highlights: { ...DEFAULT_COLOR_WHEEL },
+  lowRange: 0.333,
+  highRange: 0.55,
+};
+
+export const DEFAULT_CUSTOM_CURVES: CustomCurvesState = {
+  linked: true,
+  activeChannels: { y: true, r: true, g: true, b: true },
+  y: [
+    { x: 0, y: 0 },
+    { x: 1, y: 1 },
+  ],
+  r: [
+    { x: 0, y: 0 },
+    { x: 1, y: 1 },
+  ],
+  g: [
+    { x: 0, y: 0 },
+    { x: 1, y: 1 },
+  ],
+  b: [
+    { x: 0, y: 0 },
+    { x: 1, y: 1 },
+  ],
+  yGain: 100,
+  rGain: 100,
+  gGain: 100,
+  bGain: 100,
+  softClipLinked: true,
+  softClipChannels: { r: true, g: true, b: true },
+  softClip: {
+    low: 50,
+    lowSoft: 0,
+    high: 50,
+    highSoft: 0,
+  },
+};
+
+export const DEFAULT_COLOR_SLICE_VECTOR: ColorSliceVector = {
+  enabled: true,
+  center: 0,
+  hue: 0,
+  density: 0,
+  saturation: 1,
+};
+
+export const DEFAULT_COLOR_SLICE: ColorSliceState = {
+  density: 0,
+  denDepth: 0,
+  saturation: 1,
+  satBalance: 0,
+  satDepth: 0,
+  hue: 0,
+  slices: {
+    red: { ...DEFAULT_COLOR_SLICE_VECTOR },
+    skin: { ...DEFAULT_COLOR_SLICE_VECTOR },
+    yellow: { ...DEFAULT_COLOR_SLICE_VECTOR },
+    green: { ...DEFAULT_COLOR_SLICE_VECTOR },
+    cyan: { ...DEFAULT_COLOR_SLICE_VECTOR },
+    blue: { ...DEFAULT_COLOR_SLICE_VECTOR },
+    magenta: { ...DEFAULT_COLOR_SLICE_VECTOR },
+  },
+};
+
+export const DEFAULT_COLOR_WARPER: ColorWarperState = {
+  pins: [],
+  chromaRange: 0.04,
+  tonalRangeLow: 1,
+  tonalRangeHigh: 1,
+  tonalRangePivot: 0.5,
+  exposure: 0,
 };
 
 export const DEFAULT_COLOR_GRADE: ClipColorGrade = {

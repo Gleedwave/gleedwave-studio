@@ -1,4 +1,19 @@
 import type { ClipColorGrade, CurvePoint, ScopeMode } from './types';
+import {
+  compileColorGrade,
+  evaluateCompiledGradePixel,
+  type CompiledColorGrade,
+} from '../lib/cut/colorPipeline';
+
+let cachedGradeRef: ClipColorGrade | null = null;
+let cachedCompiled: CompiledColorGrade | null = null;
+
+function getCompiled(grade: ClipColorGrade): CompiledColorGrade {
+  if (cachedGradeRef === grade && cachedCompiled) return cachedCompiled;
+  cachedGradeRef = grade;
+  cachedCompiled = compileColorGrade(grade);
+  return cachedCompiled;
+}
 
 function clampByte(v: number): number {
   return v < 0 ? 0 : v > 255 ? 255 : v;
@@ -158,70 +173,7 @@ export function gradePixel(
   bIn: number,
   grade: ClipColorGrade,
 ): [number, number, number] {
-  const offset = grade.offset ?? { r: 0, g: 0, b: 0, y: 0 };
-  const exp = Math.pow(2, grade.exposure * 0.55);
-  const c = grade.contrast / 100;
-  const pivot = Math.max(0.15, Math.min(0.85, (grade.pivot ?? 50) / 100));
-  const sat = (grade.saturation + (grade.vibrance ?? 0) * 0.55) / 100;
-  const temp = grade.temperature / 250;
-  const tint = grade.tint / 280;
-  const whites = (grade.whites ?? 0) * 0.0018;
-  const blacks = (grade.blacks ?? 0) * 0.0018;
-
-  const applyChannel = (
-    val: number,
-    liftC: number,
-    gammaC: number,
-    gainC: number,
-    offsetC: number,
-    shift: number,
-  ) => {
-    let v = val * exp;
-    const liftAmt =
-      (liftC + grade.lift.y) * 0.22 + grade.shadows * 0.0012 + blacks;
-    const gainAmt =
-      1 + (gainC + grade.gain.y) * 0.45 + grade.highlights * 0.0018 + whites;
-    const gammaExp = Math.max(0.35, 1 / (1 + (gammaC + grade.gamma.y) * 0.55));
-    v = v * gainAmt + liftAmt * (1 - v) + (offsetC + offset.y) * 0.22 + shift;
-    v = clamp01(v);
-    v = Math.pow(v, gammaExp);
-    v = (v - pivot) * c + pivot;
-    if (grade.curves?.yrgb && grade.curves.yrgb.length >= 2) {
-      v = evaluateCurvePoints(grade.curves.yrgb, v);
-    }
-    return clamp01(v);
-  };
-
-  let r = applyChannel(
-    rIn,
-    grade.lift.r,
-    grade.gamma.r,
-    grade.gain.r,
-    offset.r,
-    temp + tint * 0.4,
-  );
-  let g = applyChannel(
-    gIn,
-    grade.lift.g,
-    grade.gamma.g,
-    grade.gain.g,
-    offset.g,
-    -tint,
-  );
-  let b = applyChannel(
-    bIn,
-    grade.lift.b,
-    grade.gamma.b,
-    grade.gain.b,
-    offset.b,
-    -temp + tint * 0.4,
-  );
-
-  const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  r = clamp01(luma + (r - luma) * sat);
-  g = clamp01(luma + (g - luma) * sat);
-  b = clamp01(luma + (b - luma) * sat);
-  return [r, g, b];
+  return evaluateCompiledGradePixel(rIn, gIn, bIn, getCompiled(grade));
 }
 
 const offscreenSampleCanvas =
