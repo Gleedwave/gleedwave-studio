@@ -305,7 +305,9 @@ export async function fetchTemplatesIndex(): Promise<TemplateCatalogEntry[]> {
   const mergeWithStarters = (remote: TemplateCatalogEntry[]): TemplateCatalogEntry[] => {
     const seen = new Set<string>();
     const merged: TemplateCatalogEntry[] = [];
-    for (const item of [...STARTER_LOGO_CATALOG_ENTRIES, ...remote]) {
+    const flagship = remote.filter((item) => item.source === 'flagship-curated');
+    const restRemote = remote.filter((item) => item.source !== 'flagship-curated');
+    for (const item of [...flagship, ...STARTER_LOGO_CATALOG_ENTRIES, ...restRemote]) {
       const key = item.id.toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
