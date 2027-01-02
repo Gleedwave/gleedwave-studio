@@ -27,6 +27,7 @@ import {
   Copy,
   Cpu,
   Crop,
+  Crosshair,
   Download,
   Eye,
   EyeOff,
@@ -658,7 +659,6 @@ export function DesktopPhotoWorkspace({
   onToggleBefore,
   viewportMetrics,
   onSetZoomPreset,
-  onSetStagePan,
   snapEnabled,
   showGrid,
   onToggleSnap,
@@ -959,11 +959,6 @@ export function DesktopPhotoWorkspace({
 
   const [renamingMaskId, setRenamingMaskId] = useState<string | null>(null);
   const [renamingMaskValue, setRenamingMaskValue] = useState('');
-  const [navImgFailed, setNavImgFailed] = useState(false);
-
-  useEffect(() => {
-    setNavImgFailed(false);
-  }, [targetImageLayer?.src]);
 
   // Left flyout accordion states
   const [presetSearch, setPresetSearch] = useState('');
@@ -981,18 +976,29 @@ export function DesktopPhotoWorkspace({
   const [renamingPresetId, setRenamingPresetId] = useState<string | null>(null);
   const [renamingPresetName, setRenamingPresetName] = useState('');
 
-  // Left Edit (Lightroom) accordion states
+  // Right / Left Lightroom Edit accordion states
   const [colorSections, setColorSections] = useState({
     light: true,
     color: true,
+    mixer: true,
+    pointColor: true,
     curves: false,
     grading: false,
-    pointColor: false,
-    effects: true,
+    effects: false,
     creative: false,
-    detail: true,
+    detail: false,
   });
-  const [activeHslChannel, setActiveHslChannel] = useState<HslChannel>('red');
+  const [activeHslChannel, setActiveHslChannel] = useState<HslChannel>('green');
+  const [mixerMode, setMixerMode] = useState<'color' | 'hue' | 'saturation' | 'luminance'>('color');
+  const [colorMuted, setColorMuted] = useState(false);
+  const [mixerMuted, setMixerMuted] = useState(false);
+  const colorBackupRef = useRef<{
+    temperature: number;
+    tint: number;
+    vibrance: number;
+    saturation: number;
+  } | null>(null);
+  const mixerBackupRef = useRef<ColorAdjustments['hsl'] | null>(null);
 
   // Top-bar Export popover state
   const [exportMime, setExportMime] = useState<ExportMime>('image/png');
@@ -1002,9 +1008,7 @@ export function DesktopPhotoWorkspace({
   const [presetThumbs, setPresetThumbs] = useState<Record<string, string>>({});
   const cubeInputRef = useRef<HTMLInputElement | null>(null);
   const filmstripTrackRef = useRef<HTMLDivElement | null>(null);
-  const navBoxRef = useRef<HTMLDivElement | null>(null);
   const splitDragRef = useRef(false);
-  const navDragRef = useRef(false);
 
   const toggleLeftFlyout = useCallback((kind: Exclude<DesktopLeftFlyout, null>) => {
     setLeftFlyout((cur) => (cur === kind ? null : kind));
@@ -1415,23 +1419,6 @@ export function DesktopPhotoWorkspace({
     const canPan = widthPct < 99 || heightPct < 99;
     return { leftPct, topPct, widthPct, heightPct, canPan };
   }, [viewportMetrics]);
-
-  const updatePanFromNavPointer = useCallback(
-    (clientX: number, clientY: number) => {
-      const box = navBoxRef.current;
-      if (!box || !viewportMetrics) return;
-      const rect = box.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return;
-      const u = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-      const v = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
-      const scaledW = viewportMetrics.docWidth * viewportMetrics.zoom;
-      const scaledH = viewportMetrics.docHeight * viewportMetrics.zoom;
-      const desiredPanX = (0.5 - u) * scaledW;
-      const desiredPanY = (0.5 - v) * scaledH;
-      onSetStagePan(desiredPanX, desiredPanY);
-    },
-    [viewportMetrics, onSetStagePan],
-  );
 
   // Split slider pointer dragging
   const handleSplitPointerDown = useCallback(
@@ -5181,48 +5168,6 @@ export function DesktopPhotoWorkspace({
                       </div>
                     </div>
                   </div>
-
-                  <div className="dp-card" data-testid="presets-effects-card">
-                    <button
-                      type="button"
-                      className="dp-card-head clickable"
-                      onClick={() => setColorSections((s) => ({ ...s, effects: !s.effects }))}
-                    >
-                      <span className="dp-card-title">Effects</span>
-                      {colorSections.effects ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                    </button>
-                    {colorSections.effects && (
-                      <div className="dp-card-body">{EFFECTS_SLIDERS.map(renderSlider)}</div>
-                    )}
-                  </div>
-
-                  <div className="dp-card" data-testid="presets-creative-effects-card">
-                    <button
-                      type="button"
-                      className="dp-card-head clickable"
-                      onClick={() => setColorSections((s) => ({ ...s, creative: !s.creative }))}
-                    >
-                      <span className="dp-card-title">Creative Effects</span>
-                      {colorSections.creative ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                    </button>
-                    {colorSections.creative && (
-                      <div className="dp-card-body">{CREATIVE_SLIDERS.map(renderSlider)}</div>
-                    )}
-                  </div>
-
-                  <div className="dp-card" data-testid="presets-detail-card">
-                    <button
-                      type="button"
-                      className="dp-card-head clickable"
-                      onClick={() => setColorSections((s) => ({ ...s, detail: !s.detail }))}
-                    >
-                      <span className="dp-card-title">Detail</span>
-                      {colorSections.detail ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                    </button>
-                    {colorSections.detail && (
-                      <div className="dp-card-body">{DETAIL_SLIDERS.map(renderSlider)}</div>
-                    )}
-                  </div>
                 </div>
               )}
 
@@ -6740,6 +6685,67 @@ export function DesktopPhotoWorkspace({
                   <span>Open Images</span>
                   <span className="dp-bottom-count mono">{visibleFilmstripEntries.length}</span>
                 </button>
+
+                {/* PREVIEW UPDATED / STATUS READOUT ON LEFT */}
+                <div className="dp-bottom-status-pill" data-testid="topaz-status-row">
+                  <div className="dp-topaz-status-left" role="status" aria-live="polite">
+                    <span className="dp-topaz-status-dot" />
+                    <span className="dp-topaz-status-text">
+                      {partMaskStatus ||
+                        upscaleStatus ||
+                        objectRemovalStatus ||
+                        lensBlurStatus ||
+                        depthRelightStatus ||
+                        faceRestoreStatus ||
+                        aiDenoiseStatus ||
+                        colorizeStatus ||
+                        scratchRepairStatus ||
+                        autoRestoreStatus ||
+                        expandStatus ||
+                        bgRemovalStatus ||
+                        skyReplaceStatus ||
+                        (autopilotBusy ? 'Scanning photo…' : 'Preview Updated')}
+                    </span>
+                  </div>
+                  <div className="dp-topaz-status-actions">
+                    <button
+                      type="button"
+                      className={`dp-icon-xs ${compareMode === 'split' ? 'active' : ''}`}
+                      onClick={() =>
+                        setCompareMode((m) => (m === 'split' ? 'single' : 'split'))
+                      }
+                      title="Toggle Split Before / After"
+                      aria-label="Toggle Split View"
+                      data-testid="topaz-split-toggle"
+                    >
+                      <SplitSquareHorizontal size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      className="dp-icon-xs"
+                      onClick={() => onSetZoomPreset('fit')}
+                      title="Fit to Screen"
+                      aria-label="Fit to Screen"
+                    >
+                      <Maximize2 size={12} />
+                    </button>
+                    {onRunAutopilot && (
+                      <button
+                        type="button"
+                        className={`dp-icon-xs ${autopilotReport ? 'active' : ''}`}
+                        disabled={autopilotBusy || !targetImageLayer}
+                        onClick={() => {
+                          setLeftFlyout('ai');
+                          onRunAutopilot();
+                        }}
+                        title="Run Autopilot"
+                        aria-label="Run Autopilot"
+                      >
+                        <Sparkles size={12} />
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
 
               <div className="dp-topaz-bottom-right">
@@ -6804,126 +6810,24 @@ export function DesktopPhotoWorkspace({
           )}
         </main>
 
-        {/* RIGHT: TOPAZ PHOTO AI-STYLE SIDEBAR (280px, Collapsible) */}
+        {/* RIGHT: LIGHTROOM-STYLE EDIT SIDEBAR (Collapsible) */}
         {!isFullScreen && !rightCollapsed && (
           <aside
             className="dp-right-inspector dp-topaz-sidebar"
             data-testid="photo-right-inspector"
-            aria-label="Topaz Photo AI Sidebar"
+            aria-label="Lightroom Edit Inspector"
           >
-            {/* 1. TOP NAVIGATOR BOX */}
-            <section className="dp-topaz-nav-box" data-testid="topaz-navigator">
-              <div
-                ref={navBoxRef}
-                className="dp-topaz-nav-preview"
-                onPointerDown={(e) => {
-                  if (!navViewportRect.canPan) return;
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                  navDragRef.current = true;
-                  updatePanFromNavPointer(e.clientX, e.clientY);
-                }}
-                onPointerMove={(e) => {
-                  if (!navDragRef.current) return;
-                  updatePanFromNavPointer(e.clientX, e.clientY);
-                }}
-                onPointerUp={(e) => {
-                  navDragRef.current = false;
-                  try {
-                    e.currentTarget.releasePointerCapture(e.pointerId);
-                  } catch {
-                    // ignore
-                  }
-                }}
-              >
-                {targetImageLayer?.src && !navImgFailed ? (
-                  <img
-                    src={targetImageLayer.src}
-                    alt=""
-                    crossOrigin={
-                      /^https?:\/\//i.test(targetImageLayer.src) ? 'anonymous' : undefined
-                    }
-                    className="dp-topaz-nav-img"
-                    draggable={false}
-                    onError={() => setNavImgFailed(true)}
-                  />
-                ) : (
-                  <div className="dp-nav-empty" aria-label="Navigator preview placeholder">
-                    <ImageIcon size={20} strokeWidth={1.6} />
-                  </div>
-                )}
-                <div
-                  className="dp-topaz-viewport-rect"
-                  style={{
-                    left: `${navViewportRect.leftPct}%`,
-                    top: `${navViewportRect.topPct}%`,
-                    width: `${navViewportRect.widthPct}%`,
-                    height: `${navViewportRect.heightPct}%`,
-                  }}
-                />
+            {/* 1. FULL-WIDTH LIVE RGB + LUMINANCE HISTOGRAM AT TOP OF RIGHT INSPECTOR */}
+            <section
+              className="dp-histogram-block dp-histogram-large"
+              data-testid="photo-right-histogram"
+              aria-label="RGB and Luminance Histogram"
+            >
+              <div className="dp-histogram-canvas-wrap">
+                <LiveHistogram histogram={liveHistogram} theme="dark" height={120} />
               </div>
 
-              {/* 2. STATUS ROW DIRECTLY BELOW NAVIGATOR */}
-              <div className="dp-topaz-status-row" data-testid="topaz-status-row">
-                <div className="dp-topaz-status-left" role="status" aria-live="polite">
-                  <span className="dp-topaz-status-dot" />
-                  <span className="dp-topaz-status-text">
-                    {partMaskStatus ||
-                      upscaleStatus ||
-                      objectRemovalStatus ||
-                      lensBlurStatus ||
-                      depthRelightStatus ||
-                      faceRestoreStatus ||
-                      aiDenoiseStatus ||
-                      colorizeStatus ||
-                      scratchRepairStatus ||
-                      autoRestoreStatus ||
-                      expandStatus ||
-                      bgRemovalStatus ||
-                      skyReplaceStatus ||
-                      (autopilotBusy ? 'Scanning photo…' : 'Preview Updated')}
-                  </span>
-                </div>
-                <div className="dp-topaz-status-actions">
-                  <button
-                    type="button"
-                    className={`dp-icon-xs ${compareMode === 'split' ? 'active' : ''}`}
-                    onClick={() =>
-                      setCompareMode((m) => (m === 'split' ? 'single' : 'split'))
-                    }
-                    title="Toggle Split Before / After"
-                    aria-label="Toggle Split View"
-                    data-testid="topaz-split-toggle"
-                  >
-                    <SplitSquareHorizontal size={12} />
-                  </button>
-                  <button
-                    type="button"
-                    className="dp-icon-xs"
-                    onClick={() => onSetZoomPreset('fit')}
-                    title="Fit to Screen"
-                    aria-label="Fit to Screen"
-                  >
-                    <Maximize2 size={12} />
-                  </button>
-                  {onRunAutopilot && (
-                    <button
-                      type="button"
-                      className={`dp-icon-xs ${autopilotReport ? 'active' : ''}`}
-                      disabled={autopilotBusy || !targetImageLayer}
-                      onClick={() => {
-                        setLeftFlyout('ai');
-                        onRunAutopilot();
-                      }}
-                      title="Run Autopilot"
-                      aria-label="Run Autopilot"
-                    >
-                      <Sparkles size={12} />
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* 2b. COMPACT AUTO-TONE & RESET ACTIONS (ALWAYS VISIBLE ABOVE SCROLL) */}
+              {/* COMPACT AUTO-TONE & RESET ACTIONS */}
               <div className="dp-lr-quick-bar" data-testid="right-quick-actions">
                 <button
                   type="button"
@@ -6950,18 +6854,7 @@ export function DesktopPhotoWorkspace({
               </div>
             </section>
 
-            {/* 2c. COMPACT LIVE RGB + LUMINANCE HISTOGRAM */}
-            <section
-              className="dp-histogram-block"
-              data-testid="photo-right-histogram"
-              aria-label="RGB and Luminance Histogram"
-            >
-              <div className="dp-histogram-canvas-wrap">
-                <LiveHistogram histogram={liveHistogram} theme="dark" height={58} />
-              </div>
-            </section>
-
-            {/* 3. LIGHTROOM MAIN ADJUSTMENTS FIRST, COLLAPSIBLE AI & ENHANCE TOOLS BELOW */}
+            {/* 2. LIGHTROOM MAIN EDIT SECTIONS: Light, Tone Curve, Color (+ Color Mixer & Point Color), Color Grading, Effects, Creative Effects, Detail */}
             <div className="dp-inspector-scroll dp-topaz-scroll dp-lr-scroll">
               <div className="dp-lr-adjustments-stack" data-testid="photo-right-main-adjustments">
                 {/* Light (Expanded by default) */}
@@ -6976,70 +6869,6 @@ export function DesktopPhotoWorkspace({
                   </button>
                   {colorSections.light && (
                     <div className="dp-card-body">{LIGHT_SLIDERS.map(renderSlider)}</div>
-                  )}
-                </div>
-
-                {/* Color & White Balance (Expanded by default) */}
-                <div className="dp-card dp-lr-card" data-testid="right-color-card">
-                  <button
-                    type="button"
-                    className="dp-card-head clickable"
-                    onClick={() => setColorSections((s) => ({ ...s, color: !s.color }))}
-                  >
-                    <span className="dp-card-title">Color &amp; White Balance</span>
-                    {colorSections.color ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                  </button>
-                  {colorSections.color && (
-                    <div className="dp-card-body">
-                      <div className="dp-row-inline">
-                        <select
-                          className="dp-select"
-                          value={adj.whiteBalance ?? 'as-shot'}
-                          onChange={(e) => {
-                            const presetId = e.target.value as WhiteBalancePreset;
-                            const found = WHITE_BALANCE_PRESETS.find((w) => w.id === presetId);
-                            if (!found) return;
-                            onBeginEdit();
-                            if (presetId === 'auto' && targetImageLayer?.src) {
-                              void loadHtmlImage(targetImageLayer.src).then((img) => {
-                                const autoWb = computeAutoWhiteBalanceFromSource(img);
-                                onPatchAdjustments({
-                                  whiteBalance: 'auto',
-                                  temperature: autoWb.temperature,
-                                  tint: autoWb.tint,
-                                });
-                              });
-                            } else {
-                              onPatchAdjustments({
-                                whiteBalance: presetId,
-                                temperature: found.temp,
-                                tint: found.tint,
-                              });
-                            }
-                          }}
-                        >
-                          {WHITE_BALANCE_PRESETS.map((w) => (
-                            <option key={w.id} value={w.id}>
-                              WB: {w.label}
-                            </option>
-                          ))}
-                        </select>
-                        <button
-                          type="button"
-                          className={`dp-icon-xs ${activeTool === 'wb-eyedropper' ? 'active' : ''}`}
-                          onClick={() =>
-                            onSelectTool(
-                              activeTool === 'wb-eyedropper' ? 'select' : 'wb-eyedropper',
-                            )
-                          }
-                          title="Sample neutral gray on canvas"
-                          aria-label="White Balance Eyedropper"
-                        >
-                          <Pipette size={12} />
-                        </button>
-                      </div>
-                      {COLOR_SLIDERS.map(renderSlider)}
-                    </div>
                   )}
                 </div>
 
@@ -7065,77 +6894,860 @@ export function DesktopPhotoWorkspace({
                   )}
                 </div>
 
-                {/* HSL / Color Grading (3-Way Wheels, Collapsible) */}
+                {/* LIGHTROOM-STYLE COLOR SECTION (with nested Color Mixer & Point Color cards) */}
+                <section className="lr-color-section" data-testid="right-color-card">
+                  <div className="lr-section-header">
+                    <button
+                      type="button"
+                      className="lr-section-toggle"
+                      onClick={() => setColorSections((s) => ({ ...s, color: !s.color }))}
+                      aria-expanded={colorSections.color}
+                    >
+                      {colorSections.color ? (
+                        <ChevronDown size={13} />
+                      ) : (
+                        <ChevronRight size={13} />
+                      )}
+                      <span>Color</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`lr-eye-btn ${colorMuted ? 'muted' : ''}`}
+                      title={colorMuted ? 'Show Color adjustments' : 'Hide Color adjustments'}
+                      aria-label={colorMuted ? 'Show Color adjustments' : 'Hide Color adjustments'}
+                      onClick={() => {
+                        onBeginEdit();
+                        if (!colorMuted) {
+                          colorBackupRef.current = {
+                            temperature: adj.temperature,
+                            tint: adj.tint,
+                            vibrance: adj.vibrance,
+                            saturation: adj.saturation,
+                          };
+                          onPatchAdjustments({
+                            temperature: 0,
+                            tint: 0,
+                            vibrance: 0,
+                            saturation: 0,
+                          });
+                          setColorMuted(true);
+                        } else {
+                          const restore = colorBackupRef.current;
+                          if (restore) {
+                            onPatchAdjustments(restore);
+                          }
+                          setColorMuted(false);
+                        }
+                        onCommitEdit?.();
+                      }}
+                    >
+                      {colorMuted ? <EyeOff size={13} /> : <Eye size={13} />}
+                    </button>
+                  </div>
+
+                  {colorSections.color && (
+                    <div className="lr-color-body">
+                      {/* White Balance Row */}
+                      <div className="lr-wb-row">
+                        <span className="lr-wb-label">White Balance</span>
+                        <div className="lr-wb-select-wrap">
+                          <select
+                            className="lr-inline-select"
+                            aria-label="White Balance"
+                            value={adj.whiteBalance ?? 'custom'}
+                            onChange={(e) => {
+                              const presetId = e.target.value as WhiteBalancePreset;
+                              const found = WHITE_BALANCE_PRESETS.find((w) => w.id === presetId);
+                              if (!found) return;
+                              onBeginEdit();
+                              if (presetId === 'auto' && targetImageLayer?.src) {
+                                void loadHtmlImage(targetImageLayer.src).then((img) => {
+                                  const autoWb = computeAutoWhiteBalanceFromSource(img);
+                                  onPatchAdjustments({
+                                    whiteBalance: 'auto',
+                                    temperature: autoWb.temperature,
+                                    tint: autoWb.tint,
+                                  });
+                                  onCommitEdit?.();
+                                });
+                              } else {
+                                onPatchAdjustments({
+                                  whiteBalance: presetId,
+                                  temperature: found.temp,
+                                  tint: found.tint,
+                                });
+                                onCommitEdit?.();
+                              }
+                            }}
+                          >
+                            {WHITE_BALANCE_PRESETS.map((w) => (
+                              <option key={w.id} value={w.id}>
+                                {w.label}
+                              </option>
+                            ))}
+                          </select>
+                          <ChevronDown size={11} className="lr-inline-chevron" />
+                        </div>
+                        <button
+                          type="button"
+                          className={`lr-wb-eyedropper ${
+                            activeTool === 'wb-eyedropper' ? 'active' : ''
+                          }`}
+                          onClick={() =>
+                            onSelectTool(
+                              activeTool === 'wb-eyedropper' ? 'select' : 'wb-eyedropper',
+                            )
+                          }
+                          title="Sample neutral gray on photo"
+                          aria-label="White Balance Eyedropper"
+                        >
+                          <Pipette size={14} />
+                        </button>
+                      </div>
+
+                      {/* Temp, Tint, Vibrance, Saturation Lightroom Gradient Sliders */}
+                      <div className="lr-inline-sliders">
+                        {(
+                          [
+                            {
+                              key: 'temperature' as const,
+                              label: 'Temp',
+                              val: adj.temperature,
+                              trackClass: 'lr-grad-temp',
+                              display: (5500 + Math.round(adj.temperature * 35)).toLocaleString(),
+                            },
+                            {
+                              key: 'tint' as const,
+                              label: 'Tint',
+                              val: adj.tint,
+                              trackClass: 'lr-grad-tint',
+                              display:
+                                adj.tint > 0
+                                  ? `+ ${adj.tint}`
+                                  : adj.tint < 0
+                                    ? `− ${Math.abs(adj.tint)}`
+                                    : '0',
+                            },
+                            {
+                              key: 'vibrance' as const,
+                              label: 'Vibrance',
+                              val: adj.vibrance,
+                              trackClass: 'lr-grad-vibrance',
+                              display:
+                                adj.vibrance > 0
+                                  ? `+ ${adj.vibrance}`
+                                  : adj.vibrance < 0
+                                    ? `− ${Math.abs(adj.vibrance)}`
+                                    : '0',
+                            },
+                            {
+                              key: 'saturation' as const,
+                              label: 'Saturation',
+                              val: adj.saturation,
+                              trackClass: 'lr-grad-saturation',
+                              display:
+                                adj.saturation > 0
+                                  ? `+ ${adj.saturation}`
+                                  : adj.saturation < 0
+                                    ? `− ${Math.abs(adj.saturation)}`
+                                    : '0',
+                            },
+                          ] as const
+                        ).map((sl) => (
+                          <div key={sl.key} className="lr-slider-line">
+                            <span className="lr-slider-name">{sl.label}</span>
+                            <div className="lr-slider-track-wrap">
+                              <input
+                                type="range"
+                                min={-100}
+                                max={100}
+                                value={sl.val}
+                                disabled={colorMuted}
+                                onPointerDown={onBeginEdit}
+                                onPointerUp={() => onCommitEdit?.()}
+                                onDoubleClick={() => {
+                                  onBeginEdit();
+                                  onChangeAdjustment(sl.key, 0);
+                                  onCommitEdit?.();
+                                }}
+                                onChange={(e) => {
+                                  setColorMuted(false);
+                                  onChangeAdjustment(sl.key, Number(e.target.value));
+                                }}
+                                className={`lr-color-range ${sl.trackClass}`}
+                                aria-label={sl.label}
+                              />
+                            </div>
+                            <span className="lr-slider-readout mono">{sl.display}</span>
+                          </div>
+                        ))}
+                      </div>
+
+                      {/* NESTED CARD 1: COLOR MIXER */}
+                      <div className="lr-nested-card" data-testid="right-color-mixer-card">
+                        <div className="lr-nested-head">
+                          <button
+                            type="button"
+                            className="lr-nested-title-btn"
+                            onClick={() =>
+                              setColorSections((s) => ({ ...s, mixer: !s.mixer }))
+                            }
+                            aria-expanded={colorSections.mixer}
+                          >
+                            <span className="lr-nested-icon-badge" aria-hidden="true">
+                              <Palette size={13} />
+                            </span>
+                            <span className="lr-nested-title">Color Mixer</span>
+                          </button>
+                          <div className="lr-nested-head-right">
+                            <button
+                              type="button"
+                              className={`lr-eye-btn ${mixerMuted ? 'muted' : ''}`}
+                              title={
+                                mixerMuted
+                                  ? 'Show Color Mixer adjustments'
+                                  : 'Hide Color Mixer adjustments'
+                              }
+                              aria-label={
+                                mixerMuted
+                                  ? 'Show Color Mixer adjustments'
+                                  : 'Hide Color Mixer adjustments'
+                              }
+                              onClick={() => {
+                                onBeginEdit();
+                                if (!mixerMuted) {
+                                  mixerBackupRef.current = adj.hsl
+                                    ? JSON.parse(JSON.stringify(adj.hsl))
+                                    : null;
+                                  onChangeAdjustment('hsl', createDefaultHslMixer());
+                                  setMixerMuted(true);
+                                } else {
+                                  if (mixerBackupRef.current) {
+                                    onChangeAdjustment('hsl', mixerBackupRef.current);
+                                  }
+                                  setMixerMuted(false);
+                                }
+                                onCommitEdit?.();
+                              }}
+                            >
+                              {mixerMuted ? <EyeOff size={13} /> : <Eye size={13} />}
+                            </button>
+                            <button
+                              type="button"
+                              className="lr-nested-chevron-btn"
+                              onClick={() =>
+                                setColorSections((s) => ({ ...s, mixer: !s.mixer }))
+                              }
+                              aria-label="Toggle Color Mixer"
+                            >
+                              {colorSections.mixer ? (
+                                <ChevronDown size={12} />
+                              ) : (
+                                <ChevronRight size={12} />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+
+                        {colorSections.mixer &&
+                          (() => {
+                            const hslMap = { ...createDefaultHslMixer(), ...(adj.hsl ?? {}) };
+                            const activeChMeta =
+                              HSL_CHANNELS.find((c) => c.id === activeHslChannel) ??
+                              HSL_CHANNELS[0];
+                            const propsToShow: ('h' | 's' | 'l')[] =
+                              mixerMode === 'color'
+                                ? ['h', 's', 'l']
+                                : mixerMode === 'hue'
+                                  ? ['h']
+                                  : mixerMode === 'saturation'
+                                    ? ['s']
+                                    : ['l'];
+
+                            return (
+                              <div className="lr-nested-body">
+                                <div className="lr-mixer-subhead">
+                                  <span className="lr-wb-label">Adjust</span>
+                                  <div className="lr-wb-select-wrap">
+                                    <select
+                                      className="lr-inline-select"
+                                      aria-label="Color Mixer Adjust Mode"
+                                      value={mixerMode}
+                                      onChange={(e) =>
+                                        setMixerMode(
+                                          e.target.value as
+                                            | 'color'
+                                            | 'hue'
+                                            | 'saturation'
+                                            | 'luminance',
+                                        )
+                                      }
+                                    >
+                                      <option value="color">Color</option>
+                                      <option value="hue">Hue</option>
+                                      <option value="saturation">Saturation</option>
+                                      <option value="luminance">Luminance</option>
+                                    </select>
+                                    <ChevronDown size={11} className="lr-inline-chevron" />
+                                  </div>
+                                  <button
+                                    type="button"
+                                    className="lr-target-btn"
+                                    title="Reset active color channel"
+                                    aria-label="Targeted Color Mixer"
+                                    onClick={() => {
+                                      onBeginEdit();
+                                      onChangeAdjustment('hsl', {
+                                        ...hslMap,
+                                        [activeHslChannel]: { h: 0, s: 0, l: 0 },
+                                      });
+                                      onCommitEdit?.();
+                                    }}
+                                  >
+                                    <Crosshair size={14} />
+                                  </button>
+                                </div>
+
+                                {/* 8 Hollow Colored Channel Circles with Active Fill + Modified Indicator Dot */}
+                                <div
+                                  className="lr-mixer-swatches"
+                                  role="radiogroup"
+                                  aria-label="Color Mixer Channels"
+                                >
+                                  {HSL_CHANNELS.map((ch) => {
+                                    const chVal = hslMap[ch.id] ?? { h: 0, s: 0, l: 0 };
+                                    const isModified =
+                                      chVal.h !== 0 || chVal.s !== 0 || chVal.l !== 0;
+                                    const isActive = activeHslChannel === ch.id;
+                                    return (
+                                      <button
+                                        key={ch.id}
+                                        type="button"
+                                        role="radio"
+                                        aria-checked={isActive}
+                                        className={`lr-mixer-swatch-btn ${
+                                          isActive ? 'active' : ''
+                                        } ${isModified ? 'modified' : ''}`}
+                                        style={
+                                          {
+                                            '--swatch-color': ch.swatch,
+                                          } as React.CSSProperties
+                                        }
+                                        onClick={() => setActiveHslChannel(ch.id)}
+                                        title={ch.label}
+                                        aria-label={ch.label}
+                                      >
+                                        <span className="lr-mixer-ring">
+                                          {isActive && <span className="lr-mixer-inner-dot" />}
+                                        </span>
+                                        <span
+                                          className={`lr-mixer-mod-dot ${
+                                            isModified ? 'visible' : ''
+                                          }`}
+                                          aria-hidden="true"
+                                        />
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+
+                                {/* Hue / Saturation / Luminance Sliders */}
+                                <div className="lr-inline-sliders">
+                                  {propsToShow.map((prop) => {
+                                    const val = hslMap[activeHslChannel]?.[prop] ?? 0;
+                                    const label =
+                                      prop === 'h'
+                                        ? 'Hue'
+                                        : prop === 's'
+                                          ? 'Saturation'
+                                          : 'Luminance';
+                                    const display =
+                                      val > 0
+                                        ? `+ ${val}`
+                                        : val < 0
+                                          ? `− ${Math.abs(val)}`
+                                          : '0';
+                                    const h = activeChMeta.centerHue;
+                                    const trackBg =
+                                      prop === 'h'
+                                        ? `linear-gradient(90deg, hsl(${(h + 330) % 360}, 70%, 46%), hsl(${h}, 72%, 48%), hsl(${(h + 35) % 360}, 70%, 46%))`
+                                        : prop === 's'
+                                          ? `linear-gradient(90deg, #4b5563, hsl(${h}, 78%, 48%))`
+                                          : `linear-gradient(90deg, #18181b, hsl(${h}, 55%, 45%), #f1f5f9)`;
+                                    const fillLeft = val >= 0 ? 50 : 50 + val / 2;
+                                    const fillWidth = Math.abs(val) / 2;
+
+                                    return (
+                                      <div key={prop} className="lr-slider-line">
+                                        <span className="lr-slider-name">{label}</span>
+                                        <div className="lr-slider-track-wrap">
+                                          <div
+                                            className="lr-slider-track-bg"
+                                            style={{ background: trackBg }}
+                                          >
+                                            {val !== 0 && (
+                                              <div
+                                                className="lr-slider-track-active"
+                                                style={{
+                                                  left: `${fillLeft}%`,
+                                                  width: `${fillWidth}%`,
+                                                }}
+                                              />
+                                            )}
+                                          </div>
+                                          <input
+                                            type="range"
+                                            min={-100}
+                                            max={100}
+                                            value={val}
+                                            disabled={mixerMuted}
+                                            onPointerDown={onBeginEdit}
+                                            onPointerUp={() => onCommitEdit?.()}
+                                            onDoubleClick={() => {
+                                              onBeginEdit();
+                                              const nextMap = {
+                                                ...hslMap,
+                                                [activeHslChannel]: {
+                                                  ...hslMap[activeHslChannel],
+                                                  [prop]: 0,
+                                                },
+                                              };
+                                              onChangeAdjustment('hsl', nextMap);
+                                              onCommitEdit?.();
+                                            }}
+                                            onChange={(e) => {
+                                              setMixerMuted(false);
+                                              const nextMap = {
+                                                ...hslMap,
+                                                [activeHslChannel]: {
+                                                  ...hslMap[activeHslChannel],
+                                                  [prop]: Number(e.target.value),
+                                                },
+                                              };
+                                              onChangeAdjustment('hsl', nextMap);
+                                            }}
+                                            className="lr-color-range lr-transparent-track"
+                                            aria-label={`${activeChMeta.label} ${label}`}
+                                          />
+                                        </div>
+                                        <span className="lr-slider-readout mono">{display}</span>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            );
+                          })()}
+                      </div>
+
+                      {/* NESTED CARD 2: POINT COLOR */}
+                      <div className="lr-nested-card" data-testid="right-point-color-card">
+                        <div className="lr-nested-head">
+                          <button
+                            type="button"
+                            className="lr-nested-title-btn"
+                            data-testid="right-point-color-toggle"
+                            onClick={() =>
+                              setColorSections((s) => ({ ...s, pointColor: !s.pointColor }))
+                            }
+                            aria-expanded={colorSections.pointColor}
+                          >
+                            <span className="lr-nested-icon-badge" aria-hidden="true">
+                              <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+                                <rect
+                                  x="2"
+                                  y="2"
+                                  width="12"
+                                  height="12"
+                                  rx="2.2"
+                                  stroke="currentColor"
+                                  strokeWidth="1.5"
+                                />
+                                <circle cx="6.2" cy="6.2" r="1.7" fill="currentColor" />
+                              </svg>
+                            </span>
+                            <span className="lr-nested-title">Point Color</span>
+                          </button>
+                          <div className="lr-nested-head-right">
+                            {(adj.pointColor?.enabled ?? false) && (
+                              <button
+                                type="button"
+                                className="lr-eye-btn"
+                                title="Reset Point Color"
+                                aria-label="Reset Point Color"
+                                onClick={() => {
+                                  onBeginEdit();
+                                  onChangeAdjustment('pointColor', { ...DEFAULT_POINT_COLOR });
+                                  onCommitEdit?.();
+                                }}
+                              >
+                                <RotateCcw size={11} />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="lr-nested-chevron-btn"
+                              onClick={() =>
+                                setColorSections((s) => ({ ...s, pointColor: !s.pointColor }))
+                              }
+                              aria-label="Toggle Point Color"
+                            >
+                              {colorSections.pointColor ? (
+                                <ChevronDown size={12} />
+                              ) : (
+                                <ChevronRight size={12} />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+
+                        {colorSections.pointColor &&
+                          (() => {
+                            const pc = adj.pointColor ?? DEFAULT_POINT_COLOR;
+                            const isEnabled = pc.enabled;
+                            const [tr, tg, tb] = pc.targetRgb;
+                            const beforeHex = `rgb(${Math.round(tr * 255)}, ${Math.round(
+                              tg * 255,
+                            )}, ${Math.round(tb * 255)})`;
+
+                            const maxC = Math.max(tr, tg, tb);
+                            const minC = Math.min(tr, tg, tb);
+                            const l0 = (maxC + minC) * 0.5;
+                            const d0 = maxC - minC;
+                            const s0 =
+                              d0 < 1e-4
+                                ? 0
+                                : l0 > 0.5
+                                  ? d0 / (2 - maxC - minC)
+                                  : d0 / (maxC + minC);
+                            let h0 = 0;
+                            if (d0 >= 1e-4) {
+                              if (maxC === tr) h0 = ((tg - tb) / d0 + (tg < tb ? 6 : 0)) * 60;
+                              else if (maxC === tg) h0 = ((tb - tr) / d0 + 2) * 60;
+                              else h0 = ((tr - tg) / d0 + 4) * 60;
+                            }
+                            const nextH = (((h0 + pc.hueShift) % 360) + 360) % 360;
+                            const nextS = Math.max(
+                              0,
+                              Math.min(
+                                1,
+                                s0 * (1 + pc.saturationShift / 100) +
+                                  (pc.saturationShift > 0
+                                    ? (pc.saturationShift / 100) * 0.12
+                                    : 0),
+                              ),
+                            );
+                            const nextL = Math.max(
+                              0,
+                              Math.min(1, l0 + (pc.luminanceShift / 100) * 0.38),
+                            );
+                            const afterHsl = `hsl(${Math.round(nextH)}, ${Math.round(
+                              nextS * 100,
+                            )}%, ${Math.round(nextL * 100)}%)`;
+
+                            const updatePc = (patch: Partial<typeof pc>) => {
+                              onChangeAdjustment('pointColor', {
+                                ...pc,
+                                enabled: true,
+                                ...patch,
+                              });
+                            };
+
+                            const puckX = Math.max(
+                              4,
+                              Math.min(96, ((pc.hueShift + 180) / 360) * 100),
+                            );
+                            const puckY = Math.max(
+                              4,
+                              Math.min(96, (1 - (pc.saturationShift + 100) / 200) * 100),
+                            );
+                            const lumY = Math.max(
+                              4,
+                              Math.min(96, (1 - (pc.luminanceShift + 100) / 200) * 100),
+                            );
+
+                            return (
+                              <div className="lr-nested-body">
+                                {/* Select a color in the photo row */}
+                                <button
+                                  type="button"
+                                  className={`lr-pc-pick-row ${
+                                    activeTool === 'point-color-eyedropper' ? 'active' : ''
+                                  }`}
+                                  onClick={() =>
+                                    onSelectTool(
+                                      activeTool === 'point-color-eyedropper'
+                                        ? 'select'
+                                        : 'point-color-eyedropper',
+                                    )
+                                  }
+                                  title="Click any pixel on the photo to sample its color"
+                                >
+                                  <Pipette size={13} />
+                                  <span className="lr-pc-pick-label">
+                                    {activeTool === 'point-color-eyedropper'
+                                      ? 'Click a color in the photo…'
+                                      : 'Select a color in the photo'}
+                                  </span>
+                                  {isEnabled && (
+                                    <span
+                                      className="lr-pc-mini-swatches"
+                                      title="Sampled → Shifted"
+                                    >
+                                      <i style={{ background: beforeHex }} />
+                                      <i style={{ background: afterHsl }} />
+                                    </span>
+                                  )}
+                                  <ChevronDown size={11} className="lr-pc-pick-chev" />
+                                </button>
+
+                                {/* 2D Color Picker Box + Vertical Luminance Bar */}
+                                <div className="lr-pc-picker-grid">
+                                  <div
+                                    className={`lr-pc-2d-box ${isEnabled ? 'enabled' : 'disabled'}`}
+                                    style={
+                                      isEnabled
+                                        ? {
+                                            background: `linear-gradient(to top, #3f3f46, transparent), linear-gradient(90deg, hsl(${(h0 + 180) % 360}, 75%, 52%), hsl(${(h0 + 270) % 360}, 75%, 52%), hsl(${h0}, 80%, 52%), hsl(${(h0 + 90) % 360}, 75%, 52%), hsl(${(h0 + 180) % 360}, 75%, 52%))`,
+                                          }
+                                        : undefined
+                                    }
+                                    onPointerDown={(e) => {
+                                      if (!isEnabled) {
+                                        onSelectTool('point-color-eyedropper');
+                                        return;
+                                      }
+                                      if (e.button !== 0) return;
+                                      e.preventDefault();
+                                      const box = e.currentTarget;
+                                      onBeginEdit();
+                                      const applyFromClient = (cx: number, cy: number) => {
+                                        const rect = box.getBoundingClientRect();
+                                        const nx = Math.max(
+                                          0,
+                                          Math.min(1, (cx - rect.left) / Math.max(1, rect.width)),
+                                        );
+                                        const ny = Math.max(
+                                          0,
+                                          Math.min(1, (cy - rect.top) / Math.max(1, rect.height)),
+                                        );
+                                        updatePc({
+                                          hueShift: Math.round(nx * 360 - 180),
+                                          saturationShift: Math.round((1 - ny) * 200 - 100),
+                                        });
+                                      };
+                                      applyFromClient(e.clientX, e.clientY);
+                                      const onMove = (ev: PointerEvent) => {
+                                        if (ev.pointerType !== 'touch' && ev.buttons === 0) {
+                                          cleanup();
+                                          return;
+                                        }
+                                        applyFromClient(ev.clientX, ev.clientY);
+                                      };
+                                      const cleanup = () => {
+                                        window.removeEventListener('pointermove', onMove, true);
+                                        window.removeEventListener('pointerup', cleanup, true);
+                                        window.removeEventListener('pointercancel', cleanup, true);
+                                        window.removeEventListener('blur', cleanup);
+                                        onCommitEdit?.();
+                                      };
+                                      window.addEventListener('pointermove', onMove, true);
+                                      window.addEventListener('pointerup', cleanup, true);
+                                      window.addEventListener('pointercancel', cleanup, true);
+                                      window.addEventListener('blur', cleanup);
+                                    }}
+                                    title={
+                                      isEnabled
+                                        ? 'Drag horizontally for Hue Shift, vertically for Saturation Shift'
+                                        : 'Select a color in the photo first'
+                                    }
+                                  >
+                                    {isEnabled && (
+                                      <span
+                                        className="lr-pc-2d-puck"
+                                        style={{
+                                          left: `${puckX}%`,
+                                          top: `${puckY}%`,
+                                          background: afterHsl,
+                                        }}
+                                      />
+                                    )}
+                                  </div>
+
+                                  <div
+                                    className={`lr-pc-lum-bar ${isEnabled ? 'enabled' : 'disabled'}`}
+                                    style={
+                                      isEnabled
+                                        ? {
+                                            background: `linear-gradient(to bottom, #f8fafc, ${afterHsl} 50%, #09090b)`,
+                                          }
+                                        : undefined
+                                    }
+                                    onPointerDown={(e) => {
+                                      if (!isEnabled) {
+                                        onSelectTool('point-color-eyedropper');
+                                        return;
+                                      }
+                                      if (e.button !== 0) return;
+                                      e.preventDefault();
+                                      const bar = e.currentTarget;
+                                      onBeginEdit();
+                                      const applyFromClient = (cy: number) => {
+                                        const rect = bar.getBoundingClientRect();
+                                        const ny = Math.max(
+                                          0,
+                                          Math.min(1, (cy - rect.top) / Math.max(1, rect.height)),
+                                        );
+                                        updatePc({
+                                          luminanceShift: Math.round((1 - ny) * 200 - 100),
+                                        });
+                                      };
+                                      applyFromClient(e.clientY);
+                                      const onMove = (ev: PointerEvent) => {
+                                        if (ev.pointerType !== 'touch' && ev.buttons === 0) {
+                                          cleanup();
+                                          return;
+                                        }
+                                        applyFromClient(ev.clientY);
+                                      };
+                                      const cleanup = () => {
+                                        window.removeEventListener('pointermove', onMove, true);
+                                        window.removeEventListener('pointerup', cleanup, true);
+                                        window.removeEventListener('pointercancel', cleanup, true);
+                                        window.removeEventListener('blur', cleanup);
+                                        onCommitEdit?.();
+                                      };
+                                      window.addEventListener('pointermove', onMove, true);
+                                      window.addEventListener('pointerup', cleanup, true);
+                                      window.addEventListener('pointercancel', cleanup, true);
+                                      window.addEventListener('blur', cleanup);
+                                    }}
+                                    title={
+                                      isEnabled
+                                        ? 'Drag vertically for Luminance Shift'
+                                        : 'Select a color in the photo first'
+                                    }
+                                  >
+                                    {isEnabled && (
+                                      <span
+                                        className="lr-pc-lum-thumb"
+                                        style={{ top: `${lumY}%` }}
+                                      />
+                                    )}
+                                  </div>
+                                </div>
+
+                                {/* Hue Shift, Saturation Shift, Luminance Shift (+ Range when enabled) */}
+                                <div
+                                  className={`lr-inline-sliders ${
+                                    !isEnabled ? 'lr-sliders-dimmed' : ''
+                                  }`}
+                                >
+                                  {(
+                                    [
+                                      {
+                                        key: 'hueShift' as const,
+                                        label: 'Hue Shift',
+                                        min: -180,
+                                        max: 180,
+                                        val: pc.hueShift,
+                                        fmt:
+                                          pc.hueShift > 0
+                                            ? `+ ${pc.hueShift}`
+                                            : pc.hueShift < 0
+                                              ? `− ${Math.abs(pc.hueShift)}`
+                                              : '0',
+                                      },
+                                      {
+                                        key: 'saturationShift' as const,
+                                        label: 'Saturation Shift',
+                                        min: -100,
+                                        max: 100,
+                                        val: pc.saturationShift,
+                                        fmt:
+                                          pc.saturationShift > 0
+                                            ? `+ ${pc.saturationShift}`
+                                            : pc.saturationShift < 0
+                                              ? `− ${Math.abs(pc.saturationShift)}`
+                                              : '0',
+                                      },
+                                      {
+                                        key: 'luminanceShift' as const,
+                                        label: 'Luminance Shift',
+                                        min: -100,
+                                        max: 100,
+                                        val: pc.luminanceShift,
+                                        fmt:
+                                          pc.luminanceShift > 0
+                                            ? `+ ${pc.luminanceShift}`
+                                            : pc.luminanceShift < 0
+                                              ? `− ${Math.abs(pc.luminanceShift)}`
+                                              : '0',
+                                      },
+                                      ...(isEnabled
+                                        ? [
+                                            {
+                                              key: 'range' as const,
+                                              label: 'Range',
+                                              min: 10,
+                                              max: 100,
+                                              val: pc.range,
+                                              fmt: `${pc.range}`,
+                                            },
+                                          ]
+                                        : []),
+                                    ] as const
+                                  ).map((sl) => (
+                                    <div key={sl.key} className="lr-slider-line">
+                                      <span className="lr-slider-name">{sl.label}</span>
+                                      <div className="lr-slider-track-wrap">
+                                        <input
+                                          type="range"
+                                          min={sl.min}
+                                          max={sl.max}
+                                          value={sl.val}
+                                          disabled={!isEnabled}
+                                          onPointerDown={onBeginEdit}
+                                          onPointerUp={() => onCommitEdit?.()}
+                                          onDoubleClick={() => {
+                                            if (!isEnabled) return;
+                                            onBeginEdit();
+                                            updatePc({
+                                              [sl.key]: sl.key === 'range' ? 50 : 0,
+                                            });
+                                            onCommitEdit?.();
+                                          }}
+                                          onChange={(e) =>
+                                            updatePc({ [sl.key]: Number(e.target.value) })
+                                          }
+                                          className="lr-color-range lr-grad-neutral"
+                                          aria-label={sl.label}
+                                        />
+                                      </div>
+                                      <span className="lr-slider-readout mono">{sl.fmt}</span>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            );
+                          })()}
+                      </div>
+                    </div>
+                  )}
+                </section>
+
+                {/* Color Grading (3-Way Wheels, Collapsible) */}
                 <div className="dp-card dp-lr-card" data-testid="right-hsl-grading-card">
                   <button
                     type="button"
                     className="dp-card-head clickable"
                     onClick={() => setColorSections((s) => ({ ...s, grading: !s.grading }))}
                   >
-                    <span className="dp-card-title">HSL / Color Grading</span>
+                    <span className="dp-card-title">Color Grading</span>
                     {colorSections.grading ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                   </button>
                   {colorSections.grading && (
                     <div className="dp-card-body">
-                      <div className="dp-hsl-dots">
-                        {HSL_CHANNELS.map((ch) => (
-                          <button
-                            key={ch.id}
-                            type="button"
-                            className={`dp-hsl-dot ${activeHslChannel === ch.id ? 'active' : ''}`}
-                            style={{ background: ch.swatch }}
-                            onClick={() => setActiveHslChannel(ch.id)}
-                            title={ch.label}
-                            aria-label={ch.label}
-                          />
-                        ))}
-                      </div>
-                      {(['h', 's', 'l'] as const).map((prop) => {
-                        const hslMap = { ...createDefaultHslMixer(), ...(adj.hsl ?? {}) };
-                        const val = hslMap[activeHslChannel]?.[prop] ?? 0;
-                        const label =
-                          prop === 'h' ? 'Hue' : prop === 's' ? 'Saturation' : 'Luminance';
-                        return (
-                          <div key={prop} className="dp-slider-row">
-                            <div className="dp-slider-head">
-                              <span className="dp-slider-label">{label}</span>
-                              <span className="dp-slider-val mono">{val}</span>
-                            </div>
-                            <input
-                              type="range"
-                              min={-100}
-                              max={100}
-                              value={val}
-                              onPointerDown={onBeginEdit}
-                              onDoubleClick={() => {
-                                onBeginEdit();
-                                const nextMap = {
-                                  ...createDefaultHslMixer(),
-                                  ...(adj.hsl ?? {}),
-                                  [activeHslChannel]: {
-                                    ...hslMap[activeHslChannel],
-                                    [prop]: 0,
-                                  },
-                                };
-                                onChangeAdjustment('hsl', nextMap);
-                              }}
-                              onChange={(e) => {
-                                const nextMap = {
-                                  ...createDefaultHslMixer(),
-                                  ...(adj.hsl ?? {}),
-                                  [activeHslChannel]: {
-                                    ...hslMap[activeHslChannel],
-                                    [prop]: Number(e.target.value),
-                                  },
-                                };
-                                onChangeAdjustment('hsl', nextMap);
-                              }}
-                              className="dp-range"
-                              style={{ '--dp-pct': `${(val + 100) / 2}%` } as React.CSSProperties}
-                            />
-                          </div>
-                        );
-                      })}
                       <ColorGradingWheels
                         value={adj.colorGrading}
                         onBeginEdit={onBeginEdit}
@@ -7146,188 +7758,55 @@ export function DesktopPhotoWorkspace({
                   )}
                 </div>
 
-                {/* Point Color (Collapsible) */}
-                <div className="dp-card dp-lr-card" data-testid="right-point-color-card">
+                {/* Effects (Moved to Right Inspector) */}
+                <div className="dp-card dp-lr-card" data-testid="right-effects-card">
                   <button
                     type="button"
                     className="dp-card-head clickable"
-                    data-testid="right-point-color-toggle"
-                    onClick={() =>
-                      setColorSections((s) => ({ ...s, pointColor: !s.pointColor }))
-                    }
+                    onClick={() => setColorSections((s) => ({ ...s, effects: !s.effects }))}
                   >
-                    <span className="dp-card-title">Point Color</span>
-                    {colorSections.pointColor ? (
+                    <span className="dp-card-title">Effects</span>
+                    {colorSections.effects ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                  </button>
+                  {colorSections.effects && (
+                    <div className="dp-card-body">{EFFECTS_SLIDERS.map(renderSlider)}</div>
+                  )}
+                </div>
+
+                {/* Create Effect / Creative Effects (Moved to Right Inspector) */}
+                <div className="dp-card dp-lr-card" data-testid="right-creative-effects-card">
+                  <button
+                    type="button"
+                    className="dp-card-head clickable"
+                    onClick={() => setColorSections((s) => ({ ...s, creative: !s.creative }))}
+                  >
+                    <span className="dp-card-title">Creative Effects</span>
+                    {colorSections.creative ? (
                       <ChevronDown size={12} />
                     ) : (
                       <ChevronRight size={12} />
                     )}
                   </button>
-                  {colorSections.pointColor &&
-                    (() => {
-                      const pc = adj.pointColor ?? DEFAULT_POINT_COLOR;
-                      const [tr, tg, tb] = pc.targetRgb;
-                      const beforeHex = `rgb(${Math.round(tr * 255)}, ${Math.round(
-                        tg * 255,
-                      )}, ${Math.round(tb * 255)})`;
+                  {colorSections.creative && (
+                    <div className="dp-card-body">{CREATIVE_SLIDERS.map(renderSlider)}</div>
+                  )}
+                </div>
 
-                      const maxC = Math.max(tr, tg, tb);
-                      const minC = Math.min(tr, tg, tb);
-                      const l0 = (maxC + minC) * 0.5;
-                      const d0 = maxC - minC;
-                      const s0 =
-                        d0 < 1e-4
-                          ? 0
-                          : l0 > 0.5
-                            ? d0 / (2 - maxC - minC)
-                            : d0 / (maxC + minC);
-                      let h0 = 0;
-                      if (d0 >= 1e-4) {
-                        if (maxC === tr) h0 = ((tg - tb) / d0 + (tg < tb ? 6 : 0)) * 60;
-                        else if (maxC === tg) h0 = ((tb - tr) / d0 + 2) * 60;
-                        else h0 = ((tr - tg) / d0 + 4) * 60;
-                      }
-                      const nextH = (((h0 + pc.hueShift) % 360) + 360) % 360;
-                      const nextS = Math.max(
-                        0,
-                        Math.min(
-                          1,
-                          s0 * (1 + pc.saturationShift / 100) +
-                            (pc.saturationShift > 0 ? (pc.saturationShift / 100) * 0.12 : 0),
-                        ),
-                      );
-                      const nextL = Math.max(
-                        0,
-                        Math.min(1, l0 + (pc.luminanceShift / 100) * 0.38),
-                      );
-                      const afterHsl = `hsl(${Math.round(nextH)}, ${Math.round(
-                        nextS * 100,
-                      )}%, ${Math.round(nextL * 100)}%)`;
-
-                      const updatePc = (patch: Partial<typeof pc>) => {
-                        onChangeAdjustment('pointColor', {
-                          ...pc,
-                          enabled: true,
-                          ...patch,
-                        });
-                      };
-
-                      return (
-                        <div className="dp-card-body">
-                          <div className="dp-point-color-head">
-                            <button
-                              type="button"
-                              className={`dp-pill-btn ${
-                                activeTool === 'point-color-eyedropper' ? 'active' : ''
-                              }`}
-                              onClick={() =>
-                                onSelectTool(
-                                  activeTool === 'point-color-eyedropper'
-                                    ? 'select'
-                                    : 'point-color-eyedropper',
-                                )
-                              }
-                              title="Click any pixel on the photo to target its color"
-                            >
-                              <Pipette size={11} />
-                              <span>
-                                {activeTool === 'point-color-eyedropper'
-                                  ? 'Click Photo...'
-                                  : 'Pick Color'}
-                              </span>
-                            </button>
-
-                            <div className="dp-pc-swatch-pair" title="Target color (Before → After)">
-                              <span className="dp-pc-swatch" style={{ background: beforeHex }} />
-                              <span className="dp-pc-arrow">→</span>
-                              <span className="dp-pc-swatch" style={{ background: afterHsl }} />
-                            </div>
-
-                            <button
-                              type="button"
-                              className="dp-icon-xs"
-                              title="Reset Point Color"
-                              aria-label="Reset Point Color"
-                              onClick={() => {
-                                onBeginEdit();
-                                onChangeAdjustment('pointColor', { ...DEFAULT_POINT_COLOR });
-                              }}
-                            >
-                              <RotateCcw size={11} />
-                            </button>
-                          </div>
-
-                          {(
-                            [
-                              {
-                                key: 'hueShift',
-                                label: 'Hue Shift',
-                                min: -180,
-                                max: 180,
-                                val: pc.hueShift,
-                                fmt: `${pc.hueShift > 0 ? '+' : ''}${pc.hueShift}°`,
-                              },
-                              {
-                                key: 'saturationShift',
-                                label: 'Saturation Shift',
-                                min: -100,
-                                max: 100,
-                                val: pc.saturationShift,
-                                fmt: `${pc.saturationShift > 0 ? '+' : ''}${pc.saturationShift}`,
-                              },
-                              {
-                                key: 'luminanceShift',
-                                label: 'Luminance Shift',
-                                min: -100,
-                                max: 100,
-                                val: pc.luminanceShift,
-                                fmt: `${pc.luminanceShift > 0 ? '+' : ''}${pc.luminanceShift}`,
-                              },
-                              {
-                                key: 'range',
-                                label: 'Range',
-                                min: 10,
-                                max: 100,
-                                val: pc.range,
-                                fmt: `${pc.range}`,
-                              },
-                            ] as const
-                          ).map((sl) => (
-                            <div key={sl.key} className="dp-slider-row">
-                              <div className="dp-slider-head">
-                                <span className="dp-slider-label">{sl.label}</span>
-                                <span className="dp-slider-val mono">{sl.fmt}</span>
-                              </div>
-                              <input
-                                type="range"
-                                min={sl.min}
-                                max={sl.max}
-                                value={sl.val}
-                                onPointerDown={onBeginEdit}
-                                onDoubleClick={() => {
-                                  onBeginEdit();
-                                  updatePc({ [sl.key]: sl.key === 'range' ? 50 : 0 });
-                                }}
-                                onChange={(e) =>
-                                  updatePc({ [sl.key]: Number(e.target.value) })
-                                }
-                                className="dp-range"
-                                style={
-                                  {
-                                    '--dp-pct': `${
-                                      ((sl.val - sl.min) / (sl.max - sl.min)) * 100
-                                    }%`,
-                                  } as React.CSSProperties
-                                }
-                              />
-                            </div>
-                          ))}
-                        </div>
-                      );
-                    })()}
+                {/* Detail (Moved to Right Inspector) */}
+                <div className="dp-card dp-lr-card" data-testid="right-detail-card">
+                  <button
+                    type="button"
+                    className="dp-card-head clickable"
+                    onClick={() => setColorSections((s) => ({ ...s, detail: !s.detail }))}
+                  >
+                    <span className="dp-card-title">Detail</span>
+                    {colorSections.detail ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                  </button>
+                  {colorSections.detail && (
+                    <div className="dp-card-body">{DETAIL_SLIDERS.map(renderSlider)}</div>
+                  )}
                 </div>
               </div>
-
             </div>
 
             {/* 4. PINNED BOTTOM FULL-WIDTH SAVE IMAGE CTA */}

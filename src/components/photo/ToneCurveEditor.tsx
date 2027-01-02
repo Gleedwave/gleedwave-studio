@@ -33,7 +33,9 @@ export function ToneCurveEditor({
   const [channel, setChannel] = useState<ToneCurveChannel>('rgb');
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
-  const dragRef = useRef<{ index: number; pointerId: number } | null>(null);
+  const isDraggingRef = useRef(false);
+  const dragIndexRef = useRef<number | null>(null);
+  const activePointerIdRef = useRef<number | null>(null);
   const windowCleanupRef = useRef<(() => void) | null>(null);
 
   const effectiveCurve = useMemo(() => curve ?? createDefaultToneCurve(), [curve]);
@@ -89,96 +91,100 @@ export function ToneCurveEditor({
     }
   }, []);
 
-  const endDrag = useCallback(
-    (pointerId?: number) => {
-      const active = dragRef.current;
-      if (!active) return;
-      if (pointerId !== undefined && active.pointerId !== pointerId) return;
+  const endDrag = useCallback(() => {
+    const wasDragging = isDraggingRef.current;
+    isDraggingRef.current = false;
+    dragIndexRef.current = null;
+    activePointerIdRef.current = null;
+    setDragIndex(null);
+    clearWindowListeners();
 
-      dragRef.current = null;
-      setDragIndex(null);
-      clearWindowListeners();
-
-      const svg = svgRef.current;
-      if (svg) {
-        try {
-          if (typeof svg.hasPointerCapture === 'function' && svg.hasPointerCapture(active.pointerId)) {
-            svg.releasePointerCapture(active.pointerId);
-          }
-        } catch {
-          // Ignore already-released pointer capture errors
-        }
-      }
-
+    if (wasDragging) {
       onCommitEditRef.current?.();
-    },
-    [clearWindowListeners],
-  );
-
-  const startDrag = useCallback(
-    (index: number, pointerId: number) => {
-      clearWindowListeners();
-      dragRef.current = { index, pointerId };
-      setDragIndex(index);
-
-      const svg = svgRef.current;
-      if (svg) {
-        try {
-          svg.setPointerCapture(pointerId);
-        } catch {
-          // Ignore if capture is unsupported in synthetic events
-        }
-      }
-
-      const handleWinUp = (ev: PointerEvent) => {
-        if (ev.pointerId === pointerId) endDrag(pointerId);
-      };
-      const handleWinCancel = (ev: PointerEvent) => {
-        if (ev.pointerId === pointerId) endDrag(pointerId);
-      };
-      const handleWinBlur = () => {
-        endDrag();
-      };
-
-      window.addEventListener('pointerup', handleWinUp, true);
-      window.addEventListener('pointercancel', handleWinCancel, true);
-      window.addEventListener('blur', handleWinBlur);
-
-      windowCleanupRef.current = () => {
-        window.removeEventListener('pointerup', handleWinUp, true);
-        window.removeEventListener('pointercancel', handleWinCancel, true);
-        window.removeEventListener('blur', handleWinBlur);
-      };
-    },
-    [clearWindowListeners, endDrag],
-  );
+    }
+  }, [clearWindowListeners]);
 
   const handleDragMove = useCallback(
     (clientX: number, clientY: number) => {
-      const active = dragRef.current;
-      if (!active) return;
+      const idx = dragIndexRef.current;
+      if (!isDraggingRef.current || idx === null) return;
       const curPts = pointsRef.current;
-      if (active.index < 0 || active.index >= curPts.length) return;
+      if (idx < 0 || idx >= curPts.length) return;
       const [nx, ny] = toNormalized(clientX, clientY);
       const next = [...curPts];
-      if (active.index === 0) {
+      if (idx === 0) {
         next[0] = [0, ny];
-      } else if (active.index === next.length - 1) {
+      } else if (idx === next.length - 1) {
         next[next.length - 1] = [1, ny];
       } else {
-        const minX = next[active.index - 1][0] + 0.03;
-        const maxX = next[active.index + 1][0] - 0.03;
-        next[active.index] = [Math.max(minX, Math.min(maxX, nx)), ny];
+        const minX = next[idx - 1][0] + 0.03;
+        const maxX = next[idx + 1][0] - 0.03;
+        next[idx] = [Math.max(minX, Math.min(maxX, nx)), ny];
       }
       updateChannelPoints(next);
     },
     [toNormalized, updateChannelPoints],
   );
 
+  const startDrag = useCallback(
+    (index: number, pointerId: number) => {
+      clearWindowListeners();
+      isDraggingRef.current = true;
+      dragIndexRef.current = index;
+      activePointerIdRef.current = pointerId;
+      setDragIndex(index);
+
+      const handleWinMove = (ev: PointerEvent) => {
+        if (!isDraggingRef.current || (ev.pointerType !== 'touch' && ev.buttons === 0)) {
+          endDrag();
+          return;
+        }
+        if (activePointerIdRef.current !== null && ev.pointerId !== activePointerIdRef.current) {
+          return;
+        }
+        ev.preventDefault();
+        handleDragMove(ev.clientX, ev.clientY);
+      };
+
+      const handleWinUp = () => {
+        endDrag();
+      };
+
+      const handleWinCancel = () => {
+        endDrag();
+      };
+
+      const handleWinMouseUp = () => {
+        endDrag();
+      };
+
+      const handleWinBlur = () => {
+        endDrag();
+      };
+
+      window.addEventListener('pointermove', handleWinMove, true);
+      window.addEventListener('pointerup', handleWinUp, true);
+      window.addEventListener('pointercancel', handleWinCancel, true);
+      window.addEventListener('mouseup', handleWinMouseUp, true);
+      window.addEventListener('blur', handleWinBlur);
+
+      windowCleanupRef.current = () => {
+        window.removeEventListener('pointermove', handleWinMove, true);
+        window.removeEventListener('pointerup', handleWinUp, true);
+        window.removeEventListener('pointercancel', handleWinCancel, true);
+        window.removeEventListener('mouseup', handleWinMouseUp, true);
+        window.removeEventListener('blur', handleWinBlur);
+      };
+    },
+    [clearWindowListeners, endDrag, handleDragMove],
+  );
+
   // Unmount cleanup
   useEffect(() => {
     return () => {
-      dragRef.current = null;
+      isDraggingRef.current = false;
+      dragIndexRef.current = null;
+      activePointerIdRef.current = null;
       clearWindowListeners();
     };
   }, [clearWindowListeners]);
@@ -226,9 +232,13 @@ export function ToneCurveEditor({
           WebkitUserSelect: 'none',
         }}
         onPointerDown={(e) => {
-          if (e.button !== 0) return;
+          if (e.button !== 0) {
+            endDrag();
+            return;
+          }
           if ((e.target as Element).tagName === 'circle') return;
           e.preventDefault();
+          endDrag();
           const [nx, ny] = toNormalized(e.clientX, e.clientY);
           onBeginEdit();
           const next = [...pointsRef.current, [nx, ny] as ToneCurvePoint].sort(
@@ -240,64 +250,47 @@ export function ToneCurveEditor({
             startDrag(idx, e.pointerId);
           }
         }}
-        onPointerMove={(e) => {
-          const active = dragRef.current;
-          if (!active || active.pointerId !== e.pointerId) return;
-          if (e.pointerType === 'mouse' && e.buttons === 0) {
-            endDrag(e.pointerId);
-            return;
-          }
-          e.preventDefault();
-          handleDragMove(e.clientX, e.clientY);
-        }}
-        onPointerUp={(e) => {
-          endDrag(e.pointerId);
-        }}
-        onPointerCancel={(e) => {
-          endDrag(e.pointerId);
-        }}
-        onLostPointerCapture={(e) => {
-          endDrag(e.pointerId);
-        }}
       >
-        {/* Grid */}
-        {[0.25, 0.5, 0.75].map((f) => (
-          <g key={f}>
-            <line
-              x1={f * 180}
-              y1={0}
-              x2={f * 180}
-              y2={140}
-              stroke="rgba(148,163,184,0.18)"
-              strokeWidth={1}
-            />
-            <line
-              x1={0}
-              y1={f * 140}
-              x2={180}
-              y2={f * 140}
-              stroke="rgba(148,163,184,0.18)"
-              strokeWidth={1}
-            />
-          </g>
-        ))}
-        <line
-          x1={0}
-          y1={140}
-          x2={180}
-          y2={0}
-          stroke="rgba(148,163,184,0.28)"
-          strokeDasharray="3 3"
-          strokeWidth={1}
-        />
+        {/* Non-interactive Grid */}
+        <g pointerEvents="none">
+          {[0.25, 0.5, 0.75].map((f) => (
+            <g key={f}>
+              <line
+                x1={f * 180}
+                y1={0}
+                x2={f * 180}
+                y2={140}
+                stroke="rgba(148,163,184,0.18)"
+                strokeWidth={1}
+              />
+              <line
+                x1={0}
+                y1={f * 140}
+                x2={180}
+                y2={f * 140}
+                stroke="rgba(148,163,184,0.18)"
+                strokeWidth={1}
+              />
+            </g>
+          ))}
+          <line
+            x1={0}
+            y1={140}
+            x2={180}
+            y2={0}
+            stroke="rgba(148,163,184,0.28)"
+            strokeDasharray="3 3"
+            strokeWidth={1}
+          />
 
-        {/* Smooth evaluated curve */}
-        <polyline
-          fill="none"
-          stroke={activeMeta.stroke}
-          strokeWidth={2}
-          points={polylinePoints}
-        />
+          {/* Smooth evaluated curve */}
+          <polyline
+            fill="none"
+            stroke={activeMeta.stroke}
+            strokeWidth={2}
+            points={polylinePoints}
+          />
+        </g>
 
         {/* Draggable control points */}
         {points.map(([px, py], idx) => (
@@ -311,9 +304,13 @@ export function ToneCurveEditor({
             strokeWidth={2}
             style={{ cursor: dragIndex === idx ? 'grabbing' : 'grab' }}
             onPointerDown={(e) => {
-              if (e.button !== 0) return;
+              if (e.button !== 0) {
+                endDrag();
+                return;
+              }
               e.stopPropagation();
               e.preventDefault();
+              endDrag();
               onBeginEdit();
               startDrag(idx, e.pointerId);
             }}
@@ -356,7 +353,7 @@ export function LiveHistogram({
     <div className="photo-histogram-wrap" data-testid="photo-live-histogram">
       <canvas
         ref={canvasRef}
-        width={240}
+        width={268}
         height={height}
         className="photo-histogram-canvas"
         style={{ height }}
