@@ -45,7 +45,7 @@ const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v
 /* --------------------------------------------------------------------------
  * Scrubbable Numeric Pill (DaVinci Resolve style horizontal drag + double-click reset)
  * -------------------------------------------------------------------------- */
-interface ScrubPillProps {
+export interface ScrubPillProps {
   id?: string;
   label: string;
   value: number;
@@ -59,7 +59,7 @@ interface ScrubPillProps {
   onChange: (next: number) => void;
 }
 
-const ScrubPill: React.FC<ScrubPillProps> = ({
+export const ScrubPill: React.FC<ScrubPillProps> = ({
   id,
   label,
   value,
@@ -204,7 +204,7 @@ const ScrubPill: React.FC<ScrubPillProps> = ({
 /* --------------------------------------------------------------------------
  * DaVinci Resolve 2x2 Circular RGB Color Wheel with Window-Level Cleanup
  * -------------------------------------------------------------------------- */
-interface ResolveWheelProps {
+export interface ResolveWheelProps {
   id: string;
   label: 'Lift' | 'Gamma' | 'Gain' | 'Offset';
   value: ColorWheelValue;
@@ -213,7 +213,7 @@ interface ResolveWheelProps {
   onChange: (next: ColorWheelValue) => void;
 }
 
-const ResolveColorWheel: React.FC<ResolveWheelProps> = ({
+export const ResolveColorWheel: React.FC<ResolveWheelProps> = ({
   id,
   label,
   value,

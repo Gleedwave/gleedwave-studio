@@ -83,7 +83,9 @@ import {
 import { CutMixerPanel } from './CutMixerPanel';
 import { EffectsLibraryPanel, type EffectsTreeCategory } from './EffectsLibraryPanel';
 import { ResolveAudioInspector } from './ResolveAudioInspector';
+import { ResolveColorDock } from './ResolveColorDock';
 import { ResolveColorInspector } from './ResolveColorInspector';
+import { ResolveMixerDock } from './ResolveMixerDock';
 import { ResolveTitleInspector } from './ResolveTitleInspector';
 import { SPEED_RAMP_PRESETS } from './keyframeEngine';
 import {
@@ -625,6 +627,7 @@ export function DesktopCutWorkspace({
   const [subEmptyAudioWarning, setSubEmptyAudioWarning] = useState<string | null>(null);
 
   const [inspectorTab, setInspectorTab] = useState<DesktopInspectorTab>('video');
+  const [bottomMode, setBottomMode] = useState<'timeline' | 'mixer' | 'color'>('timeline');
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [rightCollapsed, setRightCollapsed] = useState(false);
   const [timelineCollapsed, setTimelineCollapsed] = useState(false);
@@ -1648,130 +1651,173 @@ export function DesktopCutWorkspace({
         </div>
       </header>
 
-      {/* ── MAIN DAVINCI TWO-TIER WORKSPACE (Top Tier + Full-Width Resizable Timeline Dock) ── */}
+      {/* ── MAIN DAVINCI TWO-TIER WORKSPACE (Full-Height Left Rail + Upper Deck + Bottom Dock) ── */}
       <div ref={workspaceRootRef} className="cut-desk-workspace">
-        <div className="cut-desk-top-tier">
-          {/* ZONE 1: Far-Left Slim 40px Monochrome Icon Rail (#111114) */}
-          <aside className="cut-desk-rail" aria-label="Left Tool Rail">
-            <div className="cut-desk-rail-group" role="tablist" aria-label="Library Tabs">
-              {(
-                [
-                  { id: 'media', label: 'Media', icon: Film },
-                  { id: 'lut', label: 'LUT', icon: Sliders },
-                  { id: 'effect', label: 'Effect', icon: Sparkles },
-                ] as const
-              ).map(({ id, label, icon: Icon }) => {
-                const isActive = !leftCollapsed && leftTab === id;
-                return (
-                  <button
-                    key={id}
-                    id={`cut-desk-rail-${id}`}
-                    data-testid={`left-rail-tab-${id}`}
-                    type="button"
-                    role="tab"
-                    aria-selected={isActive}
-                    className={`cut-desk-rail-btn ${isActive ? 'active' : ''}`}
-                    title={label}
-                    aria-label={label}
-                    onClick={() => {
-                      setLeftTab(id);
-                      setLeftCollapsed(false);
-                      setPanelQuery('');
-                    }}
-                  >
-                    <Icon size={15} />
-                    <span className="cut-desk-rail-label">{label}</span>
-                  </button>
-                );
-              })}
-            </div>
+        {/* ZONE 1: Far-Left Slim 44px Full-Height Icon Rail (#111114) */}
+        <aside className="cut-desk-rail" aria-label="Left Tool Rail" data-testid="left-tool-rail">
+          <div className="cut-desk-rail-group" role="tablist" aria-label="Library Tabs">
+            {(
+              [
+                { id: 'media', label: 'Media', icon: Film },
+                { id: 'lut', label: 'LUT', icon: Sliders },
+                { id: 'effect', label: 'Effect', icon: Sparkles },
+              ] as const
+            ).map(({ id, label, icon: Icon }) => {
+              const isActive = !leftCollapsed && leftTab === id;
+              return (
+                <button
+                  key={id}
+                  id={`cut-desk-rail-${id}`}
+                  data-testid={`left-rail-tab-${id}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  className={`cut-desk-rail-btn ${isActive ? 'active' : ''}`}
+                  title={label}
+                  aria-label={label}
+                  onClick={() => {
+                    setLeftTab(id);
+                    setLeftCollapsed(false);
+                    setPanelQuery('');
+                  }}
+                >
+                  <Icon size={15} />
+                  <span className="cut-desk-rail-label">{label}</span>
+                </button>
+              );
+            })}
+          </div>
 
-            <div className="cut-desk-rail-group">
+          {/* Flexible spacer + thin horizontal divider */}
+          <div className="cut-desk-rail-spacer" />
+          <div className="cut-desk-rail-divider" aria-hidden="true" />
+
+          {/* Bottom Pinned Workspace Mode Switcher: Timeline | Mixer | Color */}
+          <div
+            className="cut-desk-rail-group cut-desk-rail-bottom-modes"
+            role="tablist"
+            aria-label="Bottom Workspace Mode"
+            data-testid="left-rail-bottom-modes"
+          >
+            {(
+              [
+                { id: 'timeline', label: 'Timeline', icon: Layers, title: 'Video & Audio Timeline' },
+                { id: 'mixer', label: 'Mixer', icon: SlidersHorizontal, title: 'Fairlight Audio Waveform & Mixer' },
+                { id: 'color', label: 'Color', icon: Palette, title: 'Color Wheels, Window & Scopes' },
+              ] as const
+            ).map(({ id, label, icon: Icon, title }) => {
+              const isActive = bottomMode === id;
+              return (
+                <button
+                  key={id}
+                  id={`cut-desk-rail-mode-${id}`}
+                  data-testid={`left-rail-mode-${id}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  className={`cut-desk-rail-btn cut-desk-rail-mode-btn ${isActive ? 'active-mode' : ''}`}
+                  title={title}
+                  aria-label={label}
+                  onClick={() => {
+                    setBottomMode(id);
+                    if (timelineCollapsed) setTimelineCollapsed(false);
+                  }}
+                >
+                  <Icon size={15} />
+                  <span className="cut-desk-rail-label">{label}</span>
+                </button>
+              );
+            })}
+
+            <button
+              id="cut-desk-tool-settings"
+              type="button"
+              className={`cut-desk-rail-btn cut-desk-rail-settings-btn ${settingsOpen ? 'active' : ''}`}
+              title="Workspace Settings"
+              aria-label="Workspace Settings"
+              onClick={() => setSettingsOpen((v) => !v)}
+            >
+              <Settings size={13} />
+            </button>
+          </div>
+
+          {settingsOpen && (
+            <div className="cut-desk-settings-popover" role="menu">
               <button
-                id="cut-desk-tool-settings"
                 type="button"
-                className={`cut-desk-rail-btn ${settingsOpen ? 'active' : ''}`}
-                title="Workspace Settings"
-                aria-label="Workspace Settings"
-                onClick={() => setSettingsOpen((v) => !v)}
+                className="cut-desk-settings-item"
+                onClick={() => {
+                  onToggleProxyMode();
+                  setSettingsOpen(false);
+                }}
               >
-                <Settings size={14} />
+                <span>Proxy 720p Scrubbing</span>
+                <span className="cut-desk-mono">{proxyMode ? 'ON' : 'OFF'}</span>
+              </button>
+              <button
+                type="button"
+                className="cut-desk-settings-item"
+                onClick={() => {
+                  onToggleSafeGuides();
+                  setSettingsOpen(false);
+                }}
+              >
+                <span>Safe Area Guides</span>
+                <span className="cut-desk-mono">{safeGuides ? 'ON' : 'OFF'}</span>
+              </button>
+              <button
+                type="button"
+                className="cut-desk-settings-item"
+                onClick={() => {
+                  onToggleAutoReframe();
+                  setSettingsOpen(false);
+                }}
+              >
+                <span>Auto-Reframe</span>
+                <span className="cut-desk-mono">{autoReframe ? 'ON' : 'OFF'}</span>
+              </button>
+              <button
+                type="button"
+                className="cut-desk-settings-item"
+                onClick={() => {
+                  onSaveProject();
+                  setSettingsOpen(false);
+                }}
+              >
+                <span>Save Project (.json)</span>
+                <Save size={12} />
+              </button>
+              <button
+                type="button"
+                className="cut-desk-settings-item"
+                onClick={() => {
+                  onOpenProject();
+                  setSettingsOpen(false);
+                }}
+              >
+                <span>Open Project…</span>
+                <FolderOpen size={12} />
+              </button>
+              <button
+                type="button"
+                className="cut-desk-settings-item"
+                onClick={() => {
+                  onOpenShortcuts();
+                  setSettingsOpen(false);
+                }}
+              >
+                <span>Keyboard Shortcuts</span>
+                <span className="cut-desk-mono">?</span>
               </button>
             </div>
+          )}
+        </aside>
 
-            {settingsOpen && (
-              <div className="cut-desk-settings-popover" role="menu">
-                <button
-                  type="button"
-                  className="cut-desk-settings-item"
-                  onClick={() => {
-                    onToggleProxyMode();
-                    setSettingsOpen(false);
-                  }}
-                >
-                  <span>Proxy 720p Scrubbing</span>
-                  <span className="cut-desk-mono">{proxyMode ? 'ON' : 'OFF'}</span>
-                </button>
-                <button
-                  type="button"
-                  className="cut-desk-settings-item"
-                  onClick={() => {
-                    onToggleSafeGuides();
-                    setSettingsOpen(false);
-                  }}
-                >
-                  <span>Safe Area Guides</span>
-                  <span className="cut-desk-mono">{safeGuides ? 'ON' : 'OFF'}</span>
-                </button>
-                <button
-                  type="button"
-                  className="cut-desk-settings-item"
-                  onClick={() => {
-                    onToggleAutoReframe();
-                    setSettingsOpen(false);
-                  }}
-                >
-                  <span>Auto-Reframe</span>
-                  <span className="cut-desk-mono">{autoReframe ? 'ON' : 'OFF'}</span>
-                </button>
-                <button
-                  type="button"
-                  className="cut-desk-settings-item"
-                  onClick={() => {
-                    onSaveProject();
-                    setSettingsOpen(false);
-                  }}
-                >
-                  <span>Save Project (.json)</span>
-                  <Save size={12} />
-                </button>
-                <button
-                  type="button"
-                  className="cut-desk-settings-item"
-                  onClick={() => {
-                    onOpenProject();
-                    setSettingsOpen(false);
-                  }}
-                >
-                  <span>Open Project…</span>
-                  <FolderOpen size={12} />
-                </button>
-                <button
-                  type="button"
-                  className="cut-desk-settings-item"
-                  onClick={() => {
-                    onOpenShortcuts();
-                    setSettingsOpen(false);
-                  }}
-                >
-                  <span>Keyboard Shortcuts</span>
-                  <span className="cut-desk-mono">?</span>
-                </button>
-              </div>
-            )}
-          </aside>
+        {/* Main Right Column: Upper Studio Deck + Resizable Bottom Workspace Dock */}
+        <div className="cut-desk-main-column">
+        <div className="cut-desk-top-tier">
 
-          {/* ZONE 2: Resizable ~288px Full-Height Left Panel (Media | LUT | Effect | Text) */}
+          {/* ZONE 2: Resizable ~288px Full-Height Left Panel (Media | LUT | Effect) */}
           {leftCollapsed ? (
             <button
               id="cut-desk-expand-left"
@@ -3842,17 +3888,102 @@ export function DesktopCutWorkspace({
           </div>
         )}
 
-        {/* ZONE 5: Full-Width Contractable & Expandable Bottom Timeline + Mixer Dock */}
+        {/* ZONE 5: Full-Width Contractable & Expandable Bottom Workspace Dock (Timeline | Mixer | Color) */}
         <section
-          className={`cut-desk-timeline ${timelineCollapsed ? 'collapsed' : ''}`}
+          className={`cut-desk-timeline ${timelineCollapsed ? 'collapsed' : ''} mode-${bottomMode}`}
           data-testid="bottom-timeline-dock"
+          data-bottom-mode={bottomMode}
           style={
             timelineCollapsed
               ? { height: 36, minHeight: 36, maxHeight: 36 }
               : { height: timelineHeight, minHeight: 240 }
           }
-          aria-label="Multi-Track Timeline"
+          aria-label={
+            bottomMode === 'mixer'
+              ? 'Fairlight Audio Mixer Workspace'
+              : bottomMode === 'color'
+                ? 'Color Grading Workspace'
+                : 'Multi-Track Timeline'
+          }
         >
+          {bottomMode === 'mixer' && !timelineCollapsed && (
+            <ResolveMixerDock
+              playhead={playhead}
+              totalDuration={totalDuration}
+              shuttleRate={shuttleRate}
+              loopPlayback={loopPlayback}
+              timelineTool={timelineTool}
+              snapEnabled={snapEnabled}
+              linkActive={linkToggleState === 'unlink'}
+              zoom={zoom}
+              a1Clips={a1Clips}
+              a2Clips={a2Clips}
+              assetMap={mediaBinById}
+              selectedAudioClipId={selectedAudio?.clip.id ?? null}
+              a1State={channels.A1}
+              masterGainDb={effectiveMasterGainDb}
+              masterMuted={effectiveMasterMuted}
+              monitorDimmed={monitorDimmed}
+              fmtTimecode={fmtResolveTimecode}
+              onSeek={onSetPlayhead}
+              onTogglePlay={onTogglePlay}
+              onStop={() => {
+                if (shuttleRate !== 0) onTogglePlay();
+                onSetPlayhead(0);
+              }}
+              onToggleLoop={onToggleLoop}
+              onSelectTool={onSelectTool}
+              onToggleSnap={onToggleSnap}
+              onToggleLink={() => onToggleLinkSelected?.()}
+              onSelectAudioClip={(track, clipId) => {
+                onSelectKeys([clipKey(track, clipId)]);
+                setRightCollapsed(false);
+                setInspectorTab('audio');
+              }}
+              onPatchChannel={(track, patch) => onUpdateChannel(track, patch)}
+              onMasterGainChange={handleMasterGainChange}
+              onMasterMuteToggle={handleMasterMuteToggle}
+              onToggleDim={() => setMonitorDimmed((v) => !v)}
+              voiceIsoActive={Boolean(selectedAudio?.clip.noiseReduction ?? a1Clips[0]?.noiseReduction)}
+              dialogueLevelerActive={Boolean(selectedAudio?.clip.dialogueLeveler ?? a1Clips[0]?.dialogueLeveler)}
+              onToggleVoiceIso={() => {
+                const target = selectedAudio?.clip ?? a1Clips[0];
+                const track = selectedAudio?.track ?? 'A1';
+                if (target) {
+                  onPatchAudio?.(track, target.id, { noiseReduction: !target.noiseReduction }, true);
+                }
+              }}
+              onToggleDialogueLeveler={() => {
+                const target = selectedAudio?.clip ?? a1Clips[0];
+                const track = selectedAudio?.track ?? 'A1';
+                if (target) {
+                  onPatchAudio?.(track, target.id, { dialogueLeveler: !target.dialogueLeveler }, true);
+                }
+              }}
+            />
+          )}
+
+          {bottomMode === 'color' && !timelineCollapsed && (
+            <ResolveColorDock
+              clip={gradingTargetV1}
+              grade={activeGrade}
+              videoRef={videoRef}
+              imageRef={imageRef}
+              playhead={playhead}
+              shuttleRate={shuttleRate}
+              scopeRedrawTick={scopeRedrawTick}
+              onPatchColor={(clipId, patch, record) => onPatchV1Color(clipId, patch, record)}
+              onResetGrade={(clipId) => {
+                onResetGrade(clipId);
+                setInputLutId('none');
+              }}
+              onPatchClip={(clipId, patch, record) => onPatchV1(clipId, patch, record ?? false)}
+              onRecordHistory={onRecordHistory}
+            />
+          )}
+
+          {(bottomMode === 'timeline' || timelineCollapsed) && (
+            <>
           {/* DaVinci Resolve–Style Multi-Zone Timeline Toolbar */}
           <div style={{ position: 'relative', flexShrink: 0, zIndex: 25 }}>
             <div className="cut-desk-tl-toolbar" data-testid="timeline-toolbar">
@@ -5391,7 +5522,10 @@ export function DesktopCutWorkspace({
               )}
             </div>
           )}
+            </>
+          )}
         </section>
+        </div>
       </div>
 
       {/* Floating DaVinci Resolve–Style Right-Click Clip Context Menu */}
