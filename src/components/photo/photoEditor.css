@@ -1817,41 +1817,72 @@
 .photo-curve-box {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
+  overflow: visible;
 }
 
 .photo-curve-tabs {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
 }
 
 .photo-curve-tab {
   flex: 1;
-  padding: 4px 6px;
+  padding: 5px 6px;
   border-radius: 6px;
-  border: 1px solid var(--ph-border);
-  background: var(--ph-btn-bg);
-  color: var(--ph-muted);
-  font-size: 0.68rem;
-  font-weight: 700;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.04);
+  color: #a1a1aa;
+  font-size: 0.7rem;
+  font-weight: 600;
   cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.photo-curve-tab:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: #f4f4f5;
 }
 
 .photo-curve-tab.active {
-  background: var(--ph-panel-elev);
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+.photo-curve-reset-btn {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #a1a1aa;
+}
+
+.photo-curve-reset-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
 }
 
 .photo-curve-svg {
   width: 100%;
-  height: 140px;
-  border-radius: 8px;
-  border: 1px solid var(--ph-border);
-  background: var(--ph-input-bg);
+  height: 156px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #18181b;
+  overflow: visible;
+  display: block;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
   cursor: crosshair;
+}
+
+.photo-curve-handle {
+  transition: r 0.08s ease, stroke-width 0.08s ease;
+}
+
+.photo-curve-handle:hover {
+  stroke: #ffffff;
+  stroke-width: 2.25;
 }
 
 .photo-histogram-wrap {

@@ -6041,3 +6041,325 @@
   pointer-events: none;
 }
 
+/* ============================================================
+   Lightroom-Style Presets Panel (Left Flyout)
+   ============================================================ */
+
+.lr-presets-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  color: #e4e4e7;
+}
+
+.lr-presets-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 2px 8px;
+}
+
+.lr-presets-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #f4f4f5;
+  letter-spacing: 0.005em;
+}
+
+.lr-presets-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.lr-presets-icon-btn {
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: #d4d4d8;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.lr-presets-icon-btn:hover:not(:disabled),
+.lr-presets-icon-btn.active {
+  background: rgba(255, 255, 255, 0.09);
+  color: #ffffff;
+}
+
+.lr-presets-icon-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.lr-presets-menu-anchor {
+  position: relative;
+}
+
+.lr-presets-overflow-menu {
+  position: absolute;
+  top: 28px;
+  right: 0;
+  z-index: 30;
+  min-width: 158px;
+  padding: 4px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #1c1c20;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.52);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.lr-presets-overflow-menu button {
+  width: 100%;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: #e4e4e7;
+  font-size: 11.5px;
+  text-align: left;
+  padding: 6px 8px;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.lr-presets-overflow-menu button:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: #ffffff;
+}
+
+/* Underline Tabs: Recommended | Premium | Yours */
+.lr-presets-tabs {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  padding: 0 2px;
+  margin-bottom: 8px;
+}
+
+.lr-presets-tab {
+  position: relative;
+  border: none;
+  background: transparent;
+  color: #a1a1aa;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 6px 0 8px;
+  cursor: pointer;
+  transition: color 0.12s ease;
+}
+
+.lr-presets-tab:hover {
+  color: #e4e4e7;
+}
+
+.lr-presets-tab.active {
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.lr-presets-tab.active::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: #ffffff;
+  border-radius: 1px;
+}
+
+.lr-presets-save-box,
+.lr-presets-search,
+.lr-presets-active-bar {
+  margin-bottom: 8px;
+}
+
+.lr-presets-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lr-preset-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lr-preset-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: #e4e4e7;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 3px 0;
+  cursor: pointer;
+  text-align: left;
+  transition: color 0.12s ease;
+}
+
+.lr-preset-group-head:hover {
+  color: #ffffff;
+}
+
+/* 2-Column Photo Preview Overlay Grid */
+.lr-preset-tile-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.lr-preset-tile {
+  position: relative;
+  min-width: 0;
+  aspect-ratio: 1 / 1;
+  border-radius: 4px;
+  overflow: hidden;
+  background: #18181b;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.lr-preset-tile:hover {
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+.lr-preset-tile.active {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 1px #ffffff;
+}
+
+.lr-preset-tile-btn {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  display: block;
+  text-align: left;
+}
+
+.lr-preset-tile-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.lr-preset-tile-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to top,
+    rgba(0, 0, 0, 0.78) 0%,
+    rgba(0, 0, 0, 0.34) 36%,
+    transparent 68%
+  );
+  pointer-events: none;
+}
+
+.lr-preset-tile-label {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 5px;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  color: #f4f4f5;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.75);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+  pointer-events: none;
+}
+
+.lr-preset-tile:hover .dp-preset-card-actions,
+.lr-preset-tile:focus-within .dp-preset-card-actions {
+  opacity: 1;
+}
+
+.lr-preset-rename-overlay {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  bottom: 4px;
+  z-index: 5;
+}
+
+/* ============================================================
+   Right Inspector Dark Surface & Hollow Slider Thumb Consistency
+   ============================================================ */
+
+.dp-right-inspector .lr-accordion-body .dp-range::-webkit-slider-thumb {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #1c1c1e;
+  border: 1.75px solid #f4f4f5;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
+}
+
+.dp-right-inspector .lr-accordion-body .dp-range::-moz-range-thumb {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #1c1c1e;
+  border: 1.75px solid #f4f4f5;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
+}
+
+.dp-right-inspector .photo-cg-panel {
+  background: transparent;
+  color: #e4e4e7;
+}
+
+.dp-right-inspector .photo-cg-wheel {
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.dp-right-inspector .photo-cg-wheel-label {
+  color: #a1a1aa;
+}
+
+.dp-right-inspector .photo-cg-wheel-wrap.active .photo-cg-wheel-label {
+  color: #ffffff;
+}
+
+.dp-right-inspector .photo-slider-head {
+  color: #d4d4d8;
+}
+
+.dp-right-inspector .photo-slider-val {
+  color: #d4d4d8;
+}
+
+.dp-right-inspector .photo-icon-mini {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: #a1a1aa;
+}
+
+.dp-right-inspector .photo-icon-mini:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}

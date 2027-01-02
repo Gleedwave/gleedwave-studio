@@ -18,11 +18,20 @@ interface ToneCurveEditorProps {
 }
 
 const CHANNEL_TABS: { id: ToneCurveChannel; label: string; stroke: string }[] = [
-  { id: 'rgb', label: 'RGB', stroke: '#e2e8f0' },
-  { id: 'r', label: 'R', stroke: '#f87171' },
-  { id: 'g', label: 'G', stroke: '#4ade80' },
-  { id: 'b', label: 'B', stroke: '#60a5fa' },
+  { id: 'rgb', label: 'RGB', stroke: '#e5e7eb' },
+  { id: 'r', label: 'R', stroke: '#ef4444' },
+  { id: 'g', label: 'G', stroke: '#22c55e' },
+  { id: 'b', label: 'B', stroke: '#3b82f6' },
 ];
+
+const SVG_W = 200;
+const SVG_H = 160;
+const PAD = 10;
+const PLOT_W = SVG_W - PAD * 2;
+const PLOT_H = SVG_H - PAD * 2;
+
+const toSvgX = (nx: number) => PAD + nx * PLOT_W;
+const toSvgY = (ny: number) => PAD + (1 - ny) * PLOT_H;
 
 export function ToneCurveEditor({
   curve,
@@ -57,11 +66,11 @@ export function ToneCurveEditor({
     const lut = evaluateToneCurveLut(points);
     const coords: string[] = [];
     for (let i = 0; i < 256; i += 4) {
-      const x = (i / 255) * 180;
-      const y = (1 - lut[i] / 255) * 140;
+      const x = toSvgX(i / 255);
+      const y = toSvgY(lut[i] / 255);
       coords.push(`${x.toFixed(1)},${y.toFixed(1)}`);
     }
-    coords.push(`180.0,${((1 - lut[255] / 255) * 140).toFixed(1)}`);
+    coords.push(`${toSvgX(1).toFixed(1)},${toSvgY(lut[255] / 255).toFixed(1)}`);
     return coords.join(' ');
   }, [points]);
 
@@ -69,8 +78,12 @@ export function ToneCurveEditor({
     const svg = svgRef.current;
     if (!svg) return [0.5, 0.5];
     const rect = svg.getBoundingClientRect();
-    const x = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
-    const y = Math.max(0, Math.min(1, 1 - (clientY - rect.top) / Math.max(1, rect.height)));
+    const padX = (PAD / SVG_W) * rect.width;
+    const padY = (PAD / SVG_H) * rect.height;
+    const innerW = Math.max(1, rect.width - padX * 2);
+    const innerH = Math.max(1, rect.height - padY * 2);
+    const x = Math.max(0, Math.min(1, (clientX - rect.left - padX) / innerW));
+    const y = Math.max(0, Math.min(1, 1 - (clientY - rect.top - padY) / innerH));
     return [Number(x.toFixed(3)), Number(y.toFixed(3))];
   }, []);
 
@@ -192,24 +205,35 @@ export function ToneCurveEditor({
   return (
     <div className="photo-curve-box">
       <div className="photo-curve-tabs">
-        {CHANNEL_TABS.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            className={`photo-curve-tab ${channel === tab.id ? 'active' : ''}`}
-            style={channel === tab.id ? { borderColor: tab.stroke, color: tab.stroke } : undefined}
-            onClick={() => {
-              endDrag();
-              setChannel(tab.id);
-            }}
-          >
-            {tab.label}
-          </button>
-        ))}
+        {CHANNEL_TABS.map((tab) => {
+          const isActive = channel === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              className={`photo-curve-tab ${isActive ? 'active' : ''}`}
+              style={
+                isActive
+                  ? {
+                      borderColor: tab.id === 'rgb' ? 'rgba(255,255,255,0.35)' : tab.stroke,
+                      color: tab.id === 'rgb' ? '#ffffff' : tab.stroke,
+                    }
+                  : undefined
+              }
+              onClick={() => {
+                endDrag();
+                setChannel(tab.id);
+              }}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
         <button
           type="button"
-          className="photo-icon-mini"
+          className="photo-icon-mini photo-curve-reset-btn"
           title="Reset curve channel"
+          aria-label="Reset curve channel"
           onClick={() => {
             endDrag();
             onBeginEdit();
@@ -225,7 +249,8 @@ export function ToneCurveEditor({
       <svg
         ref={svgRef}
         className="photo-curve-svg"
-        viewBox="0 0 180 140"
+        viewBox={`0 0 ${SVG_W} ${SVG_H}`}
+        preserveAspectRatio="none"
         style={{
           touchAction: 'none',
           userSelect: 'none',
@@ -251,34 +276,43 @@ export function ToneCurveEditor({
           }
         }}
       >
-        {/* Non-interactive Grid */}
+        {/* Non-interactive Grid & Plot Frame */}
         <g pointerEvents="none">
+          <rect
+            x={PAD}
+            y={PAD}
+            width={PLOT_W}
+            height={PLOT_H}
+            fill="none"
+            stroke="rgba(255,255,255,0.08)"
+            strokeWidth={1}
+          />
           {[0.25, 0.5, 0.75].map((f) => (
             <g key={f}>
               <line
-                x1={f * 180}
-                y1={0}
-                x2={f * 180}
-                y2={140}
-                stroke="rgba(148,163,184,0.18)"
+                x1={toSvgX(f)}
+                y1={PAD}
+                x2={toSvgX(f)}
+                y2={PAD + PLOT_H}
+                stroke="rgba(255,255,255,0.08)"
                 strokeWidth={1}
               />
               <line
-                x1={0}
-                y1={f * 140}
-                x2={180}
-                y2={f * 140}
-                stroke="rgba(148,163,184,0.18)"
+                x1={PAD}
+                y1={toSvgY(f)}
+                x2={PAD + PLOT_W}
+                y2={toSvgY(f)}
+                stroke="rgba(255,255,255,0.08)"
                 strokeWidth={1}
               />
             </g>
           ))}
           <line
-            x1={0}
-            y1={140}
-            x2={180}
-            y2={0}
-            stroke="rgba(148,163,184,0.28)"
+            x1={toSvgX(0)}
+            y1={toSvgY(0)}
+            x2={toSvgX(1)}
+            y2={toSvgY(1)}
+            stroke="rgba(255,255,255,0.16)"
             strokeDasharray="3 3"
             strokeWidth={1}
           />
@@ -296,12 +330,19 @@ export function ToneCurveEditor({
         {points.map(([px, py], idx) => (
           <circle
             key={`${channel}-${idx}`}
-            cx={px * 180}
-            cy={(1 - py) * 140}
-            r={dragIndex === idx ? 6 : 5}
-            fill="#0f172a"
-            stroke={activeMeta.stroke}
-            strokeWidth={2}
+            className={`photo-curve-handle ${dragIndex === idx ? 'dragging' : ''}`}
+            cx={toSvgX(px)}
+            cy={toSvgY(py)}
+            r={dragIndex === idx ? 5.75 : 4.75}
+            fill="#18181b"
+            stroke={
+              dragIndex === idx
+                ? '#ffffff'
+                : channel === 'rgb'
+                  ? '#ffffff'
+                  : activeMeta.stroke
+            }
+            strokeWidth={dragIndex === idx ? 2.25 : 1.75}
             style={{ cursor: dragIndex === idx ? 'grabbing' : 'grab' }}
             onPointerDown={(e) => {
               if (e.button !== 0) {

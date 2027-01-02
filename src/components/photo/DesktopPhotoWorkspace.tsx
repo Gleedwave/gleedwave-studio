@@ -43,6 +43,7 @@ import {
   Maximize2,
   Minimize2,
   Minus,
+  MoreHorizontal,
   MousePointerClick,
   PanelRightClose,
   PanelRightOpen,
@@ -965,18 +966,22 @@ export function DesktopPhotoWorkspace({
   const [renamingMaskValue, setRenamingMaskValue] = useState('');
 
   // Left flyout accordion states
+  const [presetTab, setPresetTab] = useState<'recommended' | 'premium' | 'yours'>('recommended');
+  const [presetMenuOpen, setPresetMenuOpen] = useState(false);
+  const [presetSortAz, setPresetSortAz] = useState(false);
+  const [presetSearchOpen, setPresetSearchOpen] = useState(false);
   const [presetSearch, setPresetSearch] = useState('');
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
     'my-presets': true,
     portrait: true,
     landscape: true,
     film: true,
-    street: false,
-    bw: false,
+    street: true,
+    bw: true,
   });
   const [savePresetOpen, setSavePresetOpen] = useState(false);
   const [savePresetName, setSavePresetName] = useState('');
-  const [savePresetGroup, setSavePresetGroup] = useState('My Presets');
+  const [savePresetGroup, setSavePresetGroup] = useState('User Presets');
   const [renamingPresetId, setRenamingPresetId] = useState<string | null>(null);
   const [renamingPresetName, setRenamingPresetName] = useState('');
 
@@ -1292,8 +1297,8 @@ export function DesktopPhotoWorkspace({
       return;
     }
     let cancelled = false;
-    const TW = 96;
-    const TH = 56;
+    const TW = 112;
+    const TH = 112;
     loadHtmlImage(targetImageLayer.src)
       .then((img) => {
         if (cancelled) return;
@@ -1333,7 +1338,7 @@ export function DesktopPhotoWorkspace({
                 }
               : null;
             const graded = processor.process(baseCanvas, pAdj, workCanvas, lutState);
-            next[preset.id] = graded.toDataURL('image/jpeg', 0.8);
+            next[preset.id] = graded.toDataURL('image/jpeg', 0.82);
           } catch {
             // ignore tainted
           }
@@ -1353,7 +1358,7 @@ export function DesktopPhotoWorkspace({
     return () => onHoverColorPreset(null);
   }, [onHoverColorPreset]);
 
-  // Group presets: My Presets at top, followed by curated Lightroom-style categories
+  // Group presets by Lightroom tabs: Recommended | Premium | Yours
   const presetGroups = useMemo(() => {
     const q = presetSearch.trim().toLowerCase();
     const filtered = q
@@ -1366,32 +1371,43 @@ export function DesktopPhotoWorkspace({
         )
       : colorPresets;
 
-    const userItems = filtered.filter(
-      (p) => p.category === 'custom' || p.category === 'lut' || !p.isBuiltIn,
-    );
-    const portraitItems = filtered.filter(
-      (p) => p.isBuiltIn && (p.category === 'portrait' || p.category === 'editorial'),
-    );
-    const landscapeItems = filtered.filter(
-      (p) => p.isBuiltIn && p.category === 'landscape',
-    );
-    const filmItems = filtered.filter(
-      (p) => p.isBuiltIn && (p.category === 'film' || p.category === 'cinematic'),
-    );
-    const streetItems = filtered.filter(
-      (p) => p.isBuiltIn && p.category === 'street',
-    );
-    const bwItems = filtered.filter((p) => p.isBuiltIn && p.category === 'bw');
+    const maybeSort = (list: SharedColorPreset[]) =>
+      presetSortAz ? [...list].sort((a, b) => a.name.localeCompare(b.name)) : list;
 
+    const userItems = maybeSort(
+      filtered.filter((p) => p.category === 'custom' || p.category === 'lut' || !p.isBuiltIn),
+    );
+    const portraitItems = maybeSort(
+      filtered.filter(
+        (p) => p.isBuiltIn && (p.category === 'portrait' || p.category === 'editorial'),
+      ),
+    );
+    const landscapeItems = maybeSort(
+      filtered.filter((p) => p.isBuiltIn && p.category === 'landscape'),
+    );
+    const filmItems = maybeSort(
+      filtered.filter((p) => p.isBuiltIn && (p.category === 'film' || p.category === 'cinematic')),
+    );
+    const streetItems = maybeSort(
+      filtered.filter((p) => p.isBuiltIn && p.category === 'street'),
+    );
+    const bwItems = maybeSort(filtered.filter((p) => p.isBuiltIn && p.category === 'bw'));
+
+    if (presetTab === 'yours') {
+      return [{ id: 'my-presets', label: 'User Presets', items: userItems }];
+    }
+    if (presetTab === 'premium') {
+      return [
+        { id: 'film', label: 'Film & Cinematic', items: filmItems },
+        { id: 'street', label: 'Street & Night', items: streetItems },
+      ];
+    }
     return [
-      { id: 'my-presets', label: 'My Presets', items: userItems },
       { id: 'portrait', label: 'Portrait', items: portraitItems },
       { id: 'landscape', label: 'Landscape & Travel', items: landscapeItems },
-      { id: 'film', label: 'Film & Cinematic', items: filmItems },
-      { id: 'street', label: 'Street & Night', items: streetItems },
       { id: 'bw', label: 'Black & White', items: bwItems },
     ];
-  }, [colorPresets, presetSearch]);
+  }, [colorPresets, presetSearch, presetTab, presetSortAz]);
 
   // Filmstrip entries combining project photos + R2 starter library
   const filmstripEntries = useMemo(() => {
@@ -4977,353 +4993,432 @@ export function DesktopPhotoWorkspace({
                 </div>
               )}
 
-              {/* Flyout: Live Presets */}
+              {/* Flyout: Lightroom-Style Presets Panel */}
               {leftFlyout === 'presets' && (
-                <div className="dp-cards-stack" data-testid="photo-presets-panel">
-                  <div className="dp-card">
-                    <div className="dp-card-head">
-                      <span className="dp-card-title">Live Presets</span>
-                      <div className="dp-preset-head-actions">
-                        {onSaveCustomPreset && (
-                          <button
-                            type="button"
-                            className={`dp-preset-save-trigger ${savePresetOpen ? 'active' : ''}`}
-                            data-testid="save-preset-btn"
-                            disabled={!targetImageLayer}
-                            onClick={() => {
-                              setSavePresetOpen((v) => !v);
-                              setSavePresetName('');
-                              setSavePresetGroup('My Presets');
-                            }}
-                            title="Save current adjustments as a custom preset"
-                          >
-                            <Save size={11} />
-                            <span>Save Preset</span>
-                          </button>
+                <div className="lr-presets-panel" data-testid="photo-presets-panel">
+                  {/* Header row: Presets | + (Save Preset) & ... (Overflow Menu) */}
+                  <div className="lr-presets-header">
+                    <span className="lr-presets-title">Presets</span>
+                    <div className="lr-presets-head-actions">
+                      {onSaveCustomPreset && (
+                        <button
+                          type="button"
+                          className={`lr-presets-icon-btn ${savePresetOpen ? 'active' : ''}`}
+                          data-testid="save-preset-btn"
+                          disabled={!targetImageLayer}
+                          onClick={() => {
+                            setPresetMenuOpen(false);
+                            setSavePresetOpen((v) => !v);
+                            setSavePresetName('');
+                            setSavePresetGroup('User Presets');
+                          }}
+                          title="Save current edit as preset"
+                          aria-label="Save Preset"
+                        >
+                          <Plus size={15} />
+                        </button>
+                      )}
+                      <div className="lr-presets-menu-anchor">
+                        <button
+                          type="button"
+                          className={`lr-presets-icon-btn ${presetMenuOpen ? 'active' : ''}`}
+                          data-testid="presets-overflow-btn"
+                          onClick={() => setPresetMenuOpen((v) => !v)}
+                          title="Preset options"
+                          aria-label="Preset options"
+                          aria-expanded={presetMenuOpen}
+                        >
+                          <MoreHorizontal size={15} />
+                        </button>
+                        {presetMenuOpen && (
+                          <div className="lr-presets-overflow-menu" role="menu">
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setPresetMenuOpen(false);
+                                cubeInputRef.current?.click();
+                              }}
+                            >
+                              Import .cube 3D LUT…
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setPresetSortAz((v) => !v);
+                                setPresetMenuOpen(false);
+                              }}
+                            >
+                              {presetSortAz ? 'Sort: Default Order' : 'Sort: Name (A–Z)'}
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setPresetSearchOpen((v) => !v);
+                                if (presetSearchOpen) setPresetSearch('');
+                                setPresetMenuOpen(false);
+                              }}
+                            >
+                              {presetSearchOpen ? 'Hide Search' : 'Search Presets…'}
+                            </button>
+                            {targetImageLayer?.activeLut && (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  onClearActiveLut();
+                                  setPresetMenuOpen(false);
+                                }}
+                              >
+                                Reset Active Preset
+                              </button>
+                            )}
+                          </div>
                         )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Underline Tabs: Recommended | Premium | Yours */}
+                  <div className="lr-presets-tabs" role="tablist" aria-label="Preset collections">
+                    {(
+                      [
+                        { id: 'recommended', label: 'Recommended' },
+                        { id: 'premium', label: 'Premium' },
+                        { id: 'yours', label: 'Yours' },
+                      ] as const
+                    ).map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={presetTab === tab.id}
+                        data-testid={`presets-tab-${tab.id}`}
+                        className={`lr-presets-tab ${presetTab === tab.id ? 'active' : ''}`}
+                        onClick={() => setPresetTab(tab.id)}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Optional Inline Save Preset Popover */}
+                  {savePresetOpen && onSaveCustomPreset && (
+                    <form
+                      className="dp-save-preset-popover lr-presets-save-box"
+                      data-testid="save-preset-popover"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const trimmed = savePresetName.trim();
+                        if (!trimmed) return;
+                        onSaveCustomPreset({
+                          name: trimmed,
+                          group: savePresetGroup.trim() || 'User Presets',
+                        });
+                        setSavePresetOpen(false);
+                        setSavePresetName('');
+                        setSavePresetGroup('User Presets');
+                        setPresetTab('yours');
+                        setOpenGroups((prev) => ({ ...prev, 'my-presets': true }));
+                      }}
+                    >
+                      <label className="dp-save-preset-field">
+                        <span>Preset Name</span>
+                        <input
+                          type="text"
+                          value={savePresetName}
+                          onChange={(e) => setSavePresetName(e.target.value)}
+                          placeholder="e.g. Golden Street Look"
+                          required
+                          autoFocus
+                          maxLength={48}
+                          className="dp-save-preset-input"
+                          data-testid="save-preset-name-input"
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                              e.stopPropagation();
+                              setSavePresetOpen(false);
+                            }
+                          }}
+                        />
+                      </label>
+                      <label className="dp-save-preset-field">
+                        <span>Category / Group</span>
+                        <input
+                          type="text"
+                          value={savePresetGroup}
+                          onChange={(e) => setSavePresetGroup(e.target.value)}
+                          placeholder="User Presets"
+                          maxLength={32}
+                          className="dp-save-preset-input"
+                          data-testid="save-preset-group-input"
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                              e.stopPropagation();
+                              setSavePresetOpen(false);
+                            }
+                          }}
+                        />
+                      </label>
+                      <div className="dp-save-preset-actions">
+                        <button
+                          type="button"
+                          className="dp-save-preset-cancel"
+                          onClick={() => setSavePresetOpen(false)}
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          className="dp-save-preset-confirm"
+                          disabled={!savePresetName.trim()}
+                          data-testid="save-preset-confirm-btn"
+                        >
+                          Save
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {/* Optional Search Bar */}
+                  {presetSearchOpen && (
+                    <div className="dp-search-wrap lr-presets-search">
+                      <Search size={12} className="dp-search-icon" />
+                      <input
+                        type="text"
+                        className="dp-search-input"
+                        value={presetSearch}
+                        onChange={(e) => setPresetSearch(e.target.value)}
+                        placeholder="Search presets…"
+                        aria-label="Search presets"
+                        autoFocus
+                      />
+                      {presetSearch && (
+                        <button
+                          type="button"
+                          className="dp-search-clear"
+                          onClick={() => setPresetSearch('')}
+                          aria-label="Clear search"
+                        >
+                          <X size={11} />
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Active Preset Amount Slider */}
+                  {targetImageLayer?.activeLut && (
+                    <div className="dp-active-preset-bar lr-presets-active-bar">
+                      <div className="dp-active-preset-row">
+                        <span className="dp-active-preset-name">
+                          {targetImageLayer.activeLut.name}
+                        </span>
+                        <span className="dp-slider-val mono">
+                          {targetImageLayer.activeLut.intensity}%
+                        </span>
                         <button
                           type="button"
                           className="dp-icon-xs"
-                          onClick={() => cubeInputRef.current?.click()}
-                          title="Import .cube 3D LUT"
-                          aria-label="Import .cube LUT"
+                          onClick={onClearActiveLut}
+                          title="Clear preset"
+                          aria-label="Clear preset"
                         >
-                          <Plus size={12} />
+                          <X size={11} />
                         </button>
                       </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={targetImageLayer.activeLut.intensity}
+                        onPointerDown={onBeginEdit}
+                        onChange={(e) => onChangeLutIntensity(Number(e.target.value))}
+                        className="dp-range"
+                        style={
+                          {
+                            '--dp-pct': `${targetImageLayer.activeLut.intensity}%`,
+                          } as React.CSSProperties
+                        }
+                      />
                     </div>
-                    <div className="dp-card-body">
-                      {savePresetOpen && onSaveCustomPreset && (
-                        <form
-                          className="dp-save-preset-popover"
-                          data-testid="save-preset-popover"
-                          onSubmit={(e) => {
-                            e.preventDefault();
-                            const trimmed = savePresetName.trim();
-                            if (!trimmed) return;
-                            onSaveCustomPreset({
-                              name: trimmed,
-                              group: savePresetGroup.trim() || 'My Presets',
-                            });
-                            setSavePresetOpen(false);
-                            setSavePresetName('');
-                            setSavePresetGroup('My Presets');
-                            setOpenGroups((prev) => ({ ...prev, 'my-presets': true }));
-                          }}
-                        >
-                          <label className="dp-save-preset-field">
-                            <span>Preset Name</span>
-                            <input
-                              type="text"
-                              value={savePresetName}
-                              onChange={(e) => setSavePresetName(e.target.value)}
-                              placeholder="e.g. Golden Street Look"
-                              required
-                              autoFocus
-                              maxLength={48}
-                              className="dp-save-preset-input"
-                              data-testid="save-preset-name-input"
-                              onKeyDown={(e) => {
-                                if (e.key === 'Escape') {
-                                  e.stopPropagation();
-                                  setSavePresetOpen(false);
-                                }
-                              }}
-                            />
-                          </label>
-                          <label className="dp-save-preset-field">
-                            <span>Category / Group</span>
-                            <input
-                              type="text"
-                              value={savePresetGroup}
-                              onChange={(e) => setSavePresetGroup(e.target.value)}
-                              placeholder="My Presets"
-                              maxLength={32}
-                              className="dp-save-preset-input"
-                              data-testid="save-preset-group-input"
-                              onKeyDown={(e) => {
-                                if (e.key === 'Escape') {
-                                  e.stopPropagation();
-                                  setSavePresetOpen(false);
-                                }
-                              }}
-                            />
-                          </label>
-                          <div className="dp-save-preset-actions">
-                            <button
-                              type="button"
-                              className="dp-save-preset-cancel"
-                              onClick={() => setSavePresetOpen(false)}
-                            >
-                              Cancel
-                            </button>
-                            <button
-                              type="submit"
-                              className="dp-save-preset-confirm"
-                              disabled={!savePresetName.trim()}
-                              data-testid="save-preset-confirm-btn"
-                            >
-                              Save
-                            </button>
-                          </div>
-                        </form>
-                      )}
+                  )}
 
-                      <div className="dp-search-wrap">
-                        <Search size={12} className="dp-search-icon" />
-                        <input
-                          type="text"
-                          className="dp-search-input"
-                          value={presetSearch}
-                          onChange={(e) => setPresetSearch(e.target.value)}
-                          placeholder="Search presets…"
-                          aria-label="Search presets"
-                        />
-                        {presetSearch && (
+                  {/* Collapsible Groups & 2-Column Live Thumbnail Overlay Grid */}
+                  <div
+                    className="lr-presets-groups"
+                    onMouseLeave={() => schedulePresetPreview(null)}
+                  >
+                    {presetGroups.map((group) => {
+                      const isOpen = openGroups[group.id] ?? true;
+                      return (
+                        <div key={group.id} className="lr-preset-group">
                           <button
                             type="button"
-                            className="dp-search-clear"
-                            onClick={() => setPresetSearch('')}
-                            aria-label="Clear search"
-                          >
-                            <X size={11} />
-                          </button>
-                        )}
-                      </div>
-
-                      {targetImageLayer?.activeLut && (
-                        <div className="dp-active-preset-bar">
-                          <div className="dp-active-preset-row">
-                            <span className="dp-active-preset-name">
-                              {targetImageLayer.activeLut.name}
-                            </span>
-                            <span className="dp-slider-val mono">
-                              {targetImageLayer.activeLut.intensity}%
-                            </span>
-                            <button
-                              type="button"
-                              className="dp-icon-xs"
-                              onClick={onClearActiveLut}
-                              title="Clear preset"
-                              aria-label="Clear preset"
-                            >
-                              <X size={11} />
-                            </button>
-                          </div>
-                          <input
-                            type="range"
-                            min={0}
-                            max={100}
-                            value={targetImageLayer.activeLut.intensity}
-                            onPointerDown={onBeginEdit}
-                            onChange={(e) => onChangeLutIntensity(Number(e.target.value))}
-                            className="dp-range"
-                            style={
-                              {
-                                '--dp-pct': `${targetImageLayer.activeLut.intensity}%`,
-                              } as React.CSSProperties
+                            className="lr-preset-group-head"
+                            onClick={() =>
+                              setOpenGroups((prev) => ({
+                                ...prev,
+                                [group.id]: !(prev[group.id] ?? true),
+                              }))
                             }
-                          />
-                        </div>
-                      )}
+                            aria-expanded={isOpen}
+                          >
+                            {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                            <span>{group.label}</span>
+                          </button>
 
-                      <div
-                        className="dp-preset-accordion"
-                        onMouseLeave={() => schedulePresetPreview(null)}
-                      >
-                        {presetGroups.map((group) => {
-                          const isOpen = openGroups[group.id] ?? false;
-                          return (
-                            <div key={group.id} className="dp-preset-group">
-                              <button
-                                type="button"
-                                className="dp-preset-group-btn"
-                                onClick={() =>
-                                  setOpenGroups((prev) => ({
-                                    ...prev,
-                                    [group.id]: !prev[group.id],
-                                  }))
-                                }
-                                aria-expanded={isOpen}
-                              >
-                                {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                                <span>{group.label}</span>
-                                <span className="dp-group-count">{group.items.length}</span>
-                              </button>
+                          {isOpen && (
+                            <div className="lr-preset-tile-grid">
+                              {group.items.length === 0 ? (
+                                <div className="dp-preset-empty">
+                                  {group.id === 'my-presets'
+                                    ? 'Click + to save your current edit or … to import a .cube LUT.'
+                                    : 'No matching presets'}
+                                </div>
+                              ) : (
+                                group.items.map((preset) => {
+                                  const isActive = targetImageLayer?.activeLut?.id === preset.id;
+                                  const thumb = presetThumbs[preset.id];
+                                  const isCustom = !preset.isBuiltIn;
+                                  const isRenaming = renamingPresetId === preset.id;
+                                  return (
+                                    <div
+                                      key={preset.id}
+                                      className={`lr-preset-tile ${isActive ? 'active' : ''}`}
+                                      data-testid={`preset-item-${preset.id}`}
+                                      onMouseEnter={() => {
+                                        if (!isRenaming) schedulePresetPreview(preset);
+                                      }}
+                                      onMouseLeave={() => schedulePresetPreview(null)}
+                                    >
+                                      <button
+                                        type="button"
+                                        className="lr-preset-tile-btn"
+                                        onClick={() => {
+                                          if (isRenaming) return;
+                                          schedulePresetPreview(null);
+                                          onApplyColorPreset(preset);
+                                        }}
+                                        title={preset.description || preset.name}
+                                      >
+                                        {thumb ? (
+                                          <img
+                                            src={thumb}
+                                            alt=""
+                                            className="lr-preset-tile-img"
+                                            draggable={false}
+                                          />
+                                        ) : (
+                                          <span
+                                            className="lr-preset-tile-img"
+                                            style={{
+                                              background: `linear-gradient(135deg, ${preset.swatch[0]}, ${preset.swatch[1]} 55%, ${preset.swatch[2]})`,
+                                            }}
+                                          />
+                                        )}
+                                        <span className="lr-preset-tile-scrim" aria-hidden="true" />
+                                        {preset.cubeLut && (
+                                          <em className="dp-preset-lut-pill mono">LUT</em>
+                                        )}
+                                        {isActive && (
+                                          <span
+                                            className="dp-preset-check-pill"
+                                            aria-hidden="true"
+                                          >
+                                            <Check size={9} />
+                                          </span>
+                                        )}
+                                        {!isRenaming && (
+                                          <span className="lr-preset-tile-label">
+                                            {preset.name}
+                                          </span>
+                                        )}
+                                      </button>
 
-                              {isOpen && (
-                                <div className="dp-preset-grid">
-                                  {group.items.length === 0 ? (
-                                    <div className="dp-preset-empty">
-                                      {group.id === 'my-presets'
-                                        ? 'Click "Save Preset" to save your edit or + to load a .cube LUT'
-                                        : 'No matching presets'}
-                                    </div>
-                                  ) : (
-                                    group.items.map((preset) => {
-                                      const isActive =
-                                        targetImageLayer?.activeLut?.id === preset.id;
-                                      const thumb = presetThumbs[preset.id];
-                                      const isCustom = !preset.isBuiltIn;
-                                      const isRenaming = renamingPresetId === preset.id;
-                                      return (
-                                        <div
-                                          key={preset.id}
-                                          className={`dp-preset-card ${isActive ? 'active' : ''}`}
-                                          data-testid={`preset-item-${preset.id}`}
-                                          onMouseEnter={() => {
-                                            if (!isRenaming) schedulePresetPreview(preset);
+                                      {isRenaming && (
+                                        <form
+                                          className="lr-preset-rename-overlay"
+                                          onSubmit={(e) => {
+                                            e.preventDefault();
+                                            const trimmed = renamingPresetName.trim();
+                                            if (trimmed && onRenameCustomPreset) {
+                                              onRenameCustomPreset(preset.id, trimmed);
+                                            }
+                                            setRenamingPresetId(null);
                                           }}
-                                          onMouseLeave={() => schedulePresetPreview(null)}
                                         >
+                                          <input
+                                            type="text"
+                                            className="dp-preset-rename-input"
+                                            value={renamingPresetName}
+                                            onChange={(e) =>
+                                              setRenamingPresetName(e.target.value)
+                                            }
+                                            autoFocus
+                                            maxLength={48}
+                                            onKeyDown={(e) => {
+                                              if (e.key === 'Escape') {
+                                                e.stopPropagation();
+                                                setRenamingPresetId(null);
+                                              }
+                                            }}
+                                            onBlur={() => {
+                                              const trimmed = renamingPresetName.trim();
+                                              if (
+                                                trimmed &&
+                                                trimmed !== preset.name &&
+                                                onRenameCustomPreset
+                                              ) {
+                                                onRenameCustomPreset(preset.id, trimmed);
+                                              }
+                                              setRenamingPresetId(null);
+                                            }}
+                                          />
+                                        </form>
+                                      )}
+
+                                      {isCustom && !isRenaming && (
+                                        <div className="dp-preset-card-actions">
+                                          {onRenameCustomPreset && (
+                                            <button
+                                              type="button"
+                                              className="dp-preset-mini-action"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                setRenamingPresetId(preset.id);
+                                                setRenamingPresetName(preset.name);
+                                              }}
+                                              title={`Rename "${preset.name}"`}
+                                              aria-label={`Rename ${preset.name}`}
+                                            >
+                                              <Pencil size={10} />
+                                            </button>
+                                          )}
                                           <button
                                             type="button"
-                                            className="dp-preset-card-btn"
-                                            onClick={() => {
-                                              if (isRenaming) return;
-                                              schedulePresetPreview(null);
-                                              onApplyColorPreset(preset);
+                                            className="dp-preset-mini-action danger"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              onDeleteCustomPreset(preset.id);
                                             }}
-                                            title={preset.description || preset.name}
+                                            title={`Delete "${preset.name}"`}
+                                            aria-label={`Delete ${preset.name}`}
                                           >
-                                            <span className="dp-preset-card-thumb">
-                                              {thumb ? (
-                                                <img
-                                                  src={thumb}
-                                                  alt=""
-                                                  draggable={false}
-                                                />
-                                              ) : (
-                                                <span
-                                                  className="dp-preset-swatch-fallback"
-                                                  style={{
-                                                    background: `linear-gradient(135deg, ${preset.swatch[0]}, ${preset.swatch[1]} 55%, ${preset.swatch[2]})`,
-                                                  }}
-                                                />
-                                              )}
-                                              {preset.cubeLut && (
-                                                <em className="dp-preset-lut-pill mono">LUT</em>
-                                              )}
-                                              {isActive && (
-                                                <span
-                                                  className="dp-preset-check-pill"
-                                                  aria-hidden="true"
-                                                >
-                                                  <Check size={9} />
-                                                </span>
-                                              )}
-                                            </span>
-                                            {!isRenaming && (
-                                              <span className="dp-preset-card-name">
-                                                {preset.name}
-                                              </span>
-                                            )}
+                                            <Trash2 size={10} />
                                           </button>
-
-                                          {isRenaming && (
-                                            <form
-                                              className="dp-preset-rename-form"
-                                              onSubmit={(e) => {
-                                                e.preventDefault();
-                                                const trimmed = renamingPresetName.trim();
-                                                if (trimmed && onRenameCustomPreset) {
-                                                  onRenameCustomPreset(preset.id, trimmed);
-                                                }
-                                                setRenamingPresetId(null);
-                                              }}
-                                            >
-                                              <input
-                                                type="text"
-                                                className="dp-preset-rename-input"
-                                                value={renamingPresetName}
-                                                onChange={(e) =>
-                                                  setRenamingPresetName(e.target.value)
-                                                }
-                                                autoFocus
-                                                maxLength={48}
-                                                onKeyDown={(e) => {
-                                                  if (e.key === 'Escape') {
-                                                    e.stopPropagation();
-                                                    setRenamingPresetId(null);
-                                                  }
-                                                }}
-                                                onBlur={() => {
-                                                  const trimmed = renamingPresetName.trim();
-                                                  if (
-                                                    trimmed &&
-                                                    trimmed !== preset.name &&
-                                                    onRenameCustomPreset
-                                                  ) {
-                                                    onRenameCustomPreset(preset.id, trimmed);
-                                                  }
-                                                  setRenamingPresetId(null);
-                                                }}
-                                              />
-                                            </form>
-                                          )}
-
-                                          {isCustom && !isRenaming && (
-                                            <div className="dp-preset-card-actions">
-                                              {onRenameCustomPreset && (
-                                                <button
-                                                  type="button"
-                                                  className="dp-preset-mini-action"
-                                                  onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    setRenamingPresetId(preset.id);
-                                                    setRenamingPresetName(preset.name);
-                                                  }}
-                                                  title={`Rename "${preset.name}"`}
-                                                  aria-label={`Rename ${preset.name}`}
-                                                >
-                                                  <Pencil size={10} />
-                                                </button>
-                                              )}
-                                              <button
-                                                type="button"
-                                                className="dp-preset-mini-action danger"
-                                                onClick={(e) => {
-                                                  e.stopPropagation();
-                                                  onDeleteCustomPreset(preset.id);
-                                                }}
-                                                title={`Delete "${preset.name}"`}
-                                                aria-label={`Delete ${preset.name}`}
-                                              >
-                                                <Trash2 size={10} />
-                                              </button>
-                                            </div>
-                                          )}
                                         </div>
-                                      );
-                                    })
-                                  )}
-                                </div>
+                                      )}
+                                    </div>
+                                  );
+                                })
                               )}
                             </div>
-                          );
-                        })}
-                      </div>
-                    </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}
