@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   AudioWaveform,
   ChevronDown,
   CloudUpload,
-  Cpu,
   Download,
   FilePlus2,
   FolderOpen,
@@ -17,6 +17,8 @@ import {
 } from 'lucide-react';
 import type { SoundCraftEngineStatus } from '../../lib/soundcraftWasm';
 
+export type AudioViewMode = 'hybrid' | 'native' | 'react';
+
 interface AudioTopBarProps {
   sessionTitle: string;
   onChangeSessionTitle: (title: string) => void;
@@ -29,10 +31,12 @@ interface AudioTopBarProps {
   onSaveSoundCraftSession?: () => void;
   onExportWavQuick?: (opts: { bitDepth: 16 | 24; sampleRate: 44100 | 48000 }) => void;
   exportProgressLabel?: string | null;
-  engineMode: 'wasm' | 'react';
+  viewMode: AudioViewMode;
   wasmStatus: SoundCraftEngineStatus;
   wasmLoadLabel?: string | null;
-  onToggleEngineMode: () => void;
+  onChangeViewMode: (mode: AudioViewMode) => void;
+  visualizerDockOpen?: boolean;
+  onToggleVisualizerDock?: () => void;
   canUndo: boolean;
   canRedo: boolean;
   onUndo: () => void;
@@ -42,6 +46,7 @@ interface AudioTopBarProps {
   onOpenExport: () => void;
   detailsOpen: boolean;
   onToggleDetails: () => void;
+  showDetailsToggle?: boolean;
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
 }
@@ -58,10 +63,12 @@ export function AudioTopBar({
   onSaveSoundCraftSession,
   onExportWavQuick,
   exportProgressLabel,
-  engineMode,
+  viewMode,
   wasmStatus,
   wasmLoadLabel,
-  onToggleEngineMode,
+  onChangeViewMode,
+  visualizerDockOpen = false,
+  onToggleVisualizerDock,
   canUndo,
   canRedo,
   onUndo,
@@ -71,6 +78,7 @@ export function AudioTopBar({
   onOpenExport,
   detailsOpen,
   onToggleDetails,
+  showDetailsToggle = true,
   theme,
   onToggleTheme,
 }: AudioTopBarProps) {
@@ -80,16 +88,10 @@ export function AudioTopBar({
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
   const openFileRef = useRef<HTMLInputElement | null>(null);
   const importAudioRef = useRef<HTMLInputElement | null>(null);
-  const engineLabel =
-    engineMode === 'wasm' && wasmStatus === 'ready'
-      ? 'WASM Ready'
-      : engineMode === 'wasm' && wasmStatus === 'loading'
-        ? (wasmLoadLabel || 'Loading WASM…')
-        : 'Fast React UI';
-  const engineBadgeState =
-    engineMode === 'wasm' && wasmStatus === 'ready'
+  const wasmDotState =
+    wasmStatus === 'ready'
       ? 'ready'
-      : engineMode === 'wasm' && wasmStatus === 'loading'
+      : wasmStatus === 'loading'
         ? 'loading'
         : 'fallback';
 
@@ -277,24 +279,68 @@ export function AudioTopBar({
         />
       </div>
 
-      {/* Right: Engine Toggle, Theme Toggle, Undo, Redo, Save, Primary Export */}
+      {/* Right: 3-Mode Switcher, Visualizer Chip, Theme, Undo/Redo, Save, Export */}
       <div className="audio-topbar-right">
-        <button
-          id="audio-engine-toggle"
-          type="button"
-          className={`audio-engine-toggle ${engineBadgeState}`}
-          onClick={onToggleEngineMode}
-          aria-pressed={engineMode === 'wasm' && wasmStatus === 'ready'}
-          title={
-            engineMode === 'wasm' && wasmStatus === 'ready'
-              ? 'SoundCraft WASM engine ready (click to switch to Fast React UI)'
-              : 'Fast React UI active (click to enable SoundCraft WASM engine)'
-          }
+        <div
+          id="audio-view-mode-switcher"
+          className="audio-view-mode-switcher"
+          role="group"
+          aria-label="Audio workspace mode"
         >
-          <span className="audio-engine-dot" aria-hidden="true" />
-          <Cpu size={13} aria-hidden="true" />
-          <span className="audio-engine-label">{engineLabel}</span>
-        </button>
+          <button
+            id="audio-mode-hybrid"
+            type="button"
+            className={`audio-mode-pill ${viewMode === 'hybrid' ? 'active' : ''}`}
+            onClick={() => onChangeViewMode('hybrid')}
+            aria-pressed={viewMode === 'hybrid'}
+            title={
+              wasmStatus === 'loading'
+                ? wasmLoadLabel || 'Loading SoundCraft WASM…'
+                : 'Hybrid Studio (SoundCraft DAW + Gleedwave Studio drawers & Visualizer)'
+            }
+          >
+            <span className={`audio-engine-dot ${wasmDotState}`} aria-hidden="true" />
+            <span>
+              {viewMode === 'hybrid' && wasmStatus === 'loading'
+                ? wasmLoadLabel || 'Loading…'
+                : 'Hybrid'}
+            </span>
+          </button>
+          <button
+            id="audio-mode-native"
+            type="button"
+            className={`audio-mode-pill ${viewMode === 'native' ? 'active' : ''}`}
+            onClick={() => onChangeViewMode('native')}
+            aria-pressed={viewMode === 'native'}
+            title="Full-bleed Native SoundCraft DAW"
+          >
+            <span>Native</span>
+          </button>
+          <button
+            id="audio-mode-react"
+            type="button"
+            className={`audio-mode-pill ${viewMode === 'react' ? 'active' : ''}`}
+            onClick={() => onChangeViewMode('react')}
+            aria-pressed={viewMode === 'react'}
+            title="Fast React UI fallback"
+          >
+            <span>React</span>
+          </button>
+        </div>
+
+        {viewMode === 'hybrid' && onToggleVisualizerDock && (
+          <button
+            id="audio-visualizer-toggle"
+            type="button"
+            className={`audio-viz-chip ${visualizerDockOpen ? 'active' : ''}`}
+            onClick={onToggleVisualizerDock}
+            aria-pressed={visualizerDockOpen}
+            title={visualizerDockOpen ? 'Hide 3D Audio Visualizer Dock' : 'Show 3D Audio Visualizer Dock'}
+          >
+            <Activity size={13} aria-hidden="true" />
+            <span className="audio-btn-label">Visualizer</span>
+          </button>
+        )}
 
         <button
           id="audio-theme-toggle"
@@ -416,17 +462,19 @@ export function AudioTopBar({
           )}
         </div>
 
-        <button
-          id="audio-details-toggle-btn"
-          type="button"
-          className={`audio-top-icon-btn ${detailsOpen ? 'active' : ''}`}
-          onClick={onToggleDetails}
-          title={detailsOpen ? 'Hide Track Details' : 'Show Track Details'}
-          aria-label={detailsOpen ? 'Hide Track Details' : 'Show Track Details'}
-          aria-pressed={detailsOpen}
-        >
-          <Sliders size={15} />
-        </button>
+        {showDetailsToggle && (
+          <button
+            id="audio-details-toggle-btn"
+            type="button"
+            className={`audio-top-icon-btn ${detailsOpen ? 'active' : ''}`}
+            onClick={onToggleDetails}
+            title={detailsOpen ? 'Hide Track Details' : 'Show Track Details'}
+            aria-label={detailsOpen ? 'Hide Track Details' : 'Show Track Details'}
+            aria-pressed={detailsOpen}
+          >
+            <Sliders size={15} />
+          </button>
+        )}
       </div>
     </header>
   );

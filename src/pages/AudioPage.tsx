@@ -71,13 +71,14 @@ import {
   type TrackTake,
 } from '../audio/types';
 import { AudioDawEngine, getProjectEndSeconds } from '../audio/webAudioEngine';
-import { AudioIconRail } from '../audio/components/AudioIconRail';
+import { CloudUpload, Download, FolderOpen, Save, Sliders, X } from 'lucide-react';
+import { AudioIconRail, type HybridDrawerTab } from '../audio/components/AudioIconRail';
 import {
   EffectsDrawer,
   LibraryDrawer,
   RecordDrawer,
 } from '../audio/components/AudioSideDrawers';
-import { AudioTopBar } from '../audio/components/AudioTopBar';
+import { AudioTopBar, type AudioViewMode } from '../audio/components/AudioTopBar';
 import { ClipsPanel } from '../audio/components/ClipsPanel';
 import {
   EditBottomDock,
@@ -85,6 +86,7 @@ import {
 } from '../audio/components/EditBottomDock';
 import { ProEqEditor } from '../audio/components/ProEqEditor';
 import { ProMixerView } from '../audio/components/ProMixerView';
+import { SpatialRendererPanel } from '../audio/components/SpatialRendererPanel';
 import { TimelineWorkspace } from '../audio/components/TimelineWorkspace';
 import {
   TrackDetailsPanel,
@@ -370,15 +372,20 @@ export default function AudioPage() {
     engineRef.current?.syncLiveState(state);
   }, [state]);
 
-  // SoundCraft WASM Engine (lazy-loaded only on /audio; Fast React UI stays toggleable fallback)
-  const [engineMode, setEngineMode] = useState<'wasm' | 'react'>('wasm');
+  // SoundCraft WASM Engine & 3-Mode Workspace ('hybrid' default when WASM ready | 'native' | 'react')
+  const [viewMode, setViewMode] = useState<AudioViewMode>('hybrid');
+  const engineMode: 'wasm' | 'react' = viewMode === 'react' ? 'react' : 'wasm';
   const [wasmStatus, setWasmStatus] = useState<'idle' | 'loading' | 'ready' | 'fallback'>('idle');
   const [wasmLoadLabel, setWasmLoadLabel] = useState<string | null>(null);
   const [scDirty, setScDirty] = useState(false);
+  const [scPlaying, setScPlaying] = useState(false);
+  const [hybridDrawer, setHybridDrawer] = useState<HybridDrawerTab | null>(null);
+  const [visualizerDockOpen, setVisualizerDockOpen] = useState<boolean>(false);
   const soundcraftStageRef = useRef<HTMLDivElement | null>(null);
   const soundcraftModRef = useRef<typeof import('../lib/soundcraftWasm') | null>(null);
   const soundcraftBridgeRef = useRef<typeof import('../lib/soundcraftBridge') | null>(null);
   const showNativeSoundCraftCanvas = engineMode === 'wasm' && wasmStatus === 'ready';
+  const isHybridLayout = viewMode === 'hybrid' && wasmStatus === 'ready';
   const wasmActiveRef = useRef(false);
   wasmActiveRef.current = showNativeSoundCraftCanvas;
 
@@ -400,6 +407,7 @@ export default function AudioPage() {
       soundcraftModRef.current?.detachSoundCraftCanvas();
       void soundcraftBridgeRef.current?.scPause();
       void soundcraftModRef.current?.suspendSoundCraftAudio();
+      setScPlaying(false);
       return;
     }
 
@@ -423,6 +431,7 @@ export default function AudioPage() {
         const snap = await bridge.refreshSoundCraftSnapshot();
         if (!cancelled && snap) {
           setScDirty(snap.dirty);
+          setScPlaying(snap.playing);
         }
       }
       if (!cancelled) {
@@ -435,7 +444,8 @@ export default function AudioPage() {
     };
   }, [engineMode]);
 
-  // Mount or detach the native SoundCraft egui canvas inside #soundcraft-ui-stage
+  // Mount or detach the native SoundCraft egui canvas inside #soundcraft-ui-stage.
+  // Depends on viewMode as well so switching hybrid <-> native cleanly detaches before React swaps parents.
   useLayoutEffect(() => {
     if (!showNativeSoundCraftCanvas) {
       soundcraftModRef.current?.detachSoundCraftCanvas();
@@ -447,9 +457,9 @@ export default function AudioPage() {
     return () => {
       soundcraftModRef.current?.detachSoundCraftCanvas();
     };
-  }, [showNativeSoundCraftCanvas]);
+  }, [showNativeSoundCraftCanvas, viewMode]);
 
-  // Throttled docInspect() sync loop (playhead, dirty flag, mute/solo readouts) — stops immediately on unmount/toggle
+  // Throttled docInspect() sync loop (playhead, dirty flag, playing state) — stops immediately on unmount/toggle
   useEffect(() => {
     if (engineMode !== 'wasm' || wasmStatus !== 'ready') return;
     const bridge = soundcraftBridgeRef.current;
@@ -457,6 +467,7 @@ export default function AudioPage() {
 
     const stopSync = bridge.startSoundCraftSyncLoop((snap) => {
       setScDirty(snap.dirty);
+      setScPlaying(snap.playing);
       if (snap.playing) {
         setCurrentTimeSec(snap.positionSec);
       }
@@ -467,18 +478,22 @@ export default function AudioPage() {
     };
   }, [engineMode, wasmStatus]);
 
-  const handleToggleEngineMode = useCallback(() => {
-    setEngineMode((prev) => {
-      const next = prev === 'wasm' ? 'react' : 'wasm';
-      showInlineToast(
-        next === 'wasm'
-          ? 'SoundCraft WASM engine enabled'
-          : 'Switched to Fast React UI',
-        'info',
-      );
-      return next;
-    });
-  }, [showInlineToast]);
+  const handleChangeViewMode = useCallback(
+    (nextMode: AudioViewMode) => {
+      setViewMode((prev) => {
+        if (prev === nextMode) return prev;
+        const label =
+          nextMode === 'hybrid'
+            ? 'Hybrid Studio mode enabled'
+            : nextMode === 'native'
+              ? 'Full-bleed Native SoundCraft mode'
+              : 'Switched to Fast React UI';
+        showInlineToast(label, 'info');
+        return nextMode;
+      });
+    },
+    [showInlineToast],
+  );
 
   const handleOpenSoundCraftSession = useCallback(() => {
     void soundcraftModRef.current?.openSoundCraftSessionDialog();
@@ -1886,10 +1901,12 @@ export default function AudioPage() {
         onSaveSoundCraftSession={() => void handleSaveSoundCraftSession()}
         onExportWavQuick={(opts) => void handleExportWavQuick(opts)}
         exportProgressLabel={exportProgressLabel}
-        engineMode={engineMode}
+        viewMode={viewMode}
         wasmStatus={wasmStatus}
         wasmLoadLabel={wasmLoadLabel}
-        onToggleEngineMode={handleToggleEngineMode}
+        onChangeViewMode={handleChangeViewMode}
+        visualizerDockOpen={visualizerDockOpen}
+        onToggleVisualizerDock={() => setVisualizerDockOpen((v) => !v)}
         canUndo={undoStack.length > 0}
         canRedo={redoStack.length > 0}
         onUndo={handleUndo}
@@ -1899,6 +1916,7 @@ export default function AudioPage() {
         onOpenExport={() => setExportOpen(true)}
         detailsOpen={detailsOpen}
         onToggleDetails={() => setDetailsOpen((v) => !v)}
+        showDetailsToggle={!showNativeSoundCraftCanvas}
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
       />
@@ -1931,8 +1949,218 @@ export default function AudioPage() {
         </div>
       )}
 
-      {/* Main Workspace */}
-      {showNativeSoundCraftCanvas ? (
+      {/* Main Workspace: Hybrid | Native | Fast React UI */}
+      {isHybridLayout ? (
+        <div id="audio-hybrid-workspace" className="audio-workspace-body audio-hybrid-workspace">
+          <AudioIconRail
+            activeTab={activeTab}
+            trackCount={state.tracks.length}
+            isRecording={isRecording}
+            onSelectTab={setActiveTab}
+            hybridMode
+            activeHybridDrawer={hybridDrawer}
+            onSelectHybridDrawer={(tab) =>
+              setHybridDrawer((prev) => (prev === tab ? null : tab))
+            }
+          />
+
+          {hybridDrawer === 'library' && (
+            <LibraryDrawer
+              library={state.library}
+              auditioningId={auditioningId}
+              onImportFiles={(files) => void handleImportFiles(files)}
+              onAuditionAsset={(assetId) => void handleAuditionAsset(assetId)}
+              onAddR2SoundToTimeline={(sound) => handleAddR2SoundToTimeline(sound)}
+              onAddLibraryItemToTimeline={handleAddLibraryItemToTimeline}
+              onClose={() => setHybridDrawer(null)}
+            />
+          )}
+
+          {hybridDrawer === 'eq' && (
+            <aside
+              id="audio-hybrid-drawer-eq"
+              className="audio-side-drawer audio-hybrid-drawer"
+              aria-label="Pro EQ Drawer"
+            >
+              <div className="audio-drawer-head">
+                <span className="audio-drawer-title">
+                  <Sliders size={14} />
+                  <span>Pro EQ</span>
+                </span>
+                <button
+                  type="button"
+                  className="audio-mini-close-btn"
+                  onClick={() => setHybridDrawer(null)}
+                  aria-label="Close Pro EQ drawer"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+              <div className="audio-drawer-body audio-hybrid-drawer-embed">
+                <ProEqEditor
+                  eq={activeEq}
+                  targetLabel={selectedTrack?.name ?? 'Track'}
+                  targetMode={eqTargetMode}
+                  onChangeTargetMode={setEqTargetMode}
+                  onChangeEq={handleUpdateActiveEq}
+                  onClose={() => setHybridDrawer(null)}
+                  engine={engineRef.current}
+                  analyserTarget={
+                    eqTargetMode === 'master' || !selectedTrack ? 'master' : selectedTrack.id
+                  }
+                  theme={theme}
+                />
+              </div>
+            </aside>
+          )}
+
+          {hybridDrawer === 'spatial' && (
+            <aside
+              id="audio-hybrid-drawer-spatial"
+              className="audio-side-drawer audio-hybrid-drawer"
+              aria-label="Spatial 7.1.4 Drawer"
+            >
+              <div className="audio-drawer-body audio-hybrid-drawer-embed">
+                <SpatialRendererPanel
+                  open
+                  tracks={state.tracks}
+                  selectedTrackId={selectedTrack?.id ?? null}
+                  onSelectTrack={(id) => setSelectedTrackId(id)}
+                  onUpdateSpatialPos={(id, spatialPos: SpatialPosition) =>
+                    updateTrack(id, (t) => ({ ...t, spatialPos, pan: spatialPos.x }), false)
+                  }
+                  onClose={() => setHybridDrawer(null)}
+                />
+              </div>
+            </aside>
+          )}
+
+          {hybridDrawer === 'session' && (
+            <aside
+              id="audio-hybrid-drawer-session"
+              className="audio-side-drawer audio-hybrid-drawer"
+              aria-label="Session Info & Export Drawer"
+            >
+              <div className="audio-drawer-head">
+                <span className="audio-drawer-title">
+                  <Download size={14} />
+                  <span>Session &amp; Export</span>
+                </span>
+                <button
+                  type="button"
+                  className="audio-mini-close-btn"
+                  onClick={() => setHybridDrawer(null)}
+                  aria-label="Close Session drawer"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+              <div className="audio-drawer-body">
+                <div className="audio-hybrid-session-card">
+                  <div className="audio-hybrid-session-row">
+                    <span>Session</span>
+                    <strong>{projectName || 'Untitled Session'}</strong>
+                  </div>
+                  <div className="audio-hybrid-session-row">
+                    <span>Engine</span>
+                    <strong className="mono">SoundCraft WASM</strong>
+                  </div>
+                  <div className="audio-hybrid-session-row">
+                    <span>Tempo / Key</span>
+                    <strong className="mono">
+                      {state.bpm} BPM · {state.musicalKey}
+                    </strong>
+                  </div>
+                  <div className="audio-hybrid-session-row">
+                    <span>Format</span>
+                    <strong className="mono">48 kHz · 24-bit</strong>
+                  </div>
+                  <div className="audio-hybrid-session-row">
+                    <span>State</span>
+                    <strong>{scDirty ? 'Unsaved edits' : 'Synced'}</strong>
+                  </div>
+                </div>
+
+                <div className="audio-hybrid-action-list">
+                  <button
+                    type="button"
+                    className="audio-hybrid-action-btn"
+                    onClick={handleOpenSoundCraftSession}
+                  >
+                    <FolderOpen size={14} />
+                    <span>Open SoundCraft (.scraftz)</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="audio-hybrid-action-btn"
+                    onClick={() => void handleSaveSoundCraftSession()}
+                  >
+                    <CloudUpload size={14} />
+                    <span>Save Project (.scraftz)</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="audio-hybrid-action-btn"
+                    onClick={() => void handleExportWavQuick({ bitDepth: 24, sampleRate: 48000 })}
+                  >
+                    <Download size={14} />
+                    <span>Export 24-bit / 48 kHz WAV</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="audio-hybrid-action-btn"
+                    onClick={() => void handleExportWavQuick({ bitDepth: 16, sampleRate: 44100 })}
+                  >
+                    <Download size={14} />
+                    <span>Export 16-bit / 44.1 kHz WAV</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="audio-hybrid-action-btn"
+                    onClick={() => setExportOpen(true)}
+                  >
+                    <Sliders size={14} />
+                    <span>Advanced Export (MP3 / FLAC)…</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="audio-hybrid-action-btn"
+                    onClick={handleManualSave}
+                  >
+                    <Save size={14} />
+                    <span>Save Offline Backup</span>
+                  </button>
+                </div>
+              </div>
+            </aside>
+          )}
+
+          <div className="audio-hybrid-center">
+            <div
+              id="soundcraft-ui-stage"
+              ref={soundcraftStageRef}
+              className="soundcraft-ui-stage hybrid-framed"
+              aria-label="SoundCraft Native DAW Canvas"
+            />
+
+            {visualizerDockOpen && (
+              <div
+                id="audio-hybrid-visualizer-dock"
+                className="audio-hybrid-visualizer-dock"
+                aria-label="3D Audio Visualizer Dock"
+              >
+                <AudioVisualizer
+                  isPlaying={isPlaying || scPlaying}
+                  preferSoundCraft
+                  getFallbackAnalyser={() => engineRef.current?.getMasterAnalyserNode() ?? null}
+                  presetId={visualizerPreset}
+                  onChangePreset={setVisualizerPreset}
+                />
+              </div>
+            )}
+          </div>
+        </div>
+      ) : showNativeSoundCraftCanvas ? (
         <div
           id="soundcraft-ui-stage"
           ref={soundcraftStageRef}

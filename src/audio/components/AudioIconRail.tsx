@@ -1,18 +1,25 @@
 import {
+  Download,
   FileAudio,
   Layers,
   Mic,
+  Radio,
   Sliders,
   SlidersHorizontal,
   Sparkles,
 } from 'lucide-react';
 import type { AudioRailTab } from '../types';
 
+export type HybridDrawerTab = 'library' | 'eq' | 'spatial' | 'session';
+
 interface AudioIconRailProps {
   activeTab: AudioRailTab;
   trackCount: number;
   isRecording: boolean;
   onSelectTab: (tab: AudioRailTab) => void;
+  hybridMode?: boolean;
+  activeHybridDrawer?: HybridDrawerTab | null;
+  onSelectHybridDrawer?: (tab: HybridDrawerTab) => void;
 }
 
 const RAIL_ITEMS: {
@@ -29,12 +36,55 @@ const RAIL_ITEMS: {
   { id: 'mixer', label: 'Mixer', title: 'Channel Strip Mixer', Icon: SlidersHorizontal },
 ];
 
+const HYBRID_RAIL_ITEMS: {
+  id: HybridDrawerTab;
+  label: string;
+  title: string;
+  Icon: typeof Layers;
+}[] = [
+  { id: 'library', label: 'Library', title: 'Sound Library & Imports', Icon: FileAudio },
+  { id: 'eq', label: 'Pro EQ', title: 'Pro EQ Drawer', Icon: Sliders },
+  { id: 'spatial', label: 'Spatial', title: '7.1.4 Spatial Renderer', Icon: Radio },
+  { id: 'session', label: 'Session', title: 'Session Info & Export', Icon: Download },
+];
+
 export function AudioIconRail({
   activeTab,
   trackCount,
   isRecording,
   onSelectTab,
+  hybridMode = false,
+  activeHybridDrawer = null,
+  onSelectHybridDrawer,
 }: AudioIconRailProps) {
+  if (hybridMode) {
+    return (
+      <nav
+        id="audio-icon-rail"
+        className="audio-icon-rail audio-icon-rail-hybrid"
+        aria-label="Hybrid Studio companion drawers"
+      >
+        {HYBRID_RAIL_ITEMS.map(({ id, label, title, Icon }) => {
+          const active = activeHybridDrawer === id;
+          return (
+            <button
+              key={id}
+              id={`audio-hybrid-tab-${id}`}
+              type="button"
+              className={`audio-rail-btn ${active ? 'active' : ''}`}
+              onClick={() => onSelectHybridDrawer?.(id)}
+              aria-pressed={active}
+              title={title}
+            >
+              <Icon size={17} />
+              <span>{label}</span>
+            </button>
+          );
+        })}
+      </nav>
+    );
+  }
+
   return (
     <nav id="audio-icon-rail" className="audio-icon-rail" aria-label="Audio editor navigation">
       {RAIL_ITEMS.map(({ id, label, title, Icon }) => {
