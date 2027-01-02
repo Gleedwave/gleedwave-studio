@@ -264,7 +264,7 @@ export default defineConfig({
     'process.env.IS_PREACT': JSON.stringify('false'),
   },
   optimizeDeps: {
-    exclude: ['@ffmpeg/ffmpeg', '@ffmpeg/util', 'onnxruntime-web'],
+    exclude: ['@ffmpeg/ffmpeg', '@ffmpeg/util', 'onnxruntime-web', '@resvg/resvg-wasm'],
   },
   server: {
     headers: COOP_COEP_HEADERS,

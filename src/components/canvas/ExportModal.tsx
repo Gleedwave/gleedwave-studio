@@ -14,6 +14,7 @@ import {
   Film,
   Sparkles,
   Maximize2,
+  Spline,
 } from 'lucide-react';
 import { formatBytes } from './canvasStorage';
 import {
@@ -29,10 +30,23 @@ import {
 } from '../../utils/smartResize';
 import type {
   CanvasDocument,
+  CanvasLayer,
   CanvasPageData,
   ExportFormat,
   ExportSettings,
 } from './types';
+
+function countOutlinableLayers(layers: CanvasLayer[]): number {
+  let count = 0;
+  for (const l of layers) {
+    if (l.locked || !l.visible) continue;
+    if (l.kind === 'text' && Boolean(l.text?.trim())) count += 1;
+    else if (l.kind === 'shape' && (Boolean(l.circularBadge) || Boolean(l.interlockingMonogram))) {
+      count += 1;
+    }
+  }
+  return count;
+}
 
 interface ExportModalProps {
   open: boolean;
@@ -42,6 +56,11 @@ interface ExportModalProps {
   doc: CanvasDocument;
   pages: CanvasPageData[];
   activePage: CanvasPageData;
+  onConvertPageToOutlines?: () => Promise<{
+    convertedCount: number;
+    missingFonts: string[];
+    message: string;
+  }>;
 }
 
 const DRIVE_API_URL = (import.meta.env.VITE_DRIVE_API_URL as string | undefined)?.trim() ?? '';
@@ -54,6 +73,7 @@ export function ExportModal({
   doc,
   pages,
   activePage,
+  onConvertPageToOutlines,
 }: ExportModalProps) {
   const navigate = useNavigate();
   const [settings, setSettings] = useState<ExportSettings>({
@@ -63,6 +83,12 @@ export function ExportModal({
     transparentBg: activePage.background.mode === 'transparent',
     scope: 'current',
   });
+  const [outlineOnSvgExport, setOutlineOnSvgExport] = useState(false);
+  const [outliningBusy, setOutliningBusy] = useState(false);
+  const [outlineNotice, setOutlineNotice] = useState<{
+    tone: 'success' | 'warn' | 'info';
+    text: string;
+  } | null>(null);
   const [estimate, setEstimate] = useState<{ key: string; bytes: number } | null>(null);
   const [exporting, setExporting] = useState(false);
   const [mp4Progress, setMp4Progress] = useState(0);
@@ -80,6 +106,8 @@ export function ExportModal({
     'idle' | 'uploading' | 'done' | 'error' | 'unconfigured'
   >('idle');
   const [driveMessage, setDriveMessage] = useState<string | null>(null);
+
+  const outlinableCount = countOutlinableLayers(activePage.layers);
 
   const estimateKey = `${activePage.id}:${activePage.width}x${activePage.height}:${activePage.layers.length}:${pages.length}:${settings.format}:${settings.scale}:${settings.quality}:${settings.transparentBg}:${settings.scope}`;
 
@@ -104,7 +132,8 @@ export function ExportModal({
         if (!cancelled) setEstimate({ key: estimateKey, bytes: Math.round(dur * 420_000) });
         return;
       }
-      void renderPageToBlob(activePage, settings).then(({ blob }) => {
+      // Keep size estimates lightweight so opening the modal does not eagerly load resvg WASM
+      void renderPageToBlob(activePage, { ...settings, useResvg: false }).then(({ blob }) => {
         if (cancelled) return;
         const multiplier = settings.scope === 'all' ? pages.length : 1;
         setEstimate({ key: estimateKey, bytes: blob.size * multiplier });
@@ -130,10 +159,36 @@ export function ExportModal({
 
   const targetPages = settings.scope === 'all' ? pages : [activePage];
 
+  const handleConvertAllToOutlines = async () => {
+    if (!onConvertPageToOutlines || outliningBusy) return;
+    setOutliningBusy(true);
+    setOutlineNotice(null);
+    try {
+      const res = await onConvertPageToOutlines();
+      setOutlineNotice({
+        tone:
+          res.convertedCount > 0 && res.missingFonts.length === 0
+            ? 'success'
+            : res.missingFonts.length > 0
+              ? 'warn'
+              : 'info',
+        text: res.message,
+      });
+    } catch {
+      setOutlineNotice({
+        tone: 'warn',
+        text: 'Could not convert text to outlines. Check that the active font is available locally.',
+      });
+    } finally {
+      setOutliningBusy(false);
+    }
+  };
+
   const handleDownload = async () => {
     setExporting(true);
     setExportSuccess(null);
     setMp4Status(null);
+    setOutlineNotice(null);
     try {
       if (settings.format === 'json') {
         const blob = new Blob([JSON.stringify(doc, null, 2)], {
@@ -169,14 +224,43 @@ export function ExportModal({
         return;
       }
 
+      let lastEngine: 'resvg-wasm' | 'canvas-fallback' | undefined;
+      let lastFontCount = 0;
+      const missingOutlineFonts = new Set<string>();
+
       for (let i = 0; i < targetPages.length; i += 1) {
-        const p = targetPages[i];
-        const { blob, ext } = await renderPageToBlob(p, settings);
+        let p = targetPages[i];
+        if (settings.format === 'svg' && outlineOnSvgExport && countOutlinableLayers(p.layers) > 0) {
+          const { convertPageTextToOutlines } = await import('../../design/textToPath');
+          const outlined = await convertPageTextToOutlines(p);
+          p = outlined.page;
+          for (const mf of outlined.missingFonts) missingOutlineFonts.add(mf);
+        }
+        const { blob, ext, engine, fontBuffersLoaded } = await renderPageToBlob(p, settings);
+        lastEngine = engine;
+        lastFontCount = fontBuffersLoaded ?? 0;
         const suffix = targetPages.length > 1 ? `-page-${i + 1}` : '';
         triggerBlobDownload(blob, `${slug}${suffix}.${ext}`);
       }
+
+      if (missingOutlineFonts.size > 0) {
+        setOutlineNotice({
+          tone: 'warn',
+          text: `Some fonts were not bundled locally and remained live text: ${Array.from(missingOutlineFonts).join(', ')}.`,
+        });
+      }
+
+      const engineTag =
+        settings.format === 'png'
+          ? lastEngine === 'resvg-wasm'
+            ? ` · resvg-wasm${lastFontCount > 0 ? ` (${lastFontCount} fonts)` : ''}`
+            : ' · canvas fallback'
+          : settings.format === 'svg' && outlineOnSvgExport
+            ? ' · outlined paths'
+            : '';
+
       setExportSuccess(
-        `Exported ${targetPages.length} ${targetPages.length === 1 ? 'page' : 'pages'} as ${settings.format.toUpperCase()} (${settings.format === 'svg' ? 'Vector' : `${settings.scale}×`}).`,
+        `Exported ${targetPages.length} ${targetPages.length === 1 ? 'page' : 'pages'} as ${settings.format.toUpperCase()} (${settings.format === 'svg' ? 'Vector' : `${settings.scale}×`}${engineTag}).`,
       );
     } catch (err) {
       setMp4Status(
@@ -403,6 +487,59 @@ export function ExportModal({
               />
               <span>Transparent background (omit page fill)</span>
             </label>
+          )}
+
+          {settings.format === 'svg' && outlinableCount > 0 && (
+            <label className="cnv-pop-check">
+              <input
+                id="canvas-export-outline-svg-chk"
+                type="checkbox"
+                checked={outlineOnSvgExport}
+                onChange={(e) => setOutlineOnSvgExport(e.target.checked)}
+              />
+              <span>Outline text &amp; circular seals on SVG export (font-independent)</span>
+            </label>
+          )}
+
+          {onConvertPageToOutlines && outlinableCount > 0 && settings.format !== 'json' && (
+            <div className="cnv-smart-batch-box">
+              <div className="cnv-smart-batch-head">
+                <span>
+                  <Spline size={12} style={{ display: 'inline', verticalAlign: '-1px' }} />{' '}
+                  Vector Outlines ({outlinableCount}{' '}
+                  {outlinableCount === 1 ? 'text/seal layer' : 'text/seal layers'})
+                </span>
+                <button
+                  id="canvas-export-convert-outlines-btn"
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={outliningBusy || exporting}
+                  onClick={() => void handleConvertAllToOutlines()}
+                >
+                  {outliningBusy ? (
+                    <Loader2 size={12} className="spin" />
+                  ) : (
+                    <Spline size={12} />
+                  )}
+                  Convert to Outlines
+                </button>
+              </div>
+              <p className="cnv-export-outline-hint">
+                Bakes text, arcs, and circular seals into pure SVG paths so logos render identically
+                on any system without the font installed (undoable).
+              </p>
+            </div>
+          )}
+
+          {outlineNotice && (
+            <div className={`cnv-export-notice ${outlineNotice.tone}`} id="canvas-export-outline-notice">
+              {outlineNotice.tone === 'success' ? (
+                <CheckCircle2 size={15} />
+              ) : (
+                <AlertCircle size={15} />
+              )}
+              <span>{outlineNotice.text}</span>
+            </div>
           )}
 
           {/* Smart Resize Multi-Format Batch Export */}

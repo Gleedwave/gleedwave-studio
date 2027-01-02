@@ -326,8 +326,8 @@ export function SmartTrendInspector({
                 </div>
                 <input
                   type="range"
-                  min={10}
-                  max={40}
+                  min={meta.controls.strip === 'vertical' ? 14 : 10}
+                  max={meta.controls.strip === 'vertical' ? 48 : 40}
                   step={1}
                   value={params.stripSizePct}
                   onChange={(e) =>
@@ -337,43 +337,51 @@ export function SmartTrendInspector({
               </div>
             )}
 
-            {meta.controls.feather && (
-              <div className="cnv-si-slider-row">
-                <div className="cnv-si-slider-head">
-                  <span>Feather Fade</span>
-                  <span className="mono">{params.featherBottom}%</span>
+            {meta.controls.feather && (() => {
+              const featherMax = meta.controls.featherMax ?? 55;
+              const featherVal = Math.min(params.featherBottom, featherMax);
+              return (
+                <div className="cnv-si-slider-row">
+                  <div className="cnv-si-slider-head">
+                    <span>Feather Fade</span>
+                    <span className="mono">{featherVal}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={featherMax}
+                    step={1}
+                    value={featherVal}
+                    onChange={(e) =>
+                      onUpdateParams({ featherBottom: Number(e.target.value) })
+                    }
+                  />
                 </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={55}
-                  step={1}
-                  value={params.featherBottom}
-                  onChange={(e) =>
-                    onUpdateParams({ featherBottom: Number(e.target.value) })
-                  }
-                />
-              </div>
-            )}
+              );
+            })()}
 
-            {meta.controls.blur && (
-              <div className="cnv-si-slider-row">
-                <div className="cnv-si-slider-head">
-                  <span>Blur Strength</span>
-                  <span className="mono">{params.blurStrength}px</span>
+            {meta.controls.blur && (() => {
+              const blurMax = meta.controls.blurMax ?? 52;
+              const blurVal = Math.min(params.blurStrength, blurMax);
+              return (
+                <div className="cnv-si-slider-row">
+                  <div className="cnv-si-slider-head">
+                    <span>Blur Strength</span>
+                    <span className="mono">{blurVal}px</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={blurMax}
+                    step={1}
+                    value={blurVal}
+                    onChange={(e) =>
+                      onUpdateParams({ blurStrength: Number(e.target.value) })
+                    }
+                  />
                 </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={52}
-                  step={1}
-                  value={params.blurStrength}
-                  onChange={(e) =>
-                    onUpdateParams({ blurStrength: Number(e.target.value) })
-                  }
-                />
-              </div>
-            )}
+              );
+            })()}
 
             {meta.controls.clipMask && (
               <div className="cnv-si-field">

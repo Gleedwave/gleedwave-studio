@@ -79,7 +79,9 @@ export interface SmartTrendTemplateMeta {
   controls: {
     strip?: 'vertical' | 'horizontal';
     feather?: boolean;
+    featherMax?: number;
     blur?: boolean;
+    blurMax?: number;
     clipMask?: boolean;
     subjectPosition?: boolean;
     echo?: boolean;
@@ -122,23 +124,25 @@ export const SMART_TREND_TEMPLATES: SmartTrendTemplateMeta[] = [
     name: 'Vertical Strip Cutout',
     shortName: 'Vertical Strip',
     badge: 'SPLIT',
-    description: 'Top 48% photo, crisp #FFFFFF lower half, centered blurred sky strip, feathered cutout & seam title.',
+    description: 'Clean framed vertical photo strip, optional popping AI cutout, crisp editorial typography clearance.',
     category: 'Instagram Post',
     tags: ['smart-trend', 'vertical-strip', 'cutout', 'minimal', 'editorial', '4:5'],
     usesCutout: true,
     controls: {
       strip: 'vertical',
       feather: true,
+      featherMax: 24,
       blur: true,
+      blurMax: 6,
       subjectPosition: true,
     },
     defaultParams: {
       headline: 'STILLNESS',
       subhead: 'COASTAL ARCHIVE  /  NO. 04',
       bgColor: '#ffffff',
-      stripSizePct: 20,
-      featherBottom: 24,
-      blurStrength: 16,
+      stripSizePct: 36,
+      featherBottom: 8,
+      blurStrength: 2,
       clipMask: 'none',
     },
   },
@@ -562,43 +566,57 @@ export function buildSmartTrendPage(
     // 2. Vertical Strip Cutout
     // ------------------------------------------------------------------------
     case 'smart-trend-vertical-strip': {
-      const topH = Math.round(H * 0.48);
-      const stripW = Math.round(W * clamp(params.stripSizePct, 10, 42) / 100);
-      const stripX = Math.round((W - stripW) / 2);
-      const stripY = Math.round(topH - H * 0.04);
-      const stripH = Math.round(H - stripY - 64 * scaleY);
-      const lowerInk = getContrastTextColor(params.bgColor, palette.darkText, palette.lightText);
+      const bgColor = params.bgColor || '#ffffff';
+      const lowerInk =
+        params.headlineColor ||
+        getContrastTextColor(bgColor, palette.darkText, palette.lightText);
 
-      const cutoutH = Math.round(H * 0.64 * subjScale);
-      const cutoutW = Math.round(W * 0.78 * subjScale);
-      const cutoutX = Math.round((W - cutoutW) / 2 + params.subjectOffsetX);
-      const cutoutY = Math.round(H * 0.14 + params.subjectOffsetY);
+      // Typography zone anchored in the lower editorial area
+      const headlineFontSize = isSquare ? 80 : isStory ? 104 : 96;
+      const headlineH = isSquare ? 100 : isStory ? 132 : 118;
+      const headlineY = Math.round(H * (isSquare ? 0.76 : isStory ? 0.785 : 0.775));
+      const subheadY = headlineY + headlineH + Math.round(14 * scaleY);
+      const subheadH = 44;
+
+      // Single framed vertical photo strip clamped cleanly above Headline + Subhead
+      const stripW = Math.round((W * clamp(params.stripSizePct, 14, 48)) / 100);
+      const stripX = Math.round((W - stripW) / 2);
+      const stripY = Math.round(H * 0.065);
+      const clearanceGap = Math.round(H * 0.045);
+      const stripBottom = Math.max(stripY + Math.round(H * 0.42), headlineY - clearanceGap);
+      const stripH = stripBottom - stripY;
+
+      // Crisp editorial bounds: Feather Fade 0..24% (within strip), Blur 0..6px
+      const clampedFeather = clamp(params.featherBottom, 0, 24);
+      const clampedBlur = clamp(params.blurStrength, 0, 6);
+
+      // Aspect-matched cropRect centered on subject with vertical headroom so head/shoulders
+      // are never sliced awkwardly at the top edge in either DOM preview or Canvas2D export.
+      const imgW = analysis.width || 1080;
+      const imgH = analysis.height || 1350;
+      const imgAspect = imgW / Math.max(1, imgH);
+      const stripAspect = stripW / Math.max(1, stripH);
+      const normCenterX = clamp(bounds.normCenterX, 0.18, 0.82);
+      const normTopY = clamp(bounds.normTopY, 0, 0.65);
+      const normH = clamp(bounds.normH, 0.25, 1);
+
+      let stripCrop: NormalizedCropRect;
+      if (stripAspect < imgAspect) {
+        const crW = clamp(stripAspect / imgAspect, 0.12, 1);
+        const crX = clamp(normCenterX - crW / 2, 0, Math.max(0, 1 - crW));
+        stripCrop = { x: crX, y: 0, w: crW, h: 1 };
+      } else {
+        const crH = clamp(imgAspect / stripAspect, 0.2, 1);
+        const idealTop = Math.max(0, normTopY - 0.08);
+        const subjectMidY = normTopY + normH * 0.45;
+        const crY = clamp(Math.min(subjectMidY - crH / 2, idealTop), 0, Math.max(0, 1 - crH));
+        stripCrop = { x: 0, y: crY, w: 1, h: crH };
+      }
 
       const layers: CanvasLayer[] = [
-        baseShape({
-          id: 'st-lower-bg',
-          name: 'Bottom White Canvas',
-          smartRole: 'backdrop-panel',
-          x: 0,
-          y: topH,
-          w: W,
-          h: H - topH,
-          fill: params.bgColor || '#ffffff',
-        }),
-        baseImg({
-          id: 'st-top-photo',
-          name: 'Top 48% Original Photo',
-          smartRole: 'background-photo',
-          src,
-          x: 0,
-          y: 0,
-          w: W,
-          h: topH,
-          fit: 'cover',
-        }),
         baseImg({
           id: 'st-vertical-strip',
-          name: 'Blurred Vertical Sky Strip',
+          name: 'Framed Vertical Photo Strip',
           smartRole: 'strip',
           src,
           x: stripX,
@@ -606,40 +624,83 @@ export function buildSmartTrendPage(
           w: stripW,
           h: stripH,
           fit: 'cover',
-          cropRect: { x: 0.36, y: 0.04, w: 0.28, h: 0.52 },
+          cropRect: stripCrop,
+          featherBottom: clampedFeather,
           filters: {
             ...DEFAULT_FILTERS,
-            blur: params.blurStrength,
-            brightness: 108,
-            saturation: 92,
+            blur: clampedBlur,
           },
         }),
-        baseImg({
-          id: 'st-cutout',
-          name: 'Feathered Subject Cutout',
-          smartRole: 'subject-cutout',
-          src: cutout,
-          x: cutoutX,
-          y: cutoutY,
-          w: cutoutW,
-          h: cutoutH,
-          fit: 'contain',
-          featherBottom: params.featherBottom,
-        }),
+      ];
+
+      // Optional AI cutout subject popping cleanly out of the vertical strip
+      // (skip when only an edge-fallback vignette is available so background halos never bleed outside the strip)
+      const hasRealCutout = Boolean(
+        analysis.cutoutEngine === 'onnx-wasm' &&
+          analysis.cutoutDataUrl &&
+          analysis.cutoutDataUrl !== analysis.sourceDataUrl,
+      );
+      if (hasRealCutout) {
+        const cutoutImgW = analysis.cutoutWidth || imgW;
+        const cutoutImgH = analysis.cutoutHeight || imgH;
+        const cutoutAspect = cutoutImgW / Math.max(1, cutoutImgH);
+        const topSafeY = Math.max(20, Math.round(H * 0.03));
+
+        const maxCutoutH = Math.min(stripH * 0.96 * subjScale, stripBottom - topSafeY);
+        const maxCutoutW = W * 0.86 * subjScale;
+        const cutoutH = Math.round(
+          Math.min(maxCutoutH, maxCutoutW / Math.max(0.25, cutoutAspect)),
+        );
+        const cutoutW = Math.round(cutoutH * cutoutAspect);
+        const cutoutX = Math.round(W / 2 - normCenterX * cutoutW + params.subjectOffsetX);
+
+        const normBottom = clamp(normTopY + normH, normTopY + 0.2, 1);
+        const visTopOffset = normTopY * cutoutH;
+        const visCenterOffset = (normTopY + normH * 0.5) * cutoutH;
+        const stripCenterY = stripY + stripH / 2;
+        const idealCutoutY =
+          normBottom >= 0.9
+            ? stripBottom - cutoutH
+            : Math.round(stripCenterY - visCenterOffset);
+        const minYForHead = Math.round(topSafeY - visTopOffset);
+        const maxYForClearance = stripBottom - cutoutH;
+        const baseCutoutY =
+          minYForHead <= maxYForClearance
+            ? clamp(idealCutoutY, minYForHead, maxYForClearance)
+            : maxYForClearance;
+        const cutoutY = Math.round(baseCutoutY + params.subjectOffsetY);
+
+        layers.push(
+          baseImg({
+            id: 'st-cutout',
+            name: 'Feathered Subject Cutout',
+            smartRole: 'subject-cutout',
+            src: cutout,
+            x: cutoutX,
+            y: cutoutY,
+            w: cutoutW,
+            h: cutoutH,
+            fit: 'contain',
+            featherBottom: clampedFeather,
+          }),
+        );
+      }
+
+      layers.push(
         baseText({
           id: 'st-headline',
-          name: 'Bold Seam Title',
+          name: 'Bold Editorial Title',
           smartRole: 'headline',
           text: params.headline.toUpperCase(),
           fontFamily: SANS_FONT,
-          fontSize: isSquare ? 88 : 104,
+          fontSize: headlineFontSize,
           fontWeight: 900,
           letterSpacing: 12,
           color: lowerInk,
           x: 48,
-          y: Math.round(H * 0.74),
+          y: headlineY,
           w: W - 96,
-          h: 132,
+          h: headlineH,
         }),
         baseText({
           id: 'st-subhead',
@@ -652,11 +713,11 @@ export function buildSmartTrendPage(
           letterSpacing: 6,
           color: params.accentColor,
           x: 64,
-          y: Math.round(H * 0.855),
+          y: subheadY,
           w: W - 128,
-          h: 48,
+          h: subheadH,
         }),
-      ];
+      );
 
       return {
         id: pageId,
@@ -665,8 +726,8 @@ export function buildSmartTrendPage(
         height: H,
         background: {
           mode: 'solid',
-          colorA: params.bgColor || '#ffffff',
-          colorB: params.bgColor || '#ffffff',
+          colorA: bgColor,
+          colorB: bgColor,
           angle: 180,
           texture: 'none',
           textureOpacity: 0,
@@ -1480,19 +1541,19 @@ export function buildSmartTrendThumbSvg(id: SmartTrendTemplateId): string {
         <defs>
           <linearGradient id="vs-sky" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stop-color="#3b82f6"/>
-            <stop offset="100%" stop-color="#93c5fd"/>
+            <stop offset="86%" stop-color="#93c5fd" stop-opacity="1"/>
+            <stop offset="100%" stop-color="#93c5fd" stop-opacity="0"/>
           </linearGradient>
           <linearGradient id="vs-fade" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="60%" stop-color="#1e293b" stop-opacity="1"/>
+            <stop offset="84%" stop-color="#1e293b" stop-opacity="1"/>
             <stop offset="100%" stop-color="#1e293b" stop-opacity="0"/>
           </linearGradient>
         </defs>
         <rect width="240" height="300" fill="#ffffff"/>
-        <rect width="240" height="144" fill="url(#vs-sky)"/>
-        <rect x="96" y="132" width="48" height="148" fill="url(#vs-sky)" opacity="0.65"/>
-        ${personSilhouette(120, 168, 1.15, 'url(#vs-fade)', 1)}
-        <text x="120" y="246" text-anchor="middle" font-family="sans-serif" font-size="22" font-weight="900" fill="#0f172a" letter-spacing="4">STILLNESS</text>
-        <text x="120" y="268" text-anchor="middle" font-family="monospace" font-size="8" fill="#c2410c" letter-spacing="2">COASTAL ARCHIVE</text>
+        <rect x="76" y="20" width="88" height="196" fill="url(#vs-sky)"/>
+        ${personSilhouette(120, 142, 1.15, 'url(#vs-fade)', 1)}
+        <text x="120" y="248" text-anchor="middle" font-family="sans-serif" font-size="22" font-weight="900" fill="#0f172a" letter-spacing="4">STILLNESS</text>
+        <text x="120" y="270" text-anchor="middle" font-family="monospace" font-size="8" fill="#c2410c" letter-spacing="2">COASTAL ARCHIVE</text>
       </svg>`;
 
     case 'smart-trend-horizontal-band':

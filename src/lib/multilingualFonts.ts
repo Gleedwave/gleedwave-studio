@@ -556,6 +556,56 @@ export async function fetchMultilingualFontsIndex(): Promise<MultilingualFontEnt
  * + `new FontFace(family, arrayBuffer, ...)` (100% COOP/COEP-safe, zero preloading).
  * Returns `true` when loaded from R2 (`templates.gleedwave.ai/fonts/`).
  */
+const multilingualBytesCache = new Map<string, Uint8Array>();
+
+export async function fetchMultilingualFontBytes(
+  familyOrCss: string,
+  weight = 400,
+): Promise<Uint8Array | null> {
+  if (typeof window === 'undefined' || typeof fetch === 'undefined') return null;
+  const entry = lookupMultilingualFont(familyOrCss);
+  if (!entry) return null;
+
+  const isBold = weight >= 600;
+  let fileKey = 'variable';
+  if (entry.files.variable) {
+    fileKey = 'variable';
+  } else if (isBold && entry.files['700']) {
+    fileKey = '700';
+  } else if (entry.files['400']) {
+    fileKey = '400';
+  } else {
+    const firstKey = Object.keys(entry.files)[0];
+    if (!firstKey) return null;
+    fileKey = firstKey;
+  }
+
+  const cacheKey = `${entry.id}@${fileKey}`;
+  const cached = multilingualBytesCache.get(cacheKey);
+  if (cached) return cached;
+
+  const relPath = entry.files[fileKey];
+  if (!relPath) return null;
+
+  try {
+    const url = relPath.startsWith('http')
+      ? relPath
+      : `${MULTILINGUAL_FONTS_BASE_URL}/${relPath.replace(/^\/+/, '')}`;
+    const res = await fetch(url, { mode: 'cors', credentials: 'omit' });
+    if (!res.ok) return null;
+    const ct = (res.headers.get('content-type') || '').toLowerCase();
+    if (ct.includes('text/html')) return null;
+
+    const buf = await res.arrayBuffer();
+    if (buf.byteLength < 64) return null;
+    const bytes = new Uint8Array(buf);
+    multilingualBytesCache.set(cacheKey, bytes);
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
 export async function loadMultilingualFont(
   familyOrCss: string,
   weight = 400,
@@ -607,6 +657,7 @@ export async function loadMultilingualFont(
 
       const buf = await res.arrayBuffer();
       if (buf.byteLength < 64) return false;
+      multilingualBytesCache.set(cacheKey, new Uint8Array(buf.slice(0)));
 
       const face = new FontFace(entry.family, buf, {
         weight: descriptorWeight,
@@ -779,6 +830,27 @@ export async function loadCustomFontByFamily(familyOrCss: string): Promise<boole
     return await registerCustomFontFace(match);
   } catch {
     return false;
+  }
+}
+
+export async function getCustomFontBytesByFamily(
+  familyOrCss: string,
+): Promise<Uint8Array | null> {
+  const target = extractPrimaryFamily(familyOrCss).toLowerCase();
+  if (!target) return null;
+  try {
+    const db = await openCustomFontsDb();
+    const records = await new Promise<StoredCustomFontRecord[]>((resolve, reject) => {
+      const tx = db.transaction(CUSTOM_FONTS_STORE, 'readonly');
+      const req = tx.objectStore(CUSTOM_FONTS_STORE).getAll();
+      req.onsuccess = () => resolve((req.result as StoredCustomFontRecord[]) || []);
+      req.onerror = () => reject(req.error ?? new Error('Failed to look up custom font'));
+    });
+    const match = records.find((r) => r.family.toLowerCase() === target);
+    if (!match || !match.data || match.data.byteLength < 64) return null;
+    return new Uint8Array(match.data.slice(0));
+  } catch {
+    return null;
   }
 }
 

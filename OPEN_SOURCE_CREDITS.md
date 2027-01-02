@@ -112,5 +112,14 @@ Rebuild / refresh with `npm run stage:r2 -- --dry-run`; see `scripts/upload-stag
 - **Phosphor Icons** (`@phosphor-icons/core`, 31 curated `fill` emblems) — **MIT License** (https://github.com/phosphor-icons/core).
 - **Builders:** `npm run logo-marks:r2 -- --dry-run` (`scripts/build-logo-marks.mjs` + `scripts/logo-marks-expansion.mjs`) and `npm run logo-marks:vectorize -- --input <file> --slug <slug> --category <category> [--upload]` (`scripts/vectorize-logo-mark.mjs`), hosted at `https://templates.gleedwave.ai/design-assets/logo-marks/`.
 
+---
+
+## Design Vector Booleans, Font Outlining & SVG Rasterizer (Lazy-Loaded Client-Side)
+
+- **`@resvg/resvg-wasm`** — MPL-2.0 License (https://github.com/yisibl/resvg-js). Used lazily in `src/design/exportResvg.ts` for pixel-accurate 1×/2×/3× SVG-to-PNG rasterization.
+- **`paper`** (`paper-core`) — MIT License (https://github.com/paperjs/paper.js). Used lazily in headless `PaperScope` mode inside `src/design/vectorBooleans.ts` for Unite, Subtract, Intersect, Exclude, and Simplify operations.
+- **`opentype.js`** — MIT License (https://github.com/opentypejs/opentype.js). Used lazily in `src/design/textToPath.ts` for converting text and circular `<textPath>` seals into raw SVG Bézier `<path>` outlines.
+- **`woff2-encoder`** (`woff2-encoder/decompress`) — MIT License (https://github.com/itskyedo/woff2-encoder). Used lazily in `src/design/fontBufferLoader.ts` to decompress bundled `.woff2` fonts for `opentype.js` in the browser.
+
 
 

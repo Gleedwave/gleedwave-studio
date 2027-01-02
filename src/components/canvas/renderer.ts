@@ -900,8 +900,16 @@ export async function renderPagesToPdfBlob(
 
 export async function renderPageToBlob(
   page: CanvasPageData,
-  settings: Pick<ExportSettings, 'format' | 'scale' | 'quality' | 'transparentBg'>,
-): Promise<{ blob: Blob; mimeType: string; ext: ExportFormat }> {
+  settings: Pick<ExportSettings, 'format' | 'scale' | 'quality' | 'transparentBg'> & {
+    useResvg?: boolean;
+  },
+): Promise<{
+  blob: Blob;
+  mimeType: string;
+  ext: ExportFormat;
+  engine?: 'resvg-wasm' | 'canvas-fallback';
+  fontBuffersLoaded?: number;
+}> {
   if (settings.format === 'svg') {
     const svg = buildPageSvg(page, settings.transparentBg);
     return {
@@ -924,6 +932,23 @@ export async function renderPageToBlob(
   }
 
   const allowTransparency = settings.format === 'png' && settings.transparentBg;
+
+  // Pixel-accurate Rust-WASM SVG rasterization for PNG exports (lazy-loaded on demand)
+  if (settings.format === 'png' && settings.useResvg !== false) {
+    const { exportCanvasPageToPngResvg } = await import('../../design/exportResvg');
+    const res = await exportCanvasPageToPngResvg(page, {
+      scale: settings.scale,
+      transparentBg: allowTransparency,
+    });
+    return {
+      blob: res.blob,
+      mimeType: 'image/png',
+      ext: 'png',
+      engine: res.engine,
+      fontBuffersLoaded: res.fontBuffersLoaded,
+    };
+  }
+
   const canvas = await renderPageToCanvas(page, settings.scale, allowTransparency);
   const mimeType =
     settings.format === 'jpg'
@@ -940,7 +965,7 @@ export async function renderPageToBlob(
     );
   });
 
-  return { blob, mimeType, ext: settings.format };
+  return { blob, mimeType, ext: settings.format, engine: 'canvas-fallback' };
 }
 
 export function triggerBlobDownload(blob: Blob, filename: string) {
