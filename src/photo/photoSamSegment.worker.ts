@@ -19,14 +19,15 @@
 import {
   AutoProcessor,
   RawImage,
-  SamModel,
+  Sam2Model,
   Tensor,
   env,
   type ProgressInfo,
 } from '@huggingface/transformers';
 
-const MODEL_ID = 'Xenova/slimsam-77-uniform';
-const CACHE_NAME = 'gleedwave-photo-sam-v1';
+const R2_MODELS_BASE = 'https://templates.gleedwave.ai/models/';
+const MODEL_ID = 'sam2.1-hiera-tiny-ONNX';
+const CACHE_NAME = 'gleedwave-photo-sam-v2';
 const IDB_NAME = 'gleedwave-photo-sam-idb';
 const IDB_STORE = 'model-files';
 
@@ -183,16 +184,15 @@ interface CachedImageEmbedding {
   height: number;
   originalSizes: [number, number][];
   reshapedInputSizes: [number, number][];
-  imageEmbeddings: Tensor;
-  imagePositionalEmbeddings: Tensor;
+  embeddings: Record<string, Tensor>;
 }
 
 let envConfigured = false;
 let activeBackend: SamBackend | null = null;
-let loadedModel: SamModel | null = null;
+let loadedModel: Sam2Model | null = null;
 let loadedProcessor: SamProcessorInstance | null = null;
 let modelLoadPromise: Promise<{
-  model: SamModel;
+  model: Sam2Model;
   processor: SamProcessorInstance;
   backend: SamBackend;
 }> | null = null;
@@ -352,8 +352,9 @@ function configureTransformersEnv(): void {
   if (envConfigured) return;
   envConfigured = true;
 
-  env.allowLocalModels = false;
-  env.allowRemoteModels = true;
+  env.allowLocalModels = true;
+  env.allowRemoteModels = false;
+  env.localModelPath = R2_MODELS_BASE;
   env.useBrowserCache = true;
   env.useCustomCache = true;
   env.customCache = createHybridModelCache();
@@ -372,6 +373,10 @@ function configureTransformersEnv(): void {
     env.backends.onnx.wasm.numThreads = self.crossOriginIsolated
       ? Math.min(maxThreads, Math.max(1, hw))
       : 1;
+    env.backends.onnx.wasm.wasmPaths = {
+      mjs: `${self.location.origin}/ort/ort-wasm-simd-threaded.asyncify.mjs`,
+      wasm: `${R2_MODELS_BASE}ort/ort-wasm-simd-threaded.asyncify.wasm`,
+    };
   }
 }
 
@@ -429,8 +434,9 @@ function disposeTensor(tensor: Tensor | null | undefined): void {
 
 function clearCachedEmbedding(): void {
   if (!cachedEmbedding) return;
-  disposeTensor(cachedEmbedding.imageEmbeddings);
-  disposeTensor(cachedEmbedding.imagePositionalEmbeddings);
+  for (const tensor of Object.values(cachedEmbedding.embeddings)) {
+    disposeTensor(tensor);
+  }
   cachedEmbedding = null;
 }
 
@@ -441,7 +447,7 @@ function clearCachedEmbedding(): void {
 async function ensureModelLoaded(
   reqId: number,
 ): Promise<{
-  model: SamModel;
+  model: Sam2Model;
   processor: SamProcessorInstance;
   backend: SamBackend;
 }> {
@@ -517,16 +523,16 @@ async function ensureModelLoaded(
       progress_callback: onDownloadProgress,
     })) as unknown as SamProcessorInstance;
 
-    let model: SamModel;
+    let model: Sam2Model;
     let resolvedBackend: SamBackend = preferredDevice;
 
     if (preferredDevice === 'webgpu') {
       try {
-        model = (await SamModel.from_pretrained(MODEL_ID, {
+        model = (await Sam2Model.from_pretrained(MODEL_ID, {
           device: 'webgpu',
-          dtype: 'fp32',
+          dtype: 'fp16',
           progress_callback: onDownloadProgress,
-        })) as SamModel;
+        })) as Sam2Model;
         resolvedBackend = 'webgpu';
       } catch {
         // Cleanly fall back to WASM if WebGPU session creation fails on this GPU/driver.
@@ -538,18 +544,18 @@ async function ensureModelLoaded(
           'Preparing smart select (one-time)...',
           'wasm',
         );
-        model = (await SamModel.from_pretrained(MODEL_ID, {
+        model = (await Sam2Model.from_pretrained(MODEL_ID, {
           device: 'wasm',
-          dtype: 'fp32',
+          dtype: 'q8',
           progress_callback: onDownloadProgress,
-        })) as SamModel;
+        })) as Sam2Model;
       }
     } else {
-      model = (await SamModel.from_pretrained(MODEL_ID, {
+      model = (await Sam2Model.from_pretrained(MODEL_ID, {
         device: 'wasm',
-        dtype: 'fp32',
+        dtype: 'q8',
         progress_callback: onDownloadProgress,
-      })) as SamModel;
+      })) as Sam2Model;
     }
 
     loadedModel = model;
@@ -569,7 +575,7 @@ async function ensureModelLoaded(
 }
 
 async function fallbackToWasmModel(reqId: number): Promise<{
-  model: SamModel;
+  model: Sam2Model;
   processor: SamProcessorInstance;
   backend: SamBackend;
 }> {
@@ -590,10 +596,10 @@ async function fallbackToWasmModel(reqId: number): Promise<{
     loadedProcessor ??
     ((await AutoProcessor.from_pretrained(MODEL_ID)) as unknown as SamProcessorInstance);
 
-  const model = (await SamModel.from_pretrained(MODEL_ID, {
+  const model = (await Sam2Model.from_pretrained(MODEL_ID, {
     device: 'wasm',
-    dtype: 'fp32',
-  })) as SamModel;
+    dtype: 'q8',
+  })) as Sam2Model;
 
   loadedModel = model;
   loadedProcessor = processor;
@@ -874,10 +880,7 @@ async function handleEncode(req: Extract<SamWorkerRequest, { type: 'encode' }>):
   const processed = await processor(rawImage);
   throwIfCancelled(req.id);
 
-  let embeddings: {
-    image_embeddings: Tensor;
-    image_positional_embeddings: Tensor;
-  };
+  let embeddings: Record<string, Tensor>;
 
   try {
     embeddings = await model.get_image_embeddings({
@@ -911,8 +914,7 @@ async function handleEncode(req: Extract<SamWorkerRequest, { type: 'encode' }>):
     height: req.height,
     originalSizes: processed.original_sizes,
     reshapedInputSizes: processed.reshaped_input_sizes,
-    imageEmbeddings: embeddings.image_embeddings,
-    imagePositionalEmbeddings: embeddings.image_positional_embeddings,
+    embeddings,
   };
 
   postProgress(req.id, 'ready', 100, 'Detecting object...', backend);
@@ -970,8 +972,7 @@ async function handleSegment(
   let outputs: { iou_scores: Tensor; pred_masks: Tensor };
   try {
     outputs = await model._call({
-      image_embeddings: cachedEmbedding.imageEmbeddings,
-      image_positional_embeddings: cachedEmbedding.imagePositionalEmbeddings,
+      ...cachedEmbedding.embeddings,
       input_points: inputPoints,
       input_labels: inputLabels,
     });
