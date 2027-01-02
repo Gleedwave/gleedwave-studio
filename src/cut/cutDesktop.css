@@ -2611,10 +2611,10 @@
   overflow: hidden;
 }
 
-/* Left Category Tree (~168px) */
+/* Left Category Tree (~134px) */
 .cut-fx-tree {
-  width: 166px;
-  min-width: 166px;
+  width: 134px;
+  min-width: 126px;
   background: #17171a;
   border-right: 1px solid rgba(255, 255, 255, 0.08);
   display: flex;
@@ -2773,8 +2773,8 @@
   height: 36px;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 3px 6px 3px 3px;
+  gap: 6px;
+  padding: 3px 6px 3px 4px;
   border-radius: 5px;
   border: 1px solid rgba(255, 255, 255, 0.1);
   background: #1b1b1e;
@@ -2802,8 +2802,8 @@
 }
 
 .cut-fx-card-thumb {
-  width: 40px;
-  height: 26px;
+  width: 32px;
+  height: 24px;
   border-radius: 3px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   background-color: #111114;
@@ -2844,12 +2844,17 @@
 }
 
 .cut-fx-card-fav {
+  position: absolute;
+  right: 3px;
+  top: 50%;
+  transform: translateY(-50%);
   opacity: 0;
+  pointer-events: none;
   width: 18px;
   height: 18px;
   border: none;
   border-radius: 3px;
-  background: transparent;
+  background: rgba(27, 27, 30, 0.92);
   color: var(--desk-text-3);
   display: inline-flex;
   align-items: center;
@@ -2862,6 +2867,7 @@
 .cut-fx-card:hover .cut-fx-card-fav,
 .cut-fx-card-fav.fav {
   opacity: 1;
+  pointer-events: auto;
 }
 
 .cut-fx-card-fav.fav {
@@ -3514,5 +3520,904 @@
   background: #131316;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
+
+/* ============================================================================
+ * 5. DAVINCI RESOLVE STUDIO 21 LAYOUT (Pictures 1, 2, 3)
+ * ========================================================================== */
+
+/* Left Top Toggle Strip: Media Pool | Effects | Index | Sound Library */
+.r21-left-top-strip {
+  height: 30px;
+  min-height: 30px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 6px;
+  background: #101013;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.r21-left-top-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.r21-left-top-tab {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #9ca3af;
+  font-size: 10.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 100ms ease, color 100ms ease;
+}
+
+.r21-left-top-tab:hover {
+  color: #f4f4f5;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.r21-left-top-tab.active {
+  background: #1e1e23;
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+/* 3-Column Media Pool with Bins & Smart Bins (Picture 1) */
+.r21-media-pool {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: #141416;
+}
+
+.r21-pool-toolbar {
+  height: 30px;
+  min-height: 30px;
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  background: #121215;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.r21-pool-bin-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: #e4e4e7;
+  white-space: nowrap;
+}
+
+.r21-pool-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.r21-pool-search {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  width: 108px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: #0d0d0f;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #71717a;
+}
+
+.r21-pool-search input {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: #f4f4f5;
+  font-size: 10.5px;
+}
+
+.r21-pool-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.r21-bins-sidebar {
+  width: 104px;
+  min-width: 104px;
+  background: #161619;
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  padding: 6px 0;
+}
+
+.r21-bins-head {
+  height: 22px;
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #a1a1aa;
+}
+
+.r21-bins-plus {
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: #a1a1aa;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.r21-bins-plus:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+
+.r21-bins-list {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.r21-smart-bins {
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  padding-top: 6px;
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.r21-bin-row {
+  height: 24px;
+  padding: 0 8px 0 12px;
+  border: none;
+  background: transparent;
+  color: #a1a1aa;
+  font-size: 11px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.r21-bin-row:hover {
+  color: #f4f4f5;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.r21-bin-row.active {
+  background: #0b0b0d;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.r21-media-grid-scroll {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 8px;
+}
+
+.r21-media-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 6px;
+}
+
+.r21-media-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 2px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: #d4d4d8;
+  cursor: pointer;
+  min-width: 0;
+  text-align: center;
+  transition: background 100ms ease, border-color 100ms ease;
+}
+
+.r21-media-tile:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.r21-media-tile.active {
+  border-color: rgba(239, 68, 68, 0.8);
+  background: rgba(239, 68, 68, 0.1);
+}
+
+.r21-media-tile-thumb {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 3px;
+  overflow: hidden;
+  background: #0d0d10;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.r21-media-tile-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.r21-media-tile-fallback {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, #1b1d24, #0f1014);
+  color: #71717a;
+}
+
+.r21-media-tile-fallback.audio {
+  background: linear-gradient(135deg, #123120, #0a1710);
+  color: #4ade80;
+}
+
+.r21-media-tile-fallback.timeline {
+  background: linear-gradient(135deg, #27272a, #121215);
+  color: #a1a1aa;
+}
+
+.r21-media-tile-badge {
+  position: absolute;
+  left: 3px;
+  bottom: 4px;
+  width: 15px;
+  height: 15px;
+  border-radius: 2px;
+  background: rgba(0, 0, 0, 0.72);
+  color: #e4e4e7;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.r21-media-tile-strip {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+}
+
+.r21-media-tile-strip.video {
+  background: #ef4444;
+}
+
+.r21-media-tile-strip.audio {
+  background: #22c55e;
+}
+
+.r21-timeline-corner-check {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 18px;
+  height: 18px;
+  background: #ef4444;
+  color: #fff;
+  font-size: 9px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  padding: 1px 0 0 3px;
+  clip-path: polygon(0 0, 100% 0, 0 100%);
+}
+
+.r21-media-tile-name {
+  font-size: 9.5px;
+  color: #d4d4d8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  width: 100%;
+}
+
+/* ============================================================================
+ * RIGHT INSPECTOR BAR (Pictures 2 & 3 — Zero Horizontal Overflow)
+ * ========================================================================== */
+.r21-inspector {
+  background: #151518 !important;
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.r21-insp-util-bar {
+  height: 30px;
+  min-height: 30px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 2px;
+  padding: 3px 5px;
+  background: #101013;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+}
+
+.r21-insp-util-btn {
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: #9ca3af;
+  font-size: 9.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 3px;
+}
+
+.r21-insp-util-btn:hover {
+  color: #f4f4f5;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.r21-insp-util-btn.active {
+  color: #ffffff;
+  background: #202026;
+  font-weight: 600;
+}
+
+.r21-insp-clip-bar {
+  height: 26px;
+  min-height: 26px;
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  background: #17171b;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  flex-shrink: 0;
+}
+
+.r21-insp-clip-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: #f4f4f5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.r21-insp-primary-tabs {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  background: #141417;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+}
+
+.r21-insp-primary-tab {
+  height: 42px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: #a1a1aa;
+  font-size: 9px;
+  font-weight: 500;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  cursor: pointer;
+  padding: 0 2px;
+  min-width: 0;
+  transition: color 100ms ease, border-color 100ms ease;
+}
+
+.r21-insp-primary-tab span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.r21-insp-primary-tab:hover:not(:disabled) {
+  color: #ffffff;
+}
+
+.r21-insp-primary-tab.active {
+  color: #ffffff;
+  border-bottom-color: #ef4444;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.r21-insp-primary-tab:disabled {
+  opacity: 0.34;
+  cursor: default;
+}
+
+.r21-insp-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 6px 8px 14px;
+}
+
+/* ============================================================================
+ * SHARED RESOLVE 21 INSPECTOR CONTROLS (Title & Audio — Pictures 2 & 3)
+ * ========================================================================== */
+.r21-dot-toggle {
+  width: 24px;
+  height: 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #0d0d10;
+  position: relative;
+  cursor: pointer;
+  flex-shrink: 0;
+  padding: 0;
+}
+
+.r21-dot-toggle::after {
+  content: '';
+  position: absolute;
+  top: 1.5px;
+  left: 2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #71717a;
+  transition: transform 110ms ease, background 110ms ease;
+}
+
+.r21-dot-toggle.on::after {
+  transform: translateX(10px);
+  background: #ef4444;
+}
+
+.r21-dot-toggle:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.r21-icon-reset {
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: #9ca3af;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.r21-icon-reset:hover:not(:disabled) {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.r21-prop-row {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.r21-prop-label {
+  font-size: 10.5px;
+  color: #a1a1aa;
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.r21-slider {
+  width: 100%;
+  min-width: 0;
+  accent-color: #d4d4d8;
+  height: 4px;
+  cursor: pointer;
+}
+
+.r21-num-box {
+  min-width: 40px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: #0d0d10;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #e4e4e7;
+  font-size: 10px;
+  font-family: 'JetBrains Mono', monospace;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.r21-num-box.wide {
+  min-width: 78px;
+}
+
+.r21-num-input {
+  width: 64px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 3px;
+  background: #0d0d10;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #f4f4f5;
+  font-size: 10.5px;
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.r21-select {
+  width: 100%;
+  min-width: 0;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 3px;
+  background: #0d0d10;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #e4e4e7;
+  font-size: 10.5px;
+}
+
+.r21-kf-diamond {
+  width: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #71717a;
+  flex-shrink: 0;
+}
+
+.r21-kf-spacer {
+  width: 12px;
+  flex-shrink: 0;
+}
+
+.r21-mono-readout {
+  font-size: 10px;
+  color: #a1a1aa;
+  font-family: 'JetBrains Mono', monospace;
+}
+
+/* Title Inspector Specific */
+.r21-title-insp {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.r21-seg-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  background: #101013;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.r21-seg-tab {
+  height: 24px;
+  border: none;
+  background: transparent;
+  color: #9ca3af;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.r21-seg-tab.active {
+  background: #232329;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.r21-title-preset-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.r21-title-preset-left,
+.r21-title-preset-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.r21-title-preset-name {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #f4f4f5;
+  text-transform: capitalize;
+}
+
+.r21-sub-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.r21-sub-tab {
+  height: 24px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: #9ca3af;
+  font-size: 9.5px;
+  cursor: pointer;
+  padding: 0 3px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.r21-sub-tab.active {
+  color: #ffffff;
+  border-bottom-color: #ef4444;
+}
+
+.r21-title-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.r21-collapse-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  color: #d4d4d8;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 0;
+}
+
+.r21-title-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.r21-textarea-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 12px;
+  gap: 6px;
+  align-items: start;
+}
+
+.r21-textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: #0d0d10;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #f4f4f5;
+  font-size: 11.5px;
+  resize: vertical;
+}
+
+.r21-color-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.r21-color-input {
+  width: 44px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 3px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.r21-btn-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.r21-mini-ico-btn {
+  width: 24px;
+  height: 20px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #1a1a1f;
+  color: #a1a1aa;
+  font-size: 10px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.r21-mini-ico-btn.active {
+  border-color: #ef4444;
+  background: rgba(239, 68, 68, 0.18);
+  color: #ffffff;
+}
+
+/* Audio Inspector Specific (Picture 3) */
+.r21-audio-insp {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.r21-audio-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 4px 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.r21-audio-sec.compact {
+  padding: 6px 4px;
+}
+
+.r21-audio-sec-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.r21-audio-sec-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: #e4e4e7;
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.r21-audio-sec-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.r21-music-editor-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.r21-muted-btn {
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #1b1b20;
+  color: #71717a;
+  font-size: 10px;
+  cursor: default;
+}
+
+.r21-check-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  color: #71717a;
+}
+
+.r21-version-pills {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 3px;
+  width: 100%;
+}
+
+.r21-ver-btn {
+  height: 20px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #18181c;
+  color: #71717a;
+  font-size: 10px;
+  font-family: 'JetBrains Mono', monospace;
+  cursor: default;
+}
+
+.r21-eq-graph-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: #101013;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 4px;
+  padding: 4px;
+}
+
+.r21-eq-svg {
+  width: 100%;
+  height: 112px;
+  display: block;
+  touch-action: none;
+}
+
+.r21-eq-axis {
+  fill: #71717a;
+  font-size: 7.5px;
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.r21-eq-readouts {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 4px;
+  font-size: 9.5px;
+  color: #9ca3af;
+  font-family: 'JetBrains Mono', monospace;
+}
+
 
 

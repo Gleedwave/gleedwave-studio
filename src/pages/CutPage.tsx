@@ -5800,7 +5800,14 @@ export default function CutPage() {
           onToggleLinkSelected={handleToggleLinkSelected}
           onAddMarker={handleAddMarker}
           onAddQuickText={() => handleAddTitlePreset(TITLE_PRESETS[0].clip)}
-          onAddTitlePreset={handleAddTitlePreset}
+          onAddTitlePreset={(preset, label, atTime) => {
+            if (typeof atTime === 'number') setPlayhead(atTime);
+            handleAddTitlePreset(preset, label);
+          }}
+          onPatchT1={(id, patch, recordHistory) => {
+            if (recordHistory) pushHistory(currentSnapshot());
+            patchT1Clip(id, patch);
+          }}
           onToggleEffect={handleToggleEffect}
           onApplyEffectToClip={handleApplyEffectToClip}
           onApplyAudioEffectToClip={handleApplyAudioEffectToClip}

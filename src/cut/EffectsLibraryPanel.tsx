@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AudioWaveform,
@@ -78,6 +78,7 @@ export interface EffectsLibraryPanelProps {
   selectedAudioClip: AudioClip | null;
   audioTransitions: AudioTransitionItem[];
   speedPresets: SpeedPresetItem[];
+  requestedCategory?: { category: EffectsTreeCategory; nonce: number } | null;
   onCollapsePanel: () => void;
   onToggleEffect: (effectId: VideoEffectId) => void;
   onApplyTransition: (kind: TransitionKind, duration: number) => void;
@@ -85,7 +86,7 @@ export interface EffectsLibraryPanelProps {
   onApplyAudioFx: (preset: AudioFxPresetMeta) => void;
   onApplyFilter: (grade: Partial<ClipColorGrade>, label: string) => void;
   onApplySpeedPreset: (speed: number, label: string) => void;
-  onAddTitlePreset?: (clip: Omit<TextClip, 'id' | 'track' | 'start'>) => void;
+  onAddTitlePreset?: (clip: Omit<TextClip, 'id' | 'track' | 'start'>, label?: string) => void;
   onAddOverlayPreset?: (preset: Partial<Omit<OverlayClip, 'id' | 'track' | 'start'>>) => void;
 }
 
@@ -204,11 +205,182 @@ const GENERATOR_PRESETS: Array<{
   },
 ];
 
+const STANDARD_RESOLVE_TITLES: Array<{
+  id: string;
+  label: string;
+  thumbLabel: string;
+  desc: string;
+  clip: Omit<TextClip, 'id' | 'track' | 'start'>;
+}> = [
+  {
+    id: 'std-left-lower-third',
+    label: 'Left Lower Third',
+    thumbLabel: 'Sample',
+    desc: 'Clean left-aligned lower third callout',
+    clip: {
+      text: 'Left Lower Third',
+      duration: 5,
+      fontFamily: 'Inter, sans-serif',
+      fontSize: 40,
+      fontWeight: 700,
+      color: '#ffffff',
+      bgColor: 'rgba(15, 23, 42, 0.72)',
+      position: 'bottom',
+      posX: 24,
+      posY: 82,
+      opacity: 1,
+      fadeIn: 0.25,
+      fadeOut: 0.25,
+      align: 'left',
+      animation: 'slide',
+    },
+  },
+  {
+    id: 'std-middle-lower-third',
+    label: 'Middle Lower Third',
+    thumbLabel: 'Sample',
+    desc: 'Centered lower third speaker title',
+    clip: {
+      text: 'Middle Lower Third',
+      duration: 5,
+      fontFamily: 'Inter, sans-serif',
+      fontSize: 40,
+      fontWeight: 700,
+      color: '#ffffff',
+      bgColor: 'rgba(15, 23, 42, 0.72)',
+      position: 'bottom',
+      posX: 50,
+      posY: 84,
+      opacity: 1,
+      fadeIn: 0.25,
+      fadeOut: 0.25,
+      align: 'center',
+      animation: 'fade',
+    },
+  },
+  {
+    id: 'std-multitext',
+    label: 'MultiText',
+    thumbLabel: 'Text 1\nText 2',
+    desc: 'Stacked multi-line editorial title block',
+    clip: {
+      text: 'Text 1\nText 2',
+      duration: 5,
+      fontFamily: 'Space Grotesk, sans-serif',
+      fontSize: 48,
+      fontWeight: 700,
+      color: '#ffffff',
+      bgColor: 'transparent',
+      position: 'center',
+      posX: 50,
+      posY: 50,
+      opacity: 1,
+      fadeIn: 0.2,
+      fadeOut: 0.2,
+      align: 'center',
+      animation: 'pop',
+    },
+  },
+  {
+    id: 'std-right-lower-third',
+    label: 'Right Lower Third',
+    thumbLabel: 'Sample',
+    desc: 'Right-aligned lower third name strap',
+    clip: {
+      text: 'Right Lower Third',
+      duration: 5,
+      fontFamily: 'Inter, sans-serif',
+      fontSize: 40,
+      fontWeight: 700,
+      color: '#ffffff',
+      bgColor: 'rgba(15, 23, 42, 0.72)',
+      position: 'bottom',
+      posX: 76,
+      posY: 82,
+      opacity: 1,
+      fadeIn: 0.25,
+      fadeOut: 0.25,
+      align: 'right',
+      animation: 'slide',
+    },
+  },
+  {
+    id: 'std-scroll',
+    label: 'Scroll',
+    thumbLabel: 'Scroll',
+    desc: 'Rolling end-credits scroll title',
+    clip: {
+      text: 'Directed by Gleedwave\nEdited in Gleedwave Cut\nColor Graded in 16-bit',
+      duration: 8,
+      fontFamily: 'Inter, sans-serif',
+      fontSize: 34,
+      fontWeight: 600,
+      color: '#f4f4f5',
+      bgColor: 'transparent',
+      position: 'center',
+      posX: 50,
+      posY: 55,
+      opacity: 1,
+      fadeIn: 0.3,
+      fadeOut: 0.3,
+      align: 'center',
+      animation: 'slide',
+    },
+  },
+  {
+    id: 'std-basic-text',
+    label: 'Text',
+    thumbLabel: 'Basic Title',
+    desc: 'Basic Title overlay',
+    clip: {
+      text: 'Basic Title',
+      duration: 5,
+      fontFamily: 'Inter, sans-serif',
+      fontSize: 56,
+      fontWeight: 700,
+      color: '#ffffff',
+      bgColor: 'transparent',
+      position: 'center',
+      posX: 50,
+      posY: 50,
+      opacity: 1,
+      fadeIn: 0.2,
+      fadeOut: 0.2,
+      align: 'center',
+      animation: 'fade',
+    },
+  },
+  {
+    id: 'std-text-plus',
+    label: 'Text+',
+    thumbLabel: 'Custom Title',
+    desc: 'Custom Fusion-style Text+ title',
+    clip: {
+      text: 'SAMPLE',
+      duration: 5,
+      fontFamily: 'Space Grotesk, sans-serif',
+      fontSize: 64,
+      fontWeight: 800,
+      color: '#ffffff',
+      bgColor: 'transparent',
+      position: 'center',
+      posX: 50,
+      posY: 50,
+      opacity: 1,
+      fadeIn: 0.2,
+      fadeOut: 0.2,
+      align: 'center',
+      animation: 'pop',
+    },
+  },
+];
+
 export const EffectsLibraryPanel: React.FC<EffectsLibraryPanelProps> = ({
   gradingTargetV1,
   selectedAudioClip,
   audioTransitions,
   speedPresets,
+  requestedCategory = null,
   onCollapsePanel,
   onToggleEffect,
   onApplyTransition,
@@ -219,7 +391,9 @@ export const EffectsLibraryPanel: React.FC<EffectsLibraryPanelProps> = ({
   onAddTitlePreset,
   onAddOverlayPreset,
 }) => {
-  const [activeCategory, setActiveCategory] = useState<EffectsTreeCategory>('toolbox-effects');
+  const [activeCategory, setActiveCategory] = useState<EffectsTreeCategory>(
+    requestedCategory?.category ?? 'toolbox-effects',
+  );
   const [treeCollapsed, setTreeCollapsed] = useState(false);
   const [searchOpen, setSearchOpen] = useState(true);
   const [query, setQuery] = useState('');
@@ -230,6 +404,13 @@ export const EffectsLibraryPanel: React.FC<EffectsLibraryPanelProps> = ({
   });
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
   const [favorites, setFavorites] = useState<string[]>(() => loadFavorites());
+
+  useEffect(() => {
+    if (requestedCategory) {
+      setActiveCategory(requestedCategory.category);
+      setQuery('');
+    }
+  }, [requestedCategory]);
 
   const toggleFavorite = (uid: string) => {
     setFavorites((prev) => {
@@ -386,15 +567,41 @@ export const EffectsLibraryPanel: React.FC<EffectsLibraryPanelProps> = ({
       onClick: () => onApplyFilter(flt.grade, flt.label),
     }));
 
-    const titleCards: EffectCardEntry[] = RESOLVE_TITLE_PRESETS.slice(0, 12).map((t) => ({
+    const standardTitleCards: EffectCardEntry[] = STANDARD_RESOLVE_TITLES.map((t) => ({
       uid: `title:${t.id}`,
       label: t.label,
-      subtitle: t.category,
-      section: t.category === 'Lower Third' ? 'Lower Thirds' : 'Titles',
-      swatch: 'linear-gradient(135deg, #27272a, #18181b)',
+      subtitle: t.desc,
+      section: 'Titles',
+      swatch: 'linear-gradient(180deg, #0b0b0d, #111114)',
       iconKind: 'title',
-      onClick: () => onAddTitlePreset?.(t.clip),
+      dragPayload: {
+        kind: 'title',
+        id: t.id,
+        label: t.label,
+        category: 'Titles',
+        clip: t.clip,
+      },
+      onClick: () => onAddTitlePreset?.(t.clip, t.label),
     }));
+
+    const fusionTitleCards: EffectCardEntry[] = RESOLVE_TITLE_PRESETS.map((t) => ({
+      uid: `title:${t.id}`,
+      label: t.label,
+      subtitle: `${t.category} · ${t.desc}`,
+      section: 'Fusion Titles',
+      swatch: 'linear-gradient(135deg, #18181b, #09090b)',
+      iconKind: 'title',
+      dragPayload: {
+        kind: 'title',
+        id: t.id,
+        label: t.label,
+        category: 'Fusion Titles',
+        clip: t.clip,
+      },
+      onClick: () => onAddTitlePreset?.(t.clip, t.label),
+    }));
+
+    const titleCards: EffectCardEntry[] = [...standardTitleCards, ...fusionTitleCards];
 
     const generatorCards: EffectCardEntry[] = GENERATOR_PRESETS.map((g) => ({
       uid: `generator:${g.id}`,

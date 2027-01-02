@@ -527,6 +527,16 @@ export interface AudioClip {
   keyframes?: Partial<Record<'volume', KeyframePoint[]>>;
   /** Attached Audio FX stack (dragged from Effects panel). */
   audioEffects?: AppliedAudioEffect[];
+  /** AI Voice Isolation amount 0..100 (paired with noiseReduction). */
+  voiceIsolationAmount?: number;
+  /** AI Dialogue Leveler toggle. */
+  dialogueLeveler?: boolean;
+  /** AI Music Remixer toggle. */
+  musicRemixer?: boolean;
+  /** Pitch shift in semitones (-12..+12). */
+  pitchSemitones?: number;
+  /** Pitch fine-tune in cents (-100..+100). */
+  pitchCents?: number;
   /** When true, clip is bypassed/disabled in playback and export (DaVinci 'D' toggle). */
   disabled?: boolean;
   /** Optional Resolve-style clip color tag hex (tints timeline clip footer). */

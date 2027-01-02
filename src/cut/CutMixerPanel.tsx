@@ -279,45 +279,33 @@ export function CutMixerPanel({
   const strips = [
     {
       id: 'A1' as const,
-      label: 'A1',
+      header: 'A1',
+      label: 'Audio 1',
       title: 'A1 Audio Track',
       channelKey: 'A1' as const,
       gainDb: clampDb(channels.A1.gainDb),
       muted: channels.A1.muted,
       solo: channels.A1.solo,
-      level: rawA1,
-      peak: peaks.A1 ?? 0,
-    },
-    {
-      id: 'A2' as const,
-      label: 'A2',
-      title: 'A2 Dialogue / SFX',
-      channelKey: 'A2' as const,
-      gainDb: clampDb(channels.A2.gainDb),
-      muted: channels.A2.muted,
-      solo: channels.A2.solo,
-      level: rawA2,
-      peak: peaks.A2 ?? 0,
-    },
-    {
-      id: 'A3' as const,
-      label: 'A3',
-      title: 'A3 / Video Track Audio (V1)',
-      channelKey: 'V1' as const,
-      gainDb: clampDb(channels.V1.gainDb),
-      muted: channels.V1.muted,
-      solo: channels.V1.solo,
-      level: rawA3,
-      peak: peaks.A3 ?? 0,
+      pan: channels.A1.pan ?? 0,
+      hasDy: Boolean(channels.A1.compressor || channels.A1.limiter),
+      hasEq: Boolean(channels.A1.eqLow || channels.A1.eqMid || channels.A1.eqHigh),
+      hasFx: Boolean(channels.A1.humCut || channels.A1.duckingEnabled),
+      level: Math.max(rawA1, rawA3),
+      peak: Math.max(peaks.A1 ?? 0, peaks.A3 ?? 0),
     },
     {
       id: 'Master' as const,
-      label: 'Mst',
-      title: 'Master Output Bus',
+      header: 'Bus1',
+      label: 'Bus 1',
+      title: 'Master Output Bus 1',
       channelKey: null,
       gainDb: clampDb(masterGainDb),
       muted: masterMuted,
       solo: false,
+      pan: 0,
+      hasDy: Boolean(channels.A1.limiter || channels.V1.limiter),
+      hasEq: Boolean(channels.A1.eqLow || channels.A1.eqMid || channels.A1.eqHigh),
+      hasFx: false,
       level: rawMaster,
       peak: peaks.Master ?? 0,
     },
@@ -325,15 +313,15 @@ export function CutMixerPanel({
 
   return (
     <aside
-      className="cut-desk-mixer"
+      className="cut-desk-mixer r21-mixer"
       data-testid="audio-mixer-panel"
       aria-label="Audio Mixer"
       style={{
-        width: 224,
-        minWidth: 224,
+        width: 172,
+        minWidth: 172,
         flexShrink: 0,
-        borderLeft: '1px solid #262626',
-        background: '#111111',
+        borderLeft: '1px solid rgba(255,255,255,0.08)',
+        background: '#141416',
         display: 'flex',
         flexDirection: 'column',
         minHeight: 0,
@@ -341,17 +329,17 @@ export function CutMixerPanel({
     >
       <div
         style={{
-          height: 24,
+          height: 26,
           padding: '0 8px',
-          borderBottom: '1px solid #262626',
-          background: '#141414',
+          borderBottom: '1px solid rgba(255,255,255,0.08)',
+          background: '#161619',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
           flexShrink: 0,
         }}
       >
-        <span style={{ fontSize: 10.5, fontWeight: 600, color: '#e4e4e7' }}>Mixer</span>
+        <span style={{ fontSize: 11, fontWeight: 600, color: '#e4e4e7' }}>Mixer</span>
         <span className="cut-desk-mono" style={{ fontSize: 9.5, color: '#71717a' }}>
           48kHz
         </span>
@@ -362,9 +350,9 @@ export function CutMixerPanel({
           flex: 1,
           minHeight: 0,
           display: 'grid',
-          gridTemplateColumns: 'repeat(4, 1fr)',
-          gap: 3,
-          padding: '4px 4px',
+          gridTemplateColumns: '1fr 1fr',
+          gap: 1,
+          background: 'rgba(255,255,255,0.06)',
           overflowY: 'auto',
           alignItems: 'stretch',
         }}
@@ -374,6 +362,7 @@ export function CutMixerPanel({
           const levelL = ch.level;
           const levelR = ch.level * 0.94;
           const isSilent = ch.muted || masterMuted || !activeAudio;
+          const panDotX = Math.max(12, Math.min(88, 50 + ch.pan * 38));
 
           return (
             <div
@@ -385,24 +374,117 @@ export function CutMixerPanel({
                 flexDirection: 'column',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                gap: 3,
-                padding: '3px 2px',
-                borderRadius: 4,
-                background: isMaster ? '#171717' : '#0d0d0d',
-                border: '1px solid #262626',
+                gap: 4,
+                padding: '5px 4px 6px',
+                background: '#141416',
+                borderTop: isMaster ? '2px solid #0ea5e9' : '2px solid #22c55e',
               }}
             >
+              {/* Channel Header */}
+              <span style={{ fontSize: 10, fontWeight: 700, color: '#d4d4d8' }}>
+                {ch.header}
+              </span>
+
+              {/* FX / DY / EQ Status Pills */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 8.5, fontWeight: 700 }}>
+                {!isMaster && (
+                  <span style={{ color: ch.hasFx ? '#a78bfa' : '#52525b' }}>FX</span>
+                )}
+                <span style={{ color: ch.hasDy ? '#eab308' : '#71717a' }}>DY</span>
+                <span style={{ color: ch.hasEq ? '#38bdf8' : '#22d3ee', opacity: ch.hasEq ? 1 : 0.65 }}>
+                  EQ
+                </span>
+              </div>
+
+              {/* Compact 2D Pan Box (A1) or Bus Spacer */}
+              {!isMaster ? (
+                <div
+                  title={`Pan: ${ch.pan.toFixed(2)} (click to center)`}
+                  onClick={() => ch.channelKey && onUpdateChannel(ch.channelKey, { pan: 0 })}
+                  style={{
+                    position: 'relative',
+                    width: 46,
+                    height: 30,
+                    borderRadius: 3,
+                    background: '#0d0d10',
+                    border: '1px solid rgba(255,255,255,0.1)',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <div
+                    style={{
+                      position: 'absolute',
+                      left: '50%',
+                      top: 0,
+                      bottom: 0,
+                      width: 1,
+                      background: 'rgba(255,255,255,0.08)',
+                    }}
+                  />
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: '50%',
+                      left: 0,
+                      right: 0,
+                      height: 1,
+                      background: 'rgba(255,255,255,0.08)',
+                    }}
+                  />
+                  <span
+                    style={{
+                      position: 'absolute',
+                      left: `${panDotX}%`,
+                      top: '35%',
+                      width: 5,
+                      height: 5,
+                      transform: 'translate(-50%, -50%)',
+                      borderRadius: '50%',
+                      background: '#38bdf8',
+                    }}
+                  />
+                </div>
+              ) : (
+                <div style={{ height: 30 }} />
+              )}
+
+              {/* Amber Track Name / Bus Name */}
               <span
                 style={{
                   fontSize: 9.5,
-                  fontWeight: 700,
-                  color: isMaster ? '#93c5fd' : '#6ee7b7',
+                  fontWeight: 600,
+                  color: isMaster ? '#a1a1aa' : '#f59e0b',
+                  whiteSpace: 'nowrap',
                 }}
               >
                 {ch.label}
               </span>
 
-              <div style={{ display: 'flex', gap: 2 }}>
+              {/* S / M Buttons */}
+              <div style={{ display: 'flex', gap: 3 }}>
+                {!isMaster && ch.channelKey && (
+                  <button
+                    type="button"
+                    aria-pressed={ch.solo}
+                    onClick={() => onUpdateChannel(ch.channelKey, { solo: !ch.solo })}
+                    title={`Solo ${ch.header}`}
+                    style={{
+                      width: 18,
+                      height: 16,
+                      padding: 0,
+                      borderRadius: 3,
+                      border: '1px solid',
+                      borderColor: ch.solo ? '#eab308' : 'rgba(255,255,255,0.12)',
+                      background: ch.solo ? 'rgba(234, 179, 8, 0.22)' : '#1c1c20',
+                      color: ch.solo ? '#fde047' : '#a1a1aa',
+                      fontSize: 8.5,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    S
+                  </button>
+                )}
                 <button
                   type="button"
                   aria-pressed={ch.muted}
@@ -412,71 +494,50 @@ export function CutMixerPanel({
                       onUpdateChannel(ch.channelKey, { muted: !ch.muted });
                     }
                   }}
-                  title={`Mute ${ch.label}`}
+                  title={`Mute ${ch.header}`}
                   style={{
-                    width: 16,
-                    height: 14,
+                    width: 18,
+                    height: 16,
                     padding: 0,
                     borderRadius: 3,
                     border: '1px solid',
-                    borderColor: ch.muted ? '#ef4444' : '#262626',
-                    background: ch.muted ? 'rgba(239, 68, 68, 0.22)' : '#171717',
+                    borderColor: ch.muted ? '#ef4444' : 'rgba(255,255,255,0.12)',
+                    background: ch.muted ? 'rgba(239, 68, 68, 0.22)' : '#1c1c20',
                     color: ch.muted ? '#fca5a5' : '#a1a1aa',
-                    fontSize: 8,
+                    fontSize: 8.5,
                     fontWeight: 700,
                     cursor: 'pointer',
                   }}
                 >
                   M
                 </button>
-                {!isMaster && ch.channelKey && (
-                  <button
-                    type="button"
-                    aria-pressed={ch.solo}
-                    onClick={() => onUpdateChannel(ch.channelKey, { solo: !ch.solo })}
-                    title={`Solo ${ch.label}`}
-                    style={{
-                      width: 16,
-                      height: 14,
-                      padding: 0,
-                      borderRadius: 3,
-                      border: '1px solid',
-                      borderColor: ch.solo ? '#eab308' : '#262626',
-                      background: ch.solo ? 'rgba(234, 179, 8, 0.22)' : '#171717',
-                      color: ch.solo ? '#fde047' : '#a1a1aa',
-                      fontSize: 8,
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    S
-                  </button>
-                )}
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 2.5 }}>
+              {/* Numeric dB Readout */}
+              <span
+                className="cut-desk-mono"
+                data-testid={`mixer-db-${ch.id}`}
+                style={{ fontSize: 9, color: '#a1a1aa', lineHeight: 1 }}
+              >
+                {ch.gainDb > 0 ? `+${ch.gainDb.toFixed(1)}` : ch.gainDb.toFixed(1)}
+              </span>
+
+              {/* Vertical Fader + Stereo Meter */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4, flex: 1 }}>
                 <VerticalFader
                   id={ch.id}
                   valueDb={ch.gainDb}
-                  accent={isMaster ? '#3b82f6' : '#10b981'}
+                  accent={isMaster ? '#38bdf8' : '#22c55e'}
                   onChange={(db) => {
                     if (isMaster) onChangeMasterGain(db);
                     else if (ch.channelKey) onUpdateChannel(ch.channelKey, { gainDb: db });
                   }}
                 />
-                <div style={{ display: 'flex', gap: 1 }}>
+                <div style={{ display: 'flex', gap: 1.5 }}>
                   <VerticalMeterBar level={levelL} peak={ch.peak} muted={isSilent} />
                   <VerticalMeterBar level={levelR} peak={ch.peak} muted={isSilent} />
                 </div>
               </div>
-
-              <span
-                className="cut-desk-mono"
-                data-testid={`mixer-db-${ch.id}`}
-                style={{ fontSize: 8.5, color: '#a1a1aa', lineHeight: 1 }}
-              >
-                {ch.gainDb > 0 ? `+${ch.gainDb.toFixed(1)}` : ch.gainDb.toFixed(1)}
-              </span>
             </div>
           );
         })}

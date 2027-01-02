@@ -2,6 +2,7 @@ import type {
   AudioChannelState,
   AudioClip,
   ClipColorGrade,
+  TextClip,
   TransitionKind,
   VideoEffectId,
   VoiceEffectId,
@@ -167,6 +168,13 @@ export type CutDragPayload =
       label: string;
       category: string;
       defaultParams: { fadeIn?: number; fadeOut?: number };
+    }
+  | {
+      kind: 'title';
+      id: string;
+      label: string;
+      category: string;
+      clip: Omit<TextClip, 'id' | 'track' | 'start'>;
     };
 
 /**

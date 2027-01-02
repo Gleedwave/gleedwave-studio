@@ -19,14 +19,18 @@ import {
   Download,
   Eye,
   EyeOff,
+  FileText,
   Film,
   FlipHorizontal,
   FlipVertical,
+  Folder,
   FolderOpen,
   Gauge,
   Home,
+  Image as ImageIcon,
   Layers,
   Link2,
+  List,
   Lock,
   Magnet,
   Maximize2,
@@ -52,7 +56,6 @@ import {
   SplitSquareHorizontal,
   Subtitles,
   Trash2,
-  Type,
   Undo2,
   Unlink2,
   Unlock,
@@ -60,6 +63,7 @@ import {
   Volume2,
   VolumeX,
   Flag,
+  Wand2,
   X,
   ZoomIn,
   ZoomOut,
@@ -69,6 +73,7 @@ import { renderVideoScope } from './colorUtils';
 import { ClipContextMenu, type ClipContextMenuTarget } from './ClipContextMenu';
 import { ClipWaveformCanvas } from './ClipWaveformCanvas';
 import {
+  AUDIO_FX_CATALOG,
   GLEEDWAVE_FX_MIME,
   getActiveCutDragPayload,
   isCutDragCompatibleWithClip,
@@ -77,18 +82,18 @@ import {
   type AudioFxPresetMeta,
 } from './cutDragDrop';
 import { CutMixerPanel } from './CutMixerPanel';
-import { EffectsLibraryPanel } from './EffectsLibraryPanel';
+import { EffectsLibraryPanel, type EffectsTreeCategory } from './EffectsLibraryPanel';
+import { ResolveAudioInspector } from './ResolveAudioInspector';
+import { ResolveTitleInspector } from './ResolveTitleInspector';
 import { SPEED_RAMP_PRESETS } from './keyframeEngine';
 import {
   RESOLVE_EFFECT_CATALOG,
   RESOLVE_LUT_CATALOG,
-  RESOLVE_TITLE_PRESETS,
+  RESOLVE_TRANSITION_CATALOG,
   type ResolveLutPreset,
 } from './libraryCatalog';
 import {
   DEFAULT_CAPTION_STYLE,
-  formatCompactCueTime,
-  parseCueTime,
   type CaptionCue,
   type CaptionStyle,
 } from './srtUtils';
@@ -126,17 +131,14 @@ import {
   type VideoEffectId,
   type VideoMaskShape,
   type ViewerZoomMode,
-  type VoiceEffectId,
 } from './types';
-import { VOICE_EFFECT_PRESETS } from './voiceEffects';
 import type { ClipDragMode } from './MagneticTimeline';
 import type { WebCodecsCapabilities } from './webCodecsPipeline';
 import './cutDesktop.css';
 
 type DesktopModeTab = 'media' | 'color' | 'timeline';
-type DesktopLeftTab = 'media' | 'lut' | 'effect' | 'text';
-type DesktopTextSubTab = 'titles' | 'subtitles';
-type DesktopInspectorTab = 'video' | 'color' | 'audio' | 'masks' | 'export';
+type DesktopLeftTab = 'media' | 'lut' | 'effect' | 'index' | 'sound';
+type DesktopInspectorTab = 'video' | 'audio' | 'effects' | 'transition' | 'image' | 'file' | 'color' | 'masks' | 'export';
 type DesktopScopeView = 'all' | 'parade' | 'waveform' | 'vectorscope';
 
 const DEDICATED_SLIDER_FX_IDS = new Set<VideoEffectId>([
@@ -240,57 +242,6 @@ const VIDEO_SPEED_CURVE_IDS: SpeedRampPresetId[] = [
   'flash-out',
 ];
 
-interface SubtitleStylePreset {
-  id: 'clean-white' | 'pill-box' | 'bold-outline';
-  label: string;
-  desc: string;
-  patch: Partial<CaptionStyle>;
-}
-
-const SUBTITLE_STYLE_PRESETS: SubtitleStylePreset[] = [
-  {
-    id: 'clean-white',
-    label: 'Clean White',
-    desc: 'Crisp cinema white with soft shadow',
-    patch: {
-      fontSize: 22,
-      color: '#ffffff',
-      useBrandColor: false,
-      pillBg: false,
-      bgColor: 'transparent',
-      outline: false,
-      position: 'bottom',
-    },
-  },
-  {
-    id: 'pill-box',
-    label: 'Pill Box',
-    desc: 'High-contrast dark pill backing',
-    patch: {
-      fontSize: 22,
-      color: '#ffffff',
-      useBrandColor: false,
-      pillBg: true,
-      bgColor: 'rgba(13, 13, 16, 0.86)',
-      outline: false,
-      position: 'bottom',
-    },
-  },
-  {
-    id: 'bold-outline',
-    label: 'Bold Outline',
-    desc: 'Punchy broadcast stroke outline',
-    patch: {
-      fontSize: 24,
-      color: '#ffffff',
-      useBrandColor: false,
-      pillBg: false,
-      bgColor: 'transparent',
-      outline: true,
-      position: 'bottom',
-    },
-  },
-];
 
 const MASK_SHAPES: { id: VideoMaskShape; label: string }[] = [
   { id: 'none', label: 'None' },
@@ -521,7 +472,12 @@ export interface DesktopCutWorkspaceProps {
   onToggleLinkSelected?: () => void;
   onAddMarker?: () => void;
   onAddQuickText: () => void;
-  onAddTitlePreset?: (preset: Omit<TextClip, 'id' | 'track' | 'start'>, label?: string) => void;
+  onAddTitlePreset?: (
+    preset: Omit<TextClip, 'id' | 'track' | 'start'>,
+    label?: string,
+    atTime?: number,
+  ) => void;
+  onPatchT1?: (id: string, patch: Partial<TextClip>, recordHistory?: boolean) => void;
   onToggleEffect?: (effectId: VideoEffectId) => void;
   onApplyEffectToClip?: (
     track: 'V1' | 'V2',
@@ -709,8 +665,9 @@ export function DesktopCutWorkspace({
   onDuplicateSelected,
   onToggleLinkSelected,
   onAddMarker,
-  onAddQuickText,
+  onAddQuickText: _onAddQuickText,
   onAddTitlePreset,
+  onPatchT1,
   onToggleEffect,
   onApplyEffectToClip,
   onApplyAudioEffectToClip,
@@ -723,13 +680,13 @@ export function DesktopCutWorkspace({
   onMoveClip2D,
   onFinishClipDrag,
   captionCues = [],
-  captionStyle = DEFAULT_CAPTION_STYLE,
+  captionStyle: _captionStyle = DEFAULT_CAPTION_STYLE,
   captionsVisible = true,
   onToggleCaptionsVisible,
   onAddCaptionCue,
   onUpdateCaptionCue,
   onDeleteCaptionCue,
-  onUpdateCaptionStyle,
+  onUpdateCaptionStyle: _onUpdateCaptionStyle,
   onAutoGenerateCaptions,
   onExportSrt,
   viewerNode,
@@ -759,9 +716,20 @@ export function DesktopCutWorkspace({
 }: DesktopCutWorkspaceProps) {
   const [modeTab, setModeTab] = useState<DesktopModeTab>('color');
   const [leftTab, setLeftTab] = useState<DesktopLeftTab>('media');
+  const [requestedFxCategory] = useState<{
+    category: EffectsTreeCategory;
+    nonce: number;
+  } | null>(null);
+  const [activeBin, setActiveBin] = useState<'master' | 'keywords' | 'collections'>('master');
   const [mediaFilter, setMediaFilter] = useState<'all' | 'video' | 'image' | 'audio'>('all');
-  const [leftPanelWidth, setLeftPanelWidth] = useState<number>(288);
-  const [textSubTab, setTextSubTab] = useState<DesktopTextSubTab>('titles');
+  const [leftPanelWidth, setLeftPanelWidth] = useState<number>(380);
+  const [rightPanelWidth, setRightPanelWidth] = useState<number>(() =>
+    typeof window !== 'undefined' && window.innerWidth <= 1340 ? 296 : 324,
+  );
+  const [mixerVisible, setMixerVisible] = useState<boolean>(true);
+  const [rightUtilityTab, setRightUtilityTab] = useState<
+    'inspector' | 'metadata' | 'quick-export'
+  >('inspector');
   const [selectedCueId, setSelectedCueId] = useState<string | null>(null);
   const [subGenState, setSubGenState] = useState<{
     running: boolean;
@@ -981,12 +949,6 @@ export function DesktopCutWorkspace({
     v1Clips.some((c) => c.kind === 'video' && !c.audioDetached) ||
     v2Clips.some((c) => c.kind === 'video' && !c.audioDetached);
 
-  // Active subtitle style preset detection
-  const activeSubtitlePresetId = useMemo<'clean-white' | 'pill-box' | 'bold-outline'>(() => {
-    if (captionStyle.pillBg) return 'pill-box';
-    if (captionStyle.outline) return 'bold-outline';
-    return 'clean-white';
-  }, [captionStyle]);
 
   // DaVinci-style Auto-Generate Subtitles with step progress & empty-audio guard
   const handleRunAutoSubtitles = useCallback(async () => {
@@ -1109,15 +1071,33 @@ export function DesktopCutWorkspace({
     }
   };
 
-  // Drag-resize left panel width (240px..620px)
+  // Drag-resize left panel width (280px..560px)
   const startLeftPanelResize = (e: ReactPointerEvent<HTMLDivElement>) => {
     e.preventDefault();
     const startX = e.clientX;
-    const origW = leftTab === 'effect' ? Math.max(leftPanelWidth, 456) : leftPanelWidth;
+    const origW = leftPanelWidth;
     const onMove = (ev: PointerEvent) => {
-      const minW = leftTab === 'effect' ? 380 : 240;
-      const next = Math.max(minW, Math.min(620, origW + (ev.clientX - startX)));
+      const minW = leftTab === 'effect' ? 360 : 280;
+      const maxW = Math.min(560, Math.round(window.innerWidth * 0.42));
+      const next = Math.max(minW, Math.min(maxW, origW + (ev.clientX - startX)));
       setLeftPanelWidth(next);
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  // Drag-resize right Inspector panel width (286px..376px)
+  const startRightPanelResize = (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const origW = rightPanelWidth;
+    const onMove = (ev: PointerEvent) => {
+      const next = Math.max(286, Math.min(376, origW - (ev.clientX - startX)));
+      setRightPanelWidth(next);
     };
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
@@ -1266,15 +1246,16 @@ export function DesktopCutWorkspace({
     );
   }, [normalizedQuery]);
 
-  const filteredTitles = useMemo(() => {
-    if (!normalizedQuery) return RESOLVE_TITLE_PRESETS;
-    return RESOLVE_TITLE_PRESETS.filter(
-      (t) =>
-        t.label.toLowerCase().includes(normalizedQuery) ||
-        t.category.toLowerCase().includes(normalizedQuery) ||
-        t.desc.toLowerCase().includes(normalizedQuery),
-    );
-  }, [normalizedQuery]);
+  const selectedTitleClip = useMemo(() => {
+    for (const k of selectedKeys) {
+      if (k.startsWith('T1:')) {
+        const id = k.slice(3);
+        const found = t1Clips.find((c) => c.id === id);
+        if (found) return found;
+      }
+    }
+    return null;
+  }, [selectedKeys, t1Clips]);
 
   // Real client-side engine badge
   const engineBadgeText = useMemo(() => {
@@ -1833,7 +1814,7 @@ export function DesktopCutWorkspace({
       {/* ── MAIN DAVINCI TWO-TIER WORKSPACE (Top Tier + Full-Width Resizable Timeline Dock) ── */}
       <div ref={workspaceRootRef} className="cut-desk-workspace">
         <div className="cut-desk-top-tier">
-          {/* ZONE 1: Far-Left Slim 40px Monochrome Icon Rail (#111114) — Exactly 4 Tabs */}
+          {/* ZONE 1: Far-Left Slim 40px Monochrome Icon Rail (#111114) */}
           <aside className="cut-desk-rail" aria-label="Left Tool Rail">
             <div className="cut-desk-rail-group" role="tablist" aria-label="Library Tabs">
               {(
@@ -1841,7 +1822,6 @@ export function DesktopCutWorkspace({
                   { id: 'media', label: 'Media', icon: Film },
                   { id: 'lut', label: 'LUT', icon: Sliders },
                   { id: 'effect', label: 'Effect', icon: Sparkles },
-                  { id: 'text', label: 'Text', icon: Type },
                 ] as const
               ).map(({ id, label, icon: Icon }) => {
                 const isActive = !leftCollapsed && leftTab === id;
@@ -1969,22 +1949,70 @@ export function DesktopCutWorkspace({
           ) : (
             <>
               <aside
-                className={`cut-desk-left-sidebar ${leftTab === 'effect' ? 'is-effects' : ''}`}
+                className={`cut-desk-left-sidebar ${leftTab === 'effect' || leftTab === 'media' ? 'is-effects' : ''}`}
                 data-testid={`left-panel-${leftTab}`}
                 style={(() => {
-                  const w = leftTab === 'effect' ? Math.max(leftPanelWidth, 500) : leftPanelWidth;
-                  return { width: w, minWidth: w, maxWidth: w };
+                  const maxW =
+                    typeof window !== 'undefined' && window.innerWidth <= 1340 ? 404 : 492;
+                  const base =
+                    leftTab === 'effect'
+                      ? Math.min(maxW, Math.max(leftPanelWidth, 430))
+                      : leftTab === 'media'
+                        ? Math.min(maxW, Math.max(leftPanelWidth, 380))
+                        : leftPanelWidth;
+                  return { width: base, minWidth: base, maxWidth: base };
                 })()}
                 aria-label={`${leftTab.toUpperCase()} Panel`}
               >
-                {/* TAB 1: MEDIA POOL */}
+                {/* Resolve 21 Top Toggle Strip: Media Pool | Effects | Index | Sound Library */}
+                <div className="r21-left-top-strip" role="tablist" data-testid="left-top-toggle-strip">
+                  {(
+                    [
+                      ['media', 'Media Pool', Film],
+                      ['effect', 'Effects', Sparkles],
+                      ['index', 'Index', List],
+                      ['sound', 'Sound Library', Music],
+                    ] as const
+                  ).map(([id, label, Icon]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      role="tab"
+                      data-testid={`left-top-tab-${id}`}
+                      aria-selected={leftTab === id}
+                      className={`r21-left-top-tab ${leftTab === id ? 'active' : ''}`}
+                      onClick={() => {
+                        setLeftTab(id);
+                        setPanelQuery('');
+                      }}
+                    >
+                      <Icon size={11} />
+                      <span>{label}</span>
+                    </button>
+                  ))}
+                </div>
+
+                {/* TAB 1: MEDIA POOL (Bins Sidebar + 3-Column Thumbnail Grid — Picture 1) */}
                 {leftTab === 'media' && (
-                  <div className="cut-desk-tab-pane">
-                    <div className="cut-desk-section-head">
-                      <span className="cut-desk-section-title">
-                        <Film size={12} /> Media Pool
+                  <div className="r21-media-pool" data-testid="resolve-media-pool">
+                    <div className="r21-pool-toolbar">
+                      <span className="r21-pool-bin-title">
+                        {activeBin === 'master'
+                          ? 'Master'
+                          : activeBin === 'keywords'
+                            ? 'Keywords'
+                            : 'Collections'}
                       </span>
-                      <div className="cut-desk-section-actions">
+                      <div className="r21-pool-toolbar-right">
+                        <div className="r21-pool-search">
+                          <Search size={10} />
+                          <input
+                            type="text"
+                            placeholder="Search…"
+                            value={panelQuery}
+                            onChange={(e) => setPanelQuery(e.target.value)}
+                          />
+                        </div>
                         <button
                           id="cut-desk-import-btn"
                           type="button"
@@ -1992,252 +2020,213 @@ export function DesktopCutWorkspace({
                           title="Import local video, image, or audio"
                           onClick={onTriggerImport}
                         >
-                          <Upload size={11} /> Import
+                          <Upload size={10} /> Import
                         </button>
                         <button
                           type="button"
-                          className="cut-desk-mini-btn"
+                          className="cut-desk-tl-mini-icon-btn"
                           title="Stock Photos"
                           onClick={onOpenStockPhotos}
                         >
                           <Plus size={11} />
                         </button>
-                        <button
-                          id="cut-desk-collapse-left"
-                          type="button"
-                          className="cut-desk-mini-btn"
-                          title="Collapse Panel"
-                          aria-label="Collapse Left Panel"
-                          onClick={() => setLeftCollapsed(true)}
-                        >
-                          <ChevronLeft size={12} />
-                        </button>
                       </div>
                     </div>
 
-                    <div className="cut-desk-preset-search-wrap">
-                      <Search size={12} className="cut-desk-preset-search-icon" />
-                      <input
-                        type="text"
-                        className="cut-desk-preset-search"
-                        placeholder="Search media clips…"
-                        value={panelQuery}
-                        onChange={(e) => setPanelQuery(e.target.value)}
-                      />
-                    </div>
-
-                    <div
-                      className="cut-desk-filter-pills"
-                      role="tablist"
-                      aria-label="Media Type Filter"
-                      data-testid="media-filter-pills"
-                    >
-                      {(
-                        [
-                          ['all', 'All'],
-                          ['video', 'Video'],
-                          ['image', 'Image'],
-                          ['audio', 'Audio'],
-                        ] as const
-                      ).map(([id, label]) => (
-                        <button
-                          key={id}
-                          type="button"
-                          role="tab"
-                          data-testid={`media-filter-${id}`}
-                          aria-selected={mediaFilter === id}
-                          className={`cut-desk-filter-pill ${mediaFilter === id ? 'active' : ''}`}
-                          onClick={() => setMediaFilter(id)}
-                        >
-                          {label}
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="cut-desk-media-list">
-                      {filteredMediaBin.map((asset) => {
-                        const isActive = activeV1Asset?.id === asset.id;
-                        const isAudio = asset.kind === 'audio';
-                        const thumb = asset.thumbnails?.[0] || (asset.kind === 'image' ? asset.url : '');
-                        const miniWave =
-                          asset.waveform?.length
-                            ? asset.waveform.slice(0, 12)
-                            : [0.35, 0.72, 0.5, 0.88, 0.42, 0.66, 0.8, 0.38, 0.62, 0.48];
-                        return (
-                          <div
-                            key={asset.id}
-                            role="button"
-                            tabIndex={0}
-                            draggable
-                            data-testid={`media-card-${asset.kind}-${asset.id}`}
-                            data-media-kind={asset.kind}
-                            className={`cut-desk-clip-card ${isActive ? 'active' : ''}`}
-                            onDragStart={(e) => {
-                              e.dataTransfer.effectAllowed = 'copy';
-                              e.dataTransfer.setData('application/x-gleedwave-media', asset.id);
-                              e.dataTransfer.setData('text/plain', asset.id);
-                            }}
-                            onClick={() => {
-                              if (isAudio) {
-                                const existingA1 = a1Clips.find((c) => c.mediaId === asset.id);
-                                const existingA2 = !existingA1
-                                  ? a2Clips.find((c) => c.mediaId === asset.id)
-                                  : undefined;
-                                if (existingA1) {
-                                  onSelectKeys([clipKey('A1', existingA1.id)]);
-                                  onSetPlayhead(Number((existingA1.start + 0.05).toFixed(2)));
-                                } else if (existingA2) {
-                                  onSelectKeys([clipKey('A2', existingA2.id)]);
-                                  onSetPlayhead(Number((existingA2.start + 0.05).toFixed(2)));
-                                } else {
-                                  onAddAssetToTimeline(asset, 'A1');
-                                }
-                                return;
-                              }
-                              const existingV1 = v1Clips.find((c) => c.mediaId === asset.id);
-                              const existingV2 = !existingV1
-                                ? v2Clips.find((c) => c.mediaId === asset.id)
-                                : undefined;
-                              if (existingV1) {
-                                onSelectKeys([clipKey('V1', existingV1.id)]);
-                                onSetPlayhead(Number((existingV1.start + 0.05).toFixed(2)));
-                              } else if (existingV2) {
-                                onSelectKeys([clipKey('V2', existingV2.id)]);
-                                onSetPlayhead(Number((existingV2.start + 0.05).toFixed(2)));
-                              } else {
-                                onAddAssetToTimeline(asset, 'V1');
-                              }
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' || e.key === ' ') {
-                                e.preventDefault();
-                                onAddAssetToTimeline(asset, isAudio ? 'A1' : 'V1');
-                              }
-                            }}
-                          >
-                            <div className="cut-desk-clip-thumb">
-                              {thumb ? (
-                                <img src={thumb} alt={asset.name} draggable={false} />
-                              ) : isAudio ? (
-                                <div
-                                  className="cut-desk-clip-thumb-fallback"
-                                  style={{
-                                    flexDirection: 'column',
-                                    gap: 3,
-                                    padding: '4px 5px',
-                                    background: 'linear-gradient(180deg, #0d2119 0%, #091310 100%)',
-                                    color: '#34d399',
-                                  }}
-                                >
-                                  <Music size={13} />
-                                  <div
-                                    style={{
-                                      display: 'flex',
-                                      alignItems: 'flex-end',
-                                      gap: 1.5,
-                                      height: 12,
-                                      width: '100%',
-                                      justifyContent: 'center',
-                                    }}
-                                  >
-                                    {miniWave.map((amp, i) => (
-                                      <span
-                                        key={i}
-                                        style={{
-                                          width: 2,
-                                          height: `${Math.max(20, Math.round(amp * 100))}%`,
-                                          background: '#34d399',
-                                          borderRadius: 1,
-                                          opacity: 0.85,
-                                        }}
-                                      />
-                                    ))}
-                                  </div>
-                                </div>
-                              ) : (
-                                <div className="cut-desk-clip-thumb-fallback">
-                                  <Film size={15} />
-                                </div>
-                              )}
-                              <span className="cut-desk-clip-dur cut-desk-mono">
-                                {fmtTimecode(asset.duration).slice(3, 8)}
-                              </span>
-                            </div>
-                            <div className="cut-desk-clip-meta">
-                              <div className="cut-desk-clip-name-row">
-                                <span className="cut-desk-clip-name">{asset.name}</span>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                                  {isActive && <span className="cut-desk-active-pill">Active</span>}
-                                  <button
-                                    type="button"
-                                    data-testid={`media-add-btn-${asset.id}`}
-                                    className="cut-desk-tl-mini-icon-btn"
-                                    title={isAudio ? 'Add to A1 Timeline' : 'Add to V1 Timeline'}
-                                    aria-label={`Add ${asset.name} to timeline`}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      onAddAssetToTimeline(asset, isAudio ? 'A1' : 'V1');
-                                    }}
-                                  >
-                                    <Plus size={10} />
-                                  </button>
-                                </div>
-                              </div>
-                              <span className="cut-desk-clip-spec cut-desk-mono">
-                                {isAudio
-                                  ? '48 kHz · Audio · Drag to A1/A2/A3'
-                                  : `${asset.width || 1920}×${asset.height || 1080} · ${asset.fps || 30} fps`}
-                              </span>
-                              <span className="cut-desk-clip-spec">
-                                {asset.codec || 'Local Media'}
-                              </span>
-                            </div>
-                          </div>
-                        );
-                      })}
-
-                      {filteredStockClips.map((clip) => {
-                        const isLoading = loadingStockId === clip.id;
-                        const matchedBin = mediaBin.find((m) => m.name.includes(clip.title));
-                        const isActive = Boolean(matchedBin && activeV1Asset?.id === matchedBin.id);
-                        return (
+                    <div className="r21-pool-body">
+                      {/* Left Bins & Smart Bins Sidebar */}
+                      <div className="r21-bins-sidebar" data-testid="media-pool-bins">
+                        <div className="r21-bins-head">
+                          <span>Bins</span>
                           <button
-                            key={clip.id}
-                            id={`cut-desk-r2-clip-${clip.id}`}
                             type="button"
-                            className={`cut-desk-clip-card ${isActive ? 'active' : ''}`}
-                            onClick={() => onAddStockClip(clip)}
+                            className="r21-bins-plus"
+                            title="Import media into Master bin"
+                            onClick={onTriggerImport}
                           >
-                            <div className="cut-desk-clip-thumb">
-                              <img
-                                src={clip.posterUrl}
-                                alt={clip.title}
-                                crossOrigin="anonymous"
-                                loading="lazy"
-                              />
-                              <span className="cut-desk-clip-dur cut-desk-mono">
-                                {fmtTimecode(clip.duration).slice(3, 8)}
-                              </span>
-                            </div>
-                            <div className="cut-desk-clip-meta">
-                              <div className="cut-desk-clip-name-row">
-                                <span className="cut-desk-clip-name">{clip.title}</span>
-                                {isActive && <span className="cut-desk-active-pill">Active</span>}
-                              </div>
-                              <span className="cut-desk-clip-spec cut-desk-mono">
-                                {clip.width}×{clip.height} · 30 fps
-                              </span>
-                              <span className="cut-desk-clip-spec">
-                                {isLoading ? 'Loading from R2…' : `R2 4K · ${clip.category}`}
-                              </span>
-                            </div>
+                            <Plus size={11} />
                           </button>
-                        );
-                      })}
+                        </div>
+                        <div className="r21-bins-list">
+                          <button
+                            type="button"
+                            className={`r21-bin-row ${activeBin === 'master' ? 'active' : ''}`}
+                            onClick={() => {
+                              setActiveBin('master');
+                              setMediaFilter('all');
+                            }}
+                          >
+                            <Folder size={11} />
+                            <span>Master</span>
+                          </button>
+                        </div>
+
+                        <div className="r21-smart-bins">
+                          <div className="r21-bins-head">
+                            <span>Smart Bins</span>
+                            <Plus size={10} style={{ opacity: 0.45 }} />
+                          </div>
+                          <button
+                            type="button"
+                            className={`r21-bin-row ${activeBin === 'keywords' ? 'active' : ''}`}
+                            onClick={() => {
+                              setActiveBin('keywords');
+                              setMediaFilter('video');
+                            }}
+                          >
+                            <span>Keywords</span>
+                          </button>
+                          <button
+                            type="button"
+                            className={`r21-bin-row ${activeBin === 'collections' ? 'active' : ''}`}
+                            onClick={() => {
+                              setActiveBin('collections');
+                              setMediaFilter('all');
+                            }}
+                          >
+                            <ChevronRight size={10} />
+                            <span>Collections</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Right 3-Column Thumbnail Grid */}
+                      <div className="r21-media-grid-scroll">
+                        <div className="r21-media-grid" data-testid="media-pool-3col-grid">
+                          {filteredMediaBin.map((asset) => {
+                            const isActive = activeV1Asset?.id === asset.id;
+                            const isAudio = asset.kind === 'audio';
+                            const thumb =
+                              asset.thumbnails?.[0] || (asset.kind === 'image' ? asset.url : '');
+                            return (
+                              <div
+                                key={asset.id}
+                                role="button"
+                                tabIndex={0}
+                                draggable
+                                data-testid={`media-card-${asset.kind}-${asset.id}`}
+                                data-media-kind={asset.kind}
+                                className={`r21-media-tile ${isActive ? 'active' : ''}`}
+                                onDragStart={(e) => {
+                                  e.dataTransfer.effectAllowed = 'copy';
+                                  e.dataTransfer.setData('application/x-gleedwave-media', asset.id);
+                                  e.dataTransfer.setData('text/plain', asset.id);
+                                }}
+                                onClick={() => {
+                                  if (isAudio) {
+                                    const existingA1 = a1Clips.find((c) => c.mediaId === asset.id);
+                                    const existingA2 = !existingA1
+                                      ? a2Clips.find((c) => c.mediaId === asset.id)
+                                      : undefined;
+                                    if (existingA1) {
+                                      onSelectKeys([clipKey('A1', existingA1.id)]);
+                                      onSetPlayhead(Number((existingA1.start + 0.05).toFixed(2)));
+                                      setInspectorTab('audio');
+                                    } else if (existingA2) {
+                                      onSelectKeys([clipKey('A2', existingA2.id)]);
+                                      onSetPlayhead(Number((existingA2.start + 0.05).toFixed(2)));
+                                      setInspectorTab('audio');
+                                    } else {
+                                      onAddAssetToTimeline(asset, 'A1');
+                                    }
+                                    return;
+                                  }
+                                  const existingV1 = v1Clips.find((c) => c.mediaId === asset.id);
+                                  const existingV2 = !existingV1
+                                    ? v2Clips.find((c) => c.mediaId === asset.id)
+                                    : undefined;
+                                  if (existingV1) {
+                                    onSelectKeys([clipKey('V1', existingV1.id)]);
+                                    onSetPlayhead(Number((existingV1.start + 0.05).toFixed(2)));
+                                  } else if (existingV2) {
+                                    onSelectKeys([clipKey('V2', existingV2.id)]);
+                                    onSetPlayhead(Number((existingV2.start + 0.05).toFixed(2)));
+                                  } else {
+                                    onAddAssetToTimeline(asset, 'V1');
+                                  }
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    onAddAssetToTimeline(asset, isAudio ? 'A1' : 'V1');
+                                  }
+                                }}
+                              >
+                                <div className="r21-media-tile-thumb">
+                                  {thumb ? (
+                                    <img src={thumb} alt={asset.name} draggable={false} />
+                                  ) : (
+                                    <div className={`r21-media-tile-fallback ${isAudio ? 'audio' : ''}`}>
+                                      {isAudio ? <Music size={16} /> : <Film size={16} />}
+                                    </div>
+                                  )}
+                                  <span className="r21-media-tile-badge">
+                                    {isAudio ? <Music size={9} /> : <Film size={9} />}
+                                  </span>
+                                  <span
+                                    className={`r21-media-tile-strip ${isAudio ? 'audio' : 'video'}`}
+                                  />
+                                </div>
+                                <span className="r21-media-tile-name" title={asset.name}>
+                                  {asset.name}
+                                </span>
+                              </div>
+                            );
+                          })}
+
+                          {filteredStockClips.map((clip) => {
+                            const isLoading = loadingStockId === clip.id;
+                            const matchedBin = mediaBin.find((m) => m.name.includes(clip.title));
+                            const isActive = Boolean(matchedBin && activeV1Asset?.id === matchedBin.id);
+                            return (
+                              <button
+                                key={clip.id}
+                                id={`cut-desk-r2-clip-${clip.id}`}
+                                type="button"
+                                className={`r21-media-tile ${isActive ? 'active' : ''}`}
+                                onClick={() => onAddStockClip(clip)}
+                              >
+                                <div className="r21-media-tile-thumb">
+                                  <img
+                                    src={clip.posterUrl}
+                                    alt={clip.title}
+                                    crossOrigin="anonymous"
+                                    loading="lazy"
+                                  />
+                                  <span className="r21-media-tile-badge">
+                                    <Film size={9} />
+                                  </span>
+                                  <span className="r21-media-tile-strip video" />
+                                </div>
+                                <span className="r21-media-tile-name" title={clip.title}>
+                                  {isLoading ? 'Loading…' : clip.title}
+                                </span>
+                              </button>
+                            );
+                          })}
+
+                          {/* Active Timeline 1 Badge Card */}
+                          <div
+                            className="r21-media-tile timeline-card"
+                            title="Active Timeline 1"
+                            onClick={() => setTimelineCollapsed(false)}
+                          >
+                            <div className="r21-media-tile-thumb">
+                              <div className="r21-media-tile-fallback timeline">
+                                <Layers size={15} />
+                              </div>
+                              <span className="r21-timeline-corner-check" title="Active Timeline">
+                                ✓
+                              </span>
+                            </div>
+                            <span className="r21-media-tile-name">Timeline 1</span>
+                          </div>
+                        </div>
+                      </div>
                     </div>
 
                     <div className="cut-desk-pool-foot cut-desk-mono">
-                      <span>{filteredMediaBin.length + filteredStockClips.length} Clips</span>
+                      <span>{filteredMediaBin.length + filteredStockClips.length} Clips · 1 Timeline</span>
                     </div>
                   </div>
                 )}
@@ -2337,20 +2326,21 @@ export function DesktopCutWorkspace({
                   </div>
                 )}
 
-                {/* TAB 3: EFFECT (DaVinci Resolve–style Two-Pane Effects Library) */}
+                {/* TAB 3: EFFECT (DaVinci Resolve–style Two-Pane Effects Library incl. Toolbox -> Titles) */}
                 {leftTab === 'effect' && (
                   <EffectsLibraryPanel
                     gradingTargetV1={gradingTargetV1}
                     selectedAudioClip={selectedAudio?.clip ?? a1Clips[0] ?? a2Clips[0] ?? null}
                     audioTransitions={AUDIO_TRANSITION_PRESETS}
                     speedPresets={SPEED_PRESETS}
+                    requestedCategory={requestedFxCategory}
                     onCollapsePanel={() => setLeftCollapsed(true)}
                     onToggleEffect={(effectId) => {
                       const target = ensureColorTarget();
                       if (target && onApplyEffectToClip) {
                         onApplyEffectToClip(target.track, target.id, effectId);
                         setRightCollapsed(false);
-                        setInspectorTab('color');
+                        setInspectorTab('effects');
                       } else {
                         onToggleEffect?.(effectId);
                       }
@@ -2407,7 +2397,7 @@ export function DesktopCutWorkspace({
                         onPatchV1Color(target.id, grade, false);
                       }
                       setRightCollapsed(false);
-                      setInspectorTab('color');
+                      setInspectorTab('image');
                     }}
                     onApplySpeedPreset={(speed) => {
                       const target = ensureColorTarget();
@@ -2423,7 +2413,11 @@ export function DesktopCutWorkspace({
                         );
                       }
                     }}
-                    onAddTitlePreset={(clip) => onAddTitlePreset?.(clip)}
+                    onAddTitlePreset={(clip, label) => {
+                      onAddTitlePreset?.(clip, label);
+                      setRightCollapsed(false);
+                      setInspectorTab('video');
+                    }}
                     onAddOverlayPreset={(preset) => {
                       const fallback = OVERLAY_ELEMENT_PRESETS[0];
                       onAddOverlayPreset({ ...fallback, ...preset } as (typeof OVERLAY_ELEMENT_PRESETS)[number]);
@@ -2431,276 +2425,182 @@ export function DesktopCutWorkspace({
                   />
                 )}
 
-                {/* TAB 4: TEXT (Titles & Lower Thirds + DaVinci-style Subtitles) */}
-                {leftTab === 'text' && (
-                  <div className="cut-desk-tab-pane">
+                {/* TAB 4: EDIT INDEX (Timeline Clips, Titles, Markers & Subtitles) */}
+                {leftTab === 'index' && (
+                  <div className="cut-desk-tab-pane" data-testid="resolve-edit-index">
                     <div className="cut-desk-section-head">
                       <span className="cut-desk-section-title">
-                        <Type size={12} /> Titles &amp; Subtitles
+                        <List size={12} /> Edit Index
+                      </span>
+                      <div className="cut-desk-section-actions">
+                        <button
+                          type="button"
+                          className="cut-desk-mini-btn"
+                          onClick={() => onAddCaptionCue?.()}
+                          title="Add Subtitle Cue"
+                        >
+                          <Plus size={10} /> Sub
+                        </button>
+                        {onAutoGenerateCaptions && (
+                          <button
+                            type="button"
+                            className="cut-desk-mini-btn"
+                            disabled={subGenState.running}
+                            onClick={() => void handleRunAutoSubtitles()}
+                            title="Auto-Generate Subtitles"
+                          >
+                            <Sparkles size={10} /> {subGenState.running ? 'Gen…' : 'Auto'}
+                          </button>
+                        )}
+                        {captionCues.length > 0 && onExportSrt && (
+                          <button
+                            type="button"
+                            className="cut-desk-mini-btn"
+                            onClick={onExportSrt}
+                            title="Export .SRT"
+                          >
+                            .SRT
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    {subEmptyAudioWarning && (
+                      <div className="cut-desk-sub-warning" style={{ margin: '0 8px 6px' }}>
+                        {subEmptyAudioWarning}
+                      </div>
+                    )}
+                    <div className="cut-desk-preset-list">
+                      <div className="cut-desk-group-label">
+                        Timeline Clips ({v1Clips.length + v2Clips.length + a1Clips.length + a2Clips.length + t1Clips.length})
+                      </div>
+                      {[
+                        ...v1Clips.map((c) => ({ key: clipKey('V1', c.id), track: 'V1', name: c.name, start: c.start })),
+                        ...v2Clips.map((c) => ({ key: clipKey('V2', c.id), track: c.lane ?? 'V2', name: c.name, start: c.start })),
+                        ...t1Clips.map((c) => ({ key: clipKey('T1', c.id), track: 'T1', name: c.text.slice(0, 28), start: c.start })),
+                        ...a1Clips.map((c) => ({ key: clipKey('A1', c.id), track: 'A1', name: c.name, start: c.start })),
+                        ...a2Clips.map((c) => ({ key: clipKey('A2', c.id), track: 'A2', name: c.name, start: c.start })),
+                      ].map((row) => (
+                        <button
+                          key={row.key}
+                          type="button"
+                          className={`cut-desk-preset-row ${selectedKeys.includes(row.key) ? 'active' : ''}`}
+                          onClick={() => {
+                            onSelectKeys([row.key]);
+                            onSetPlayhead(Number((row.start + 0.05).toFixed(2)));
+                            if (row.track.startsWith('A')) setInspectorTab('audio');
+                            else setInspectorTab('video');
+                          }}
+                        >
+                          <span>
+                            <strong style={{ opacity: 0.7, marginRight: 6 }}>{row.track}</strong>
+                            {row.name}
+                          </span>
+                          <span className="cut-desk-preset-tag cut-desk-mono">
+                            {fmtResolveTimecode(row.start)}
+                          </span>
+                        </button>
+                      ))}
+                      {markers.length > 0 && (
+                        <>
+                          <div className="cut-desk-group-label">Markers ({markers.length})</div>
+                          {markers.map((mk) => (
+                            <button
+                              key={mk.id}
+                              type="button"
+                              className="cut-desk-preset-row"
+                              onClick={() => onSetPlayhead(mk.time)}
+                            >
+                              <span>{mk.label}</span>
+                              <span className="cut-desk-preset-tag cut-desk-mono">
+                                {fmtResolveTimecode(mk.time)}
+                              </span>
+                            </button>
+                          ))}
+                        </>
+                      )}
+                      {captionCues.length > 0 && (
+                        <>
+                          <div className="cut-desk-group-label">Subtitles ({captionCues.length})</div>
+                          {captionCues.map((cue) => (
+                            <div
+                              key={cue.id}
+                              className={`cut-desk-sub-cue-card ${selectedCueId === cue.id ? 'active' : ''}`}
+                              onClick={() => {
+                                setSelectedCueId(cue.id);
+                                onSetPlayhead(Number((cue.start + 0.05).toFixed(2)));
+                              }}
+                            >
+                              <div className="cut-desk-sub-cue-top">
+                                <span className="cut-desk-mono" style={{ fontSize: 10 }}>
+                                  {fmtResolveTimecode(cue.start)}
+                                </span>
+                                <button
+                                  type="button"
+                                  className="cut-desk-tl-mini-icon-btn"
+                                  title="Delete subtitle"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onDeleteCaptionCue?.(cue.id);
+                                  }}
+                                >
+                                  <Trash2 size={10} />
+                                </button>
+                              </div>
+                              <textarea
+                                rows={2}
+                                className="cut-desk-sub-text-input"
+                                value={cue.text}
+                                onChange={(e) =>
+                                  onUpdateCaptionCue?.(cue.id, { text: e.target.value })
+                                }
+                              />
+                            </div>
+                          ))}
+                        </>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 5: SOUND LIBRARY (Audio FX Presets & Audio Media) */}
+                {leftTab === 'sound' && (
+                  <div className="cut-desk-tab-pane" data-testid="resolve-sound-library">
+                    <div className="cut-desk-section-head">
+                      <span className="cut-desk-section-title">
+                        <Music size={12} /> Sound Library
                       </span>
                       <button
                         type="button"
                         className="cut-desk-mini-btn"
-                        title="Collapse Panel"
-                        aria-label="Collapse Left Panel"
-                        onClick={() => setLeftCollapsed(true)}
+                        onClick={onTriggerImport}
                       >
-                        <ChevronLeft size={12} />
+                        <Upload size={10} /> Import Audio
                       </button>
                     </div>
-
-                    {/* DaVinci-style Titles / Subtitles Segmented Toggle */}
-                    <div className="cut-desk-subtabs" role="tablist" aria-label="Text Mode">
-                      <button
-                        type="button"
-                        role="tab"
-                        data-testid="text-subtab-titles"
-                        aria-selected={textSubTab === 'titles'}
-                        className={`cut-desk-subtab-btn ${textSubTab === 'titles' ? 'active' : ''}`}
-                        onClick={() => setTextSubTab('titles')}
-                      >
-                        <Type size={11} /> Titles
-                      </button>
-                      <button
-                        type="button"
-                        role="tab"
-                        data-testid="text-subtab-subtitles"
-                        aria-selected={textSubTab === 'subtitles'}
-                        className={`cut-desk-subtab-btn ${textSubTab === 'subtitles' ? 'active' : ''}`}
-                        onClick={() => setTextSubTab('subtitles')}
-                      >
-                        <Subtitles size={11} /> Subtitles ({captionCues.length})
-                      </button>
+                    <div className="cut-desk-preset-list">
+                      <div className="cut-desk-group-label">Audio FX Presets</div>
+                      {AUDIO_FX_CATALOG.map((afx) => (
+                        <button
+                          key={afx.id}
+                          type="button"
+                          className="cut-desk-preset-row"
+                          onClick={() => {
+                            const targetAudio =
+                              selectedAudio ??
+                              (a1Clips[0] ? { track: 'A1' as const, clip: a1Clips[0] } : null) ??
+                              (a2Clips[0] ? { track: 'A2' as const, clip: a2Clips[0] } : null);
+                            if (targetAudio && onApplyAudioEffectToClip) {
+                              onApplyAudioEffectToClip(targetAudio.track, targetAudio.clip.id, afx);
+                              setRightCollapsed(false);
+                              setInspectorTab('audio');
+                            }
+                          }}
+                        >
+                          <span>{afx.label}</span>
+                          <span className="cut-desk-preset-tag">{afx.category}</span>
+                        </button>
+                      ))}
                     </div>
-
-                    {textSubTab === 'titles' ? (
-                      <>
-                        <div className="cut-desk-preset-search-wrap">
-                          <Search size={12} className="cut-desk-preset-search-icon" />
-                          <input
-                            type="text"
-                            className="cut-desk-preset-search"
-                            placeholder="Search titles & lower thirds…"
-                            value={panelQuery}
-                            onChange={(e) => setPanelQuery(e.target.value)}
-                          />
-                        </div>
-
-                        <div className="cut-desk-preset-list">
-                          <button
-                            type="button"
-                            className="cut-desk-secondary-btn"
-                            style={{ marginBottom: 4 }}
-                            onClick={onAddQuickText}
-                          >
-                            <Plus size={11} /> Add Basic Title at Playhead
-                          </button>
-
-                          {filteredTitles.map((preset) => (
-                            <button
-                              key={preset.id}
-                              type="button"
-                              className="cut-desk-preset-row"
-                              onClick={() => {
-                                if (onAddTitlePreset) {
-                                  onAddTitlePreset(preset.clip, preset.label);
-                                } else {
-                                  onAddQuickText();
-                                }
-                              }}
-                            >
-                              <div style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
-                                <span style={{ fontWeight: 600 }}>{preset.label}</span>
-                                <span style={{ fontSize: 9.5, color: 'var(--desk-text-3)' }}>
-                                  {preset.desc}
-                                </span>
-                              </div>
-                              <span className="cut-desk-preset-tag">{preset.category}</span>
-                            </button>
-                          ))}
-                        </div>
-                      </>
-                    ) : (
-                      /* DAVINCI-STYLE SUBTITLES WORKFLOW */
-                      <div className="cut-desk-subtitles-pane" data-testid="subtitles-panel">
-                        <div className="cut-desk-sub-actions">
-                          <button
-                            type="button"
-                            data-testid="auto-generate-subtitles-btn"
-                            className="cut-desk-primary-btn"
-                            style={{ height: 30, fontSize: 11 }}
-                            disabled={subGenState.running}
-                            onClick={() => void handleRunAutoSubtitles()}
-                          >
-                            <Sparkles size={12} />
-                            {subGenState.running ? 'Generating…' : 'Auto-Generate Subtitles'}
-                          </button>
-                          <div style={{ display: 'flex', gap: 5 }}>
-                            <button
-                              type="button"
-                              data-testid="add-subtitle-btn"
-                              className="cut-desk-secondary-btn"
-                              style={{ flex: 1 }}
-                              onClick={() => onAddCaptionCue?.()}
-                            >
-                              <Plus size={11} /> Add Subtitle
-                            </button>
-                            <button
-                              type="button"
-                              className="cut-desk-mini-btn"
-                              style={{ height: 28, padding: '0 8px' }}
-                              title={captionsVisible ? 'Hide SUB1 on preview' : 'Show SUB1 on preview'}
-                              onClick={() => onToggleCaptionsVisible?.()}
-                            >
-                              {captionsVisible ? <Eye size={12} /> : <EyeOff size={12} />}
-                            </button>
-                            <button
-                              type="button"
-                              className="cut-desk-mini-btn"
-                              style={{ height: 28, padding: '0 8px' }}
-                              title="Export .SRT"
-                              disabled={captionCues.length === 0}
-                              onClick={() => onExportSrt?.()}
-                            >
-                              .SRT
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* Step Progress Bar */}
-                        {subGenState.running && (
-                          <div className="cut-desk-sub-progress" role="status">
-                            <div className="cut-desk-sub-progress-label">{subGenState.step}</div>
-                            <div className="cut-desk-sub-progress-track">
-                              <div
-                                className="cut-desk-sub-progress-fill"
-                                style={{ width: `${subGenState.progress}%` }}
-                              />
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Empty-Audio Guard Banner */}
-                        {subEmptyAudioWarning && (
-                          <div
-                            className="cut-desk-sub-warning"
-                            data-testid="subtitles-empty-audio-guard"
-                            role="alert"
-                          >
-                            {subEmptyAudioWarning}
-                          </div>
-                        )}
-
-                        {/* 3 Clean Readable Style Presets */}
-                        <div className="cut-desk-sub-styles">
-                          <div className="cut-desk-group-label" style={{ paddingLeft: 0 }}>
-                            Subtitle Style Preset
-                          </div>
-                          <div className="cut-desk-sub-style-grid">
-                            {SUBTITLE_STYLE_PRESETS.map((preset) => {
-                              const isActive = activeSubtitlePresetId === preset.id;
-                              return (
-                                <button
-                                  key={preset.id}
-                                  type="button"
-                                  data-testid={`subtitle-style-${preset.id}`}
-                                  className={`cut-desk-sub-style-btn ${isActive ? 'active' : ''}`}
-                                  title={preset.desc}
-                                  onClick={() => onUpdateCaptionStyle?.(preset.patch)}
-                                >
-                                  <span className={`cut-desk-sub-preview ${preset.id}`}>Aa</span>
-                                  <span>{preset.label}</span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-
-                        {/* Editable Subtitle Cue List */}
-                        <div className="cut-desk-sub-cue-list">
-                          {captionCues.length === 0 ? (
-                            <div className="cut-desk-sub-empty">
-                              No subtitles on SUB1 yet. Click <strong>+ Add Subtitle</strong> to drop
-                              one at the playhead or <strong>Auto-Generate</strong> from timeline audio.
-                            </div>
-                          ) : (
-                            captionCues.map((cue, idx) => {
-                              const isSelected = selectedCueId === cue.id;
-                              return (
-                                <div
-                                  key={cue.id}
-                                  className={`cut-desk-sub-cue-card ${isSelected ? 'active' : ''}`}
-                                  onClick={() => {
-                                    setSelectedCueId(cue.id);
-                                    onSetPlayhead(Number((cue.start + 0.05).toFixed(2)));
-                                  }}
-                                >
-                                  <div className="cut-desk-sub-cue-top">
-                                    <span className="cut-desk-sub-cue-idx cut-desk-mono">
-                                      #{idx + 1}
-                                    </span>
-                                    <div className="cut-desk-sub-cue-times">
-                                      <input
-                                        type="text"
-                                        aria-label={`Subtitle ${idx + 1} start`}
-                                        className="cut-desk-sub-time-input cut-desk-mono"
-                                        defaultValue={formatCompactCueTime(cue.start)}
-                                        key={`${cue.id}-s-${cue.start}`}
-                                        onBlur={(e) => {
-                                          const parsed = parseCueTime(e.target.value);
-                                          if (parsed !== null && parsed < cue.end) {
-                                            onUpdateCaptionCue?.(cue.id, {
-                                              start: Number(parsed.toFixed(2)),
-                                            });
-                                          }
-                                        }}
-                                      />
-                                      <span style={{ color: 'var(--desk-text-3)' }}>→</span>
-                                      <input
-                                        type="text"
-                                        aria-label={`Subtitle ${idx + 1} end`}
-                                        className="cut-desk-sub-time-input cut-desk-mono"
-                                        defaultValue={formatCompactCueTime(cue.end)}
-                                        key={`${cue.id}-e-${cue.end}`}
-                                        onBlur={(e) => {
-                                          const parsed = parseCueTime(e.target.value);
-                                          if (parsed !== null && parsed > cue.start + 0.2) {
-                                            onUpdateCaptionCue?.(cue.id, {
-                                              end: Number(parsed.toFixed(2)),
-                                            });
-                                          }
-                                        }}
-                                      />
-                                    </div>
-                                    <button
-                                      type="button"
-                                      className="cut-desk-tl-mini-icon-btn"
-                                      title="Delete subtitle"
-                                      aria-label="Delete subtitle"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        onDeleteCaptionCue?.(cue.id);
-                                      }}
-                                    >
-                                      <Trash2 size={10} />
-                                    </button>
-                                  </div>
-                                  <textarea
-                                    rows={2}
-                                    className="cut-desk-sub-text-input"
-                                    value={cue.text}
-                                    aria-label={`Subtitle ${idx + 1} text`}
-                                    onChange={(e) =>
-                                      onUpdateCaptionCue?.(cue.id, { text: e.target.value })
-                                    }
-                                  />
-                                </div>
-                              );
-                            })
-                          )}
-                        </div>
-                      </div>
-                    )}
                   </div>
                 )}
               </aside>
@@ -2838,120 +2738,216 @@ export function DesktopCutWorkspace({
             <ChevronLeft size={14} />
           </button>
         ) : (
-          <aside className="cut-desk-inspector" aria-label="Color Scopes and Inspector">
-            {/* Top: Live Multi-Scope Switcher */}
-            <div className="cut-desk-scopes-box">
-              <div className="cut-desk-scopes-head">
-                <span className="cut-desk-section-title">Video Scopes</span>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                  <div className="cut-desk-scope-pills" role="group" aria-label="Scope Mode">
-                    {(
-                      [
-                        ['parade', 'Parade'],
-                        ['waveform', 'Waveform'],
-                        ['vectorscope', 'Vector'],
-                        ['all', 'All'],
-                      ] as const
-                    ).map(([id, label]) => (
-                      <button
-                        key={id}
-                        id={`cut-desk-scope-${id}`}
-                        type="button"
-                        className={`cut-desk-scope-pill ${scopeView === id ? 'active' : ''}`}
-                        onClick={() => setScopeView(id)}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                  <button
-                    id="cut-desk-collapse-right"
-                    type="button"
-                    className="cut-desk-mini-btn"
-                    title="Collapse Inspector"
-                    aria-label="Collapse Right Inspector"
-                    onClick={() => setRightCollapsed(true)}
-                  >
-                    <ChevronRight size={12} />
-                  </button>
-                </div>
+          <>
+            {/* Right Panel Resize Handle */}
+            <div
+              className="cut-desk-v-splitter"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize right inspector"
+              onPointerDown={startRightPanelResize}
+            />
+            <aside
+              className="cut-desk-inspector r21-inspector"
+              data-testid="resolve-right-inspector"
+              style={{ width: rightPanelWidth, minWidth: rightPanelWidth, maxWidth: rightPanelWidth }}
+              aria-label="Inspector"
+            >
+              {/* Top Utility Header Strip: Quick Export | Mixer | Metadata | Inspector */}
+              <div className="r21-insp-util-bar" data-testid="inspector-utility-bar">
+                <button
+                  type="button"
+                  className={`r21-insp-util-btn ${rightUtilityTab === 'quick-export' ? 'active' : ''}`}
+                  data-testid="insp-util-export"
+                  onClick={() => {
+                    setRightUtilityTab('quick-export');
+                    setInspectorTab('export');
+                  }}
+                >
+                  <Upload size={11} />
+                  <span>Quick Export</span>
+                </button>
+                <button
+                  type="button"
+                  className={`r21-insp-util-btn ${mixerVisible ? 'active' : ''}`}
+                  data-testid="insp-util-mixer"
+                  aria-pressed={mixerVisible}
+                  onClick={() => setMixerVisible((v) => !v)}
+                >
+                  <Sliders size={11} />
+                  <span>Mixer</span>
+                </button>
+                <button
+                  type="button"
+                  className={`r21-insp-util-btn ${rightUtilityTab === 'metadata' ? 'active' : ''}`}
+                  data-testid="insp-util-metadata"
+                  onClick={() => {
+                    setRightUtilityTab('metadata');
+                    setInspectorTab('file');
+                  }}
+                >
+                  <FileText size={11} />
+                  <span>Metadata</span>
+                </button>
+                <button
+                  type="button"
+                  className={`r21-insp-util-btn ${rightUtilityTab === 'inspector' ? 'active' : ''}`}
+                  data-testid="insp-util-inspector"
+                  onClick={() => {
+                    setRightUtilityTab('inspector');
+                    if (inspectorTab === 'export') setInspectorTab(selectedAudio ? 'audio' : 'video');
+                  }}
+                >
+                  <SlidersHorizontal size={11} />
+                  <span>Inspector</span>
+                </button>
               </div>
 
-              {scopeView === 'all' ? (
-                <div className="cut-desk-scopes-grid all">
-                  <div className="cut-desk-scope-canvas-wrap">
-                    <canvas
-                      ref={paradeCanvasRef}
-                      width={120}
-                      height={92}
-                      className="cut-desk-scope-canvas"
-                    />
-                    <span className="cut-desk-scope-tag">RGB</span>
-                  </div>
-                  <div className="cut-desk-scope-canvas-wrap">
-                    <canvas
-                      ref={waveformCanvasRef}
-                      width={120}
-                      height={92}
-                      className="cut-desk-scope-canvas"
-                    />
-                    <span className="cut-desk-scope-tag">LUMA</span>
-                  </div>
-                  <div className="cut-desk-scope-canvas-wrap">
-                    <canvas
-                      ref={vectorCanvasRef}
-                      width={120}
-                      height={92}
-                      className="cut-desk-scope-canvas"
-                    />
-                    <span className="cut-desk-scope-tag">VEC</span>
-                  </div>
-                </div>
-              ) : (
-                <div className="cut-desk-scopes-grid single">
-                  <div className="cut-desk-scope-canvas-wrap">
-                    <canvas
-                      ref={singleScopeCanvasRef}
-                      width={284}
-                      height={92}
-                      className="cut-desk-scope-canvas"
-                    />
-                  </div>
-                </div>
-              )}
+              {/* Selected Clip Title Header */}
+              {(() => {
+                const clipHeaderName = selectedTitleClip
+                  ? `Title - ${selectedTitleClip.text.split('\n')[0].slice(0, 26)}`
+                  : selectedAudio
+                    ? selectedAudio.clip.name
+                    : gradingTargetV1
+                      ? gradingTargetV1.name
+                      : 'No Clip Selected';
+                const isAudioOnly = Boolean(selectedAudio && !selectedTitleClip);
+                const isTitleSel = Boolean(selectedTitleClip);
+                const hasVideo = Boolean(gradingTargetV1 && !isAudioOnly);
 
-            </div>
+                const primaryTabs: Array<{
+                  id: DesktopInspectorTab;
+                  label: string;
+                  icon: typeof Film;
+                  disabled: boolean;
+                }> = [
+                  { id: 'video', label: 'Video', icon: Film, disabled: isAudioOnly },
+                  { id: 'audio', label: 'Audio', icon: Music, disabled: isTitleSel },
+                  { id: 'effects', label: 'Effects', icon: Sparkles, disabled: false },
+                  { id: 'transition', label: 'Transition', icon: Wand2, disabled: isAudioOnly },
+                  { id: 'image', label: 'Image', icon: ImageIcon, disabled: !hasVideo },
+                  { id: 'file', label: 'File', icon: FileText, disabled: false },
+                ];
 
-            {/* 5 Inspector Tabs */}
-            <div className="cut-desk-insp-tabs" role="tablist" aria-label="Inspector Tabs">
-              {(
-                [
-                  ['video', 'VIDEO'],
-                  ['color', 'COLOR'],
-                  ['audio', 'AUDIO'],
-                  ['masks', 'MASKS'],
-                  ['export', 'EXPORT'],
-                ] as const
-              ).map(([id, label]) => (
-                <button
-                  key={id}
-                  id={`cut-desk-insp-tab-${id}`}
-                  data-testid={`inspector-tab-${id}`}
-                  type="button"
-                  role="tab"
-                  aria-selected={inspectorTab === id}
-                  className={`cut-desk-insp-tab ${inspectorTab === id ? 'active' : ''}`}
-                  onClick={() => setInspectorTab(id)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+                const isTabActive = (id: DesktopInspectorTab) =>
+                  inspectorTab === id ||
+                  (id === 'image' && (inspectorTab === 'color' || inspectorTab === 'masks'));
 
-            {/* Tab Body */}
-            <div className="cut-desk-insp-scroll">
-              {/* TAB 1: VIDEO (Transform, Composite, Speed / Retime for Selected Clip) */}
-              {inspectorTab === 'video' && (() => {
+                return (
+                  <>
+                    <div className="r21-insp-clip-bar" data-testid="inspector-clip-header">
+                      <span className="r21-insp-clip-title" title={clipHeaderName}>
+                        {clipHeaderName}
+                      </span>
+                      <button
+                        id="cut-desk-collapse-right"
+                        type="button"
+                        className="cut-desk-tl-mini-icon-btn"
+                        title="Collapse Inspector"
+                        aria-label="Collapse Right Inspector"
+                        onClick={() => setRightCollapsed(true)}
+                      >
+                        <ChevronRight size={12} />
+                      </button>
+                    </div>
+
+                    {/* Primary Horizontal Icon Tab Bar with Red Active Underline */}
+                    <div
+                      className="r21-insp-primary-tabs"
+                      role="tablist"
+                      aria-label="Inspector Tabs"
+                      data-testid="inspector-primary-tabs"
+                    >
+                      {primaryTabs.map(({ id, label, icon: Icon, disabled }) => {
+                        const active = isTabActive(id);
+                        return (
+                          <button
+                            key={id}
+                            id={`cut-desk-insp-tab-${id}`}
+                            data-testid={`inspector-tab-${id}`}
+                            type="button"
+                            role="tab"
+                            disabled={disabled}
+                            aria-selected={active}
+                            className={`r21-insp-primary-tab ${active ? 'active' : ''}`}
+                            onClick={() => {
+                              setRightUtilityTab('inspector');
+                              setInspectorTab(id);
+                            }}
+                          >
+                            <Icon size={13} />
+                            <span>{label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </>
+                );
+              })()}
+
+              {/* Tab Body (overflow-x: hidden, overflow-y: auto) */}
+              <div className="cut-desk-insp-scroll r21-insp-scroll">
+                {/* Video Scopes shown when in Image / Color tab */}
+                {(inspectorTab === 'image' || inspectorTab === 'color') && (
+                  <div className="cut-desk-scopes-box" style={{ marginBottom: 6 }}>
+                    <div className="cut-desk-scopes-head">
+                      <span className="cut-desk-section-title">Video Scopes</span>
+                      <div className="cut-desk-scope-pills" role="group" aria-label="Scope Mode">
+                        {(
+                          [
+                            ['parade', 'Parade'],
+                            ['waveform', 'Wave'],
+                            ['vectorscope', 'Vec'],
+                            ['all', 'All'],
+                          ] as const
+                        ).map(([id, label]) => (
+                          <button
+                            key={id}
+                            id={`cut-desk-scope-${id}`}
+                            type="button"
+                            className={`cut-desk-scope-pill ${scopeView === id ? 'active' : ''}`}
+                            onClick={() => setScopeView(id)}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    {scopeView === 'all' ? (
+                      <div className="cut-desk-scopes-grid all">
+                        <div className="cut-desk-scope-canvas-wrap">
+                          <canvas ref={paradeCanvasRef} width={96} height={76} className="cut-desk-scope-canvas" />
+                          <span className="cut-desk-scope-tag">RGB</span>
+                        </div>
+                        <div className="cut-desk-scope-canvas-wrap">
+                          <canvas ref={waveformCanvasRef} width={96} height={76} className="cut-desk-scope-canvas" />
+                          <span className="cut-desk-scope-tag">LUMA</span>
+                        </div>
+                        <div className="cut-desk-scope-canvas-wrap">
+                          <canvas ref={vectorCanvasRef} width={96} height={76} className="cut-desk-scope-canvas" />
+                          <span className="cut-desk-scope-tag">VEC</span>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="cut-desk-scopes-grid single">
+                        <div className="cut-desk-scope-canvas-wrap">
+                          <canvas ref={singleScopeCanvasRef} width={260} height={80} className="cut-desk-scope-canvas" />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* TAB 1: VIDEO (Title Inspector if a Title clip is selected, else Video Transform/Composite/Speed) */}
+                {inspectorTab === 'video' && selectedTitleClip && onPatchT1 && (
+                  <ResolveTitleInspector
+                    clip={selectedTitleClip}
+                    onPatchT1={onPatchT1}
+                    onRecordHistory={onRecordHistory}
+                  />
+                )}
+                {inspectorTab === 'video' && !selectedTitleClip && (() => {
                 const target = gradingTargetV1;
                 const tr: ClipTransform = target?.transform ?? DEFAULT_TRANSFORM;
                 const activeCurve: SpeedRampPresetId = target?.speedRampPreset ?? 'constant';
@@ -3404,8 +3400,179 @@ export function DesktopCutWorkspace({
                 );
               })()}
 
-              {/* TAB 2: COLOR (Primary Wheels, Balance, Tonal Range & FX — LUTs live exclusively in Left LUT Tab) */}
-              {inspectorTab === 'color' && (
+              {/* TAB: EFFECTS (Applied Video & Audio FX Stack + Quick Creative FX) */}
+              {inspectorTab === 'effects' && (
+                <div className="cut-desk-card" data-testid="inspector-tab-body-effects">
+                  <div className="cut-desk-card-head">
+                    <span className="cut-desk-card-title">
+                      <Sparkles size={12} /> Clip Effects
+                    </span>
+                    <button
+                      type="button"
+                      className="cut-desk-mini-btn"
+                      onClick={() => {
+                        setLeftCollapsed(false);
+                        setLeftTab('effect');
+                      }}
+                    >
+                      Open Library
+                    </button>
+                  </div>
+                  {(gradingTargetV1?.effects?.length ?? 0) > 0 ? (
+                    <div className="cut-desk-applied-fx-stack" data-testid="inspector-applied-video-fx">
+                      <div className="cut-desk-sub-label">
+                        Applied Clip FX ({gradingTargetV1!.effects!.length})
+                      </div>
+                      {gradingTargetV1!.effects!.map((fx) => {
+                        const meta = RESOLVE_EFFECT_CATALOG.find((m) => m.id === fx.id);
+                        return (
+                          <div key={fx.id} className="cut-desk-applied-fx-row">
+                            <div className="cut-desk-applied-fx-top">
+                              <button
+                                type="button"
+                                className={`cut-desk-switch ${fx.enabled ? 'on' : ''}`}
+                                aria-label={`Toggle ${meta?.label ?? fx.id}`}
+                                onClick={() => {
+                                  const nextFx = (gradingTargetV1!.effects ?? []).map((item) =>
+                                    item.id === fx.id ? { ...item, enabled: !item.enabled } : item,
+                                  );
+                                  onPatchV1(gradingTargetV1!.id, { effects: nextFx }, true);
+                                }}
+                              />
+                              <span className="cut-desk-applied-fx-name">
+                                {meta?.label ?? fx.id}
+                              </span>
+                              <span className="cut-desk-mono cut-desk-applied-fx-val">
+                                {fx.intensity}%
+                              </span>
+                              <button
+                                type="button"
+                                className="cut-desk-tl-mini-icon-btn"
+                                title={`Remove ${meta?.label ?? fx.id}`}
+                                onClick={() => {
+                                  const nextFx = (gradingTargetV1!.effects ?? []).filter(
+                                    (item) => item.id !== fx.id,
+                                  );
+                                  onPatchV1(gradingTargetV1!.id, { effects: nextFx }, true);
+                                }}
+                              >
+                                <X size={10} />
+                              </button>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={100}
+                              step={1}
+                              value={fx.intensity}
+                              className="cut-desk-range"
+                              onPointerDown={() => onRecordHistory?.()}
+                              onChange={(e) => {
+                                const intensity = Number(e.target.value);
+                                const nextFx = (gradingTargetV1!.effects ?? []).map((item) =>
+                                  item.id === fx.id ? { ...item, intensity } : item,
+                                );
+                                onPatchV1(gradingTargetV1!.id, { effects: nextFx }, false);
+                              }}
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: 11, color: 'var(--desk-text-3)', padding: '6px 0' }}>
+                      Drag any Video FX or Audio FX from the Effects panel onto a timeline clip.
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* TAB: TRANSITION */}
+              {inspectorTab === 'transition' && (
+                <div className="cut-desk-card" data-testid="inspector-tab-body-transition">
+                  <div className="cut-desk-card-head">
+                    <span className="cut-desk-card-title">
+                      <Wand2 size={12} /> Clip Transition
+                    </span>
+                  </div>
+                  <div className="cut-desk-field-row">
+                    <span className="cut-desk-field-label">Transition In</span>
+                    <select
+                      className="cut-desk-field-select"
+                      disabled={!gradingTargetV1}
+                      value={gradingTargetV1?.transitionIn ?? 'none'}
+                      onChange={(e) => {
+                        if (!gradingTargetV1) return;
+                        const kind = e.target.value as TransitionKind;
+                        onPatchV1(
+                          gradingTargetV1.id,
+                          { transitionIn: kind, transitionDuration: kind === 'none' ? 0 : 0.6 },
+                          true,
+                        );
+                      }}
+                    >
+                      <option value="none">None</option>
+                      {RESOLVE_TRANSITION_CATALOG.map((tr) => (
+                        <option key={tr.kind} value={tr.kind}>
+                          {tr.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="cut-desk-slider-row">
+                    <div className="cut-desk-slider-top">
+                      <span>Duration</span>
+                      <span className="cut-desk-mono">
+                        {(gradingTargetV1?.transitionDuration ?? 0).toFixed(2)}s
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.1}
+                      max={3}
+                      step={0.1}
+                      disabled={!gradingTargetV1 || gradingTargetV1.transitionIn === 'none'}
+                      value={gradingTargetV1?.transitionDuration ?? 0.5}
+                      className="cut-desk-range"
+                      onPointerDown={() => onRecordHistory?.()}
+                      onChange={(e) => {
+                        if (!gradingTargetV1) return;
+                        onPatchV1(
+                          gradingTargetV1.id,
+                          { transitionDuration: Number(e.target.value) },
+                          false,
+                        );
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* TAB: FILE / METADATA */}
+              {inspectorTab === 'file' && (() => {
+                const clip = selectedAudio?.clip ?? gradingTargetV1;
+                const asset = clip ? mediaBinById.get(clip.mediaId) : null;
+                return (
+                  <div className="cut-desk-card" data-testid="inspector-tab-body-file">
+                    <div className="cut-desk-card-head">
+                      <span className="cut-desk-card-title">
+                        <FileText size={12} /> File &amp; Metadata
+                      </span>
+                    </div>
+                    <div className="cut-desk-attr-table">
+                      <div><span>Clip Name</span><span className="cut-desk-mono">{clip?.name ?? '—'}</span></div>
+                      <div><span>Start TC</span><span className="cut-desk-mono">{clip ? fmtResolveTimecode(clip.start) : '—'}</span></div>
+                      <div><span>Duration</span><span className="cut-desk-mono">{clip ? fmtClipDurationTc(clip.duration) : '—'}</span></div>
+                      <div><span>Resolution</span><span className="cut-desk-mono">{asset ? `${asset.width}×${asset.height}` : '1920×1080'}</span></div>
+                      <div><span>Frame Rate</span><span className="cut-desk-mono">{asset?.fps ?? 30} fps</span></div>
+                      <div><span>Codec</span><span className="cut-desk-mono">{asset?.codec ?? 'H.264 / PCM'}</span></div>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* TAB 2: COLOR / IMAGE (Primary Wheels, Balance, Tonal Range & FX) */}
+              {(inspectorTab === 'color' || inspectorTab === 'image') && (
                 <>
                   {/* 3-Way Color Wheels (Lift / Gamma / Gain) */}
                   <div className="cut-desk-card" data-testid="inspector-card-color-wheels">
@@ -3958,7 +4125,7 @@ export function DesktopCutWorkspace({
                 </>
               )}
 
-              {/* TAB 3: AUDIO (Web Audio Gain, Pan, Fades, 3-Band EQ, Compressor, Limiter, Voice Cleanup) */}
+              {/* TAB 3: AUDIO (DaVinci Resolve Studio 21 Audio Inspector) */}
               {inspectorTab === 'audio' && (() => {
                 const resolvedAudio =
                   selectedAudio ??
@@ -3968,570 +4135,17 @@ export function DesktopCutWorkspace({
                   !resolvedAudio && gradingTargetV1 && gradingTargetV1.kind === 'video'
                     ? gradingTargetV1
                     : null;
-                const trackKey: 'A1' | 'A2' | 'V1' = resolvedAudio
-                  ? resolvedAudio.track
-                  : 'V1';
-                const ch = channels[trackKey];
-                const hasTarget = Boolean(resolvedAudio || videoAudioFallback);
-                const targetName = resolvedAudio
-                  ? resolvedAudio.clip.name
-                  : videoAudioFallback
-                    ? `${videoAudioFallback.name} (Clip Audio)`
-                    : 'No audio clip selected';
-                const clipVol = resolvedAudio
-                  ? resolvedAudio.clip.volume
-                  : (videoAudioFallback?.volume ?? 1);
-                const clipFadeIn = resolvedAudio
-                  ? resolvedAudio.clip.fadeIn
-                  : (videoAudioFallback?.fadeIn ?? 0);
-                const clipFadeOut = resolvedAudio
-                  ? resolvedAudio.clip.fadeOut
-                  : (videoAudioFallback?.fadeOut ?? 0);
-                const clipPan = resolvedAudio ? (resolvedAudio.clip.pan ?? 0) : ch.pan;
-                const voiceCleanupOn = Boolean(
-                  ch.humCut || resolvedAudio?.clip.noiseReduction,
-                );
-                const compOn = Boolean(ch.compressor || resolvedAudio?.clip.compressor);
-                const compThreshold = ch.compressorThreshold ?? -24;
-                const limiterOn = Boolean(ch.limiter);
-                const voiceFx: VoiceEffectId =
-                  resolvedAudio?.clip.voiceEffect ??
-                  videoAudioFallback?.voiceEffect ??
-                  'none';
-
                 return (
-                  <>
-                    <div className="cut-desk-video-target-bar">
-                      <span className="cut-desk-video-target-name">{targetName}</span>
-                      {hasTarget && (
-                        <span className="cut-desk-preset-tag">{trackKey}</span>
-                      )}
-                    </div>
-
-                    {/* Gain, Pan & Fades */}
-                    <div className="cut-desk-card" data-testid="inspector-card-audio-levels">
-                      <div className="cut-desk-card-head">
-                        <span className="cut-desk-card-title">
-                          <Volume2 size={12} /> Level, Pan &amp; Fades
-                        </span>
-                        <button
-                          id="cut-desk-reset-audio-levels"
-                          type="button"
-                          className="cut-desk-mini-btn"
-                          disabled={!hasTarget}
-                          onClick={() => {
-                            onRecordHistory?.();
-                            if (resolvedAudio && onPatchAudio) {
-                              onPatchAudio(
-                                resolvedAudio.track,
-                                resolvedAudio.clip.id,
-                                { volume: 1, pan: 0, fadeIn: 0, fadeOut: 0 },
-                                false,
-                              );
-                            } else if (videoAudioFallback) {
-                              onPatchV1(
-                                videoAudioFallback.id,
-                                { volume: 1, fadeIn: 0, fadeOut: 0 },
-                                false,
-                              );
-                            }
-                            onUpdateChannel(trackKey, { gainDb: 0, pan: 0 });
-                          }}
-                        >
-                          <RotateCcw size={10} /> Reset
-                        </button>
-                      </div>
-
-                      <div className="cut-desk-slider-row">
-                        <div className="cut-desk-slider-top">
-                          <span>Clip Volume</span>
-                          <span className="cut-desk-mono">{Math.round(clipVol * 100)}%</span>
-                        </div>
-                        <input
-                          id="cut-desk-audio-clip-vol"
-                          type="range"
-                          min={0}
-                          max={200}
-                          step={1}
-                          disabled={!hasTarget}
-                          value={Math.round(clipVol * 100)}
-                          className="cut-desk-range"
-                          onPointerDown={() => onRecordHistory?.()}
-                          onChange={(e) => {
-                            const nextVol = Number(e.target.value) / 100;
-                            if (resolvedAudio && onPatchAudio) {
-                              onPatchAudio(
-                                resolvedAudio.track,
-                                resolvedAudio.clip.id,
-                                { volume: nextVol },
-                                false,
-                              );
-                            } else if (videoAudioFallback) {
-                              onPatchV1(videoAudioFallback.id, { volume: nextVol }, false);
-                            }
-                          }}
-                        />
-                      </div>
-
-                      <div className="cut-desk-slider-row">
-                        <div className="cut-desk-slider-top">
-                          <span>Track Gain ({trackKey})</span>
-                          <span className="cut-desk-mono">
-                            {ch.gainDb > 0 ? `+${ch.gainDb.toFixed(1)}` : ch.gainDb.toFixed(1)} dB
-                          </span>
-                        </div>
-                        <input
-                          id="cut-desk-audio-track-gain"
-                          type="range"
-                          min={-24}
-                          max={12}
-                          step={0.5}
-                          disabled={!hasTarget}
-                          value={Math.max(-24, Math.min(12, ch.gainDb))}
-                          className="cut-desk-range"
-                          onPointerDown={() => onRecordHistory?.()}
-                          onChange={(e) =>
-                            onUpdateChannel(trackKey, { gainDb: Number(e.target.value) })
-                          }
-                        />
-                      </div>
-
-                      <div className="cut-desk-slider-row">
-                        <div className="cut-desk-slider-top">
-                          <span>Stereo Pan</span>
-                          <span className="cut-desk-mono">
-                            {Math.abs(clipPan) < 0.02
-                              ? 'Center'
-                              : clipPan < 0
-                                ? `${Math.round(Math.abs(clipPan) * 100)}% L`
-                                : `${Math.round(clipPan * 100)}% R`}
-                          </span>
-                        </div>
-                        <input
-                          id="cut-desk-audio-pan"
-                          type="range"
-                          min={-100}
-                          max={100}
-                          step={1}
-                          disabled={!hasTarget}
-                          value={Math.round(clipPan * 100)}
-                          className="cut-desk-range"
-                          onPointerDown={() => onRecordHistory?.()}
-                          onChange={(e) => {
-                            const nextPan = Number(e.target.value) / 100;
-                            if (resolvedAudio && onPatchAudio) {
-                              onPatchAudio(
-                                resolvedAudio.track,
-                                resolvedAudio.clip.id,
-                                { pan: nextPan },
-                                false,
-                              );
-                            } else {
-                              onUpdateChannel(trackKey, { pan: nextPan });
-                            }
-                          }}
-                        />
-                      </div>
-
-                      <div className="cut-desk-grid-2">
-                        <div className="cut-desk-slider-row">
-                          <div className="cut-desk-slider-top">
-                            <span>Fade In</span>
-                            <span className="cut-desk-mono">{clipFadeIn.toFixed(2)}s</span>
-                          </div>
-                          <input
-                            id="cut-desk-audio-fade-in"
-                            type="range"
-                            min={0}
-                            max={5}
-                            step={0.05}
-                            disabled={!hasTarget}
-                            value={clipFadeIn}
-                            className="cut-desk-range"
-                            onPointerDown={() => onRecordHistory?.()}
-                            onChange={(e) => {
-                              const next = Number(e.target.value);
-                              if (resolvedAudio && onPatchAudio) {
-                                onPatchAudio(
-                                  resolvedAudio.track,
-                                  resolvedAudio.clip.id,
-                                  { fadeIn: next },
-                                  false,
-                                );
-                              } else if (videoAudioFallback) {
-                                onPatchV1(videoAudioFallback.id, { fadeIn: next }, false);
-                              }
-                            }}
-                          />
-                        </div>
-
-                        <div className="cut-desk-slider-row">
-                          <div className="cut-desk-slider-top">
-                            <span>Fade Out</span>
-                            <span className="cut-desk-mono">{clipFadeOut.toFixed(2)}s</span>
-                          </div>
-                          <input
-                            id="cut-desk-audio-fade-out"
-                            type="range"
-                            min={0}
-                            max={5}
-                            step={0.05}
-                            disabled={!hasTarget}
-                            value={clipFadeOut}
-                            className="cut-desk-range"
-                            onPointerDown={() => onRecordHistory?.()}
-                            onChange={(e) => {
-                              const next = Number(e.target.value);
-                              if (resolvedAudio && onPatchAudio) {
-                                onPatchAudio(
-                                  resolvedAudio.track,
-                                  resolvedAudio.clip.id,
-                                  { fadeOut: next },
-                                  false,
-                                );
-                              } else if (videoAudioFallback) {
-                                onPatchV1(videoAudioFallback.id, { fadeOut: next }, false);
-                              }
-                            }}
-                          />
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* 3-Band EQ (Web Audio BiquadFilterNode: 120Hz / 1kHz / 8kHz) */}
-                    <div className="cut-desk-card" data-testid="inspector-card-audio-eq">
-                      <div className="cut-desk-card-head">
-                        <span className="cut-desk-card-title">
-                          <Sliders size={12} /> 3-Band EQ ({trackKey})
-                        </span>
-                        <button
-                          type="button"
-                          className="cut-desk-mini-btn"
-                          disabled={!hasTarget}
-                          onClick={() => {
-                            onRecordHistory?.();
-                            onUpdateChannel(trackKey, { eqLow: 0, eqMid: 0, eqHigh: 0 });
-                            if (resolvedAudio && onPatchAudio) {
-                              onPatchAudio(
-                                resolvedAudio.track,
-                                resolvedAudio.clip.id,
-                                { eqLow: 0, eqMid: 0, eqHigh: 0 },
-                                false,
-                              );
-                            }
-                          }}
-                        >
-                          <RotateCcw size={10} /> Reset
-                        </button>
-                      </div>
-
-                      <div className="cut-desk-slider-row">
-                        <div className="cut-desk-slider-top">
-                          <span>Low (120 Hz)</span>
-                          <span className="cut-desk-mono">
-                            {ch.eqLow > 0 ? `+${ch.eqLow}` : ch.eqLow} dB
-                          </span>
-                        </div>
-                        <input
-                          id="cut-desk-audio-eq-low"
-                          type="range"
-                          min={-12}
-                          max={12}
-                          step={1}
-                          disabled={!hasTarget}
-                          value={ch.eqLow}
-                          className="cut-desk-range"
-                          onPointerDown={() => onRecordHistory?.()}
-                          onChange={(e) =>
-                            onUpdateChannel(trackKey, { eqLow: Number(e.target.value) })
-                          }
-                        />
-                      </div>
-
-                      <div className="cut-desk-slider-row">
-                        <div className="cut-desk-slider-top">
-                          <span>Mid (1 kHz)</span>
-                          <span className="cut-desk-mono">
-                            {ch.eqMid > 0 ? `+${ch.eqMid}` : ch.eqMid} dB
-                          </span>
-                        </div>
-                        <input
-                          id="cut-desk-audio-eq-mid"
-                          type="range"
-                          min={-12}
-                          max={12}
-                          step={1}
-                          disabled={!hasTarget}
-                          value={ch.eqMid}
-                          className="cut-desk-range"
-                          onPointerDown={() => onRecordHistory?.()}
-                          onChange={(e) =>
-                            onUpdateChannel(trackKey, { eqMid: Number(e.target.value) })
-                          }
-                        />
-                      </div>
-
-                      <div className="cut-desk-slider-row">
-                        <div className="cut-desk-slider-top">
-                          <span>High (8 kHz)</span>
-                          <span className="cut-desk-mono">
-                            {ch.eqHigh > 0 ? `+${ch.eqHigh}` : ch.eqHigh} dB
-                          </span>
-                        </div>
-                        <input
-                          id="cut-desk-audio-eq-high"
-                          type="range"
-                          min={-12}
-                          max={12}
-                          step={1}
-                          disabled={!hasTarget}
-                          value={ch.eqHigh}
-                          className="cut-desk-range"
-                          onPointerDown={() => onRecordHistory?.()}
-                          onChange={(e) =>
-                            onUpdateChannel(trackKey, { eqHigh: Number(e.target.value) })
-                          }
-                        />
-                      </div>
-                    </div>
-
-                    {/* Dynamics & Voice Cleanup (Web Audio DynamicsCompressorNode + HPF/LPF) */}
-                    <div className="cut-desk-card" data-testid="inspector-card-audio-dynamics">
-                      <div className="cut-desk-card-head">
-                        <span className="cut-desk-card-title">
-                          <Gauge size={12} /> Dynamics &amp; Cleanup
-                        </span>
-                        <button
-                          type="button"
-                          className="cut-desk-mini-btn"
-                          disabled={!hasTarget}
-                          onClick={() => {
-                            onRecordHistory?.();
-                            onUpdateChannel(trackKey, {
-                              compressor: false,
-                              compressorThreshold: -24,
-                              limiter: false,
-                              humCut: false,
-                              duckingEnabled: false,
-                            });
-                            if (resolvedAudio && onPatchAudio) {
-                              onPatchAudio(
-                                resolvedAudio.track,
-                                resolvedAudio.clip.id,
-                                {
-                                  compressor: false,
-                                  noiseReduction: false,
-                                  autoDuck: false,
-                                  voiceEffect: 'none',
-                                },
-                                false,
-                              );
-                            } else if (videoAudioFallback) {
-                              onPatchV1(videoAudioFallback.id, { voiceEffect: 'none' }, false);
-                            }
-                          }}
-                        >
-                          <RotateCcw size={10} /> Reset
-                        </button>
-                      </div>
-
-                      <div className="cut-desk-field-row">
-                        <span className="cut-desk-field-label">Compressor (6:1)</span>
-                        <button
-                          id="cut-desk-audio-compressor"
-                          type="button"
-                          disabled={!hasTarget}
-                          className={`cut-desk-switch ${compOn ? 'on' : ''}`}
-                          aria-label="Toggle Compressor"
-                          onClick={() => {
-                            onRecordHistory?.();
-                            const next = !compOn;
-                            onUpdateChannel(trackKey, { compressor: next });
-                            if (resolvedAudio && onPatchAudio) {
-                              onPatchAudio(
-                                resolvedAudio.track,
-                                resolvedAudio.clip.id,
-                                { compressor: next },
-                                false,
-                              );
-                            }
-                          }}
-                        />
-                      </div>
-
-                      {compOn && (
-                        <div className="cut-desk-slider-row">
-                          <div className="cut-desk-slider-top">
-                            <span>Comp Threshold</span>
-                            <span className="cut-desk-mono">{compThreshold} dB</span>
-                          </div>
-                          <input
-                            id="cut-desk-audio-comp-thresh"
-                            type="range"
-                            min={-36}
-                            max={0}
-                            step={1}
-                            value={compThreshold}
-                            className="cut-desk-range"
-                            onPointerDown={() => onRecordHistory?.()}
-                            onChange={(e) =>
-                              onUpdateChannel(trackKey, {
-                                compressorThreshold: Number(e.target.value),
-                              })
-                            }
-                          />
-                        </div>
-                      )}
-
-                      <div className="cut-desk-field-row">
-                        <span className="cut-desk-field-label">Brickwall Limiter (-1 dB)</span>
-                        <button
-                          id="cut-desk-audio-limiter"
-                          type="button"
-                          disabled={!hasTarget}
-                          className={`cut-desk-switch ${limiterOn ? 'on' : ''}`}
-                          aria-label="Toggle Brickwall Limiter"
-                          onClick={() => {
-                            onRecordHistory?.();
-                            onUpdateChannel(trackKey, { limiter: !limiterOn });
-                          }}
-                        />
-                      </div>
-
-                      <div className="cut-desk-field-row">
-                        <span className="cut-desk-field-label">Voice Cleanup (HPF/LPF)</span>
-                        <button
-                          id="cut-desk-audio-voice-cleanup"
-                          type="button"
-                          disabled={!hasTarget}
-                          className={`cut-desk-switch ${voiceCleanupOn ? 'on' : ''}`}
-                          aria-label="Toggle Voice Cleanup"
-                          onClick={() => {
-                            onRecordHistory?.();
-                            const next = !voiceCleanupOn;
-                            onUpdateChannel(trackKey, { humCut: next });
-                            if (resolvedAudio && onPatchAudio) {
-                              onPatchAudio(
-                                resolvedAudio.track,
-                                resolvedAudio.clip.id,
-                                { noiseReduction: next },
-                                false,
-                              );
-                            }
-                          }}
-                        />
-                      </div>
-
-                      {resolvedAudio && (
-                        <div className="cut-desk-field-row">
-                          <span className="cut-desk-field-label">Auto-Duck Dialogue</span>
-                          <button
-                            id="cut-desk-audio-autoduck"
-                            type="button"
-                            className={`cut-desk-switch ${
-                              resolvedAudio.clip.autoDuck || ch.duckingEnabled ? 'on' : ''
-                            }`}
-                            aria-label="Toggle Auto-Duck under Dialogue"
-                            onClick={() => {
-                              onRecordHistory?.();
-                              const next = !(resolvedAudio.clip.autoDuck || ch.duckingEnabled);
-                              onUpdateChannel(resolvedAudio.track, { duckingEnabled: next });
-                              onPatchAudio?.(
-                                resolvedAudio.track,
-                                resolvedAudio.clip.id,
-                                { autoDuck: next },
-                                false,
-                              );
-                            }}
-                          />
-                        </div>
-                      )}
-
-                      <div className="cut-desk-field-row">
-                        <label htmlFor="cut-desk-voice-fx" className="cut-desk-field-label">
-                          Voice DSP Preset
-                        </label>
-                        <select
-                          id="cut-desk-voice-fx"
-                          className="cut-desk-field-select"
-                          disabled={!hasTarget}
-                          value={voiceFx}
-                          onChange={(e) => {
-                            const next = e.target.value as VoiceEffectId;
-                            if (resolvedAudio && onPatchAudio) {
-                              onPatchAudio(
-                                resolvedAudio.track,
-                                resolvedAudio.clip.id,
-                                { voiceEffect: next },
-                                true,
-                              );
-                            } else if (videoAudioFallback) {
-                              onPatchV1(videoAudioFallback.id, { voiceEffect: next }, true);
-                            }
-                          }}
-                        >
-                          {VOICE_EFFECT_PRESETS.map((preset) => (
-                            <option key={preset.id} value={preset.id}>
-                              {preset.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      {resolvedAudio && (resolvedAudio.clip.audioEffects?.length ?? 0) > 0 && (
-                        <div className="cut-desk-applied-fx-stack" data-testid="inspector-applied-audio-fx">
-                          <div className="cut-desk-sub-label">
-                            Applied Audio FX ({resolvedAudio.clip.audioEffects!.length})
-                          </div>
-                          {resolvedAudio.clip.audioEffects!.map((afx) => (
-                            <div key={afx.id} className="cut-desk-applied-fx-row">
-                              <div className="cut-desk-applied-fx-top">
-                                <button
-                                  type="button"
-                                  className={`cut-desk-switch ${afx.enabled ? 'on' : ''}`}
-                                  aria-label={`Toggle ${afx.label}`}
-                                  onClick={() => {
-                                    const nextFx = (resolvedAudio.clip.audioEffects ?? []).map(
-                                      (item) =>
-                                        item.id === afx.id
-                                          ? { ...item, enabled: !item.enabled }
-                                          : item,
-                                    );
-                                    onPatchAudio?.(
-                                      resolvedAudio.track,
-                                      resolvedAudio.clip.id,
-                                      { audioEffects: nextFx },
-                                      true,
-                                    );
-                                  }}
-                                />
-                                <span className="cut-desk-applied-fx-name">{afx.label}</span>
-                                <button
-                                  type="button"
-                                  className="cut-desk-tl-mini-icon-btn"
-                                  title={`Remove ${afx.label}`}
-                                  aria-label={`Remove ${afx.label}`}
-                                  onClick={() => {
-                                    const nextFx = (resolvedAudio.clip.audioEffects ?? []).filter(
-                                      (item) => item.id !== afx.id,
-                                    );
-                                    onPatchAudio?.(
-                                      resolvedAudio.track,
-                                      resolvedAudio.clip.id,
-                                      { audioEffects: nextFx },
-                                      true,
-                                    );
-                                  }}
-                                >
-                                  <X size={10} />
-                                </button>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </>
+                  <ResolveAudioInspector
+                    resolvedAudio={resolvedAudio}
+                    videoAudioFallback={videoAudioFallback}
+                    channels={channels}
+                    onUpdateChannel={onUpdateChannel}
+                    onPatchAudio={onPatchAudio}
+                    onPatchV1={onPatchV1}
+                    onRecordHistory={onRecordHistory}
+                    fmtTimecode={fmtResolveTimecode}
+                  />
                 );
               })()}
 
@@ -4739,6 +4353,7 @@ export function DesktopCutWorkspace({
               )}
             </div>
           </aside>
+          </>
         )}
         </div>
 
@@ -5341,8 +4956,7 @@ export function DesktopCutWorkspace({
                                   aria-label="Add subtitle on SUB1"
                                   onClick={() => {
                                     setLeftCollapsed(false);
-                                    setLeftTab('text');
-                                    setTextSubTab('subtitles');
+                                    setLeftTab('index');
                                     onAddCaptionCue?.();
                                   }}
                                 >
@@ -5566,8 +5180,7 @@ export function DesktopCutWorkspace({
                                   e.stopPropagation();
                                   setSelectedCueId(cue.id);
                                   setLeftCollapsed(false);
-                                  setLeftTab('text');
-                                  setTextSubTab('subtitles');
+                                  setLeftTab('index');
                                 }}
                               >
                                 <div
@@ -5591,7 +5204,7 @@ export function DesktopCutWorkspace({
                       );
                     }
 
-                    // 2. VIDEO TRACKS (V3 -> V2 -> V1) — Smooth 2D Dragging + Unified FX Drop
+                    // 2. VIDEO TRACKS (V3 -> V2 -> V1) — Smooth 2D Dragging + Unified FX & Title Drop
                     if (trackId.startsWith('V')) {
                       const storageTrack: 'V1' | 'V2' = trackId === 'V1' ? 'V1' : 'V2';
                       const laneVideoClips = getVideoClipsForTrack(trackId);
@@ -5607,7 +5220,14 @@ export function DesktopCutWorkspace({
                           className={`cut-desk-tl-lane ${laneCls} ${isDropTarget ? 'drop-target' : ''}`}
                           style={{ height: rowH, opacity: laneHidden ? 0.35 : 1 }}
                           onDragOver={(e) => {
-                            if (e.dataTransfer.types.includes('application/x-gleedwave-media')) {
+                            const activeFx = getActiveCutDragPayload();
+                            const isTitleDrag =
+                              activeFx?.kind === 'title' ||
+                              (e.dataTransfer.types.includes(GLEEDWAVE_FX_MIME) && !activeFx);
+                            if (
+                              e.dataTransfer.types.includes('application/x-gleedwave-media') ||
+                              isTitleDrag
+                            ) {
                               e.preventDefault();
                               e.dataTransfer.dropEffect = 'copy';
                               if (dragDropHint !== trackId) setDragDropHint(trackId);
@@ -5617,18 +5237,31 @@ export function DesktopCutWorkspace({
                             if (dragDropHint === trackId) setDragDropHint(null);
                           }}
                           onDrop={(e) => {
-                            const assetId = e.dataTransfer.getData('application/x-gleedwave-media');
                             setDragDropHint(null);
-                            if (!assetId) return;
-                            e.preventDefault();
-                            const asset = mediaBinById.get(assetId);
-                            if (!asset || asset.kind === 'audio') return;
                             const scroller = timelineScrollRef.current;
                             const rect = scroller?.getBoundingClientRect();
                             const dropTime =
                               rect && scroller
                                 ? Math.max(0, (e.clientX - rect.left + scroller.scrollLeft) / pxPerSec)
                                 : playhead;
+
+                            // Handle Title card drop onto Video track
+                            const fxPayload = readCutDragPayload(e.dataTransfer);
+                            if (fxPayload && fxPayload.kind === 'title') {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setActiveCutDragPayload(null);
+                              onAddTitlePreset?.(fxPayload.clip, fxPayload.label, dropTime);
+                              setRightCollapsed(false);
+                              setInspectorTab('video');
+                              return;
+                            }
+
+                            const assetId = e.dataTransfer.getData('application/x-gleedwave-media');
+                            if (!assetId) return;
+                            e.preventDefault();
+                            const asset = mediaBinById.get(assetId);
+                            if (!asset || asset.kind === 'audio') return;
                             if (onDropMediaToTrack) {
                               onDropMediaToTrack(asset, trackId, dropTime);
                             } else {
@@ -5890,12 +5523,18 @@ export function DesktopCutWorkspace({
                             v2NonVideoItems.map((item) => (
                               <div
                                 key={item.id}
+                                data-testid={`timeline-title-clip-${item.id}`}
                                 className={`cut-desk-tl-clip v2 ${selectedKeys.includes(item.key) ? 'selected' : ''}`}
                                 style={{
                                   left: item.start * pxPerSec,
                                   width: Math.max(36, item.duration * pxPerSec),
                                 }}
-                                onClick={() => onSelectKeys([item.key])}
+                                onClick={() => {
+                                  onSelectKeys([item.key]);
+                                  setRightCollapsed(false);
+                                  setRightUtilityTab('inspector');
+                                  setInspectorTab('video');
+                                }}
                               >
                                 <div className="cut-desk-tl-clip-footer video">
                                   <span className="cut-desk-tl-clip-name">{item.label}</span>
@@ -5996,15 +5635,18 @@ export function DesktopCutWorkspace({
                                 }
                                 startClip2DDrag(e, 'audio', trackId, audioStorage, clip);
                               }}
-                              onClick={(e) => {
-                                if (timelineTool === 'blade') {
-                                  const rect = e.currentTarget.getBoundingClientRect();
-                                  const rel = (e.clientX - rect.left) / pxPerSec;
-                                  onSplitAtTime(Number((clip.start + rel).toFixed(2)));
-                                } else {
-                                  onSelectKeys([key]);
-                                }
-                              }}
+                                onClick={(e) => {
+                                  if (timelineTool === 'blade') {
+                                    const rect = e.currentTarget.getBoundingClientRect();
+                                    const rel = (e.clientX - rect.left) / pxPerSec;
+                                    onSplitAtTime(Number((clip.start + rel).toFixed(2)));
+                                  } else {
+                                    onSelectKeys([key]);
+                                    setRightCollapsed(false);
+                                    setRightUtilityTab('inspector');
+                                    setInspectorTab('audio');
+                                  }
+                                }}
                               onContextMenu={(e) => {
                                 e.preventDefault();
                                 e.stopPropagation();
@@ -6263,18 +5905,20 @@ export function DesktopCutWorkspace({
                 </div>
               </div>
 
-              {/* Right Edge: Compact 48kHz Vertical Audio Mixer */}
-              <CutMixerPanel
-                channels={channels}
-                meterLevels={meterLevels}
-                masterGainDb={effectiveMasterGainDb}
-                masterMuted={effectiveMasterMuted}
-                isPlaying={shuttleRate !== 0}
-                hasAudio={hasAnyAudio}
-                onUpdateChannel={onUpdateChannel}
-                onChangeMasterGain={handleMasterGainChange}
-                onToggleMasterMute={handleMasterMuteToggle}
-              />
+              {/* Right Edge: Dockable Resolve 21 Compact Audio Mixer */}
+              {mixerVisible && (
+                <CutMixerPanel
+                  channels={channels}
+                  meterLevels={meterLevels}
+                  masterGainDb={effectiveMasterGainDb}
+                  masterMuted={effectiveMasterMuted}
+                  isPlaying={shuttleRate !== 0}
+                  hasAudio={hasAnyAudio}
+                  onUpdateChannel={onUpdateChannel}
+                  onChangeMasterGain={handleMasterGainChange}
+                  onToggleMasterMute={handleMasterMuteToggle}
+                />
+              )}
             </div>
           )}
         </section>
