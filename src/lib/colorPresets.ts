@@ -23,7 +23,18 @@ export interface CubeLutData {
 export interface SharedColorPreset {
   id: string;
   name: string;
-  category: 'cinematic' | 'editorial' | 'film' | 'bw' | 'custom' | 'lut';
+  category:
+    | 'portrait'
+    | 'landscape'
+    | 'cinematic'
+    | 'editorial'
+    | 'film'
+    | 'street'
+    | 'bw'
+    | 'custom'
+    | 'lut';
+  /** Optional custom group/folder name for user-saved presets (defaults to "My Presets") */
+  group?: string;
   description: string;
   swatch: [string, string, string];
   isBuiltIn?: boolean;
@@ -372,6 +383,709 @@ export const BUILTIN_COLOR_PRESETS: SharedColorPreset[] = [
       vignette: 20,
     },
   },
+  // ── Portrait ────────────────────────────────────────────────────────────────
+  {
+    id: 'portrait-clean-skin',
+    name: 'Clean Skin',
+    category: 'portrait',
+    description: 'Soft skin-friendly contrast with gentle highlight roll-off',
+    swatch: ['#fef2f2', '#fca5a5', '#7c2d12'],
+    isBuiltIn: true,
+    photoAdjustments: {
+      exposure: 8,
+      contrast: -4,
+      highlights: -14,
+      shadows: 18,
+      whites: 6,
+      blacks: -2,
+      temperature: 6,
+      tint: 4,
+      vibrance: 10,
+      saturation: -6,
+      texture: -10,
+      clarity: -6,
+      vignette: 8,
+    },
+    cutGrade: {
+      exposure: 0.1,
+      contrast: 98,
+      saturation: 96,
+      highlights: -12,
+      shadows: 16,
+      temperature: 6,
+      tint: 4,
+      vignette: 8,
+    },
+  },
+  {
+    id: 'portrait-soft-glow',
+    name: 'Soft Glow',
+    category: 'portrait',
+    description: 'Luminous dreamy bloom with airy shadows and warm midtones',
+    swatch: ['#fffbeb', '#fde68a', '#92400e'],
+    isBuiltIn: true,
+    photoAdjustments: {
+      exposure: 14,
+      contrast: -10,
+      highlights: -8,
+      shadows: 24,
+      whites: 10,
+      temperature: 12,
+      tint: 8,
+      vibrance: 12,
+      saturation: -4,
+      clarity: -16,
+      glow: 22,
+      fade: 10,
+    },
+    cutGrade: {
+      exposure: 0.18,
+      contrast: 92,
+      saturation: 98,
+      highlights: -8,
+      shadows: 22,
+      temperature: 12,
+      tint: 8,
+      vignette: 6,
+    },
+  },
+  {
+    id: 'portrait-golden-portrait',
+    name: 'Golden Portrait',
+    category: 'portrait',
+    description: 'Warm sunlit honey tones with rich skin vibrancy',
+    swatch: ['#fef3c7', '#f59e0b', '#78350f'],
+    isBuiltIn: true,
+    photoAdjustments: {
+      exposure: 8,
+      contrast: 10,
+      highlights: -12,
+      shadows: 16,
+      whites: 8,
+      blacks: -6,
+      temperature: 28,
+      tint: 8,
+      vibrance: 18,
+      saturation: 4,
+      clarity: 4,
+      vignette: 16,
+    },
+    cutGrade: {
+      exposure: 0.1,
+      contrast: 106,
+      saturation: 108,
+      highlights: -10,
+      shadows: 14,
+      temperature: 28,
+      tint: 8,
+      vignette: 16,
+    },
+  },
+  {
+    id: 'portrait-moody-editorial',
+    name: 'Moody Editorial',
+    category: 'portrait',
+    description: 'Deep sculpted shadows and muted studio saturation',
+    swatch: ['#cbd5e1', '#475569', '#0f172a'],
+    isBuiltIn: true,
+    photoAdjustments: {
+      exposure: -10,
+      contrast: 22,
+      highlights: -20,
+      shadows: -12,
+      whites: 4,
+      blacks: -18,
+      temperature: -6,
+      tint: 2,
+      vibrance: -10,
+      saturation: -18,
+      clarity: 14,
+      vignette: 32,
+      fade: 12,
+    },
+    cutGrade: {
+      exposure: -0.16,
+      contrast: 116,
+      saturation: 82,
+      highlights: -18,
+      shadows: -12,
+      temperature: -6,
+      vignette: 30,
+    },
+  },
+  {
+    id: 'portrait-studio-crisp',
+    name: 'Studio Crisp',
+    category: 'portrait',
+    description: 'Clean commercial lighting with sharp micro-detail',
+    swatch: ['#f8fafc', '#94a3b8', '#1e293b'],
+    isBuiltIn: true,
+    photoAdjustments: {
+      exposure: 6,
+      contrast: 18,
+      highlights: -6,
+      shadows: 10,
+      whites: 14,
+      blacks: -12,
+      temperature: 2,
+      tint: 0,
+      vibrance: 14,
+      saturation: 2,
+      texture: 12,
+      clarity: 16,
+      sharpen: 18,
+    },
+    cutGrade: {
+      exposure: 0.08,
+      contrast: 114,
+      saturation: 104,
+      highlights: -6,
+      shadows: 10,
+      temperature: 2,
+      vignette: 6,
+    },
+  },
+  // ── Landscape & Travel ──────────────────────────────────────────────────────
+  {
+    id: 'landscape-crisp-alpine',
+    name: 'Crisp Alpine',
+    category: 'landscape',
+    description: 'Clear mountain air with cool highlights and deep sky contrast',
+    swatch: ['#e0f2fe', '#38bdf8', '#0c4a6e'],
+    isBuiltIn: true,
+    photoAdjustments: {
+      exposure: 4,
+      contrast: 18,
+      highlights: -16,
+      shadows: 14,
+      whites: 14,
+      blacks: -12,
+      temperature: -12,
+      tint: 2,
+      vibrance: 24,
+      saturation: 8,
+      clarity: 20,
+      dehaze: 18,
+    },
+    cutGrade: {
+      exposure: 0.06,
+      contrast: 114,
+      saturation: 112,
+      highlights: -14,
+      shadows: 14,
+      temperature: -12,
+      vignette: 8,
+    },
+  },
+  {
+    id: 'landscape-coastal-blue',
+    name: 'Coastal Blue',
+    category: 'landscape',
+    description: 'Breezy ocean aquas with bright sunlit whites',
+    swatch: ['#ecfeff', '#06b6d4', '#164e63'],
+    isBuiltIn: true,
+    photoAdjustments: {
+      exposure: 10,
+      contrast: 12,
+      highlights: -10,
+      shadows: 18,
+      whites: 12,
+      blacks: -6,
+      temperature: -16,
+      tint: -6,
+      vibrance: 28,
+      saturation: 10,
+      clarity: 10,
+      dehaze: 12,
+    },
+    cutGrade: {
+      exposure: 0.14,
+      contrast: 108,
+      saturation: 114,
+      highlights: -10,
+      shadows: 16,
+      temperature: -16,
+      tint: -6,
+      vignette: 6,
+    },
+  },
+  {
+    id: 'landscape-desert-warm',
+    name: 'Desert Warm',
+    category: 'landscape',
+    description: 'Terracotta warmth and golden canyon highlights',
+    swatch: ['#ffedd5', '#ea580c', '#7c2d12'],
+    isBuiltIn: true,
+    photoAdjustments: {
+      exposure: 6,
+      contrast: 16,
+      highlights: -14,
+      shadows: 12,
+      whites: 8,
+      blacks: -10,
+      temperature: 34,
+      tint: 8,
+      vibrance: 22,
+      saturation: 10,
+      clarity: 16,
+      dehaze: 10,
+      vignette: 14,
+    },
+    cutGrade: {
+      exposure: 0.08,
+      contrast: 112,
+      saturation: 114,
+      highlights: -14,
+      shadows: 12,
+      temperature: 34,
+      tint: 8,
+      vignette: 14,
+    },
+  },
+  {
+    id: 'landscape-lush-greens',
+    name: 'Lush Greens',
+    category: 'landscape',
+    description: 'Rich emerald foliage and natural woodland depth',
+    swatch: ['#dcfce7', '#16a34a', '#14532d'],
+    isBuiltIn: true,
+    photoAdjustments: {
+      exposure: 2,
+      contrast: 14,
+      highlights: -14,
+      shadows: 16,
+      whites: 6,
+      blacks: -10,
+      temperature: 4,
+      tint: -12,
+      vibrance: 28,
+      saturation: 12,
+      clarity: 14,
+      dehaze: 10,
+      vignette: 12,
+    },
+    cutGrade: {
+      exposure: 0.04,
+      contrast: 110,
+      saturation: 116,
+      highlights: -12,
+      shadows: 14,
+      temperature: 4,
+      tint: -12,
+      vignette: 12,
+    },
+  },
+  {
+    id: 'landscape-stormy-contrast',
+    name: 'Stormy Contrast',
+    category: 'landscape',
+    description: 'Dramatic moody skies with punchy micro-contrast',
+    swatch: ['#94a3b8', '#334155', '#020617'],
+    isBuiltIn: true,
+    photoAdjustments: {
+      exposure: -10,
+      contrast: 32,
+      highlights: -28,
+      shadows: -6,
+      whites: 10,
+      blacks: -22,
+      temperature: -18,
+      tint: -4,
+      vibrance: 8,
+      saturation: -16,
+      clarity: 32,
+      dehaze: 28,
+      vignette: 32,
+    },
+    cutGrade: {
+      exposure: -0.16,
+      contrast: 126,
+      saturation: 84,
+      highlights: -24,
+      shadows: -8,
+      temperature: -18,
+      vignette: 30,
+    },
+  },
+  // ── Film & Cinematic ────────────────────────────────────────────────────────
+  {
+    id: 'film-kodak-portra-warm',
+    name: 'Kodak Portra Warm',
+    category: 'film',
+    description: 'Creamy pastel highlights, warm skin tones & soft analog grain',
+    swatch: ['#fef3c7', '#fbbf24', '#78350f'],
+    isBuiltIn: true,
+    photoAdjustments: {
+      exposure: 10,
+      contrast: 6,
+      highlights: -18,
+      shadows: 20,
+      whites: 6,
+      blacks: 8,
+      temperature: 22,
+      tint: 6,
+      vibrance: 14,
+      saturation: -4,
+      clarity: -4,
+      grain: 18,
+      fade: 12,
+      vignette: 12,
+    },
+    cutGrade: {
+      exposure: 0.14,
+      contrast: 104,
+      saturation: 98,
+      highlights: -16,
+      shadows: 18,
+      temperature: 24,
+      tint: 6,
+      vignette: 12,
+    },
+  },
+  {
+    id: 'film-fuji-cool-green',
+    name: 'Fuji Cool Green',
+    category: 'film',
+    description: 'Classic Japanese film stock with cool emerald shadows',
+    swatch: ['#d1fae5', '#10b981', '#064e3b'],
+    isBuiltIn: true,
+    photoAdjustments: {
+      exposure: 4,
+      contrast: 12,
+      highlights: -14,
+      shadows: 14,
+      whites: 8,
+      blacks: -4,
+      temperature: -12,
+      tint: -16,
+      vibrance: 16,
+      saturation: -4,
+      clarity: 6,
+      grain: 16,
+      fade: 10,
+    },
+    cutGrade: {
+      exposure: 0.06,
+      contrast: 108,
+      saturation: 98,
+      highlights: -12,
+      shadows: 12,
+      temperature: -12,
+      tint: -16,
+      vignette: 10,
+    },
+  },
+  {
+    id: 'film-fade-matte',
+    name: 'Fade Matte',
+    category: 'cinematic',
+    description: 'Lifted matte blacks with subdued cinematic color palette',
+    swatch: ['#cbd5e1', '#64748b', '#1e293b'],
+    isBuiltIn: true,
+    photoAdjustments: {
+      exposure: 2,
+      contrast: 4,
+      highlights: -20,
+      shadows: 18,
+      whites: -6,
+      blacks: 14,
+      temperature: 6,
+      tint: -4,
+      vibrance: -10,
+      saturation: -18,
+      clarity: 4,
+      grain: 14,
+      fade: 34,
+      vignette: 18,
+    },
+    cutGrade: {
+      exposure: 0.04,
+      contrast: 96,
+      saturation: 80,
+      highlights: -18,
+      shadows: 16,
+      temperature: 6,
+      vignette: 18,
+    },
+  },
+  {
+    id: 'film-90s-vintage',
+    name: '90s Vintage',
+    category: 'film',
+    description: 'Retro point-and-shoot warmth, soft halation & nostalgic grain',
+    swatch: ['#fde68a', '#d97706', '#451a03'],
+    isBuiltIn: true,
+    photoAdjustments: {
+      exposure: 6,
+      contrast: 10,
+      highlights: -22,
+      shadows: 22,
+      blacks: 8,
+      temperature: 22,
+      tint: -10,
+      vibrance: -4,
+      saturation: -10,
+      clarity: -8,
+      grain: 30,
+      fade: 24,
+      vignette: 24,
+    },
+    cutGrade: {
+      exposure: 0.08,
+      contrast: 98,
+      saturation: 88,
+      highlights: -20,
+      shadows: 20,
+      temperature: 24,
+      tint: -10,
+      vignette: 24,
+    },
+  },
+  // ── Street & Night ──────────────────────────────────────────────────────────
+  {
+    id: 'street-neon-night',
+    name: 'Neon Night',
+    category: 'street',
+    description: 'Electric magenta-cyan nightlife glow with deep obsidian shadows',
+    swatch: ['#f472b6', '#22d3ee', '#0f172a'],
+    isBuiltIn: true,
+    photoAdjustments: {
+      exposure: -6,
+      contrast: 28,
+      highlights: -10,
+      shadows: 12,
+      whites: 14,
+      blacks: -20,
+      temperature: -24,
+      tint: 20,
+      vibrance: 34,
+      saturation: 14,
+      clarity: 20,
+      vignette: 34,
+    },
+    cutGrade: {
+      exposure: -0.08,
+      contrast: 122,
+      saturation: 122,
+      highlights: -8,
+      shadows: 10,
+      temperature: -24,
+      tint: 20,
+      vignette: 34,
+    },
+  },
+  {
+    id: 'street-rainy-slate',
+    name: 'Rainy Slate',
+    category: 'street',
+    description: 'Overcast wet-asphalt blues with cool desaturated midtones',
+    swatch: ['#cbd5e1', '#475569', '#0f172a'],
+    isBuiltIn: true,
+    photoAdjustments: {
+      exposure: -6,
+      contrast: 20,
+      highlights: -18,
+      shadows: 8,
+      whites: 4,
+      blacks: -14,
+      temperature: -26,
+      tint: -6,
+      vibrance: -8,
+      saturation: -22,
+      clarity: 24,
+      dehaze: 14,
+      vignette: 26,
+    },
+    cutGrade: {
+      exposure: -0.1,
+      contrast: 116,
+      saturation: 78,
+      highlights: -16,
+      shadows: 8,
+      temperature: -26,
+      tint: -6,
+      vignette: 26,
+    },
+  },
+  {
+    id: 'street-hc-urban',
+    name: 'High Contrast Urban',
+    category: 'street',
+    description: 'Gritty street photography punch with crisp architectural edges',
+    swatch: ['#e2e8f0', '#64748b', '#09090b'],
+    isBuiltIn: true,
+    photoAdjustments: {
+      exposure: 0,
+      contrast: 38,
+      highlights: -8,
+      shadows: -10,
+      whites: 18,
+      blacks: -24,
+      temperature: -6,
+      tint: 0,
+      vibrance: 8,
+      saturation: -12,
+      texture: 18,
+      clarity: 34,
+      dehaze: 14,
+      vignette: 28,
+    },
+    cutGrade: {
+      exposure: 0,
+      contrast: 130,
+      saturation: 90,
+      highlights: -6,
+      shadows: -10,
+      temperature: -6,
+      vignette: 28,
+    },
+  },
+  {
+    id: 'street-warm-tungsten',
+    name: 'Warm Tungsten',
+    category: 'street',
+    description: 'Amber streetlamp glow with rich nocturnal shadow depth',
+    swatch: ['#fed7aa', '#f97316', '#1c1917'],
+    isBuiltIn: true,
+    photoAdjustments: {
+      exposure: -4,
+      contrast: 22,
+      highlights: -16,
+      shadows: 14,
+      whites: 8,
+      blacks: -16,
+      temperature: 32,
+      tint: 6,
+      vibrance: 18,
+      saturation: 6,
+      clarity: 16,
+      grain: 12,
+      vignette: 30,
+    },
+    cutGrade: {
+      exposure: -0.06,
+      contrast: 118,
+      saturation: 110,
+      highlights: -14,
+      shadows: 12,
+      temperature: 32,
+      tint: 6,
+      vignette: 30,
+    },
+  },
+  // ── Black & White ───────────────────────────────────────────────────────────
+  {
+    id: 'bw-classic-silver',
+    name: 'Classic Silver',
+    category: 'bw',
+    description: 'Timeless silver-gelatin tonal curve with balanced midtones',
+    swatch: ['#f1f5f9', '#94a3b8', '#0f172a'],
+    isBuiltIn: true,
+    photoAdjustments: {
+      exposure: 4,
+      contrast: 24,
+      highlights: -6,
+      shadows: 10,
+      whites: 14,
+      blacks: -14,
+      saturation: -100,
+      clarity: 18,
+      grain: 14,
+      vignette: 16,
+    },
+    cutGrade: {
+      exposure: 0.06,
+      contrast: 118,
+      saturation: 0,
+      highlights: -6,
+      shadows: 10,
+      vignette: 16,
+    },
+  },
+  {
+    id: 'bw-high-key',
+    name: 'High Key B&W',
+    category: 'bw',
+    description: 'Bright airy monochrome with luminous whites and soft grays',
+    swatch: ['#ffffff', '#cbd5e1', '#475569'],
+    isBuiltIn: true,
+    photoAdjustments: {
+      exposure: 22,
+      contrast: 8,
+      highlights: 16,
+      shadows: 32,
+      whites: 24,
+      blacks: 4,
+      saturation: -100,
+      clarity: 6,
+      fade: 8,
+    },
+    cutGrade: {
+      exposure: 0.34,
+      contrast: 104,
+      saturation: 0,
+      highlights: 16,
+      shadows: 28,
+      vignette: 4,
+    },
+  },
+  {
+    id: 'bw-dramatic-noir',
+    name: 'Dramatic Noir',
+    category: 'bw',
+    description: 'Inky crushed blacks with razor-sharp chiaroscuro highlights',
+    swatch: ['#e2e8f0', '#334155', '#020617'],
+    isBuiltIn: true,
+    photoAdjustments: {
+      exposure: -10,
+      contrast: 56,
+      highlights: 14,
+      shadows: -28,
+      whites: 24,
+      blacks: -34,
+      saturation: -100,
+      clarity: 38,
+      grain: 18,
+      vignette: 42,
+    },
+    cutGrade: {
+      exposure: -0.16,
+      contrast: 144,
+      saturation: 0,
+      highlights: 14,
+      shadows: -26,
+      vignette: 40,
+    },
+  },
+  {
+    id: 'bw-soft-matte',
+    name: 'Soft Matte B&W',
+    category: 'bw',
+    description: 'Gentle low-contrast film monochrome with velvety faded blacks',
+    swatch: ['#e2e8f0', '#94a3b8', '#334155'],
+    isBuiltIn: true,
+    photoAdjustments: {
+      exposure: 6,
+      contrast: 6,
+      highlights: -14,
+      shadows: 22,
+      whites: -4,
+      blacks: 12,
+      saturation: -100,
+      clarity: -4,
+      grain: 22,
+      fade: 28,
+      vignette: 14,
+    },
+    cutGrade: {
+      exposure: 0.08,
+      contrast: 96,
+      saturation: 0,
+      highlights: -14,
+      shadows: 20,
+      vignette: 14,
+    },
+  },
 ];
 
 function lerp(a: number, b: number, t: number): number {
@@ -411,6 +1125,60 @@ export function scalePhotoAdjustments(
       (out as unknown as Record<string, unknown>)[key] = targetVal;
     }
   }
+
+  // Preserve & scale complex nested adjustment objects (Tone Curve, HSL, 3-Way Color Grading, Point Color)
+  if (partial.toneCurve && t > 0) {
+    const scalePts = (pts: [number, number][]): [number, number][] =>
+      pts.map(([x, y]) => [x, Number((x + (y - x) * t).toFixed(3))]);
+    out.toneCurve = {
+      rgb: scalePts(partial.toneCurve.rgb),
+      r: scalePts(partial.toneCurve.r),
+      g: scalePts(partial.toneCurve.g),
+      b: scalePts(partial.toneCurve.b),
+    };
+  }
+
+  if (partial.hsl && t > 0) {
+    const scaledHsl: NonNullable<ColorAdjustments['hsl']> = {};
+    for (const [ch, val] of Object.entries(partial.hsl)) {
+      if (!val) continue;
+      scaledHsl[ch as keyof typeof scaledHsl] = {
+        h: Math.round(val.h * t),
+        s: Math.round(val.s * t),
+        l: Math.round(val.l * t),
+      };
+    }
+    out.hsl = scaledHsl;
+  }
+
+  if (partial.colorGrading && t > 0) {
+    const cg = partial.colorGrading;
+    const scaleCgWheel = (w: { hue: number; sat: number; lum: number }) => ({
+      hue: w.hue,
+      sat: Math.round(w.sat * t),
+      lum: Math.round(w.lum * t),
+    });
+    out.colorGrading = {
+      shadows: scaleCgWheel(cg.shadows),
+      midtones: scaleCgWheel(cg.midtones),
+      highlights: scaleCgWheel(cg.highlights),
+      blending: cg.blending,
+      balance: Math.round(cg.balance * t),
+    };
+  }
+
+  if (partial.pointColor && t > 0) {
+    const pc = partial.pointColor;
+    out.pointColor = {
+      enabled: pc.enabled,
+      targetRgb: [...pc.targetRgb] as [number, number, number],
+      hueShift: Math.round(pc.hueShift * t),
+      saturationShift: Math.round(pc.saturationShift * t),
+      luminanceShift: Math.round(pc.luminanceShift * t),
+      range: pc.range,
+    };
+  }
+
   return out;
 }
 
@@ -720,11 +1488,12 @@ export function getColorPresetById(id: string | null | undefined): SharedColorPr
 
 export function saveCustomColorPreset(input: {
   name: string;
+  group?: string;
   photoAdjustments?: ColorAdjustments;
   cutGrade?: ClipColorGrade;
 }): SharedColorPreset {
-  const photoAdj = input.photoAdjustments
-    ? { ...input.photoAdjustments }
+  const photoAdj: Partial<ColorAdjustments> = input.photoAdjustments
+    ? (JSON.parse(JSON.stringify(input.photoAdjustments)) as Partial<ColorAdjustments>)
     : input.cutGrade
       ? cutGradeToPhotoAdjustments(input.cutGrade)
       : {};
@@ -750,26 +1519,36 @@ export function saveCustomColorPreset(input: {
           ? '#38bdf8'
           : '#6366f1';
 
+  const groupLabel = input.group?.trim() || 'My Presets';
+
   const preset: SharedColorPreset = {
     id: `custom-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
     name: input.name.trim() || 'Custom Look',
     category: 'custom',
-    description: 'Saved Studio look (Photo & Cut)',
+    group: groupLabel,
+    description: `${groupLabel} · Saved Studio look`,
     swatch: [s1, s2, '#0f172a'],
     photoAdjustments: photoAdj,
     cutGrade: cutGr,
     createdAt: Date.now(),
   };
 
-  const next = [preset, ...readCustomPresets()].slice(0, 24);
+  const next = [preset, ...readCustomPresets()].slice(0, 100);
   writeCustomPresets(next);
   return preset;
+}
+
+export function renameCustomColorPreset(id: string, nextName: string): void {
+  const trimmed = nextName.trim();
+  if (!trimmed) return;
+  const next = readCustomPresets().map((p) => (p.id === id ? { ...p, name: trimmed } : p));
+  writeCustomPresets(next);
 }
 
 export async function importCubeFilePreset(file: File): Promise<SharedColorPreset> {
   const text = await file.text();
   const preset = parseCubeFileToPreset(text, file.name);
-  const next = [preset, ...readCustomPresets()].slice(0, 24);
+  const next = [preset, ...readCustomPresets()].slice(0, 100);
   writeCustomPresets(next);
   return preset;
 }
@@ -793,10 +1572,18 @@ export function useColorPresetsStore() {
   }, []);
 
   const savePreset = useCallback(
-    (input: { name: string; photoAdjustments?: ColorAdjustments; cutGrade?: ClipColorGrade }) =>
-      saveCustomColorPreset(input),
+    (input: {
+      name: string;
+      group?: string;
+      photoAdjustments?: ColorAdjustments;
+      cutGrade?: ClipColorGrade;
+    }) => saveCustomColorPreset(input),
     [],
   );
+
+  const renamePreset = useCallback((id: string, nextName: string) => {
+    renameCustomColorPreset(id, nextName);
+  }, []);
 
   const importCube = useCallback((file: File) => importCubeFilePreset(file), []);
 
@@ -807,6 +1594,7 @@ export function useColorPresetsStore() {
   return {
     presets,
     savePreset,
+    renamePreset,
     importCube,
     removePreset,
   };

@@ -1082,8 +1082,10 @@ export function computeHistogram(imageData: ImageData): HistogramData {
   const stride = totalPixels > 250000 ? Math.ceil(totalPixels / 250000) : 1;
   const step = stride * 4;
 
+  let sampledPixels = 0;
   for (let i = 0; i < data.length; i += step) {
     if (data[i + 3] < 8) continue;
+    sampledPixels++;
     const rv = data[i];
     const gv = data[i + 1];
     const bv = data[i + 2];
@@ -1108,7 +1110,40 @@ export function computeHistogram(imageData: ImageData): HistogramData {
     }
   }
 
-  return { r, g, b, luma, maxCount };
+  const clipThreshold = Math.max(2, Math.floor(sampledPixels * 0.002));
+  const rShadow = r[0] >= clipThreshold;
+  const gShadow = g[0] >= clipThreshold;
+  const bShadow = b[0] >= clipThreshold;
+  const shadowsClipped = rShadow || gShadow || bShadow;
+
+  const rHigh = r[255] >= clipThreshold;
+  const gHigh = g[255] >= clipThreshold;
+  const bHigh = b[255] >= clipThreshold;
+  const highlightsClipped = rHigh || gHigh || bHigh;
+
+  const pickClipColor = (rc: boolean, gc: boolean, bc: boolean, fallback: string) => {
+    const count = (rc ? 1 : 0) + (gc ? 1 : 0) + (bc ? 1 : 0);
+    if (count === 0) return fallback;
+    if (count === 3) return '#f8fafc';
+    if (rc && gc) return '#facc15';
+    if (rc && bc) return '#e879f9';
+    if (gc && bc) return '#22d3ee';
+    if (rc) return '#f87171';
+    if (gc) return '#4ade80';
+    return '#60a5fa';
+  };
+
+  return {
+    r,
+    g,
+    b,
+    luma,
+    maxCount,
+    shadowsClipped,
+    highlightsClipped,
+    shadowClipColor: pickClipColor(rShadow, gShadow, bShadow, '#60a5fa'),
+    highlightClipColor: pickClipColor(rHigh, gHigh, bHigh, '#f87171'),
+  };
 }
 
 export function computeHistogramFromSource(

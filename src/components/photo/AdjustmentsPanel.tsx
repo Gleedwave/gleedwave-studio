@@ -189,55 +189,77 @@ export function AdjustmentsPanel({
     : 'none';
   const masksKey = targetLayer?.localMasks ? JSON.stringify(targetLayer.localMasks) : 'none';
 
-  // Real-time RGB Histogram sampled from the current edited photo
+  const loadedSrcRef = useRef<{ src: string; img: HTMLImageElement } | null>(null);
+
+  // Real-time RGB Histogram sampled from the current edited photo (throttled for smooth slider drags)
   useEffect(() => {
     if (!targetLayer?.src) {
       setHistogram(null);
       return;
     }
     let active = true;
-    loadHtmlImage(targetLayer.src)
-      .then((img) => {
-        if (!active) return;
-        const sw = Math.min(180, Math.max(32, img.naturalWidth || img.width));
-        const sh = Math.min(180, Math.max(32, img.naturalHeight || img.height));
-        if (!thumbCanvasRef.current) {
-          thumbCanvasRef.current = document.createElement('canvas');
-        }
-        const thumb = thumbCanvasRef.current;
-        if (thumb.width !== sw) thumb.width = sw;
-        if (thumb.height !== sh) thumb.height = sh;
-        const tctx = thumb.getContext('2d');
-        if (!tctx) return;
-        tctx.clearRect(0, 0, sw, sh);
-        tctx.drawImage(img, 0, 0, sw, sh);
+    let rafId = 0;
 
-        const hasLut = Boolean(targetLayer.activeLut?.cubeLut && targetLayer.activeLut.intensity > 0);
-        const hasMasks = hasActiveLocalMasks(targetLayer.localMasks);
-        const needsGrade = !showBefore && (!isNeutralAdjustments(adj) || hasLut || hasMasks);
+    const computeFromImage = (img: HTMLImageElement) => {
+      if (!active) return;
+      const sw = Math.min(180, Math.max(32, img.naturalWidth || img.width));
+      const sh = Math.min(180, Math.max(32, img.naturalHeight || img.height));
+      if (!thumbCanvasRef.current) {
+        thumbCanvasRef.current = document.createElement('canvas');
+      }
+      const thumb = thumbCanvasRef.current;
+      if (thumb.width !== sw) thumb.width = sw;
+      if (thumb.height !== sh) thumb.height = sh;
+      const tctx = thumb.getContext('2d');
+      if (!tctx) return;
+      tctx.clearRect(0, 0, sw, sh);
+      tctx.drawImage(img, 0, 0, sw, sh);
 
-        if (needsGrade) {
-          if (!gradedThumbRef.current) {
-            gradedThumbRef.current = document.createElement('canvas');
-          }
-          const processor = getColorGradingProcessor();
-          const graded = processor.process(
-            thumb,
-            adj,
-            gradedThumbRef.current,
-            targetLayer.activeLut,
-            targetLayer.localMasks,
-          );
-          setHistogram(computeHistogramFromSource(graded));
-        } else {
-          setHistogram(computeHistogramFromSource(thumb));
+      const hasLut = Boolean(targetLayer.activeLut?.cubeLut && targetLayer.activeLut.intensity > 0);
+      const hasMasks = hasActiveLocalMasks(targetLayer.localMasks);
+      const needsGrade = !showBefore && (!isNeutralAdjustments(adj) || hasLut || hasMasks);
+
+      if (needsGrade) {
+        if (!gradedThumbRef.current) {
+          gradedThumbRef.current = document.createElement('canvas');
         }
-      })
-      .catch(() => {
-        if (active) setHistogram(null);
-      });
+        const processor = getColorGradingProcessor();
+        const graded = processor.process(
+          thumb,
+          adj,
+          gradedThumbRef.current,
+          targetLayer.activeLut,
+          targetLayer.localMasks,
+        );
+        setHistogram(computeHistogramFromSource(graded));
+      } else {
+        setHistogram(computeHistogramFromSource(thumb));
+      }
+    };
+
+    const run = () => {
+      if (!active) return;
+      const cached = loadedSrcRef.current;
+      if (cached && cached.src === targetLayer.src) {
+        rafId = window.requestAnimationFrame(() => computeFromImage(cached.img));
+        return;
+      }
+      loadHtmlImage(targetLayer.src)
+        .then((img) => {
+          if (!active) return;
+          loadedSrcRef.current = { src: targetLayer.src, img };
+          rafId = window.requestAnimationFrame(() => computeFromImage(img));
+        })
+        .catch(() => {
+          if (active) setHistogram(null);
+        });
+    };
+
+    const timer = window.setTimeout(run, 70);
     return () => {
       active = false;
+      window.clearTimeout(timer);
+      if (rafId) window.cancelAnimationFrame(rafId);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [targetLayer?.src, adjKey, lutKey, masksKey, showBefore]);

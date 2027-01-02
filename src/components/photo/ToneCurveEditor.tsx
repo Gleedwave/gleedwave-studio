@@ -13,6 +13,7 @@ import { drawHistogramToCanvas, evaluateToneCurveLut } from './colorEngine';
 interface ToneCurveEditorProps {
   curve: ToneCurveData | undefined;
   onBeginEdit: () => void;
+  onCommitEdit?: () => void;
   onChange: (next: ToneCurveData) => void;
 }
 
@@ -23,14 +24,32 @@ const CHANNEL_TABS: { id: ToneCurveChannel; label: string; stroke: string }[] = 
   { id: 'b', label: 'B', stroke: '#60a5fa' },
 ];
 
-export function ToneCurveEditor({ curve, onBeginEdit, onChange }: ToneCurveEditorProps) {
+export function ToneCurveEditor({
+  curve,
+  onBeginEdit,
+  onCommitEdit,
+  onChange,
+}: ToneCurveEditorProps) {
   const [channel, setChannel] = useState<ToneCurveChannel>('rgb');
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const dragRef = useRef<{ index: number; pointerId: number } | null>(null);
+  const windowCleanupRef = useRef<(() => void) | null>(null);
 
   const effectiveCurve = useMemo(() => curve ?? createDefaultToneCurve(), [curve]);
   const points = effectiveCurve[channel];
   const activeMeta = CHANNEL_TABS.find((c) => c.id === channel) ?? CHANNEL_TABS[0];
+
+  const effectiveCurveRef = useRef(effectiveCurve);
+  effectiveCurveRef.current = effectiveCurve;
+  const pointsRef = useRef(points);
+  pointsRef.current = points;
+  const channelRef = useRef(channel);
+  channelRef.current = channel;
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const onCommitEditRef = useRef(onCommitEdit);
+  onCommitEditRef.current = onCommitEdit;
 
   const polylinePoints = useMemo(() => {
     const lut = evaluateToneCurveLut(points);
@@ -53,40 +72,116 @@ export function ToneCurveEditor({ curve, onBeginEdit, onChange }: ToneCurveEdito
     return [Number(x.toFixed(3)), Number(y.toFixed(3))];
   }, []);
 
-  const updateChannelPoints = useCallback(
-    (nextPts: ToneCurvePoint[]) => {
-      onChange({
-        ...effectiveCurve,
-        [channel]: nextPts,
-      });
+  const updateChannelPoints = useCallback((nextPts: ToneCurvePoint[]) => {
+    pointsRef.current = nextPts;
+    const nextCurve: ToneCurveData = {
+      ...effectiveCurveRef.current,
+      [channelRef.current]: nextPts,
+    };
+    effectiveCurveRef.current = nextCurve;
+    onChangeRef.current(nextCurve);
+  }, []);
+
+  const clearWindowListeners = useCallback(() => {
+    if (windowCleanupRef.current) {
+      windowCleanupRef.current();
+      windowCleanupRef.current = null;
+    }
+  }, []);
+
+  const endDrag = useCallback(
+    (pointerId?: number) => {
+      const active = dragRef.current;
+      if (!active) return;
+      if (pointerId !== undefined && active.pointerId !== pointerId) return;
+
+      dragRef.current = null;
+      setDragIndex(null);
+      clearWindowListeners();
+
+      const svg = svgRef.current;
+      if (svg) {
+        try {
+          if (typeof svg.hasPointerCapture === 'function' && svg.hasPointerCapture(active.pointerId)) {
+            svg.releasePointerCapture(active.pointerId);
+          }
+        } catch {
+          // Ignore already-released pointer capture errors
+        }
+      }
+
+      onCommitEditRef.current?.();
     },
-    [effectiveCurve, channel, onChange],
+    [clearWindowListeners],
   );
 
-  useEffect(() => {
-    if (dragIndex === null) return;
-    const onMove = (e: PointerEvent) => {
-      const [nx, ny] = toNormalized(e.clientX, e.clientY);
-      const next = [...points];
-      if (dragIndex === 0) {
+  const startDrag = useCallback(
+    (index: number, pointerId: number) => {
+      clearWindowListeners();
+      dragRef.current = { index, pointerId };
+      setDragIndex(index);
+
+      const svg = svgRef.current;
+      if (svg) {
+        try {
+          svg.setPointerCapture(pointerId);
+        } catch {
+          // Ignore if capture is unsupported in synthetic events
+        }
+      }
+
+      const handleWinUp = (ev: PointerEvent) => {
+        if (ev.pointerId === pointerId) endDrag(pointerId);
+      };
+      const handleWinCancel = (ev: PointerEvent) => {
+        if (ev.pointerId === pointerId) endDrag(pointerId);
+      };
+      const handleWinBlur = () => {
+        endDrag();
+      };
+
+      window.addEventListener('pointerup', handleWinUp, true);
+      window.addEventListener('pointercancel', handleWinCancel, true);
+      window.addEventListener('blur', handleWinBlur);
+
+      windowCleanupRef.current = () => {
+        window.removeEventListener('pointerup', handleWinUp, true);
+        window.removeEventListener('pointercancel', handleWinCancel, true);
+        window.removeEventListener('blur', handleWinBlur);
+      };
+    },
+    [clearWindowListeners, endDrag],
+  );
+
+  const handleDragMove = useCallback(
+    (clientX: number, clientY: number) => {
+      const active = dragRef.current;
+      if (!active) return;
+      const curPts = pointsRef.current;
+      if (active.index < 0 || active.index >= curPts.length) return;
+      const [nx, ny] = toNormalized(clientX, clientY);
+      const next = [...curPts];
+      if (active.index === 0) {
         next[0] = [0, ny];
-      } else if (dragIndex === next.length - 1) {
+      } else if (active.index === next.length - 1) {
         next[next.length - 1] = [1, ny];
       } else {
-        const minX = next[dragIndex - 1][0] + 0.03;
-        const maxX = next[dragIndex + 1][0] - 0.03;
-        next[dragIndex] = [Math.max(minX, Math.min(maxX, nx)), ny];
+        const minX = next[active.index - 1][0] + 0.03;
+        const maxX = next[active.index + 1][0] - 0.03;
+        next[active.index] = [Math.max(minX, Math.min(maxX, nx)), ny];
       }
       updateChannelPoints(next);
-    };
-    const onUp = () => setDragIndex(null);
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
+    },
+    [toNormalized, updateChannelPoints],
+  );
+
+  // Unmount cleanup
+  useEffect(() => {
     return () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
+      dragRef.current = null;
+      clearWindowListeners();
     };
-  }, [dragIndex, points, toNormalized, updateChannelPoints]);
+  }, [clearWindowListeners]);
 
   return (
     <div className="photo-curve-box">
@@ -97,7 +192,10 @@ export function ToneCurveEditor({ curve, onBeginEdit, onChange }: ToneCurveEdito
             type="button"
             className={`photo-curve-tab ${channel === tab.id ? 'active' : ''}`}
             style={channel === tab.id ? { borderColor: tab.stroke, color: tab.stroke } : undefined}
-            onClick={() => setChannel(tab.id)}
+            onClick={() => {
+              endDrag();
+              setChannel(tab.id);
+            }}
           >
             {tab.label}
           </button>
@@ -107,9 +205,11 @@ export function ToneCurveEditor({ curve, onBeginEdit, onChange }: ToneCurveEdito
           className="photo-icon-mini"
           title="Reset curve channel"
           onClick={() => {
+            endDrag();
             onBeginEdit();
             const def = createDefaultToneCurve();
             updateChannelPoints(def[channel]);
+            onCommitEdit?.();
           }}
         >
           <RotateCcw size={11} />
@@ -120,14 +220,44 @@ export function ToneCurveEditor({ curve, onBeginEdit, onChange }: ToneCurveEdito
         ref={svgRef}
         className="photo-curve-svg"
         viewBox="0 0 180 140"
+        style={{
+          touchAction: 'none',
+          userSelect: 'none',
+          WebkitUserSelect: 'none',
+        }}
         onPointerDown={(e) => {
+          if (e.button !== 0) return;
           if ((e.target as Element).tagName === 'circle') return;
+          e.preventDefault();
           const [nx, ny] = toNormalized(e.clientX, e.clientY);
           onBeginEdit();
-          const next = [...points, [nx, ny] as ToneCurvePoint].sort((a, b) => a[0] - b[0]);
+          const next = [...pointsRef.current, [nx, ny] as ToneCurvePoint].sort(
+            (a, b) => a[0] - b[0],
+          );
           const idx = next.findIndex((p) => p[0] === nx && p[1] === ny);
           updateChannelPoints(next);
-          if (idx >= 0) setDragIndex(idx);
+          if (idx >= 0) {
+            startDrag(idx, e.pointerId);
+          }
+        }}
+        onPointerMove={(e) => {
+          const active = dragRef.current;
+          if (!active || active.pointerId !== e.pointerId) return;
+          if (e.pointerType === 'mouse' && e.buttons === 0) {
+            endDrag(e.pointerId);
+            return;
+          }
+          e.preventDefault();
+          handleDragMove(e.clientX, e.clientY);
+        }}
+        onPointerUp={(e) => {
+          endDrag(e.pointerId);
+        }}
+        onPointerCancel={(e) => {
+          endDrag(e.pointerId);
+        }}
+        onLostPointerCapture={(e) => {
+          endDrag(e.pointerId);
         }}
       >
         {/* Grid */}
@@ -175,21 +305,25 @@ export function ToneCurveEditor({ curve, onBeginEdit, onChange }: ToneCurveEdito
             key={`${channel}-${idx}`}
             cx={px * 180}
             cy={(1 - py) * 140}
-            r={5}
+            r={dragIndex === idx ? 6 : 5}
             fill="#0f172a"
             stroke={activeMeta.stroke}
             strokeWidth={2}
-            style={{ cursor: 'grab' }}
+            style={{ cursor: dragIndex === idx ? 'grabbing' : 'grab' }}
             onPointerDown={(e) => {
+              if (e.button !== 0) return;
               e.stopPropagation();
+              e.preventDefault();
               onBeginEdit();
-              setDragIndex(idx);
+              startDrag(idx, e.pointerId);
             }}
             onDoubleClick={(e) => {
               e.stopPropagation();
+              endDrag();
               if (idx === 0 || idx === points.length - 1 || points.length <= 2) return;
               onBeginEdit();
               updateChannelPoints(points.filter((_, i) => i !== idx));
+              onCommitEdit?.();
             }}
           />
         ))}
@@ -201,9 +335,11 @@ export function ToneCurveEditor({ curve, onBeginEdit, onChange }: ToneCurveEdito
 export function LiveHistogram({
   histogram,
   theme,
+  height = 68,
 }: {
   histogram: HistogramData | null;
   theme: CanvasTheme;
+  height?: number;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -213,13 +349,45 @@ export function LiveHistogram({
     }
   }, [histogram, theme]);
 
+  const shadowsClipped = Boolean(histogram?.shadowsClipped);
+  const highlightsClipped = Boolean(histogram?.highlightsClipped);
+
   return (
-    <canvas
-      ref={canvasRef}
-      width={220}
-      height={68}
-      className="photo-histogram-canvas"
-      aria-label="Live RGB luminance histogram"
-    />
+    <div className="photo-histogram-wrap" data-testid="photo-live-histogram">
+      <canvas
+        ref={canvasRef}
+        width={240}
+        height={height}
+        className="photo-histogram-canvas"
+        style={{ height }}
+        aria-label="Live RGB luminance histogram"
+      />
+      <span
+        className={`photo-hist-clip-indicator shadow ${shadowsClipped ? 'clipped' : ''}`}
+        style={
+          shadowsClipped
+            ? { color: histogram?.shadowClipColor ?? '#60a5fa' }
+            : undefined
+        }
+        title={shadowsClipped ? 'Shadows clipping (0)' : 'No shadow clipping'}
+        aria-label={shadowsClipped ? 'Shadows clipped' : 'Shadows not clipped'}
+        data-testid="histogram-shadow-clip"
+      >
+        ▲
+      </span>
+      <span
+        className={`photo-hist-clip-indicator highlight ${highlightsClipped ? 'clipped' : ''}`}
+        style={
+          highlightsClipped
+            ? { color: histogram?.highlightClipColor ?? '#f87171' }
+            : undefined
+        }
+        title={highlightsClipped ? 'Highlights clipping (255)' : 'No highlight clipping'}
+        aria-label={highlightsClipped ? 'Highlights clipped' : 'Highlights not clipped'}
+        data-testid="histogram-highlight-clip"
+      >
+        ▲
+      </span>
+    </div>
   );
 }

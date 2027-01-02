@@ -1028,6 +1028,10 @@ export interface HistogramData {
   b: Uint32Array;
   luma: Uint32Array;
   maxCount: number;
+  shadowsClipped?: boolean;
+  highlightsClipped?: boolean;
+  shadowClipColor?: string;
+  highlightClipColor?: string;
 }
 
 export interface PhotoDocumentSnapshot {

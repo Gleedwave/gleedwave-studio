@@ -46,6 +46,7 @@ import {
   PanelRightClose,
   PanelRightOpen,
   Palette,
+  Pencil,
   Pipette,
   Plus,
   Redo2,
@@ -96,9 +97,12 @@ import {
   type SkyCategory,
 } from '../../features/photo/photoBackdropsAndSkies';
 import { SKY_PRESETS, type SkyPreset } from '../../utils/photoAiSegmentation';
-import { computeAutoWhiteBalanceFromSource } from './colorEngine';
+import {
+  computeAutoWhiteBalanceFromSource,
+  computeHistogramFromSource,
+} from './colorEngine';
 import { getColorGradingProcessor, loadHtmlImage } from './renderPipeline';
-import { ToneCurveEditor } from './ToneCurveEditor';
+import { LiveHistogram, ToneCurveEditor } from './ToneCurveEditor';
 import { ColorGradingWheels } from './ColorGradingWheels';
 import type { KonvaViewportMetrics } from './KonvaStage';
 import {
@@ -113,7 +117,9 @@ import {
   DEFAULT_POINT_COLOR,
   DEFAULT_SCRATCH_REPAIR,
   DEFAULT_SKIN_SMOOTH,
+  hasActiveLocalMasks,
   HSL_CHANNELS,
+  isNeutralAdjustments,
   RELIGHT_COLOR_PRESETS,
   WHITE_BALANCE_PRESETS,
   type AiDenoiseState,
@@ -128,6 +134,7 @@ import {
   type ExportMime,
   type FaceRestoreState,
   type FilmstripPhotoItem,
+  type HistogramData,
   type HslChannel,
   type ImageLayer,
   type LayerMaskData,
@@ -312,6 +319,7 @@ export interface DesktopPhotoWorkspaceProps {
   // Adjustments & Presets
   colorPresets: SharedColorPreset[];
   onBeginEdit: () => void;
+  onCommitEdit?: () => void;
   onChangeAdjustment: <K extends keyof ColorAdjustments>(
     key: K,
     value: ColorAdjustments[K],
@@ -324,6 +332,8 @@ export interface DesktopPhotoWorkspaceProps {
   onChangeLutIntensity: (intensity: number) => void;
   onClearActiveLut: () => void;
   onImportCubeFile: (file: File) => void;
+  onSaveCustomPreset?: (input: { name: string; group?: string }) => void;
+  onRenameCustomPreset?: (id: string, nextName: string) => void;
   onDeleteCustomPreset: (id: string) => void;
 
   // Retouch / Skin Smooth / Crop
@@ -666,6 +676,7 @@ export function DesktopPhotoWorkspace({
   onDeleteLayer,
   colorPresets,
   onBeginEdit,
+  onCommitEdit,
   onChangeAdjustment,
   onPatchAdjustments,
   onAutoFix,
@@ -675,6 +686,8 @@ export function DesktopPhotoWorkspace({
   onChangeLutIntensity,
   onClearActiveLut,
   onImportCubeFile,
+  onSaveCustomPreset,
+  onRenameCustomPreset,
   onDeleteCustomPreset,
   activeTool,
   onSelectTool,
@@ -955,11 +968,18 @@ export function DesktopPhotoWorkspace({
   // Left flyout accordion states
   const [presetSearch, setPresetSearch] = useState('');
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
-    default: true,
+    'my-presets': true,
     portrait: true,
+    landscape: true,
+    film: true,
+    street: false,
     bw: false,
-    user: false,
   });
+  const [savePresetOpen, setSavePresetOpen] = useState(false);
+  const [savePresetName, setSavePresetName] = useState('');
+  const [savePresetGroup, setSavePresetGroup] = useState('My Presets');
+  const [renamingPresetId, setRenamingPresetId] = useState<string | null>(null);
+  const [renamingPresetName, setRenamingPresetName] = useState('');
 
   // Left Edit (Lightroom) accordion states
   const [colorSections, setColorSections] = useState({
@@ -1011,6 +1031,99 @@ export function DesktopPhotoWorkspace({
     [targetImageLayer?.skinSmooth],
   );
 
+  // Live 256-bin RGB + Luminance Histogram (throttled ~70ms + rAF for smooth slider drags)
+  const [liveHistogram, setLiveHistogram] = useState<HistogramData | null>(null);
+  const histSrcImgRef = useRef<{ src: string; img: HTMLImageElement } | null>(null);
+  const histThumbCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const histGradedCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const histAdjKey = useMemo(() => JSON.stringify(adj), [adj]);
+  const histLutKey = targetImageLayer?.activeLut
+    ? `${targetImageLayer.activeLut.id}:${targetImageLayer.activeLut.intensity}`
+    : 'none';
+  const histMasksKey = useMemo(
+    () => (targetImageLayer?.localMasks ? JSON.stringify(targetImageLayer.localMasks) : 'none'),
+    [targetImageLayer?.localMasks],
+  );
+  const effectiveShowBefore = showBefore || pressHoldBefore;
+
+  useEffect(() => {
+    const src = targetImageLayer?.src;
+    if (!src) {
+      setLiveHistogram(null);
+      return;
+    }
+
+    let cancelled = false;
+    let rafId = 0;
+
+    const computeFromImg = (img: HTMLImageElement) => {
+      if (cancelled) return;
+      const sw = Math.min(180, Math.max(32, img.naturalWidth || img.width));
+      const sh = Math.min(180, Math.max(32, img.naturalHeight || img.height));
+      if (!histThumbCanvasRef.current) {
+        histThumbCanvasRef.current = document.createElement('canvas');
+      }
+      const thumb = histThumbCanvasRef.current;
+      if (thumb.width !== sw) thumb.width = sw;
+      if (thumb.height !== sh) thumb.height = sh;
+      const tctx = thumb.getContext('2d');
+      if (!tctx) return;
+      tctx.clearRect(0, 0, sw, sh);
+      tctx.drawImage(img, 0, 0, sw, sh);
+
+      const hasLut = Boolean(
+        targetImageLayer.activeLut?.cubeLut && targetImageLayer.activeLut.intensity > 0,
+      );
+      const hasMasks = hasActiveLocalMasks(targetImageLayer.localMasks);
+      const needsGrade =
+        !effectiveShowBefore && (!isNeutralAdjustments(adj) || hasLut || hasMasks);
+
+      if (needsGrade) {
+        if (!histGradedCanvasRef.current) {
+          histGradedCanvasRef.current = document.createElement('canvas');
+        }
+        const processor = getColorGradingProcessor();
+        const graded = processor.process(
+          thumb,
+          adj,
+          histGradedCanvasRef.current,
+          targetImageLayer.activeLut,
+          targetImageLayer.localMasks,
+        );
+        setLiveHistogram(computeHistogramFromSource(graded));
+      } else {
+        setLiveHistogram(computeHistogramFromSource(thumb));
+      }
+    };
+
+    const run = () => {
+      if (cancelled) return;
+      const cached = histSrcImgRef.current;
+      if (cached && cached.src === src) {
+        rafId = window.requestAnimationFrame(() => computeFromImg(cached.img));
+        return;
+      }
+      loadHtmlImage(src)
+        .then((img) => {
+          if (cancelled) return;
+          histSrcImgRef.current = { src, img };
+          rafId = window.requestAnimationFrame(() => computeFromImg(img));
+        })
+        .catch(() => {
+          if (!cancelled) setLiveHistogram(null);
+        });
+    };
+
+    const timer = window.setTimeout(run, 70);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [targetImageLayer?.src, histAdjKey, histLutKey, histMasksKey, effectiveShowBefore]);
+
   // Live-only Preset thumbnails generated from the active photo
   useEffect(() => {
     if (!targetImageLayer?.src) {
@@ -1018,8 +1131,8 @@ export function DesktopPhotoWorkspace({
       return;
     }
     let cancelled = false;
-    const TW = 56;
-    const TH = 38;
+    const TW = 96;
+    const TH = 56;
     loadHtmlImage(targetImageLayer.src)
       .then((img) => {
         if (cancelled) return;
@@ -1059,7 +1172,7 @@ export function DesktopPhotoWorkspace({
                 }
               : null;
             const graded = processor.process(baseCanvas, pAdj, workCanvas, lutState);
-            next[preset.id] = graded.toDataURL('image/jpeg', 0.78);
+            next[preset.id] = graded.toDataURL('image/jpeg', 0.8);
           } catch {
             // ignore tainted
           }
@@ -1079,7 +1192,7 @@ export function DesktopPhotoWorkspace({
     return () => onHoverColorPreset(null);
   }, [onHoverColorPreset]);
 
-  // Group presets into the 4 reference accordion categories
+  // Group presets: My Presets at top, followed by curated Lightroom-style categories
   const presetGroups = useMemo(() => {
     const q = presetSearch.trim().toLowerCase();
     const filtered = q
@@ -1087,24 +1200,35 @@ export function DesktopPhotoWorkspace({
           (p) =>
             p.name.toLowerCase().includes(q) ||
             p.description.toLowerCase().includes(q) ||
-            p.category.toLowerCase().includes(q),
+            p.category.toLowerCase().includes(q) ||
+            (p.group?.toLowerCase().includes(q) ?? false),
         )
       : colorPresets;
 
-    const defaultItems = filtered.filter(
-      (p) => p.category === 'editorial' || p.category === 'cinematic',
-    );
-    const portraitItems = filtered.filter((p) => p.category === 'film');
-    const bwItems = filtered.filter((p) => p.category === 'bw');
     const userItems = filtered.filter(
       (p) => p.category === 'custom' || p.category === 'lut' || !p.isBuiltIn,
     );
+    const portraitItems = filtered.filter(
+      (p) => p.isBuiltIn && (p.category === 'portrait' || p.category === 'editorial'),
+    );
+    const landscapeItems = filtered.filter(
+      (p) => p.isBuiltIn && p.category === 'landscape',
+    );
+    const filmItems = filtered.filter(
+      (p) => p.isBuiltIn && (p.category === 'film' || p.category === 'cinematic'),
+    );
+    const streetItems = filtered.filter(
+      (p) => p.isBuiltIn && p.category === 'street',
+    );
+    const bwItems = filtered.filter((p) => p.isBuiltIn && p.category === 'bw');
 
     return [
-      { id: 'default', label: 'Default Enhancements', items: defaultItems },
-      { id: 'portrait', label: 'Portrait Retouch', items: portraitItems },
-      { id: 'bw', label: 'Black & White Detail', items: bwItems },
-      { id: 'user', label: 'User Presets', items: userItems },
+      { id: 'my-presets', label: 'My Presets', items: userItems },
+      { id: 'portrait', label: 'Portrait', items: portraitItems },
+      { id: 'landscape', label: 'Landscape & Travel', items: landscapeItems },
+      { id: 'film', label: 'Film & Cinematic', items: filmItems },
+      { id: 'street', label: 'Street & Night', items: streetItems },
+      { id: 'bw', label: 'Black & White', items: bwItems },
     ];
   }, [colorPresets, presetSearch]);
 
@@ -4337,6 +4461,7 @@ export function DesktopPhotoWorkspace({
                         <ToneCurveEditor
                           curve={adj.toneCurve}
                           onBeginEdit={onBeginEdit}
+                          onCommitEdit={onCommitEdit}
                           onChange={(next: ToneCurveData) => onChangeAdjustment('toneCurve', next)}
                         />
                       </div>
@@ -4416,6 +4541,7 @@ export function DesktopPhotoWorkspace({
                         <ColorGradingWheels
                           value={adj.colorGrading}
                           onBeginEdit={onBeginEdit}
+                          onCommitEdit={onCommitEdit}
                           onChange={(next) => onChangeAdjustment('colorGrading', next)}
                         />
                       </div>
@@ -4713,17 +4839,112 @@ export function DesktopPhotoWorkspace({
                   <div className="dp-card">
                     <div className="dp-card-head">
                       <span className="dp-card-title">Live Presets</span>
-                      <button
-                        type="button"
-                        className="dp-icon-xs"
-                        onClick={() => cubeInputRef.current?.click()}
-                        title="Import .cube 3D LUT"
-                        aria-label="Import .cube LUT"
-                      >
-                        <Plus size={12} />
-                      </button>
+                      <div className="dp-preset-head-actions">
+                        {onSaveCustomPreset && (
+                          <button
+                            type="button"
+                            className={`dp-preset-save-trigger ${savePresetOpen ? 'active' : ''}`}
+                            data-testid="save-preset-btn"
+                            disabled={!targetImageLayer}
+                            onClick={() => {
+                              setSavePresetOpen((v) => !v);
+                              setSavePresetName('');
+                              setSavePresetGroup('My Presets');
+                            }}
+                            title="Save current adjustments as a custom preset"
+                          >
+                            <Save size={11} />
+                            <span>Save Preset</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="dp-icon-xs"
+                          onClick={() => cubeInputRef.current?.click()}
+                          title="Import .cube 3D LUT"
+                          aria-label="Import .cube LUT"
+                        >
+                          <Plus size={12} />
+                        </button>
+                      </div>
                     </div>
                     <div className="dp-card-body">
+                      {savePresetOpen && onSaveCustomPreset && (
+                        <form
+                          className="dp-save-preset-popover"
+                          data-testid="save-preset-popover"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            const trimmed = savePresetName.trim();
+                            if (!trimmed) return;
+                            onSaveCustomPreset({
+                              name: trimmed,
+                              group: savePresetGroup.trim() || 'My Presets',
+                            });
+                            setSavePresetOpen(false);
+                            setSavePresetName('');
+                            setSavePresetGroup('My Presets');
+                            setOpenGroups((prev) => ({ ...prev, 'my-presets': true }));
+                          }}
+                        >
+                          <label className="dp-save-preset-field">
+                            <span>Preset Name</span>
+                            <input
+                              type="text"
+                              value={savePresetName}
+                              onChange={(e) => setSavePresetName(e.target.value)}
+                              placeholder="e.g. Golden Street Look"
+                              required
+                              autoFocus
+                              maxLength={48}
+                              className="dp-save-preset-input"
+                              data-testid="save-preset-name-input"
+                              onKeyDown={(e) => {
+                                if (e.key === 'Escape') {
+                                  e.stopPropagation();
+                                  setSavePresetOpen(false);
+                                }
+                              }}
+                            />
+                          </label>
+                          <label className="dp-save-preset-field">
+                            <span>Category / Group</span>
+                            <input
+                              type="text"
+                              value={savePresetGroup}
+                              onChange={(e) => setSavePresetGroup(e.target.value)}
+                              placeholder="My Presets"
+                              maxLength={32}
+                              className="dp-save-preset-input"
+                              data-testid="save-preset-group-input"
+                              onKeyDown={(e) => {
+                                if (e.key === 'Escape') {
+                                  e.stopPropagation();
+                                  setSavePresetOpen(false);
+                                }
+                              }}
+                            />
+                          </label>
+                          <div className="dp-save-preset-actions">
+                            <button
+                              type="button"
+                              className="dp-save-preset-cancel"
+                              onClick={() => setSavePresetOpen(false)}
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="submit"
+                              className="dp-save-preset-confirm"
+                              disabled={!savePresetName.trim()}
+                              data-testid="save-preset-confirm-btn"
+                            >
+                              Save
+                            </button>
+                          </div>
+                        </form>
+                      )}
+
                       <div className="dp-search-wrap">
                         <Search size={12} className="dp-search-icon" />
                         <input
@@ -4782,7 +5003,10 @@ export function DesktopPhotoWorkspace({
                         </div>
                       )}
 
-                      <div className="dp-preset-accordion">
+                      <div
+                        className="dp-preset-accordion"
+                        onMouseLeave={() => schedulePresetPreview(null)}
+                      >
                         {presetGroups.map((group) => {
                           const isOpen = openGroups[group.id] ?? false;
                           return (
@@ -4804,11 +5028,11 @@ export function DesktopPhotoWorkspace({
                               </button>
 
                               {isOpen && (
-                                <div className="dp-preset-list">
+                                <div className="dp-preset-grid">
                                   {group.items.length === 0 ? (
                                     <div className="dp-preset-empty">
-                                      {group.id === 'user'
-                                        ? 'Click + to load a .cube LUT'
+                                      {group.id === 'my-presets'
+                                        ? 'Click "Save Preset" to save your edit or + to load a .cube LUT'
                                         : 'No matching presets'}
                                     </div>
                                   ) : (
@@ -4816,46 +5040,134 @@ export function DesktopPhotoWorkspace({
                                       const isActive =
                                         targetImageLayer?.activeLut?.id === preset.id;
                                       const thumb = presetThumbs[preset.id];
+                                      const isCustom = !preset.isBuiltIn;
+                                      const isRenaming = renamingPresetId === preset.id;
                                       return (
                                         <div
                                           key={preset.id}
-                                          className={`dp-preset-item ${isActive ? 'active' : ''}`}
+                                          className={`dp-preset-card ${isActive ? 'active' : ''}`}
                                           data-testid={`preset-item-${preset.id}`}
-                                          onMouseEnter={() => schedulePresetPreview(preset)}
+                                          onMouseEnter={() => {
+                                            if (!isRenaming) schedulePresetPreview(preset);
+                                          }}
                                           onMouseLeave={() => schedulePresetPreview(null)}
                                         >
                                           <button
                                             type="button"
-                                            className="dp-preset-item-btn"
+                                            className="dp-preset-card-btn"
                                             onClick={() => {
+                                              if (isRenaming) return;
                                               schedulePresetPreview(null);
                                               onApplyColorPreset(preset);
                                             }}
+                                            title={preset.description || preset.name}
                                           >
-                                            {thumb ? (
-                                              <img
-                                                src={thumb}
-                                                alt=""
-                                                className="dp-preset-mini-thumb"
-                                              />
-                                            ) : (
-                                              <span className="dp-preset-dot" />
-                                            )}
-                                            <span className="dp-preset-name">
-                                              {preset.name}
-                                              {isActive ? ' (Active)' : ''}
+                                            <span className="dp-preset-card-thumb">
+                                              {thumb ? (
+                                                <img
+                                                  src={thumb}
+                                                  alt=""
+                                                  draggable={false}
+                                                />
+                                              ) : (
+                                                <span
+                                                  className="dp-preset-swatch-fallback"
+                                                  style={{
+                                                    background: `linear-gradient(135deg, ${preset.swatch[0]}, ${preset.swatch[1]} 55%, ${preset.swatch[2]})`,
+                                                  }}
+                                                />
+                                              )}
+                                              {preset.cubeLut && (
+                                                <em className="dp-preset-lut-pill mono">LUT</em>
+                                              )}
+                                              {isActive && (
+                                                <span
+                                                  className="dp-preset-check-pill"
+                                                  aria-hidden="true"
+                                                >
+                                                  <Check size={9} />
+                                                </span>
+                                              )}
                                             </span>
+                                            {!isRenaming && (
+                                              <span className="dp-preset-card-name">
+                                                {preset.name}
+                                              </span>
+                                            )}
                                           </button>
-                                          {!preset.isBuiltIn && (
-                                            <button
-                                              type="button"
-                                              className="dp-icon-xs"
-                                              onClick={() => onDeleteCustomPreset(preset.id)}
-                                              title="Delete custom preset"
-                                              aria-label={`Delete ${preset.name}`}
+
+                                          {isRenaming && (
+                                            <form
+                                              className="dp-preset-rename-form"
+                                              onSubmit={(e) => {
+                                                e.preventDefault();
+                                                const trimmed = renamingPresetName.trim();
+                                                if (trimmed && onRenameCustomPreset) {
+                                                  onRenameCustomPreset(preset.id, trimmed);
+                                                }
+                                                setRenamingPresetId(null);
+                                              }}
                                             >
-                                              <Trash2 size={11} />
-                                            </button>
+                                              <input
+                                                type="text"
+                                                className="dp-preset-rename-input"
+                                                value={renamingPresetName}
+                                                onChange={(e) =>
+                                                  setRenamingPresetName(e.target.value)
+                                                }
+                                                autoFocus
+                                                maxLength={48}
+                                                onKeyDown={(e) => {
+                                                  if (e.key === 'Escape') {
+                                                    e.stopPropagation();
+                                                    setRenamingPresetId(null);
+                                                  }
+                                                }}
+                                                onBlur={() => {
+                                                  const trimmed = renamingPresetName.trim();
+                                                  if (
+                                                    trimmed &&
+                                                    trimmed !== preset.name &&
+                                                    onRenameCustomPreset
+                                                  ) {
+                                                    onRenameCustomPreset(preset.id, trimmed);
+                                                  }
+                                                  setRenamingPresetId(null);
+                                                }}
+                                              />
+                                            </form>
+                                          )}
+
+                                          {isCustom && !isRenaming && (
+                                            <div className="dp-preset-card-actions">
+                                              {onRenameCustomPreset && (
+                                                <button
+                                                  type="button"
+                                                  className="dp-preset-mini-action"
+                                                  onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    setRenamingPresetId(preset.id);
+                                                    setRenamingPresetName(preset.name);
+                                                  }}
+                                                  title={`Rename "${preset.name}"`}
+                                                  aria-label={`Rename ${preset.name}`}
+                                                >
+                                                  <Pencil size={10} />
+                                                </button>
+                                              )}
+                                              <button
+                                                type="button"
+                                                className="dp-preset-mini-action danger"
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  onDeleteCustomPreset(preset.id);
+                                                }}
+                                                title={`Delete "${preset.name}"`}
+                                                aria-label={`Delete ${preset.name}`}
+                                              >
+                                                <Trash2 size={10} />
+                                              </button>
+                                            </div>
                                           )}
                                         </div>
                                       );
@@ -6638,6 +6950,17 @@ export function DesktopPhotoWorkspace({
               </div>
             </section>
 
+            {/* 2c. COMPACT LIVE RGB + LUMINANCE HISTOGRAM */}
+            <section
+              className="dp-histogram-block"
+              data-testid="photo-right-histogram"
+              aria-label="RGB and Luminance Histogram"
+            >
+              <div className="dp-histogram-canvas-wrap">
+                <LiveHistogram histogram={liveHistogram} theme="dark" height={58} />
+              </div>
+            </section>
+
             {/* 3. LIGHTROOM MAIN ADJUSTMENTS FIRST, COLLAPSIBLE AI & ENHANCE TOOLS BELOW */}
             <div className="dp-inspector-scroll dp-topaz-scroll dp-lr-scroll">
               <div className="dp-lr-adjustments-stack" data-testid="photo-right-main-adjustments">
@@ -6735,6 +7058,7 @@ export function DesktopPhotoWorkspace({
                       <ToneCurveEditor
                         curve={adj.toneCurve}
                         onBeginEdit={onBeginEdit}
+                        onCommitEdit={onCommitEdit}
                         onChange={(next: ToneCurveData) => onChangeAdjustment('toneCurve', next)}
                       />
                     </div>
@@ -6815,6 +7139,7 @@ export function DesktopPhotoWorkspace({
                       <ColorGradingWheels
                         value={adj.colorGrading}
                         onBeginEdit={onBeginEdit}
+                        onCommitEdit={onCommitEdit}
                         onChange={(next) => onChangeAdjustment('colorGrading', next)}
                       />
                     </div>

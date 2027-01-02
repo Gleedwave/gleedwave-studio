@@ -378,6 +378,8 @@ export default function PhotoPage() {
   const { activeKit } = useBrainStore();
   const {
     presets: colorPresets,
+    savePreset: saveCustomPreset,
+    renamePreset: renameCustomPreset,
     importCube: importCubePreset,
     removePreset: removeCustomPreset,
   } = useColorPresetsStore();
@@ -6694,6 +6696,41 @@ export default function PhotoPage() {
     [importCubePreset, handleApplyColorPreset, showToast],
   );
 
+  const handleSaveCustomPreset = useCallback(
+    (input: { name: string; group?: string }) => {
+      if (!targetImageLayer) return;
+      const snapshot: ColorAdjustments = {
+        ...DEFAULT_ADJUSTMENTS,
+        ...(targetImageLayer.adjustments ?? {}),
+      };
+      const saved = saveCustomPreset({
+        name: input.name,
+        group: input.group,
+        photoAdjustments: snapshot,
+      });
+      showToast(`Saved preset "${saved.name}".`);
+    },
+    [targetImageLayer, saveCustomPreset, showToast],
+  );
+
+  const handleRenameCustomPreset = useCallback(
+    (id: string, nextName: string) => {
+      const trimmed = nextName.trim();
+      if (!trimmed) return;
+      renameCustomPreset(id, trimmed);
+      setProjectState((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) =>
+          l.kind === 'image' && l.activeLut?.id === id
+            ? { ...l, activeLut: { ...l.activeLut, name: trimmed } }
+            : l,
+        ),
+      }));
+      showToast(`Renamed preset to "${trimmed}".`);
+    },
+    [renameCustomPreset, setProjectState, showToast],
+  );
+
   const handleResetAdjustments = useCallback(() => {
     if (!targetImageLayer) return;
     const targetId = targetImageLayer.id;
@@ -7459,6 +7496,7 @@ export default function PhotoPage() {
           onDeleteLayer={handleDeleteLayer}
           colorPresets={colorPresets}
           onBeginEdit={beginInteraction}
+          onCommitEdit={commitInteraction}
           onChangeAdjustment={handleChangeAdjustment}
           onPatchAdjustments={handlePatchAdjustments}
           onAutoFix={() => void handleAutoFix()}
@@ -7468,6 +7506,8 @@ export default function PhotoPage() {
           onChangeLutIntensity={handleChangeLutIntensity}
           onClearActiveLut={handleClearActiveLut}
           onImportCubeFile={(file) => void handleImportCubeFile(file)}
+          onSaveCustomPreset={handleSaveCustomPreset}
+          onRenameCustomPreset={handleRenameCustomPreset}
           onDeleteCustomPreset={(id) => {
             removeCustomPreset(id);
             if (targetImageLayer?.activeLut?.id === id) {

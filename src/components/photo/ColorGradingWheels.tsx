@@ -12,6 +12,7 @@ interface ColorGradingWheelsProps {
   value: ColorGradingConfig | undefined;
   disabled?: boolean;
   onBeginEdit: () => void;
+  onCommitEdit?: () => void;
   onChange: (next: ColorGradingConfig) => void;
 }
 
@@ -23,6 +24,7 @@ function SingleColorWheel({
   disabled,
   onSelect,
   onBeginEdit,
+  onCommitEdit,
   onChange,
 }: {
   id: string;
@@ -32,42 +34,122 @@ function SingleColorWheel({
   disabled?: boolean;
   onSelect: () => void;
   onBeginEdit: () => void;
+  onCommitEdit?: () => void;
   onChange: (next: ColorWheelValue) => void;
 }) {
   const wheelRef = useRef<HTMLDivElement | null>(null);
+  const dragPointerIdRef = useRef<number | null>(null);
+  const windowCleanupRef = useRef<(() => void) | null>(null);
   const [dragging, setDragging] = useState(false);
 
-  const updateFromClient = useCallback(
-    (clientX: number, clientY: number) => {
+  const wheelValueRef = useRef(wheel);
+  wheelValueRef.current = wheel;
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const onCommitEditRef = useRef(onCommitEdit);
+  onCommitEditRef.current = onCommitEdit;
+
+  const clearWindowListeners = useCallback(() => {
+    if (windowCleanupRef.current) {
+      windowCleanupRef.current();
+      windowCleanupRef.current = null;
+    }
+  }, []);
+
+  const endDrag = useCallback(
+    (pointerId?: number) => {
+      const activeId = dragPointerIdRef.current;
+      if (activeId === null) return;
+      if (pointerId !== undefined && activeId !== pointerId) return;
+
+      dragPointerIdRef.current = null;
+      setDragging(false);
+      clearWindowListeners();
+
       const el = wheelRef.current;
-      if (!el) return;
-      const rect = el.getBoundingClientRect();
-      const cx = rect.left + rect.width / 2;
-      const cy = rect.top + rect.height / 2;
-      const maxR = Math.max(8, rect.width / 2 - 4);
-      const dx = clientX - cx;
-      const dy = clientY - cy;
-      const dist = Math.min(maxR, Math.hypot(dx, dy));
-      const sat = Math.round((dist / maxR) * 100);
-      // 0 deg = red at 3 o'clock -> CSS conic-gradient starts at 12 o'clock (red at top)
-      let deg = (Math.atan2(dy, dx) * 180) / Math.PI + 90;
-      if (deg < 0) deg += 360;
-      onChange({ ...wheel, hue: Math.round(deg) % 360, sat });
+      if (el) {
+        try {
+          if (typeof el.hasPointerCapture === 'function' && el.hasPointerCapture(activeId)) {
+            el.releasePointerCapture(activeId);
+          }
+        } catch {
+          // Ignore already-released capture
+        }
+      }
+
+      onCommitEditRef.current?.();
     },
-    [wheel, onChange],
+    [clearWindowListeners],
   );
 
-  useEffect(() => {
-    if (!dragging) return;
-    const onMove = (e: PointerEvent) => updateFromClient(e.clientX, e.clientY);
-    const onUp = () => setDragging(false);
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    return () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
+  const updateFromClient = useCallback((clientX: number, clientY: number) => {
+    const el = wheelRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const maxR = Math.max(8, rect.width / 2 - 4);
+    const dx = clientX - cx;
+    const dy = clientY - cy;
+    const dist = Math.min(maxR, Math.hypot(dx, dy));
+    const sat = Math.round((dist / maxR) * 100);
+    // 0 deg = red at 3 o'clock -> CSS conic-gradient starts at 12 o'clock (red at top)
+    let deg = (Math.atan2(dy, dx) * 180) / Math.PI + 90;
+    if (deg < 0) deg += 360;
+    const next: ColorWheelValue = {
+      ...wheelValueRef.current,
+      hue: Math.round(deg) % 360,
+      sat,
     };
-  }, [dragging, updateFromClient]);
+    wheelValueRef.current = next;
+    onChangeRef.current(next);
+  }, []);
+
+  const startDrag = useCallback(
+    (pointerId: number) => {
+      clearWindowListeners();
+      dragPointerIdRef.current = pointerId;
+      setDragging(true);
+
+      const el = wheelRef.current;
+      if (el) {
+        try {
+          el.setPointerCapture(pointerId);
+        } catch {
+          // Ignore if capture is unsupported
+        }
+      }
+
+      const handleWinUp = (ev: PointerEvent) => {
+        if (ev.pointerId === pointerId) endDrag(pointerId);
+      };
+      const handleWinCancel = (ev: PointerEvent) => {
+        if (ev.pointerId === pointerId) endDrag(pointerId);
+      };
+      const handleWinBlur = () => {
+        endDrag();
+      };
+
+      window.addEventListener('pointerup', handleWinUp, true);
+      window.addEventListener('pointercancel', handleWinCancel, true);
+      window.addEventListener('blur', handleWinBlur);
+
+      windowCleanupRef.current = () => {
+        window.removeEventListener('pointerup', handleWinUp, true);
+        window.removeEventListener('pointercancel', handleWinCancel, true);
+        window.removeEventListener('blur', handleWinBlur);
+      };
+    },
+    [clearWindowListeners, endDrag],
+  );
+
+  // Unmount cleanup
+  useEffect(() => {
+    return () => {
+      dragPointerIdRef.current = null;
+      clearWindowListeners();
+    };
+  }, [clearWindowListeners]);
 
   const rad = ((wheel.hue - 90) * Math.PI) / 180;
   const normR = (wheel.sat / 100) * 44; // percentage offset from center
@@ -85,19 +167,44 @@ function SingleColorWheel({
         aria-valuenow={wheel.sat}
         aria-valuemin={0}
         aria-valuemax={100}
-        className="photo-cg-wheel"
+        className={`photo-cg-wheel ${dragging ? 'dragging' : ''}`}
+        style={{
+          touchAction: 'none',
+          userSelect: 'none',
+          WebkitUserSelect: 'none',
+        }}
         onPointerDown={(e) => {
-          if (disabled) return;
+          if (disabled || e.button !== 0) return;
           e.preventDefault();
           onSelect();
           onBeginEdit();
-          setDragging(true);
+          startDrag(e.pointerId);
           updateFromClient(e.clientX, e.clientY);
+        }}
+        onPointerMove={(e) => {
+          if (dragPointerIdRef.current !== e.pointerId) return;
+          if (e.pointerType === 'mouse' && e.buttons === 0) {
+            endDrag(e.pointerId);
+            return;
+          }
+          e.preventDefault();
+          updateFromClient(e.clientX, e.clientY);
+        }}
+        onPointerUp={(e) => {
+          endDrag(e.pointerId);
+        }}
+        onPointerCancel={(e) => {
+          endDrag(e.pointerId);
+        }}
+        onLostPointerCapture={(e) => {
+          endDrag(e.pointerId);
         }}
         onDoubleClick={() => {
           if (disabled) return;
+          endDrag();
           onBeginEdit();
           onChange({ hue: 0, sat: 0, lum: 0 });
+          onCommitEdit?.();
         }}
         title={`${label} (drag to grade, double-click to reset)`}
       >
@@ -116,6 +223,7 @@ export function ColorGradingWheels({
   value,
   disabled,
   onBeginEdit,
+  onCommitEdit,
   onChange,
 }: ColorGradingWheelsProps) {
   const [activeWheel, setActiveWheel] = useState<WheelKey>('shadows');
@@ -146,6 +254,7 @@ export function ColorGradingWheels({
             disabled={disabled}
             onSelect={() => setActiveWheel('midtones')}
             onBeginEdit={onBeginEdit}
+            onCommitEdit={onCommitEdit}
             onChange={(next) => updateWheel('midtones', next)}
           />
         </div>
@@ -158,6 +267,7 @@ export function ColorGradingWheels({
             disabled={disabled}
             onSelect={() => setActiveWheel('shadows')}
             onBeginEdit={onBeginEdit}
+            onCommitEdit={onCommitEdit}
             onChange={(next) => updateWheel('shadows', next)}
           />
           <SingleColorWheel
@@ -168,6 +278,7 @@ export function ColorGradingWheels({
             disabled={disabled}
             onSelect={() => setActiveWheel('highlights')}
             onBeginEdit={onBeginEdit}
+            onCommitEdit={onCommitEdit}
             onChange={(next) => updateWheel('highlights', next)}
           />
         </div>
