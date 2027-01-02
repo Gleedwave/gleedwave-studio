@@ -165,8 +165,8 @@ export function buildLayers(
   const stack = compositingStack(lanes);
   const v1 = stack.find((l) => l.id === 'V1');
   const v1Rank = v1 ? v1.rank : -1;
-  const active = <T extends { start: number; duration: number }>(c: T) =>
-    time === null || (time >= c.start && time <= c.start + c.duration);
+  const active = <T extends { start: number; duration: number; disabled?: boolean }>(c: T) =>
+    !c.disabled && (time === null || (time >= c.start && time <= c.start + c.duration));
   const out: CompositeLayer[] = [];
   for (const lane of stack) {
     if (lane.id === 'V1' || !isLaneVisible(lane, vis)) continue;
@@ -180,7 +180,7 @@ export function buildLayers(
   return out;
 }
 
-/** Video clips are only "active" at `time` when time ∈ [start, start+duration). */
+/** Video clips are only "active" at `time` when time ∈ [start, start+duration) and not disabled. */
 export function activeVideo(clips: VideoClip[], time: number): VideoClip | null {
-  return clips.find((c) => time >= c.start && time < c.start + c.duration) ?? null;
+  return clips.find((c) => !c.disabled && time >= c.start && time < c.start + c.duration) ?? null;
 }

@@ -2484,4 +2484,1035 @@
   cursor: not-allowed;
 }
 
+/* ============================================================================
+ * 1. DAVINCI RESOLVE–STYLE TWO-PANE EFFECTS LIBRARY (Reference #1)
+ * ========================================================================== */
+.cut-desk-left-sidebar.is-effects {
+  padding: 0;
+  background: #141416;
+}
+
+.cut-fx-library {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  background: #141416;
+  color: var(--desk-text-1);
+}
+
+.cut-fx-topbar {
+  height: 34px;
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 8px;
+  background: #111113;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.cut-fx-topbar-left,
+.cut-fx-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.cut-fx-topbar-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--desk-text-0);
+  letter-spacing: 0.01em;
+}
+
+.cut-fx-icon-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--desk-text-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 110ms ease, color 110ms ease;
+}
+
+.cut-fx-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--desk-text-0);
+}
+
+.cut-fx-icon-btn.active {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+
+.cut-fx-search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 170px;
+  height: 24px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #0d0d0f;
+  padding: 0 6px;
+  gap: 5px;
+}
+
+.cut-fx-search-box:focus-within {
+  border-color: rgba(96, 165, 250, 0.65);
+}
+
+.cut-fx-search-ico {
+  color: var(--desk-text-3);
+  flex-shrink: 0;
+}
+
+.cut-fx-search-input {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--desk-text-0);
+  font-size: 11px;
+}
+
+.cut-fx-search-input::placeholder {
+  color: var(--desk-text-3);
+}
+
+.cut-fx-search-clear {
+  border: none;
+  background: transparent;
+  color: var(--desk-text-3);
+  cursor: pointer;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+}
+
+.cut-fx-search-clear:hover {
+  color: var(--desk-text-0);
+}
+
+.cut-fx-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+/* Left Category Tree (~168px) */
+.cut-fx-tree {
+  width: 166px;
+  min-width: 166px;
+  background: #17171a;
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.cut-fx-tree-scroll {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 6px 0;
+}
+
+.cut-fx-tree-group {
+  margin-bottom: 2px;
+}
+
+.cut-fx-tree-parent {
+  width: 100%;
+  height: 26px;
+  padding: 0 8px;
+  border: none;
+  background: transparent;
+  color: var(--desk-text-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.cut-fx-tree-parent:hover {
+  color: var(--desk-text-0);
+}
+
+.cut-fx-tree-children {
+  display: flex;
+  flex-direction: column;
+}
+
+.cut-fx-tree-item {
+  width: 100%;
+  height: 26px;
+  padding: 0 10px 0 18px;
+  border: none;
+  background: transparent;
+  color: var(--desk-text-2);
+  font-size: 11.5px;
+  font-weight: 400;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background 100ms ease, color 100ms ease;
+}
+
+.cut-fx-tree-item.root-level {
+  padding-left: 14px;
+}
+
+.cut-fx-tree-item:hover {
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--desk-text-0);
+}
+
+.cut-fx-tree-item.active {
+  background: #0b0b0d;
+  color: #ffffff;
+  font-weight: 600;
+  border-radius: 0;
+}
+
+.cut-fx-tree-item-chev {
+  opacity: 0.7;
+  flex-shrink: 0;
+}
+
+.cut-fx-tree-indent {
+  width: 10px;
+  flex-shrink: 0;
+}
+
+.cut-fx-tree-footer {
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 6px 0;
+  flex-shrink: 0;
+}
+
+.cut-fx-tree-count {
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--desk-text-3);
+  padding-right: 4px;
+}
+
+/* Right Scrollable 2-Column Content Grid */
+.cut-fx-content {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 8px 10px 14px;
+  background: #141416;
+}
+
+.cut-fx-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 36px 16px;
+  color: var(--desk-text-3);
+  font-size: 11.5px;
+  text-align: center;
+}
+
+.cut-fx-section {
+  margin-bottom: 12px;
+}
+
+.cut-fx-section-head {
+  width: 100%;
+  height: 24px;
+  padding: 0 2px;
+  margin-bottom: 6px;
+  border: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  background: transparent;
+  color: var(--desk-text-1);
+  font-size: 11.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+}
+
+.cut-fx-section-head:hover {
+  color: #ffffff;
+}
+
+.cut-fx-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.cut-fx-card {
+  position: relative;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 6px 3px 3px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #1b1b1e;
+  color: var(--desk-text-1);
+  cursor: grab;
+  min-width: 0;
+  transition: background 110ms ease, border-color 110ms ease, transform 110ms ease;
+}
+
+.cut-fx-card:hover {
+  background: #232327;
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.cut-fx-card.active {
+  border-color: rgba(59, 130, 246, 0.7);
+  background: rgba(59, 130, 246, 0.14);
+  color: #ffffff;
+}
+
+.cut-fx-card.dragging {
+  opacity: 0.55;
+  cursor: grabbing;
+}
+
+.cut-fx-card-thumb {
+  width: 40px;
+  height: 26px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background-color: #111114;
+  background-size: cover;
+  background-position: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  position: relative;
+  overflow: hidden;
+}
+
+.cut-fx-card-thumb::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgba(13, 13, 16, 0.45);
+}
+
+.cut-fx-card-thumb-icon {
+  position: relative;
+  z-index: 1;
+  color: rgba(244, 244, 245, 0.9);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cut-fx-card-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cut-fx-card-fav {
+  opacity: 0;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--desk-text-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: opacity 100ms ease, color 100ms ease;
+}
+
+.cut-fx-card:hover .cut-fx-card-fav,
+.cut-fx-card-fav.fav {
+  opacity: 1;
+}
+
+.cut-fx-card-fav.fav {
+  color: #f59e0b;
+}
+
+/* ============================================================================
+ * 2. DAVINCI RESOLVE–STYLE TIMELINE UPGRADE (Reference #2)
+ * ========================================================================== */
+.cut-desk-tl-icon-btn.resolve-select.active {
+  color: #ef4444;
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(239, 68, 68, 0.45);
+}
+
+/* Right Toolbar Audio Output Meter + DIM */
+.cut-desk-tl-audio-out {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px;
+}
+
+.cut-desk-tl-meter-track {
+  width: 68px;
+  height: 5px;
+  border-radius: 999px;
+  background: #0b0b0d;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.cut-desk-tl-meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #22c55e, #4ade80);
+  transition: width 70ms linear;
+}
+
+.cut-desk-tl-meter-fill.warm {
+  background: linear-gradient(90deg, #22c55e, #eab308);
+}
+
+.cut-desk-tl-meter-fill.hot {
+  background: linear-gradient(90deg, #22c55e, #eab308 70%, #ef4444);
+}
+
+.cut-desk-tl-dim-btn {
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: #1a1a1d;
+  color: var(--desk-text-2);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+}
+
+.cut-desk-tl-dim-btn:hover {
+  color: #fff;
+  background: #252529;
+}
+
+.cut-desk-tl-dim-btn.active {
+  background: rgba(245, 158, 11, 0.22);
+  border-color: rgba(245, 158, 11, 0.65);
+  color: #fcd34d;
+}
+
+/* Prominent Resolve Timecode Header Cell */
+.cut-desk-tl-ruler-head {
+  height: 26px;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #e4e4e7;
+  background: #141416;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.cut-desk-tl-ruler {
+  height: 26px;
+  background: #141416;
+  background-image: repeating-linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.08) 0 1px,
+    transparent 1px 12px
+  );
+  background-size: 100% 7px;
+  background-repeat: no-repeat;
+  background-position: top;
+}
+
+/* Resolve Flat Track Headers (2-Row Compact Layout) */
+.cut-desk-tl-track-head {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  padding: 4px 8px;
+  gap: 3px;
+  background: #161619;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.cut-desk-tl-track-head.locked {
+  background: rgba(239, 68, 68, 0.04);
+}
+
+.cut-desk-tl-track-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.cut-desk-tl-track-row-bottom {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.cut-desk-tl-track-badge {
+  min-width: 24px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 700;
+  justify-content: center;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: #1f1f24;
+}
+
+.cut-desk-tl-track-badge.v1,
+.cut-desk-tl-track-badge.v2 {
+  color: #f8fafc;
+  background: rgba(153, 27, 27, 0.42);
+  border-color: rgba(239, 68, 68, 0.45);
+}
+
+.cut-desk-tl-track-badge.a1,
+.cut-desk-tl-track-badge.a2 {
+  color: #f8fafc;
+  background: rgba(22, 101, 52, 0.48);
+  border-color: rgba(34, 197, 94, 0.45);
+}
+
+.cut-desk-tl-track-name {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--desk-text-1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cut-desk-tl-ch-tag {
+  font-size: 9px;
+  color: var(--desk-text-3);
+  font-family: 'JetBrains Mono', monospace;
+  margin-left: 2px;
+}
+
+.cut-desk-ms-btn.locked {
+  background: rgba(239, 68, 68, 0.22);
+  border-color: rgba(239, 68, 68, 0.55);
+  color: #fca5a5;
+}
+
+/* Prominent Red Playhead (Reference #2) */
+.cut-desk-playhead {
+  width: 1.5px;
+  background: #ef4444;
+  box-shadow: 0 0 6px rgba(239, 68, 68, 0.55);
+}
+
+.cut-desk-playhead-cap {
+  left: -5.5px;
+  width: 12px;
+  height: 11px;
+  background: #ef4444;
+  border: 1px solid #fca5a5;
+  border-radius: 2px 2px 6px 6px;
+}
+
+/* Resolve Clip Visuals: Filmstrip Video + Blue Footer, Green Audio + Dark-Green Footer */
+.cut-desk-tl-clip {
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.cut-desk-tl-clip.v1,
+.cut-desk-tl-clip.v2 {
+  background: #182230;
+}
+
+.cut-desk-tl-clip.a1,
+.cut-desk-tl-clip.a2 {
+  background: #2c5b37;
+  border-color: rgba(74, 222, 128, 0.25);
+}
+
+.cut-desk-tl-clip.selected {
+  border-color: #ef4444;
+  box-shadow: 0 0 0 1px #ef4444;
+  z-index: 5;
+}
+
+.cut-desk-tl-clip.disabled {
+  opacity: 0.42;
+  filter: grayscale(0.75);
+}
+
+.cut-desk-tl-clip.disabled .cut-desk-tl-clip-name {
+  text-decoration: line-through;
+}
+
+.cut-desk-tl-filmstrip {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+  background: #111318;
+}
+
+.cut-desk-tl-filmstrip img {
+  height: 100%;
+  width: 54px;
+  object-fit: cover;
+  flex-shrink: 0;
+  opacity: 0.94;
+  border-right: 1px solid rgba(0, 0, 0, 0.22);
+}
+
+.cut-desk-tl-tr-badge {
+  position: absolute;
+  top: 2px;
+  left: 3px;
+  padding: 1px 4px;
+  border-radius: 2px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(96, 165, 250, 0.55);
+  color: #93c5fd;
+  font-size: 8.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+
+.cut-desk-tl-wave-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+  background: linear-gradient(180deg, #32683e 0%, #2a5735 100%);
+}
+
+.cut-desk-tl-clip-footer {
+  height: 17px;
+  min-height: 17px;
+  padding: 0 5px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: #f1f5f9;
+  white-space: nowrap;
+  overflow: hidden;
+  flex-shrink: 0;
+  border-top: 1px solid rgba(0, 0, 0, 0.28);
+}
+
+.cut-desk-tl-clip-footer.video {
+  background: #2f6294;
+}
+
+.cut-desk-tl-clip-footer.audio {
+  background: #214a2b;
+}
+
+.cut-desk-tl-fx-badge {
+  height: 13px;
+  padding: 0 4px;
+  border-radius: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.92);
+  color: #111827;
+  font-size: 8.5px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cut-desk-tl-fx-badge:hover {
+  background: #ffffff;
+  transform: scale(1.06);
+}
+
+.cut-desk-tl-link-ico {
+  flex-shrink: 0;
+  opacity: 0.88;
+}
+
+.cut-desk-tl-clip-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cut-desk-tl-clip-dur {
+  font-size: 9px;
+  opacity: 0.82;
+  margin-left: 2px;
+  flex-shrink: 0;
+}
+
+/* Unified FX Drag-and-Drop Highlights on Timeline Clips */
+.cut-desk-tl-clip.fx-drop-valid {
+  border-color: #60a5fa !important;
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.85), 0 0 14px rgba(59, 130, 246, 0.55) !important;
+  z-index: 9;
+}
+
+.cut-desk-tl-clip.fx-drop-valid.audio {
+  border-color: #4ade80 !important;
+  box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.85), 0 0 14px rgba(34, 197, 94, 0.55) !important;
+}
+
+.cut-desk-tl-clip.fx-drop-invalid {
+  border-color: rgba(239, 68, 68, 0.8) !important;
+  box-shadow: 0 0 0 1.5px rgba(239, 68, 68, 0.7) !important;
+  cursor: not-allowed !important;
+}
+
+.cut-desk-tl-drop-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 8px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #ffffff;
+  pointer-events: none;
+  z-index: 7;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cut-desk-tl-drop-overlay.valid {
+  background: rgba(30, 64, 175, 0.72);
+  backdrop-filter: blur(2px);
+}
+
+.cut-desk-tl-drop-overlay.valid.audio {
+  background: rgba(20, 83, 45, 0.78);
+}
+
+.cut-desk-tl-drop-overlay.invalid {
+  background: rgba(127, 29, 29, 0.72);
+  color: #fecaca;
+}
+
+/* ============================================================================
+ * 3. RIGHT-CLICK TIMELINE CLIP CONTEXT MENU (Reference #3)
+ * ========================================================================== */
+.cut-ctx-menu {
+  position: fixed;
+  z-index: 1200;
+  min-width: 242px;
+  padding: 5px 0;
+  border-radius: 6px;
+  background: #1f1f22;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.68), 0 2px 6px rgba(0, 0, 0, 0.45);
+  color: #e4e4e7;
+  font-size: 12px;
+  user-select: none;
+}
+
+.cut-ctx-item {
+  width: 100%;
+  height: 27px;
+  padding: 0 12px 0 8px;
+  border: none;
+  background: transparent;
+  color: #e4e4e7;
+  font-size: 12px;
+  font-weight: 400;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 80ms ease;
+}
+
+.cut-ctx-item:hover:not(:disabled),
+.cut-ctx-item.open {
+  background: #2f5fb5;
+  color: #ffffff;
+}
+
+.cut-ctx-item:disabled {
+  color: #6b7280;
+  cursor: default;
+}
+
+.cut-ctx-check {
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.cut-ctx-label {
+  flex: 1 1 auto;
+  white-space: nowrap;
+}
+
+.cut-ctx-kbd {
+  margin-left: 16px;
+  font-size: 11px;
+  color: #9ca3af;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  flex-shrink: 0;
+}
+
+.cut-ctx-item:hover:not(:disabled) .cut-ctx-kbd,
+.cut-ctx-item.open .cut-ctx-kbd {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.cut-ctx-item:disabled .cut-ctx-kbd {
+  color: #52525b;
+}
+
+.cut-ctx-chevron {
+  margin-left: auto;
+  opacity: 0.7;
+  flex-shrink: 0;
+}
+
+.cut-ctx-sep {
+  height: 1px;
+  margin: 4px 0;
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.cut-ctx-sub-wrap {
+  position: relative;
+}
+
+.cut-ctx-submenu {
+  position: absolute;
+  top: -5px;
+  left: calc(100% - 2px);
+  min-width: 176px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 5px 0;
+  border-radius: 6px;
+  background: #1f1f22;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.65);
+  z-index: 1205;
+}
+
+.cut-ctx-submenu.flip-left {
+  left: auto;
+  right: calc(100% - 2px);
+}
+
+.cut-ctx-submenu.flip-up {
+  top: auto;
+  bottom: -5px;
+}
+
+.cut-ctx-color-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+}
+
+.cut-ctx-color-swatch {
+  width: 14px;
+  height: 10px;
+  border-radius: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  flex-shrink: 0;
+}
+
+.cut-ctx-color-swatch.default {
+  background: linear-gradient(135deg, #2f6294 50%, #214a2b 50%);
+}
+
+/* ============================================================================
+ * 4. APPLIED FX INSPECTOR STACK & INLINE CLIP DIALOGS
+ * ========================================================================== */
+.cut-desk-applied-fx-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+  padding: 8px;
+  border-radius: 6px;
+  background: rgba(59, 130, 246, 0.06);
+  border: 1px solid rgba(59, 130, 246, 0.22);
+}
+
+.cut-desk-applied-fx-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px 6px;
+  border-radius: 4px;
+  background: rgba(13, 13, 15, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.cut-desk-applied-fx-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cut-desk-applied-fx-name {
+  flex: 1 1 auto;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--desk-text-0);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cut-desk-applied-fx-val {
+  font-size: 10px;
+  color: var(--desk-text-2);
+}
+
+.cut-desk-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1300;
+  background: rgba(0, 0, 0, 0.62);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cut-desk-modal-card {
+  width: 320px;
+  max-width: calc(100vw - 24px);
+  border-radius: 8px;
+  background: #1a1a1d;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.72);
+  overflow: hidden;
+}
+
+.cut-desk-modal-head {
+  height: 36px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #131316;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 12px;
+  font-weight: 600;
+  color: #f4f4f5;
+}
+
+.cut-desk-modal-body {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cut-desk-modal-sub {
+  font-size: 11px;
+  color: var(--desk-text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cut-desk-modal-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--desk-text-1);
+}
+
+.cut-desk-modal-field input {
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #0d0d0f;
+  color: #f4f4f5;
+  font-size: 12px;
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.cut-desk-attr-table {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.cut-desk-attr-table > div {
+  display: flex;
+  justify-content: space-between;
+  padding-bottom: 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  color: var(--desk-text-2);
+}
+
+.cut-desk-attr-table > div span:last-child {
+  color: var(--desk-text-0);
+}
+
+.cut-desk-modal-foot {
+  padding: 10px 12px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  background: #131316;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
 

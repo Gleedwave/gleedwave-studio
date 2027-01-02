@@ -479,6 +479,17 @@ export interface VideoClip {
   colorPresetIntensity?: number;
   /** Nested compound clip payload when this clip groups multiple child clips. */
   compound?: CompoundClipData;
+  /** When true, clip is bypassed/disabled in playback and export (DaVinci 'D' toggle). */
+  disabled?: boolean;
+  /** Optional Resolve-style clip color tag hex (tints timeline clip footer). */
+  clipColor?: string;
+}
+
+export interface AppliedAudioEffect {
+  id: string;
+  label: string;
+  enabled: boolean;
+  intensity: number; // 0 .. 100
 }
 
 export interface AudioClip {
@@ -514,6 +525,12 @@ export interface AudioClip {
   /** Duck reduction in dB (3..30 dB, default 12 dB). */
   duckReductionDb?: number;
   keyframes?: Partial<Record<'volume', KeyframePoint[]>>;
+  /** Attached Audio FX stack (dragged from Effects panel). */
+  audioEffects?: AppliedAudioEffect[];
+  /** When true, clip is bypassed/disabled in playback and export (DaVinci 'D' toggle). */
+  disabled?: boolean;
+  /** Optional Resolve-style clip color tag hex (tints timeline clip footer). */
+  clipColor?: string;
 }
 
 export type ViewerZoomMode = 'fit' | '50' | '100' | '200';

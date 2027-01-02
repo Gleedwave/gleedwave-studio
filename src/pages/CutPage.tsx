@@ -142,6 +142,7 @@ import {
   restoreCutTimelineSession,
 } from '../cut/cutAssetDb';
 import { CutCollapsibleSuiteRail } from '../cut/CutSuiteSwitcher';
+import type { AudioFxPresetMeta } from '../cut/cutDragDrop';
 import { DesktopCutWorkspace } from '../cut/DesktopCutWorkspace';
 import { ResponsiveCutWorkspace } from '../cut/ResponsiveCutWorkspace';
 import {
@@ -877,7 +878,7 @@ export default function CutPage() {
   const activeV1Clip = useMemo(
     () =>
       (v1Clips ?? []).find(
-        (c) => playhead >= c.start && playhead < c.start + c.duration,
+        (c) => !c.disabled && playhead >= c.start && playhead < c.start + c.duration,
       ) ?? null,
     [v1Clips, playhead],
   );
@@ -897,6 +898,7 @@ export default function CutPage() {
     () =>
       (a1Clips ?? []).find(
         (c) =>
+          !c.disabled &&
           playhead >= c.start &&
           playhead < c.start + c.duration &&
           !(c.lane && hiddenTracks[c.lane]),
@@ -908,6 +910,7 @@ export default function CutPage() {
     () =>
       (a2Clips ?? []).find(
         (c) =>
+          !c.disabled &&
           playhead >= c.start &&
           playhead < c.start + c.duration &&
           !(c.lane && hiddenTracks[c.lane]),
@@ -2216,6 +2219,140 @@ export default function CutPage() {
       setScopeRedrawTick((n) => n + 1);
     },
     [gradingTargetV1, currentSnapshot, pushHistory, showCutToast],
+  );
+
+  const handleApplyEffectToClip = useCallback(
+    (
+      track: 'V1' | 'V2',
+      clipId: string,
+      effectId: VideoEffectId,
+      intensity?: number,
+    ) => {
+      const list = track === 'V2' ? v2Clips : v1Clips;
+      const target = list.find((c) => c.id === clipId);
+      if (!target) return;
+      const meta = RESOLVE_EFFECT_CATALOG.find((m) => m.id === effectId);
+      pushHistory(currentSnapshot());
+      const prevFx = target.effects ?? [];
+      const exists = prevFx.some((e) => e.id === effectId);
+      const nextFx = exists
+        ? prevFx.map((e) =>
+            e.id === effectId
+              ? { ...e, enabled: true, intensity: intensity ?? e.intensity }
+              : e,
+          )
+        : [
+            ...prevFx,
+            {
+              id: effectId,
+              enabled: true,
+              intensity: intensity ?? meta?.defaultIntensity ?? 50,
+            },
+          ];
+      const setter = track === 'V2' ? setV2Clips : setV1Clips;
+      setter((prev) =>
+        prev.map((c) => (c.id === clipId ? { ...c, effects: nextFx } : c)),
+      );
+      setSelectedKeys([clipKey(track, clipId)]);
+      const msg = `Applied "${meta?.label ?? effectId}" to ${target.name}.`;
+      setStatusMessage(msg);
+      showCutToast(msg);
+      setScopeRedrawTick((n) => n + 1);
+    },
+    [v1Clips, v2Clips, currentSnapshot, pushHistory, showCutToast],
+  );
+
+  const handleApplyAudioEffectToClip = useCallback(
+    (track: 'A1' | 'A2', clipId: string, preset: AudioFxPresetMeta) => {
+      const list = track === 'A2' ? a2Clips : a1Clips;
+      const target = list.find((c) => c.id === clipId);
+      if (!target) return;
+      pushHistory(currentSnapshot());
+      const prevFx = target.audioEffects ?? [];
+      const exists = prevFx.some((e) => e.id === preset.id);
+      const nextFx = exists
+        ? prevFx.map((e) => (e.id === preset.id ? { ...e, enabled: true } : e))
+        : [
+            ...prevFx,
+            { id: preset.id, label: preset.label, enabled: true, intensity: 100 },
+          ];
+      const setter = track === 'A2' ? setA2Clips : setA1Clips;
+      setter((prev) =>
+        prev.map((c) =>
+          c.id === clipId ? { ...c, ...preset.clipPatch, audioEffects: nextFx } : c,
+        ),
+      );
+      if (preset.channelPatch) {
+        patchPersisted({
+          channels: {
+            ...channels,
+            [track]: { ...channels[track], ...preset.channelPatch },
+          },
+        });
+      }
+      setSelectedKeys([clipKey(track, clipId)]);
+      const msg = `Applied Audio FX "${preset.label}" to ${target.name}.`;
+      setStatusMessage(msg);
+      showCutToast(msg);
+    },
+    [a1Clips, a2Clips, channels, currentSnapshot, pushHistory, patchPersisted, showCutToast],
+  );
+
+  const handleApplyTransitionToClip = useCallback(
+    (
+      track: 'V1' | 'V2',
+      clipId: string,
+      kind: TransitionKind,
+      duration: number,
+    ) => {
+      const list = track === 'V2' ? v2Clips : v1Clips;
+      const target = list.find((c) => c.id === clipId);
+      if (!target) return;
+      pushHistory(currentSnapshot());
+      const setter = track === 'V2' ? setV2Clips : setV1Clips;
+      setter((prev) =>
+        prev.map((c) =>
+          c.id === clipId
+            ? { ...c, transitionIn: kind, transitionDuration: duration }
+            : c,
+        ),
+      );
+      setSelectedKeys([clipKey(track, clipId)]);
+      const msg =
+        kind === 'none'
+          ? `Removed transition from ${target.name}.`
+          : `Applied "${kind}" transition to ${target.name}.`;
+      setStatusMessage(msg);
+      showCutToast(msg);
+      setScopeRedrawTick((n) => n + 1);
+    },
+    [v1Clips, v2Clips, currentSnapshot, pushHistory, showCutToast],
+  );
+
+  const handleApplyFilterToClip = useCallback(
+    (
+      track: 'V1' | 'V2',
+      clipId: string,
+      grade: Partial<ClipColorGrade>,
+      label: string,
+    ) => {
+      const list = track === 'V2' ? v2Clips : v1Clips;
+      const target = list.find((c) => c.id === clipId);
+      if (!target) return;
+      pushHistory(currentSnapshot());
+      const setter = track === 'V2' ? setV2Clips : setV1Clips;
+      setter((prev) =>
+        prev.map((c) =>
+          c.id === clipId ? { ...c, color: { ...c.color, ...grade } } : c,
+        ),
+      );
+      setSelectedKeys([clipKey(track, clipId)]);
+      const msg = `Applied "${label}" filter to ${target.name}.`;
+      setStatusMessage(msg);
+      showCutToast(msg);
+      setScopeRedrawTick((n) => n + 1);
+    },
+    [v1Clips, v2Clips, currentSnapshot, pushHistory, showCutToast],
   );
 
   const handleUpdateEffectIntensity = useCallback(
@@ -5657,12 +5794,18 @@ export default function CutPage() {
           }}
           onSplitAtTime={handleSplitAtTime}
           onDeleteSelected={() => handleDeleteSelected(false)}
+          onRippleDeleteSelected={() => handleDeleteSelected(true)}
+          onCreateCompoundClip={handleCreateCompoundClip}
           onDuplicateSelected={handleDuplicateSelected}
           onToggleLinkSelected={handleToggleLinkSelected}
           onAddMarker={handleAddMarker}
           onAddQuickText={() => handleAddTitlePreset(TITLE_PRESETS[0].clip)}
           onAddTitlePreset={handleAddTitlePreset}
           onToggleEffect={handleToggleEffect}
+          onApplyEffectToClip={handleApplyEffectToClip}
+          onApplyAudioEffectToClip={handleApplyAudioEffectToClip}
+          onApplyTransitionToClip={handleApplyTransitionToClip}
+          onApplyFilterToClip={handleApplyFilterToClip}
           onApplyAudioTransition={handleApplyAudioTransition}
           onAddOverlayPreset={handleAddOverlayPreset}
           onStartClipEditHistory={() => {
