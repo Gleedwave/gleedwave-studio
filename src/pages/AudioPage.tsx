@@ -3,6 +3,7 @@ import {
   lazy,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -435,7 +436,7 @@ export default function AudioPage() {
   }, [engineMode]);
 
   // Mount or detach the native SoundCraft egui canvas inside #soundcraft-ui-stage
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!showNativeSoundCraftCanvas) {
       soundcraftModRef.current?.detachSoundCraftCanvas();
       return;

@@ -87,6 +87,8 @@ let isInitialized = false;
 let attachedResizeObserver: ResizeObserver | null = null;
 let attachedTargetEl: HTMLElement | null = null;
 let pendingResizeRafId: number | null = null;
+let cachedHostEl: HTMLDivElement | null = null;
+let cachedCanvasEl: HTMLCanvasElement | null = null;
 
 function ensureAnalyserForContext(ctx: AudioContext): AnalyserNode {
   let analyser = contextAnalysers.get(ctx);
@@ -267,15 +269,21 @@ function applyHeadlessHostStyles(host: HTMLDivElement): void {
 }
 
 function ensureHeadlessHost(): { host: HTMLDivElement; canvas: HTMLCanvasElement } {
-  let host = document.getElementById(HOST_ID) as HTMLDivElement | null;
+  let host =
+    cachedHostEl ?? (document.getElementById(HOST_ID) as HTMLDivElement | null);
   if (!host) {
     host = document.createElement('div');
     host.id = HOST_ID;
     applyHeadlessHostStyles(host);
     document.body.appendChild(host);
+  } else if (!host.isConnected) {
+    applyHeadlessHostStyles(host);
+    document.body.appendChild(host);
   }
+  cachedHostEl = host;
 
-  let canvas = document.getElementById(CANVAS_ID) as HTMLCanvasElement | null;
+  let canvas =
+    cachedCanvasEl ?? (document.getElementById(CANVAS_ID) as HTMLCanvasElement | null);
   if (!canvas) {
     canvas = document.createElement('canvas');
     canvas.id = CANVAS_ID;
@@ -287,7 +295,10 @@ function ensureHeadlessHost(): { host: HTMLDivElement; canvas: HTMLCanvasElement
       display: 'block',
     });
     host.appendChild(canvas);
+  } else if (canvas.parentElement !== host) {
+    host.appendChild(canvas);
   }
+  cachedCanvasEl = canvas;
 
   return { host, canvas };
 }
@@ -391,8 +402,10 @@ export function detachSoundCraftCanvas(): void {
   }
   attachedTargetEl = null;
 
-  const host = document.getElementById(HOST_ID) as HTMLDivElement | null;
+  const host =
+    cachedHostEl ?? (document.getElementById(HOST_ID) as HTMLDivElement | null);
   if (!host) return;
+  cachedHostEl = host;
 
   applyHeadlessHostStyles(host);
   if (host.parentElement !== document.body) {
