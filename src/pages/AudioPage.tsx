@@ -372,20 +372,23 @@ export default function AudioPage() {
     engineRef.current?.syncLiveState(state);
   }, [state]);
 
-  // SoundCraft WASM Engine & 3-Mode Workspace ('hybrid' default when WASM ready | 'native' | 'react')
+  // SoundCraft WASM Engine & 3-Mode Workspace ('hybrid' default | 'native' | 'react')
   const [viewMode, setViewMode] = useState<AudioViewMode>('hybrid');
   const engineMode: 'wasm' | 'react' = viewMode === 'react' ? 'react' : 'wasm';
   const [wasmStatus, setWasmStatus] = useState<'idle' | 'loading' | 'ready' | 'fallback'>('idle');
   const [wasmLoadLabel, setWasmLoadLabel] = useState<string | null>(null);
   const [scDirty, setScDirty] = useState(false);
   const [scPlaying, setScPlaying] = useState(false);
+  const [scTrackCount, setScTrackCount] = useState<number | null>(null);
+  const [scBpm, setScBpm] = useState<number | null>(null);
   const [hybridDrawer, setHybridDrawer] = useState<HybridDrawerTab | null>(null);
-  const [visualizerDockOpen, setVisualizerDockOpen] = useState<boolean>(false);
+  const [visualizerDockOpen, setVisualizerDockOpen] = useState<boolean>(true);
   const soundcraftStageRef = useRef<HTMLDivElement | null>(null);
   const soundcraftModRef = useRef<typeof import('../lib/soundcraftWasm') | null>(null);
   const soundcraftBridgeRef = useRef<typeof import('../lib/soundcraftBridge') | null>(null);
   const showNativeSoundCraftCanvas = engineMode === 'wasm' && wasmStatus === 'ready';
-  const isHybridLayout = viewMode === 'hybrid' && wasmStatus === 'ready';
+  const isHybridLayout = viewMode === 'hybrid' && wasmStatus !== 'fallback';
+  const effectiveTheme: 'dark' | 'light' = viewMode === 'react' ? theme : 'dark';
   const wasmActiveRef = useRef(false);
   wasmActiveRef.current = showNativeSoundCraftCanvas;
 
@@ -432,6 +435,8 @@ export default function AudioPage() {
         if (!cancelled && snap) {
           setScDirty(snap.dirty);
           setScPlaying(snap.playing);
+          setScTrackCount(snap.tracks.length);
+          setScBpm(Math.round(snap.bpm));
         }
       }
       if (!cancelled) {
@@ -468,6 +473,8 @@ export default function AudioPage() {
     const stopSync = bridge.startSoundCraftSyncLoop((snap) => {
       setScDirty(snap.dirty);
       setScPlaying(snap.playing);
+      setScTrackCount(snap.tracks.length);
+      setScBpm(Math.round(snap.bpm));
       if (snap.playing) {
         setCurrentTimeSec(snap.positionSec);
       }
@@ -1866,8 +1873,8 @@ export default function AudioPage() {
   return (
     <div
       id="audio-studio-root"
-      className={`audio-studio-shell ${theme}`}
-      data-theme={theme}
+      className={`audio-studio-shell ${effectiveTheme} mode-${viewMode}`}
+      data-theme={effectiveTheme}
       onDragOver={(e) => {
         if (e.dataTransfer?.types?.includes('Files')) {
           e.preventDefault();
@@ -1892,6 +1899,7 @@ export default function AudioPage() {
       <AudioTopBar
         sessionTitle={projectName}
         onChangeSessionTitle={setProjectName}
+        isDirty={scDirty}
         onBackToStudioHome={() => navigate('/')}
         onNewSession={handleNewSession}
         onSaveProjectBundle={() => void handleSaveProjectBundle()}
@@ -1916,8 +1924,8 @@ export default function AudioPage() {
         onOpenExport={() => setExportOpen(true)}
         detailsOpen={detailsOpen}
         onToggleDetails={() => setDetailsOpen((v) => !v)}
-        showDetailsToggle={!showNativeSoundCraftCanvas}
-        theme={theme}
+        showDetailsToggle={!isHybridLayout && !showNativeSoundCraftCanvas}
+        theme={effectiveTheme}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
       />
 
@@ -2141,15 +2149,23 @@ export default function AudioPage() {
               ref={soundcraftStageRef}
               className="soundcraft-ui-stage hybrid-framed"
               aria-label="SoundCraft Native DAW Canvas"
-            />
+            >
+              {wasmStatus !== 'ready' && (
+                <div className="audio-hybrid-loading-overlay" role="status">
+                  <span className="audio-hybrid-loading-dot" aria-hidden="true" />
+                  <span>{wasmLoadLabel || 'Loading SoundCraft WASM engine…'}</span>
+                </div>
+              )}
+            </div>
 
             {visualizerDockOpen && (
               <div
                 id="audio-hybrid-visualizer-dock"
                 className="audio-hybrid-visualizer-dock"
-                aria-label="3D Audio Visualizer Dock"
+                aria-label="Aurora Scope Audio Visualizer Dock"
               >
                 <AudioVisualizer
+                  variant="aurora-dock"
                   isPlaying={isPlaying || scPlaying}
                   preferSoundCraft
                   getFallbackAnalyser={() => engineRef.current?.getMasterAnalyserNode() ?? null}
@@ -2651,8 +2667,62 @@ export default function AudioPage() {
         </div>
       )}
 
-      {/* Bottom Transport Bar */}
-      {!showNativeSoundCraftCanvas && (
+      {/* Slim Hybrid Bottom Status Bar (30px) */}
+      {isHybridLayout && (
+        <footer
+          id="audio-hybrid-status-bar"
+          className="audio-hybrid-status-bar"
+          aria-label="Audio Session Status"
+        >
+          <div className="audio-hybrid-status-left">
+            <span className="audio-hybrid-status-name">
+              {projectName || 'Untitled Session'}
+            </span>
+            <span className="audio-hybrid-status-sep" aria-hidden="true">|</span>
+            <span className="mono">
+              {scTrackCount ?? state.tracks.length}{' '}
+              {(scTrackCount ?? state.tracks.length) === 1 ? 'track' : 'tracks'}
+            </span>
+            <span className="audio-hybrid-status-sep" aria-hidden="true">|</span>
+            <span>
+              {wasmStatus === 'ready'
+                ? 'WASM engine active'
+                : wasmStatus === 'loading'
+                  ? wasmLoadLabel || 'Loading WASM engine…'
+                  : 'React fallback active'}
+            </span>
+          </div>
+
+          <div className="audio-hybrid-status-right">
+            <span className="mono">48 kHz · 32-bit float</span>
+            <span className="audio-hybrid-status-sep" aria-hidden="true">|</span>
+            <span className="mono">{scBpm ?? state.bpm} BPM</span>
+            <span className="audio-hybrid-status-sep" aria-hidden="true">|</span>
+            <span>{state.musicalKey}</span>
+            <div className="audio-hybrid-status-meters" aria-hidden="true">
+              <div className="audio-hybrid-status-meter-track">
+                <div
+                  className="audio-hybrid-status-meter-fill"
+                  style={{
+                    width: `${Math.max(isPlaying || scPlaying ? 32 : 18, Math.round(masterStereoLevel.l * 100))}%`,
+                  }}
+                />
+              </div>
+              <div className="audio-hybrid-status-meter-track">
+                <div
+                  className="audio-hybrid-status-meter-fill"
+                  style={{
+                    width: `${Math.max(isPlaying || scPlaying ? 26 : 14, Math.round(masterStereoLevel.r * 100))}%`,
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+        </footer>
+      )}
+
+      {/* Bottom Transport Bar (Fast React UI only) */}
+      {!isHybridLayout && !showNativeSoundCraftCanvas && (
         <TransportBar
           sessionTitle={projectName}
           trackCount={state.tracks.length}

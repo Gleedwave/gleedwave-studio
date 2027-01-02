@@ -93,6 +93,8 @@ export interface AudioVisualizerProps {
   getFallbackAnalyser?: () => AnalyserNode | null;
   /** Optional collapsed state for compact bar rendering. */
   compact?: boolean;
+  /** Layout variant: 'aurora-dock' for Hybrid bottom dock, 'default' for compact React strip. */
+  variant?: 'default' | 'aurora-dock';
   /** Optional controlled color scene preset ID (persisted via IndexedDB). */
   presetId?: VisualizerPresetId;
   /** Optional callback when the user selects a color scene preset. */
@@ -109,6 +111,7 @@ export function AudioVisualizer({
   preferSoundCraft,
   getFallbackAnalyser,
   compact = false,
+  variant = 'default',
   presetId: controlledPresetId,
   onChangePreset,
 }: AudioVisualizerProps) {
@@ -153,6 +156,12 @@ export function AudioVisualizer({
 
     const freqData = new Uint8Array(1024);
     const timeData = new Float32Array(2048);
+    const DEPTH_ROWS = 10;
+    const BAR_COLS = 36;
+    const spectrumHistory: Float32Array[] = Array.from(
+      { length: DEPTH_ROWS },
+      () => new Float32Array(BAR_COLS),
+    );
     let lastHudUpdate = 0;
 
     const resizeCanvas = () => {
@@ -167,7 +176,357 @@ export function AudioVisualizer({
       return { w, h, dpr };
     };
 
-    const drawFrame = (now: number, live: boolean) => {
+    const drawAuroraDock = (now: number, live: boolean) => {
+      const { w, h, dpr } = resizeCanvas();
+      ctx.save();
+
+      const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
+      bgGrad.addColorStop(0, '#0f1217');
+      bgGrad.addColorStop(1, '#0a0d12');
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, w, h);
+
+      const { node, source } = resolveAnalyser();
+      const audioRunning =
+        live && node !== null && (node.context as AudioContext | undefined)?.state !== 'suspended';
+
+      let peak = 0;
+      let rmsSum = 0;
+      let hasSignal = false;
+
+      if (audioRunning && node) {
+        const bins = Math.min(freqData.length, node.frequencyBinCount);
+        node.getByteFrequencyData(freqData.subarray(0, bins));
+        const samples = Math.min(timeData.length, node.fftSize);
+        node.getFloatTimeDomainData(timeData.subarray(0, samples));
+
+        for (let i = 0; i < samples; i += 1) {
+          const v = timeData[i];
+          const abs = Math.abs(v);
+          if (abs > peak) peak = abs;
+          rmsSum += v * v;
+        }
+        hasSignal = peak > 0.002;
+      }
+
+      for (let r = DEPTH_ROWS - 1; r > 0; r -= 1) {
+        spectrumHistory[r].set(spectrumHistory[r - 1]);
+      }
+
+      const frontRow = spectrumHistory[0];
+      const t = now * 0.0014;
+      for (let c = 0; c < BAR_COLS; c += 1) {
+        if (hasSignal && node) {
+          const binStart = Math.floor((c / BAR_COLS) * 260);
+          const binEnd = Math.max(binStart + 1, Math.floor(((c + 1) / BAR_COLS) * 260));
+          let sum = 0;
+          for (let b = binStart; b < binEnd; b += 1) sum += freqData[b] || 0;
+          const norm = sum / ((binEnd - binStart) * 255);
+          frontRow[c] = frontRow[c] * 0.35 + norm * 0.65;
+        } else {
+          const normX = c / (BAR_COLS - 1);
+          const bell1 = Math.exp(-Math.pow((normX - 0.32) / 0.16, 2)) * 0.56;
+          const bell2 = Math.exp(-Math.pow((normX - 0.66) / 0.22, 2)) * 0.32;
+          const ripple = 0.06 * Math.sin(c * 0.55 + t) + 0.04 * Math.cos(c * 0.25 - t * 0.7);
+          const idleVal = Math.max(0.05, Math.min(0.72, bell1 + bell2 + ripple));
+          frontRow[c] = idleVal;
+          for (let r = 1; r < DEPTH_ROWS; r += 1) {
+            const decay = 1 - r * 0.055;
+            const shift = Math.sin(c * 0.48 + r * 0.35 + t * 0.6) * 0.04;
+            spectrumHistory[r][c] = Math.max(0.04, (bell1 + bell2) * decay + shift);
+          }
+        }
+      }
+
+      const splitX = Math.round(w * 0.65);
+      const meterAreaW = Math.round(38 * dpr);
+      const specW = Math.max(40, splitX - meterAreaW - 8 * dpr);
+      const floorY = h - 10 * dpr;
+      const horizonY = Math.round(h * 0.22);
+
+      // 1. LEFT (~65%): 3D Perspective Emerald/Cyan Bar Spectrum Analyzer
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, splitX - meterAreaW, h);
+      ctx.clip();
+
+      ctx.strokeStyle = 'rgba(34, 211, 238, 0.06)';
+      ctx.lineWidth = Math.max(1, dpr * 0.75);
+      for (let r = 0; r <= 5; r += 1) {
+        const z = r / 5;
+        const y = horizonY + (floorY - horizonY) * Math.pow(z, 1.35);
+        ctx.beginPath();
+        ctx.moveTo(8 * dpr, y);
+        ctx.lineTo(specW + 4 * dpr, y);
+        ctx.stroke();
+      }
+
+      const padLeft = 14 * dpr;
+      const baseSpanW = specW - padLeft;
+      for (let r = DEPTH_ROWS - 1; r >= 0; r -= 1) {
+        const depthT = r / (DEPTH_ROWS - 1);
+        const perspScale = 1 - depthT * 0.32;
+        const rowY = floorY - depthT * (floorY - horizonY) * 0.62;
+        const rowSpanW = baseSpanW * perspScale;
+        const rowOffsetX = padLeft + (baseSpanW - rowSpanW) * 0.56;
+        const cellW = rowSpanW / BAR_COLS;
+        const barW = Math.max(2 * dpr, cellW * 0.76);
+        const maxBarH = h * 0.56 * perspScale;
+        const rowAlpha = 0.22 + (1 - depthT) * 0.74;
+
+        for (let c = 0; c < BAR_COLS; c += 1) {
+          const val = spectrumHistory[r][c];
+          const barH = Math.max(2 * dpr, val * maxBarH);
+          const x = rowOffsetX + c * cellW;
+          const y = rowY - barH;
+
+          const colRatio = c / (BAR_COLS - 1);
+          const isEmeraldPeak = val > 0.42 || (colRatio > 0.2 && colRatio < 0.48 && val > 0.26);
+
+          const barGrad = ctx.createLinearGradient(x, y, x, rowY);
+          if (isEmeraldPeak) {
+            barGrad.addColorStop(0, `rgba(74, 222, 128, ${rowAlpha.toFixed(2)})`);
+            barGrad.addColorStop(0.55, `rgba(20, 184, 166, ${(rowAlpha * 0.85).toFixed(2)})`);
+            barGrad.addColorStop(1, `rgba(8, 145, 178, ${(rowAlpha * 0.55).toFixed(2)})`);
+          } else {
+            barGrad.addColorStop(0, `rgba(56, 189, 248, ${(rowAlpha * 0.88).toFixed(2)})`);
+            barGrad.addColorStop(0.6, `rgba(14, 165, 233, ${(rowAlpha * 0.65).toFixed(2)})`);
+            barGrad.addColorStop(1, `rgba(15, 23, 42, ${(rowAlpha * 0.55).toFixed(2)})`);
+          }
+
+          ctx.fillStyle = barGrad;
+          ctx.fillRect(x, y, barW, barH);
+
+          const capH = Math.max(1.5 * dpr, 2.4 * dpr * perspScale);
+          ctx.fillStyle = isEmeraldPeak
+            ? `rgba(167, 243, 208, ${(rowAlpha * 0.92).toFixed(2)})`
+            : `rgba(125, 211, 252, ${(rowAlpha * 0.78).toFixed(2)})`;
+          ctx.fillRect(x, y, barW, capH);
+        }
+      }
+
+      const floorGlow = ctx.createRadialGradient(
+        padLeft + baseSpanW * 0.35,
+        floorY,
+        4 * dpr,
+        padLeft + baseSpanW * 0.35,
+        floorY,
+        baseSpanW * 0.45,
+      );
+      floorGlow.addColorStop(0, 'rgba(16, 185, 129, 0.16)');
+      floorGlow.addColorStop(0.55, 'rgba(34, 211, 238, 0.08)');
+      floorGlow.addColorStop(1, 'rgba(15, 18, 23, 0)');
+      ctx.fillStyle = floorGlow;
+      ctx.fillRect(0, horizonY, splitX - meterAreaW, h - horizonY);
+      ctx.restore();
+
+      // 2. Vertical L/R Peak Meter Bar on Right Edge of Left Pane
+      const meterTop = Math.round(34 * dpr);
+      const meterBottom = Math.round(h - 14 * dpr);
+      const meterH = Math.max(24 * dpr, meterBottom - meterTop);
+      const meterColW = Math.round(6.5 * dpr);
+      const meterGap = Math.round(4 * dpr);
+      const meterX = splitX - meterAreaW + Math.round(10 * dpr);
+
+      const levelL = hasSignal ? Math.min(1, peak * 1.15) : 0.62 + 0.06 * Math.sin(t * 2.1);
+      const levelR = hasSignal ? Math.min(1, peak * 1.02) : 0.56 + 0.06 * Math.cos(t * 1.9);
+
+      const meterGrad = ctx.createLinearGradient(0, meterBottom, 0, meterTop);
+      meterGrad.addColorStop(0, '#0284c7');
+      meterGrad.addColorStop(0.35, '#22d3ee');
+      meterGrad.addColorStop(0.72, '#4ade80');
+      meterGrad.addColorStop(0.9, '#facc15');
+      meterGrad.addColorStop(1, '#f43f5e');
+
+      [levelL, levelR].forEach((lvl, idx) => {
+        const mx = meterX + idx * (meterColW + meterGap);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
+        ctx.fillRect(mx, meterTop, meterColW, meterH);
+
+        const fillH = Math.max(2 * dpr, Math.round(lvl * meterH));
+        ctx.fillStyle = meterGrad;
+        ctx.fillRect(mx, meterBottom - fillH, meterColW, fillH);
+
+        const peakY = meterBottom - Math.min(meterH - 2 * dpr, fillH + 4 * dpr);
+        ctx.fillStyle = 'rgba(248, 113, 113, 0.9)';
+        ctx.fillRect(mx, peakY, meterColW, Math.max(1.5 * dpr, 2 * dpr));
+      });
+
+      // Vertical pane divider between Left (65%) and Right (35%)
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)';
+      ctx.lineWidth = Math.max(1, dpr);
+      ctx.beginPath();
+      ctx.moveTo(splitX + 0.5, 0);
+      ctx.lineTo(splitX + 0.5, h);
+      ctx.stroke();
+
+      // 3. RIGHT (~35%): Top Stereo Waveform + Bottom Split Vectorscope & Oscilloscope
+      const rightX = splitX + 1;
+      const rightW = Math.max(20, w - rightX);
+      const midY = Math.round(h * 0.48);
+
+      ctx.beginPath();
+      ctx.moveTo(rightX, midY + 0.5);
+      ctx.lineTo(w, midY + 0.5);
+      ctx.stroke();
+
+      // 3a. Top: Stereo Waveform Trace
+      const waveCenterY = Math.round(midY * 0.5);
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.14)';
+      ctx.lineWidth = Math.max(1, dpr * 0.75);
+      ctx.beginPath();
+      ctx.moveTo(rightX + 6 * dpr, waveCenterY);
+      ctx.lineTo(w - 6 * dpr, waveCenterY);
+      ctx.stroke();
+
+      const waveCols = Math.max(40, Math.floor((rightW - 12 * dpr) / (2.2 * dpr)));
+      const waveStep = (rightW - 12 * dpr) / waveCols;
+      const waveMaxAmp = midY * 0.42;
+
+      ctx.save();
+      ctx.shadowColor = 'rgba(45, 212, 191, 0.55)';
+      ctx.shadowBlur = 6 * dpr;
+      for (let i = 0; i < waveCols; i += 1) {
+        const x = rightX + 6 * dpr + i * waveStep;
+        let amp = 0;
+        if (hasSignal && node) {
+          const sampleIdx = Math.floor((i / waveCols) * Math.min(1024, timeData.length));
+          amp = Math.min(1, Math.abs(timeData[sampleIdx] || 0) * 2.4);
+        } else {
+          const nx = i / (waveCols - 1);
+          const env =
+            0.35 +
+            0.55 *
+              Math.abs(Math.sin(nx * 14 + t * 0.7)) *
+              Math.exp(-Math.pow((nx - 0.5) * 1.4, 2));
+          amp = env * (0.35 + 0.65 * Math.abs(Math.sin(i * 1.7 + t * 1.3)));
+        }
+        const barHalfH = Math.max(1 * dpr, amp * waveMaxAmp);
+        const colGrad = ctx.createLinearGradient(
+          x,
+          waveCenterY - barHalfH,
+          x,
+          waveCenterY + barHalfH,
+        );
+        colGrad.addColorStop(0, 'rgba(56, 189, 248, 0.35)');
+        colGrad.addColorStop(0.5, 'rgba(94, 234, 212, 0.95)');
+        colGrad.addColorStop(1, 'rgba(16, 185, 129, 0.35)');
+        ctx.fillStyle = colGrad;
+        ctx.fillRect(x, waveCenterY - barHalfH, Math.max(1.2 * dpr, waveStep * 0.65), barHalfH * 2);
+      }
+      ctx.restore();
+
+      // 3b. Bottom Split Divider (Vectorscope | Oscilloscope)
+      const bottomMidX = rightX + Math.round(rightW * 0.5);
+      const bottomH = h - midY;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)';
+      ctx.lineWidth = Math.max(1, dpr);
+      ctx.beginPath();
+      ctx.moveTo(bottomMidX + 0.5, midY);
+      ctx.lineTo(bottomMidX + 0.5, h);
+      ctx.stroke();
+
+      // 3c. Bottom-Left: Vectorscope / Lissajous X-Pattern
+      const vecCx = rightX + (bottomMidX - rightX) * 0.5;
+      const vecCy = midY + bottomH * 0.5;
+      const vecR = Math.min(bottomMidX - rightX, bottomH) * 0.38;
+
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.1)';
+      ctx.lineWidth = Math.max(1, dpr * 0.75);
+      ctx.beginPath();
+      ctx.moveTo(vecCx - vecR, vecCy - vecR * 0.7);
+      ctx.lineTo(vecCx + vecR, vecCy + vecR * 0.7);
+      ctx.moveTo(vecCx + vecR, vecCy - vecR * 0.7);
+      ctx.lineTo(vecCx - vecR, vecCy + vecR * 0.7);
+      ctx.stroke();
+
+      ctx.save();
+      ctx.strokeStyle = '#5eead4';
+      ctx.shadowColor = 'rgba(34, 211, 238, 0.65)';
+      ctx.shadowBlur = 7 * dpr;
+      ctx.lineWidth = Math.max(1.2, dpr * 1.1);
+      ctx.beginPath();
+      const vecPts = 96;
+      for (let i = 0; i < vecPts; i += 1) {
+        const phase = (i / (vecPts - 1)) * Math.PI * 2;
+        let lx = 0;
+        let ly = 0;
+        if (hasSignal && node) {
+          const s0 = timeData[(i * 4) % 1024] || 0;
+          const s1 = timeData[(i * 4 + 12) % 1024] || 0;
+          lx = (s0 - s1) * vecR * 1.8;
+          ly = (s0 + s1) * vecR * 1.3;
+        } else {
+          const lissX = Math.sin(phase * 2 + t * 0.8);
+          const lissY = Math.sin(phase * 3 + 0.4) * 0.68;
+          lx = lissX * vecR * 0.9;
+          ly = lissY * vecR * 0.85;
+        }
+        const px = vecCx + lx;
+        const py = vecCy + ly;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+      ctx.restore();
+
+      // 3d. Bottom-Right: Dual-Trace Oscilloscope
+      const oscX = bottomMidX + 8 * dpr;
+      const oscW = Math.max(20, w - oscX - 8 * dpr);
+      const oscCy = midY + bottomH * 0.5;
+      const oscAmp = bottomH * 0.34;
+
+      ctx.save();
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+      ctx.lineWidth = Math.max(1, dpr);
+      ctx.beginPath();
+      const oscPts = 80;
+      for (let i = 0; i < oscPts; i += 1) {
+        const nx = i / (oscPts - 1);
+        const px = oscX + nx * oscW;
+        const v = hasSignal
+          ? (timeData[Math.floor(nx * 512) + 64] || 0) * 1.2
+          : Math.sin(nx * Math.PI * 6 - t * 2.2) * 0.45 * Math.sin(nx * Math.PI);
+        const py = oscCy + v * oscAmp;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+
+      ctx.strokeStyle = '#5eead4';
+      ctx.shadowColor = 'rgba(45, 212, 191, 0.65)';
+      ctx.shadowBlur = 6 * dpr;
+      ctx.lineWidth = Math.max(1.3, dpr * 1.2);
+      ctx.beginPath();
+      for (let i = 0; i < oscPts; i += 1) {
+        const nx = i / (oscPts - 1);
+        const px = oscX + nx * oscW;
+        const v = hasSignal
+          ? (timeData[Math.floor(nx * 512)] || 0) * 1.4
+          : (Math.sin(nx * Math.PI * 8 + t * 2.6) * 0.55 +
+              Math.cos(nx * Math.PI * 3 - t * 1.1) * 0.25) *
+            (0.35 + 0.65 * Math.sin(nx * Math.PI));
+        const py = oscCy + v * oscAmp;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.restore();
+
+      if (now - lastHudUpdate >= 120) {
+        lastHudUpdate = now;
+        const rms = Math.sqrt(rmsSum / Math.max(1, timeData.length));
+        const peakDb = hasSignal ? Math.round(linearToDb(peak) * 10) / 10 : -60;
+        const lufs = hasSignal
+          ? Math.round(Math.max(-60, Math.min(0, linearToDb(rms) - 0.691)) * 10) / 10
+          : -60;
+        setReadout({ peakDb, lufs, source });
+      }
+    };
+
+    const drawDefaultStrip = (now: number, live: boolean) => {
       const { w, h, dpr } = resizeCanvas();
       ctx.save();
 
@@ -222,7 +581,6 @@ export function AudioVisualizer({
         ctx.beginPath();
         ctx.moveTo(0, h);
         for (let i = 0; i < barCount; i += 1) {
-          // Logarithmic frequency bin distribution
           const ratio = i / (barCount - 1);
           const binIdx = Math.min(bins - 1, Math.floor(Math.pow(ratio, 1.85) * (bins * 0.65)));
           const mag = freqData[binIdx] / 255;
@@ -234,7 +592,6 @@ export function AudioVisualizer({
         ctx.closePath();
         ctx.fill();
 
-        // Crisp spectrum bars
         ctx.globalAlpha = 0.72;
         for (let i = 0; i < barCount; i += 1) {
           const ratio = i / (barCount - 1);
@@ -246,7 +603,6 @@ export function AudioVisualizer({
           ctx.fillRect(x, h - barH, bw, barH);
         }
 
-        // 2. Real-time waveform overlay
         ctx.globalAlpha = 0.92;
         ctx.strokeStyle = preset.waveStroke;
         ctx.lineWidth = Math.max(1.25, 1.5 * dpr);
@@ -262,7 +618,6 @@ export function AudioVisualizer({
         }
         ctx.stroke();
 
-        // 3. Peak & Estimated LUFS micro-bar along bottom edge
         const rms = Math.sqrt(rmsSum / samples);
         const peakDb = linearToDb(peak);
         const lufs = Math.max(-60, Math.min(0, linearToDb(rms) - 0.691));
@@ -281,7 +636,6 @@ export function AudioVisualizer({
           });
         }
       } else {
-        // Static obsidian flatline when paused/stopped (zero idle CPU burn)
         ctx.globalAlpha = 0.32;
         ctx.strokeStyle = preset.waveStroke;
         ctx.lineWidth = Math.max(1, dpr);
@@ -295,6 +649,16 @@ export function AudioVisualizer({
       ctx.restore();
     };
 
+    const drawFrame = variant === 'aurora-dock' ? drawAuroraDock : drawDefaultStrip;
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => {
+        drawFrame(performance.now(), isPlaying);
+      });
+      ro.observe(canvas);
+    }
+
     if (!isPlaying) {
       animActiveRef.current = false;
       drawFrame(performance.now(), false);
@@ -303,7 +667,9 @@ export function AudioVisualizer({
           ? prev
           : { peakDb: -60, lufs: -60, source: preferSoundCraft ? 'SoundCraft WASM' : 'React WebAudio' },
       );
-      return;
+      return () => {
+        ro?.disconnect();
+      };
     }
 
     let cancelled = false;
@@ -319,12 +685,44 @@ export function AudioVisualizer({
     return () => {
       cancelled = true;
       animActiveRef.current = false;
+      ro?.disconnect();
       if (rafRef.current) {
         window.cancelAnimationFrame(rafRef.current);
         rafRef.current = 0;
       }
     };
-  }, [isPlaying, preferSoundCraft, getFallbackAnalyser, preset]);
+  }, [isPlaying, preferSoundCraft, getFallbackAnalyser, preset, variant]);
+
+  if (variant === 'aurora-dock') {
+    return (
+      <section
+        id="audio-visualizer-panel"
+        className="audio-aurora-dock"
+        data-animating={isPlaying ? 'true' : 'false'}
+        data-preset={presetId}
+        aria-label="Aurora Scope Audio Visualizer"
+      >
+        <div className="audio-aurora-dock-hud">
+          <span className="audio-aurora-dock-title">AURORA SCOPE</span>
+          <div className="audio-aurora-dock-pills mono" aria-live="off">
+            <span className="audio-aurora-pill">
+              PEAK{' '}
+              <strong>
+                {readout.peakDb <= -59.5 ? '-∞ dB' : `${readout.peakDb.toFixed(1)} dB`}
+              </strong>
+            </span>
+            <span className="audio-aurora-pill">
+              LUFS{' '}
+              <strong>
+                {readout.lufs <= -59.5 ? '-∞' : readout.lufs.toFixed(1)}
+              </strong>
+            </span>
+          </div>
+        </div>
+        <canvas ref={canvasRef} className="audio-aurora-dock-canvas" />
+      </section>
+    );
+  }
 
   return (
     <section

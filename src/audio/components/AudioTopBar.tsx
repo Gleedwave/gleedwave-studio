@@ -22,6 +22,7 @@ export type AudioViewMode = 'hybrid' | 'native' | 'react';
 interface AudioTopBarProps {
   sessionTitle: string;
   onChangeSessionTitle: (title: string) => void;
+  isDirty?: boolean;
   onBackToStudioHome: () => void;
   onNewSession: () => void;
   onSaveProjectBundle: () => void;
@@ -54,6 +55,7 @@ interface AudioTopBarProps {
 export function AudioTopBar({
   sessionTitle,
   onChangeSessionTitle,
+  isDirty = false,
   onBackToStudioHome,
   onNewSession,
   onSaveProjectBundle,
@@ -94,6 +96,12 @@ export function AudioTopBar({
       : wasmStatus === 'loading'
         ? 'loading'
         : 'fallback';
+  const wasmStatusLabel =
+    wasmStatus === 'ready'
+      ? 'WASM Ready'
+      : wasmStatus === 'loading'
+        ? wasmLoadLabel || 'Loading WASM…'
+        : 'React Engine';
 
   useEffect(() => {
     if (!menuOpen && !exportMenuOpen) return;
@@ -144,7 +152,7 @@ export function AudioTopBar({
         }}
       />
 
-      {/* Left: Audio Logo Dropdown + Editable Session Title */}
+      {/* Left: Audio Logo Dropdown + Editable Session Title + Unsaved Dot */}
       <div className="audio-topbar-left">
         <div className="audio-logo-menu-wrap" ref={menuRef}>
           <button
@@ -156,7 +164,7 @@ export function AudioTopBar({
             onClick={() => setMenuOpen((v) => !v)}
           >
             <span className="audio-logo-mark" aria-hidden="true">
-              <AudioWaveform size={16} />
+              <AudioWaveform size={15} />
             </span>
             <span className="audio-logo-text">Audio</span>
             <ChevronDown size={13} className="audio-logo-caret" />
@@ -267,20 +275,27 @@ export function AudioTopBar({
 
         <span className="audio-topbar-divider" aria-hidden="true" />
 
-        <input
-          id="audio-session-title-input"
-          type="text"
-          className="audio-session-title-input"
-          value={sessionTitle}
-          onChange={(e) => onChangeSessionTitle(e.target.value)}
-          aria-label="Session title"
-          placeholder="Untitled Session"
-          maxLength={64}
-        />
+        <div className="audio-session-title-wrap">
+          <input
+            id="audio-session-title-input"
+            type="text"
+            className="audio-session-title-input"
+            value={sessionTitle}
+            onChange={(e) => onChangeSessionTitle(e.target.value)}
+            aria-label="Session title"
+            placeholder="Untitled Session"
+            maxLength={64}
+          />
+          <span
+            className={`audio-unsaved-dot ${isDirty ? 'dirty' : ''}`}
+            title={isDirty ? 'Unsaved changes' : 'Session synced'}
+            aria-hidden="true"
+          />
+        </div>
       </div>
 
-      {/* Right: 3-Mode Switcher, Visualizer Chip, Theme, Undo/Redo, Save, Export */}
-      <div className="audio-topbar-right">
+      {/* Center: Segmented Mode Switcher (Hybrid | Native | React) + WASM Status */}
+      <div className="audio-topbar-center">
         <div
           id="audio-view-mode-switcher"
           className="audio-view-mode-switcher"
@@ -293,18 +308,9 @@ export function AudioTopBar({
             className={`audio-mode-pill ${viewMode === 'hybrid' ? 'active' : ''}`}
             onClick={() => onChangeViewMode('hybrid')}
             aria-pressed={viewMode === 'hybrid'}
-            title={
-              wasmStatus === 'loading'
-                ? wasmLoadLabel || 'Loading SoundCraft WASM…'
-                : 'Hybrid Studio (SoundCraft DAW + Gleedwave Studio drawers & Visualizer)'
-            }
+            title="Hybrid Studio (SoundCraft DAW + Gleedwave Studio drawers & Visualizer)"
           >
-            <span className={`audio-engine-dot ${wasmDotState}`} aria-hidden="true" />
-            <span>
-              {viewMode === 'hybrid' && wasmStatus === 'loading'
-                ? wasmLoadLabel || 'Loading…'
-                : 'Hybrid'}
-            </span>
+            <span>Hybrid</span>
           </button>
           <button
             id="audio-mode-native"
@@ -328,6 +334,18 @@ export function AudioTopBar({
           </button>
         </div>
 
+        <div
+          id="audio-wasm-status-badge"
+          className={`audio-wasm-status-badge ${wasmDotState}`}
+          aria-live="polite"
+        >
+          <span className={`audio-engine-dot ${wasmDotState}`} aria-hidden="true" />
+          <span>{wasmStatusLabel}</span>
+        </div>
+      </div>
+
+      {/* Right: Visualizer Chip, Save, Blue Export, Subtle Icon Buttons */}
+      <div className="audio-topbar-right">
         {viewMode === 'hybrid' && onToggleVisualizerDock && (
           <button
             id="audio-visualizer-toggle"
@@ -335,47 +353,12 @@ export function AudioTopBar({
             className={`audio-viz-chip ${visualizerDockOpen ? 'active' : ''}`}
             onClick={onToggleVisualizerDock}
             aria-pressed={visualizerDockOpen}
-            title={visualizerDockOpen ? 'Hide 3D Audio Visualizer Dock' : 'Show 3D Audio Visualizer Dock'}
+            title={visualizerDockOpen ? 'Hide Aurora Scope Visualizer Dock' : 'Show Aurora Scope Visualizer Dock'}
           >
             <Activity size={13} aria-hidden="true" />
             <span className="audio-btn-label">Visualizer</span>
           </button>
         )}
-
-        <button
-          id="audio-theme-toggle"
-          type="button"
-          className="audio-top-icon-btn"
-          onClick={onToggleTheme}
-          title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-          aria-label={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-        >
-          {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
-        </button>
-
-        <button
-          id="audio-undo-btn"
-          type="button"
-          className="audio-top-icon-btn"
-          disabled={!canUndo}
-          onClick={onUndo}
-          title="Undo (Ctrl+Z)"
-          aria-label="Undo"
-        >
-          <Undo2 size={15} />
-        </button>
-
-        <button
-          id="audio-redo-btn"
-          type="button"
-          className="audio-top-icon-btn"
-          disabled={!canRedo}
-          onClick={onRedo}
-          title="Redo (Ctrl+Shift+Z)"
-          aria-label="Redo"
-        >
-          <Redo2 size={15} />
-        </button>
 
         <button
           id="audio-save-btn"
@@ -384,7 +367,7 @@ export function AudioTopBar({
           onClick={onSave}
           title="Save session to IndexedDB"
         >
-          <Save size={14} />
+          <Save size={13} />
           <span className="audio-btn-label">{saveLabel}</span>
         </button>
 
@@ -398,7 +381,7 @@ export function AudioTopBar({
             disabled={Boolean(exportProgressLabel)}
             onClick={() => setExportMenuOpen((v) => !v)}
           >
-            <Download size={14} />
+            <Download size={13} />
             <span>{exportProgressLabel || 'Export'}</span>
             {!exportProgressLabel && <ChevronDown size={12} />}
           </button>
@@ -462,6 +445,43 @@ export function AudioTopBar({
           )}
         </div>
 
+        <button
+          id="audio-undo-btn"
+          type="button"
+          className="audio-top-icon-btn"
+          disabled={!canUndo}
+          onClick={onUndo}
+          title="Undo (Ctrl+Z)"
+          aria-label="Undo"
+        >
+          <Undo2 size={14} />
+        </button>
+
+        <button
+          id="audio-redo-btn"
+          type="button"
+          className="audio-top-icon-btn"
+          disabled={!canRedo}
+          onClick={onRedo}
+          title="Redo (Ctrl+Shift+Z)"
+          aria-label="Redo"
+        >
+          <Redo2 size={14} />
+        </button>
+
+        {viewMode === 'react' && (
+          <button
+            id="audio-theme-toggle"
+            type="button"
+            className="audio-top-icon-btn"
+            onClick={onToggleTheme}
+            title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            aria-label={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+          >
+            {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
+          </button>
+        )}
+
         {showDetailsToggle && (
           <button
             id="audio-details-toggle-btn"
@@ -472,7 +492,7 @@ export function AudioTopBar({
             aria-label={detailsOpen ? 'Hide Track Details' : 'Show Track Details'}
             aria-pressed={detailsOpen}
           >
-            <Sliders size={15} />
+            <Sliders size={14} />
           </button>
         )}
       </div>
