@@ -84,6 +84,9 @@ let gestureListenersAttached = false;
 let activeLoadPromise: Promise<SoundCraftLoadResult> | null = null;
 let loadedManifest: SoundCraftManifest | null = null;
 let isInitialized = false;
+let attachedResizeObserver: ResizeObserver | null = null;
+let attachedTargetEl: HTMLElement | null = null;
+let pendingResizeRafId: number | null = null;
 
 function ensureAnalyserForContext(ctx: AudioContext): AnalyserNode {
   let analyser = contextAnalysers.get(ctx);
@@ -246,24 +249,29 @@ export function getSoundCraftAudioState(): {
   };
 }
 
+function applyHeadlessHostStyles(host: HTMLDivElement): void {
+  host.setAttribute('data-soundcraft-host', 'headless');
+  host.setAttribute('aria-hidden', 'true');
+  Object.assign(host.style, {
+    position: 'fixed',
+    inset: 'auto',
+    left: '-10000px',
+    top: '-10000px',
+    width: '640px',
+    height: '360px',
+    opacity: '0',
+    pointerEvents: 'none',
+    overflow: 'hidden',
+    zIndex: '-1',
+  });
+}
+
 function ensureHeadlessHost(): { host: HTMLDivElement; canvas: HTMLCanvasElement } {
   let host = document.getElementById(HOST_ID) as HTMLDivElement | null;
   if (!host) {
     host = document.createElement('div');
     host.id = HOST_ID;
-    host.setAttribute('data-soundcraft-host', 'headless');
-    host.setAttribute('aria-hidden', 'true');
-    Object.assign(host.style, {
-      position: 'fixed',
-      left: '-10000px',
-      top: '-10000px',
-      width: '640px',
-      height: '360px',
-      opacity: '0',
-      pointerEvents: 'none',
-      overflow: 'hidden',
-      zIndex: '-1',
-    });
+    applyHeadlessHostStyles(host);
     document.body.appendChild(host);
   }
 
@@ -282,6 +290,114 @@ function ensureHeadlessHost(): { host: HTMLDivElement; canvas: HTMLCanvasElement
   }
 
   return { host, canvas };
+}
+
+function syncAttachedCanvasSize(target: HTMLElement, canvas: HTMLCanvasElement): void {
+  const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+  const cssW = Math.max(1, target.clientWidth);
+  const cssH = Math.max(1, target.clientHeight);
+  const pixelW = Math.max(1, Math.round(cssW * dpr));
+  const pixelH = Math.max(1, Math.round(cssH * dpr));
+
+  if (canvas.width !== pixelW) {
+    canvas.width = pixelW;
+  }
+  if (canvas.height !== pixelH) {
+    canvas.height = pixelH;
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('resize'));
+  }
+}
+
+/**
+ * Moves `#soundcraft_headless_host` and its `<canvas id="soundcraft_canvas">` into a visible
+ * stage container, keeps its pixel dimensions synced via ResizeObserver, and triggers a window
+ * resize so `eframe::WebRunner` repaints cleanly at full size.
+ */
+export function attachSoundCraftCanvas(target: HTMLElement): void {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+
+  if (attachedResizeObserver) {
+    attachedResizeObserver.disconnect();
+    attachedResizeObserver = null;
+  }
+  if (pendingResizeRafId !== null) {
+    window.cancelAnimationFrame(pendingResizeRafId);
+    pendingResizeRafId = null;
+  }
+
+  const { host, canvas } = ensureHeadlessHost();
+  attachedTargetEl = target;
+
+  if (host.parentElement !== target) {
+    target.appendChild(host);
+  }
+
+  host.setAttribute('data-soundcraft-host', 'attached');
+  host.removeAttribute('aria-hidden');
+  Object.assign(host.style, {
+    position: 'relative',
+    inset: '0',
+    left: '0',
+    top: '0',
+    width: '100%',
+    height: '100%',
+    opacity: '1',
+    pointerEvents: 'auto',
+    display: 'block',
+    overflow: 'hidden',
+    zIndex: '1',
+  });
+
+  Object.assign(canvas.style, {
+    width: '100%',
+    height: '100%',
+    display: 'block',
+  });
+
+  syncAttachedCanvasSize(target, canvas);
+  pendingResizeRafId = window.requestAnimationFrame(() => {
+    pendingResizeRafId = null;
+    if (attachedTargetEl === target) {
+      syncAttachedCanvasSize(target, canvas);
+    }
+  });
+
+  if (typeof ResizeObserver !== 'undefined') {
+    attachedResizeObserver = new ResizeObserver(() => {
+      if (attachedTargetEl === target) {
+        syncAttachedCanvasSize(target, canvas);
+      }
+    });
+    attachedResizeObserver.observe(target);
+  }
+}
+
+/**
+ * Detaches `#soundcraft_headless_host` from the visible stage back to `document.body`
+ * with hidden offscreen styles and disconnects the ResizeObserver.
+ */
+export function detachSoundCraftCanvas(): void {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+
+  if (attachedResizeObserver) {
+    attachedResizeObserver.disconnect();
+    attachedResizeObserver = null;
+  }
+  if (pendingResizeRafId !== null) {
+    window.cancelAnimationFrame(pendingResizeRafId);
+    pendingResizeRafId = null;
+  }
+  attachedTargetEl = null;
+
+  const host = document.getElementById(HOST_ID) as HTMLDivElement | null;
+  if (!host) return;
+
+  applyHeadlessHostStyles(host);
+  if (host.parentElement !== document.body) {
+    document.body.appendChild(host);
+  }
 }
 
 async function waitForSoundCraftApi(timeoutMs = 12000): Promise<SoundCraftPageApi | null> {
@@ -531,6 +647,7 @@ export function saveSoundCraftSessionBundle(): Promise<SoundCraftControlResponse
  * Keeps the offscreen host hidden and inert so navigating away produces zero console errors.
  */
 export function unmountSoundCraftRoute(): void {
+  detachSoundCraftCanvas();
   detachAudioGestureListeners();
   void suspendSoundCraftAudio();
 

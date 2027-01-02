@@ -369,15 +369,17 @@ export default function AudioPage() {
     engineRef.current?.syncLiveState(state);
   }, [state]);
 
-  // SoundCraft WASM Engine (lazy-loaded only on /audio; Fast React UI stays default visual chrome)
+  // SoundCraft WASM Engine (lazy-loaded only on /audio; Fast React UI stays toggleable fallback)
   const [engineMode, setEngineMode] = useState<'wasm' | 'react'>('wasm');
   const [wasmStatus, setWasmStatus] = useState<'idle' | 'loading' | 'ready' | 'fallback'>('idle');
   const [wasmLoadLabel, setWasmLoadLabel] = useState<string | null>(null);
   const [scDirty, setScDirty] = useState(false);
+  const soundcraftStageRef = useRef<HTMLDivElement | null>(null);
   const soundcraftModRef = useRef<typeof import('../lib/soundcraftWasm') | null>(null);
   const soundcraftBridgeRef = useRef<typeof import('../lib/soundcraftBridge') | null>(null);
+  const showNativeSoundCraftCanvas = engineMode === 'wasm' && wasmStatus === 'ready';
   const wasmActiveRef = useRef(false);
-  wasmActiveRef.current = engineMode === 'wasm' && wasmStatus === 'ready';
+  wasmActiveRef.current = showNativeSoundCraftCanvas;
 
   // Short-debounced IndexedDB auto-save (session + visualizerPreset + engineMode)
   useEffect(() => {
@@ -394,6 +396,7 @@ export default function AudioPage() {
   useEffect(() => {
     let cancelled = false;
     if (engineMode !== 'wasm') {
+      soundcraftModRef.current?.detachSoundCraftCanvas();
       void soundcraftBridgeRef.current?.scPause();
       void soundcraftModRef.current?.suspendSoundCraftAudio();
       return;
@@ -430,6 +433,20 @@ export default function AudioPage() {
       cancelled = true;
     };
   }, [engineMode]);
+
+  // Mount or detach the native SoundCraft egui canvas inside #soundcraft-ui-stage
+  useEffect(() => {
+    if (!showNativeSoundCraftCanvas) {
+      soundcraftModRef.current?.detachSoundCraftCanvas();
+      return;
+    }
+    const stageEl = soundcraftStageRef.current;
+    if (!stageEl) return;
+    soundcraftModRef.current?.attachSoundCraftCanvas(stageEl);
+    return () => {
+      soundcraftModRef.current?.detachSoundCraftCanvas();
+    };
+  }, [showNativeSoundCraftCanvas]);
 
   // Throttled docInspect() sync loop (playhead, dirty flag, mute/solo readouts) — stops immediately on unmount/toggle
   useEffect(() => {
@@ -660,9 +677,11 @@ export default function AudioPage() {
     [commitState],
   );
 
-  // Studio DAW Keyboard Shortcuts (disabled inside inputs/textareas/selects)
+  // Studio DAW Keyboard Shortcuts (disabled inside inputs/textareas/selects and while native SoundCraft egui canvas is mounted)
   useEffect(() => {
+    if (showNativeSoundCraftCanvas) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (wasmActiveRef.current) return;
       const target = e.target as HTMLElement | null;
       const isEditable =
         target?.tagName === 'INPUT' ||
@@ -723,6 +742,7 @@ export default function AudioPage() {
     handleUndo,
     selectedTrackId,
     showInlineToast,
+    showNativeSoundCraftCanvas,
     updateTrack,
     visualizerPreset,
   ]);
@@ -1911,8 +1931,17 @@ export default function AudioPage() {
       )}
 
       {/* Main Workspace */}
-      <div className="audio-workspace-body">
-        <AudioIconRail
+      {showNativeSoundCraftCanvas ? (
+        <div
+          id="soundcraft-ui-stage"
+          ref={soundcraftStageRef}
+          className="soundcraft-ui-stage"
+          aria-label="SoundCraft Native DAW Canvas"
+        />
+      ) : (
+        <>
+          <div className="audio-workspace-body">
+            <AudioIconRail
           activeTab={activeTab}
           trackCount={state.tracks.length}
           isRecording={isRecording}
@@ -2352,15 +2381,17 @@ export default function AudioPage() {
         )}
       </div>
 
-      {/* Native Aurora-Style Live Audio Visualizer */}
-      <AudioVisualizer
-        isPlaying={isPlaying}
-        preferSoundCraft={engineMode === 'wasm' && wasmStatus === 'ready'}
-        getFallbackAnalyser={() => engineRef.current?.getMasterAnalyserNode() ?? null}
-        presetId={visualizerPreset}
-        onChangePreset={setVisualizerPreset}
-        compact
-      />
+          {/* Native Aurora-Style Live Audio Visualizer */}
+          <AudioVisualizer
+            isPlaying={isPlaying}
+            preferSoundCraft={engineMode === 'wasm' && wasmStatus === 'ready'}
+            getFallbackAnalyser={() => engineRef.current?.getMasterAnalyserNode() ?? null}
+            presetId={visualizerPreset}
+            onChangePreset={setVisualizerPreset}
+            compact
+          />
+        </>
+      )}
 
       {/* Drag-and-drop overlay */}
       {isDragOver && (
@@ -2392,56 +2423,58 @@ export default function AudioPage() {
       )}
 
       {/* Bottom Transport Bar */}
-      <TransportBar
-        sessionTitle={projectName}
-        trackCount={state.tracks.length}
-        isPlaying={isPlaying}
-        isRecording={isRecording}
-        currentTimeSec={currentTimeSec}
-        totalDurationSec={totalDurationSec}
-        loopEnabled={state.loopEnabled}
-        metronomeEnabled={state.metronomeEnabled}
-        zoomPxPerSec={state.zoomPxPerSec}
-        bpm={state.bpm}
-        musicalKey={state.musicalKey}
-        masterVolumeDb={state.masterVolumeDb}
-        masterLevel={masterLevel}
-        masterLoudness={masterLoudness}
-        onTogglePlay={() => void handleTogglePlay()}
-        onSkipStart={() => handleScrub(0)}
-        onSkipEnd={() => handleScrub(totalDurationSec)}
-        onToggleLoop={() => {
-          const nextLoop = !stateRef.current.loopEnabled;
-          if (wasmActiveRef.current) {
-            void soundcraftBridgeRef.current?.scSetLoop(nextLoop);
+      {!showNativeSoundCraftCanvas && (
+        <TransportBar
+          sessionTitle={projectName}
+          trackCount={state.tracks.length}
+          isPlaying={isPlaying}
+          isRecording={isRecording}
+          currentTimeSec={currentTimeSec}
+          totalDurationSec={totalDurationSec}
+          loopEnabled={state.loopEnabled}
+          metronomeEnabled={state.metronomeEnabled}
+          zoomPxPerSec={state.zoomPxPerSec}
+          bpm={state.bpm}
+          musicalKey={state.musicalKey}
+          masterVolumeDb={state.masterVolumeDb}
+          masterLevel={masterLevel}
+          masterLoudness={masterLoudness}
+          onTogglePlay={() => void handleTogglePlay()}
+          onSkipStart={() => handleScrub(0)}
+          onSkipEnd={() => handleScrub(totalDurationSec)}
+          onToggleLoop={() => {
+            const nextLoop = !stateRef.current.loopEnabled;
+            if (wasmActiveRef.current) {
+              void soundcraftBridgeRef.current?.scSetLoop(nextLoop);
+            }
+            commitState((prev) => ({ ...prev, loopEnabled: nextLoop }), false);
+          }}
+          onToggleMetronome={() =>
+            commitState(
+              (prev) => ({ ...prev, metronomeEnabled: !prev.metronomeEnabled }),
+              false,
+            )
           }
-          commitState((prev) => ({ ...prev, loopEnabled: nextLoop }), false);
-        }}
-        onToggleMetronome={() =>
-          commitState(
-            (prev) => ({ ...prev, metronomeEnabled: !prev.metronomeEnabled }),
-            false,
-          )
-        }
-        onChangeZoom={(zoomPxPerSec) =>
-          commitState((prev) => ({ ...prev, zoomPxPerSec }), false)
-        }
-        onChangeBpm={(bpm) => {
-          if (wasmActiveRef.current) {
-            void soundcraftBridgeRef.current?.scSetTempo(bpm);
+          onChangeZoom={(zoomPxPerSec) =>
+            commitState((prev) => ({ ...prev, zoomPxPerSec }), false)
           }
-          commitState((prev) => ({ ...prev, bpm }), false);
-        }}
-        onChangeKey={(musicalKey: MusicalKey) =>
-          commitState((prev) => ({ ...prev, musicalKey }), false)
-        }
-        onChangeMasterVolumeDb={(masterVolumeDb) => {
-          if (wasmActiveRef.current) {
-            soundcraftBridgeRef.current?.scSetMasterVolumeThrottled(masterVolumeDb);
+          onChangeBpm={(bpm) => {
+            if (wasmActiveRef.current) {
+              void soundcraftBridgeRef.current?.scSetTempo(bpm);
+            }
+            commitState((prev) => ({ ...prev, bpm }), false);
+          }}
+          onChangeKey={(musicalKey: MusicalKey) =>
+            commitState((prev) => ({ ...prev, musicalKey }), false)
           }
-          commitState((prev) => ({ ...prev, masterVolumeDb }), false);
-        }}
-      />
+          onChangeMasterVolumeDb={(masterVolumeDb) => {
+            if (wasmActiveRef.current) {
+              soundcraftBridgeRef.current?.scSetMasterVolumeThrottled(masterVolumeDb);
+            }
+            commitState((prev) => ({ ...prev, masterVolumeDb }), false);
+          }}
+        />
+      )}
 
       {/* Export Modal */}
       {exportOpen && (
