@@ -107,7 +107,9 @@ import { LiveHistogram, ToneCurveEditor } from './ToneCurveEditor';
 import { ColorGradingWheels } from './ColorGradingWheels';
 import type { KonvaViewportMetrics } from './KonvaStage';
 import {
+  createDefaultColorGrading,
   createDefaultHslMixer,
+  createDefaultToneCurve,
   DEFAULT_ADJUSTMENTS,
   DEFAULT_AI_DENOISE,
   DEFAULT_AUTO_RESTORE,
@@ -120,7 +122,9 @@ import {
   DEFAULT_SKIN_SMOOTH,
   hasActiveLocalMasks,
   HSL_CHANNELS,
+  isColorGradingNeutral,
   isNeutralAdjustments,
+  isToneCurveNeutral,
   RELIGHT_COLOR_PRESETS,
   WHITE_BALANCE_PRESETS,
   type AiDenoiseState,
@@ -990,14 +994,27 @@ export function DesktopPhotoWorkspace({
   });
   const [activeHslChannel, setActiveHslChannel] = useState<HslChannel>('green');
   const [mixerMode, setMixerMode] = useState<'color' | 'hue' | 'saturation' | 'luminance'>('color');
-  const [colorMuted, setColorMuted] = useState(false);
+  type RightEditSectionId =
+    | 'light'
+    | 'curves'
+    | 'color'
+    | 'grading'
+    | 'effects'
+    | 'creative'
+    | 'detail';
+  const [mutedSections, setMutedSections] = useState<Record<RightEditSectionId, boolean>>({
+    light: false,
+    curves: false,
+    color: false,
+    grading: false,
+    effects: false,
+    creative: false,
+    detail: false,
+  });
+  const sectionBackupsRef = useRef<Partial<Record<RightEditSectionId, Partial<ColorAdjustments>>>>(
+    {},
+  );
   const [mixerMuted, setMixerMuted] = useState(false);
-  const colorBackupRef = useRef<{
-    temperature: number;
-    tint: number;
-    vibrance: number;
-    saturation: number;
-  } | null>(null);
   const mixerBackupRef = useRef<ColorAdjustments['hsl'] | null>(null);
 
   // Top-bar Export popover state
@@ -1026,6 +1043,146 @@ export function DesktopPhotoWorkspace({
     }),
     [targetImageLayer?.adjustments],
   );
+
+  const isSectionModified = useCallback(
+    (sectionId: RightEditSectionId): boolean => {
+      switch (sectionId) {
+        case 'light':
+          return LIGHT_SLIDERS.some(
+            (s) => (adj[s.key] as number | undefined) !== (s.defaultVal ?? 0),
+          );
+        case 'curves':
+          return !isToneCurveNeutral(adj.toneCurve);
+        case 'color':
+          return (
+            adj.temperature !== 0 ||
+            adj.tint !== 0 ||
+            adj.vibrance !== 0 ||
+            adj.saturation !== 0
+          );
+        case 'grading':
+          return !isColorGradingNeutral(adj.colorGrading);
+        case 'effects':
+          return EFFECTS_SLIDERS.some(
+            (s) => (adj[s.key] as number | undefined) !== (s.defaultVal ?? 0),
+          );
+        case 'creative':
+          return CREATIVE_SLIDERS.some(
+            (s) => (adj[s.key] as number | undefined) !== (s.defaultVal ?? 0),
+          );
+        case 'detail':
+          return DETAIL_SLIDERS.some(
+            (s) =>
+              (adj[s.key] as number | undefined) !==
+              (s.defaultVal ?? (DEFAULT_ADJUSTMENTS[s.key] as number | undefined) ?? 0),
+          );
+      }
+    },
+    [adj],
+  );
+
+  const toggleSectionMute = useCallback(
+    (sectionId: RightEditSectionId) => {
+      onBeginEdit();
+      const currentlyMuted = mutedSections[sectionId];
+      if (!currentlyMuted) {
+        const backup: Partial<ColorAdjustments> = {};
+        const resetPatch: Partial<ColorAdjustments> = {};
+
+        if (sectionId === 'light') {
+          for (const s of LIGHT_SLIDERS) {
+            (backup as Record<string, unknown>)[s.key] = adj[s.key];
+            (resetPatch as Record<string, unknown>)[s.key] = s.defaultVal ?? 0;
+          }
+        } else if (sectionId === 'curves') {
+          backup.toneCurve = adj.toneCurve
+            ? (JSON.parse(JSON.stringify(adj.toneCurve)) as ToneCurveData)
+            : createDefaultToneCurve();
+          resetPatch.toneCurve = createDefaultToneCurve();
+        } else if (sectionId === 'color') {
+          backup.temperature = adj.temperature;
+          backup.tint = adj.tint;
+          backup.vibrance = adj.vibrance;
+          backup.saturation = adj.saturation;
+          resetPatch.temperature = 0;
+          resetPatch.tint = 0;
+          resetPatch.vibrance = 0;
+          resetPatch.saturation = 0;
+        } else if (sectionId === 'grading') {
+          backup.colorGrading = adj.colorGrading
+            ? JSON.parse(JSON.stringify(adj.colorGrading))
+            : createDefaultColorGrading();
+          resetPatch.colorGrading = createDefaultColorGrading();
+        } else if (sectionId === 'effects') {
+          for (const s of EFFECTS_SLIDERS) {
+            (backup as Record<string, unknown>)[s.key] = adj[s.key];
+            (resetPatch as Record<string, unknown>)[s.key] = s.defaultVal ?? 0;
+          }
+        } else if (sectionId === 'creative') {
+          for (const s of CREATIVE_SLIDERS) {
+            (backup as Record<string, unknown>)[s.key] = adj[s.key];
+            (resetPatch as Record<string, unknown>)[s.key] = s.defaultVal ?? 0;
+          }
+        } else if (sectionId === 'detail') {
+          for (const s of DETAIL_SLIDERS) {
+            (backup as Record<string, unknown>)[s.key] = adj[s.key];
+            (resetPatch as Record<string, unknown>)[s.key] =
+              s.defaultVal ?? DEFAULT_ADJUSTMENTS[s.key] ?? 0;
+          }
+        }
+
+        sectionBackupsRef.current[sectionId] = backup;
+        onPatchAdjustments(resetPatch);
+        setMutedSections((prev) => ({ ...prev, [sectionId]: true }));
+      } else {
+        const restore = sectionBackupsRef.current[sectionId];
+        if (restore) {
+          onPatchAdjustments(restore);
+        }
+        setMutedSections((prev) => ({ ...prev, [sectionId]: false }));
+      }
+      onCommitEdit?.();
+    },
+    [adj, mutedSections, onBeginEdit, onCommitEdit, onPatchAdjustments],
+  );
+
+  const renderLrSectionHeader = (id: RightEditSectionId, label: string) => {
+    const isOpen = colorSections[id];
+    const isMuted = mutedSections[id];
+    const hasEdits = isSectionModified(id);
+    return (
+      <div
+        className="lr-accordion-header"
+        role="button"
+        tabIndex={0}
+        aria-expanded={isOpen}
+        onClick={() => setColorSections((s) => ({ ...s, [id]: !s[id] }))}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setColorSections((s) => ({ ...s, [id]: !s[id] }));
+          }
+        }}
+      >
+        <span className="lr-accordion-toggle">
+          {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+          <span>{label}</span>
+        </span>
+        <button
+          type="button"
+          className={`lr-eye-btn ${hasEdits ? 'has-edits' : ''} ${isMuted ? 'muted' : ''}`}
+          title={isMuted ? `Show ${label} adjustments` : `Hide ${label} adjustments`}
+          aria-label={isMuted ? `Show ${label} adjustments` : `Hide ${label} adjustments`}
+          onClick={(e) => {
+            e.stopPropagation();
+            toggleSectionMute(id);
+          }}
+        >
+          {isMuted ? <EyeOff size={13} /> : <Eye size={13} />}
+        </button>
+      </div>
+    );
+  };
 
   const skinSmooth: SkinSmoothConfig = useMemo(
     () => ({
@@ -6858,32 +7015,28 @@ export function DesktopPhotoWorkspace({
             <div className="dp-inspector-scroll dp-topaz-scroll dp-lr-scroll">
               <div className="dp-lr-adjustments-stack" data-testid="photo-right-main-adjustments">
                 {/* Light (Expanded by default) */}
-                <div className="dp-card dp-lr-card" data-testid="right-light-card">
-                  <button
-                    type="button"
-                    className="dp-card-head clickable"
-                    onClick={() => setColorSections((s) => ({ ...s, light: !s.light }))}
-                  >
-                    <span className="dp-card-title">Light</span>
-                    {colorSections.light ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                  </button>
+                <section className="lr-accordion-section" data-testid="right-light-card">
+                  {renderLrSectionHeader('light', 'Light')}
                   {colorSections.light && (
-                    <div className="dp-card-body">{LIGHT_SLIDERS.map(renderSlider)}</div>
+                    <div
+                      className={`lr-accordion-body ${
+                        mutedSections.light ? 'lr-section-muted' : ''
+                      }`}
+                    >
+                      {LIGHT_SLIDERS.map(renderSlider)}
+                    </div>
                   )}
-                </div>
+                </section>
 
                 {/* Tone Curve (Collapsible) */}
-                <div className="dp-card dp-lr-card" data-testid="right-tone-curve-card">
-                  <button
-                    type="button"
-                    className="dp-card-head clickable"
-                    onClick={() => setColorSections((s) => ({ ...s, curves: !s.curves }))}
-                  >
-                    <span className="dp-card-title">Tone Curve</span>
-                    {colorSections.curves ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                  </button>
+                <section className="lr-accordion-section" data-testid="right-tone-curve-card">
+                  {renderLrSectionHeader('curves', 'Tone Curve')}
                   {colorSections.curves && (
-                    <div className="dp-card-body">
+                    <div
+                      className={`lr-accordion-body ${
+                        mutedSections.curves ? 'lr-section-muted' : ''
+                      }`}
+                    >
                       <ToneCurveEditor
                         curve={adj.toneCurve}
                         onBeginEdit={onBeginEdit}
@@ -6892,61 +7045,18 @@ export function DesktopPhotoWorkspace({
                       />
                     </div>
                   )}
-                </div>
+                </section>
 
                 {/* LIGHTROOM-STYLE COLOR SECTION (with nested Color Mixer & Point Color cards) */}
-                <section className="lr-color-section" data-testid="right-color-card">
-                  <div className="lr-section-header">
-                    <button
-                      type="button"
-                      className="lr-section-toggle"
-                      onClick={() => setColorSections((s) => ({ ...s, color: !s.color }))}
-                      aria-expanded={colorSections.color}
-                    >
-                      {colorSections.color ? (
-                        <ChevronDown size={13} />
-                      ) : (
-                        <ChevronRight size={13} />
-                      )}
-                      <span>Color</span>
-                    </button>
-                    <button
-                      type="button"
-                      className={`lr-eye-btn ${colorMuted ? 'muted' : ''}`}
-                      title={colorMuted ? 'Show Color adjustments' : 'Hide Color adjustments'}
-                      aria-label={colorMuted ? 'Show Color adjustments' : 'Hide Color adjustments'}
-                      onClick={() => {
-                        onBeginEdit();
-                        if (!colorMuted) {
-                          colorBackupRef.current = {
-                            temperature: adj.temperature,
-                            tint: adj.tint,
-                            vibrance: adj.vibrance,
-                            saturation: adj.saturation,
-                          };
-                          onPatchAdjustments({
-                            temperature: 0,
-                            tint: 0,
-                            vibrance: 0,
-                            saturation: 0,
-                          });
-                          setColorMuted(true);
-                        } else {
-                          const restore = colorBackupRef.current;
-                          if (restore) {
-                            onPatchAdjustments(restore);
-                          }
-                          setColorMuted(false);
-                        }
-                        onCommitEdit?.();
-                      }}
-                    >
-                      {colorMuted ? <EyeOff size={13} /> : <Eye size={13} />}
-                    </button>
-                  </div>
+                <section className="lr-accordion-section" data-testid="right-color-card">
+                  {renderLrSectionHeader('color', 'Color')}
 
                   {colorSections.color && (
-                    <div className="lr-color-body">
+                    <div
+                      className={`lr-accordion-body lr-color-body ${
+                        mutedSections.color ? 'lr-section-muted' : ''
+                      }`}
+                    >
                       {/* White Balance Row */}
                       <div className="lr-wb-row">
                         <span className="lr-wb-label">White Balance</span>
@@ -7062,7 +7172,7 @@ export function DesktopPhotoWorkspace({
                                 min={-100}
                                 max={100}
                                 value={sl.val}
-                                disabled={colorMuted}
+                                disabled={mutedSections.color}
                                 onPointerDown={onBeginEdit}
                                 onPointerUp={() => onCommitEdit?.()}
                                 onDoubleClick={() => {
@@ -7071,7 +7181,7 @@ export function DesktopPhotoWorkspace({
                                   onCommitEdit?.();
                                 }}
                                 onChange={(e) => {
-                                  setColorMuted(false);
+                                  setMutedSections((prev) => ({ ...prev, color: false }));
                                   onChangeAdjustment(sl.key, Number(e.target.value));
                                 }}
                                 className={`lr-color-range ${sl.trackClass}`}
@@ -7737,17 +7847,14 @@ export function DesktopPhotoWorkspace({
                 </section>
 
                 {/* Color Grading (3-Way Wheels, Collapsible) */}
-                <div className="dp-card dp-lr-card" data-testid="right-hsl-grading-card">
-                  <button
-                    type="button"
-                    className="dp-card-head clickable"
-                    onClick={() => setColorSections((s) => ({ ...s, grading: !s.grading }))}
-                  >
-                    <span className="dp-card-title">Color Grading</span>
-                    {colorSections.grading ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                  </button>
+                <section className="lr-accordion-section" data-testid="right-hsl-grading-card">
+                  {renderLrSectionHeader('grading', 'Color Grading')}
                   {colorSections.grading && (
-                    <div className="dp-card-body">
+                    <div
+                      className={`lr-accordion-body ${
+                        mutedSections.grading ? 'lr-section-muted' : ''
+                      }`}
+                    >
                       <ColorGradingWheels
                         value={adj.colorGrading}
                         onBeginEdit={onBeginEdit}
@@ -7756,56 +7863,49 @@ export function DesktopPhotoWorkspace({
                       />
                     </div>
                   )}
-                </div>
+                </section>
 
                 {/* Effects (Moved to Right Inspector) */}
-                <div className="dp-card dp-lr-card" data-testid="right-effects-card">
-                  <button
-                    type="button"
-                    className="dp-card-head clickable"
-                    onClick={() => setColorSections((s) => ({ ...s, effects: !s.effects }))}
-                  >
-                    <span className="dp-card-title">Effects</span>
-                    {colorSections.effects ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                  </button>
+                <section className="lr-accordion-section" data-testid="right-effects-card">
+                  {renderLrSectionHeader('effects', 'Effects')}
                   {colorSections.effects && (
-                    <div className="dp-card-body">{EFFECTS_SLIDERS.map(renderSlider)}</div>
+                    <div
+                      className={`lr-accordion-body ${
+                        mutedSections.effects ? 'lr-section-muted' : ''
+                      }`}
+                    >
+                      {EFFECTS_SLIDERS.map(renderSlider)}
+                    </div>
                   )}
-                </div>
+                </section>
 
                 {/* Create Effect / Creative Effects (Moved to Right Inspector) */}
-                <div className="dp-card dp-lr-card" data-testid="right-creative-effects-card">
-                  <button
-                    type="button"
-                    className="dp-card-head clickable"
-                    onClick={() => setColorSections((s) => ({ ...s, creative: !s.creative }))}
-                  >
-                    <span className="dp-card-title">Creative Effects</span>
-                    {colorSections.creative ? (
-                      <ChevronDown size={12} />
-                    ) : (
-                      <ChevronRight size={12} />
-                    )}
-                  </button>
+                <section className="lr-accordion-section" data-testid="right-creative-effects-card">
+                  {renderLrSectionHeader('creative', 'Creative Effects')}
                   {colorSections.creative && (
-                    <div className="dp-card-body">{CREATIVE_SLIDERS.map(renderSlider)}</div>
+                    <div
+                      className={`lr-accordion-body ${
+                        mutedSections.creative ? 'lr-section-muted' : ''
+                      }`}
+                    >
+                      {CREATIVE_SLIDERS.map(renderSlider)}
+                    </div>
                   )}
-                </div>
+                </section>
 
                 {/* Detail (Moved to Right Inspector) */}
-                <div className="dp-card dp-lr-card" data-testid="right-detail-card">
-                  <button
-                    type="button"
-                    className="dp-card-head clickable"
-                    onClick={() => setColorSections((s) => ({ ...s, detail: !s.detail }))}
-                  >
-                    <span className="dp-card-title">Detail</span>
-                    {colorSections.detail ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                  </button>
+                <section className="lr-accordion-section" data-testid="right-detail-card">
+                  {renderLrSectionHeader('detail', 'Detail')}
                   {colorSections.detail && (
-                    <div className="dp-card-body">{DETAIL_SLIDERS.map(renderSlider)}</div>
+                    <div
+                      className={`lr-accordion-body ${
+                        mutedSections.detail ? 'lr-section-muted' : ''
+                      }`}
+                    >
+                      {DETAIL_SLIDERS.map(renderSlider)}
+                    </div>
                   )}
-                </div>
+                </section>
               </div>
             </div>
 

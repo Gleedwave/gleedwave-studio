@@ -4474,13 +4474,13 @@
 }
 
 .dp-lr-scroll {
-  padding: 8px 10px 12px !important;
+  padding: 0 0 14px !important;
 }
 
 .dp-lr-adjustments-stack {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 0;
 }
 
 .dp-lr-card {
@@ -5492,36 +5492,48 @@
    Lightroom-Style Color, Color Mixer, and Point Color Cards
    ============================================================ */
 
-.lr-color-section {
-  border-top: 1px solid rgba(255, 255, 255, 0.07);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
-  padding: 6px 0 10px;
+.lr-accordion-section {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   display: flex;
   flex-direction: column;
-  gap: 10px;
 }
 
-.lr-section-header {
+.lr-accordion-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 2px 2px;
+  min-height: 38px;
+  padding: 0 12px;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: background 0.12s ease;
 }
 
-.lr-section-toggle {
+.lr-accordion-header:hover {
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.lr-accordion-header:focus-visible {
+  outline: 1px solid rgba(96, 165, 250, 0.7);
+  outline-offset: -1px;
+}
+
+.lr-accordion-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  border: none;
-  background: transparent;
+  gap: 7px;
   color: #e4e4e7;
   font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
-  padding: 2px 0;
+  font-weight: 500;
+  letter-spacing: 0.005em;
+  line-height: 1.2;
 }
 
-.lr-section-toggle:hover {
+.lr-accordion-header:hover .lr-accordion-toggle {
   color: #ffffff;
 }
 
@@ -5529,29 +5541,48 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   border: none;
   border-radius: 4px;
   background: transparent;
-  color: #71717a;
+  color: #a1a1aa;
+  opacity: 0.38;
   cursor: pointer;
-  transition: color 0.14s ease, background 0.14s ease;
+  transition: opacity 0.14s ease, color 0.14s ease, background 0.14s ease;
 }
 
-.lr-eye-btn:hover {
+.lr-eye-btn.has-edits {
+  opacity: 0.85;
   color: #e4e4e7;
-  background: rgba(255, 255, 255, 0.06);
+}
+
+.lr-accordion-header:hover .lr-eye-btn,
+.lr-eye-btn:hover {
+  opacity: 0.95;
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.07);
 }
 
 .lr-eye-btn.muted {
+  opacity: 0.9;
   color: #f87171;
 }
 
-.lr-color-body {
+.lr-accordion-body {
+  padding: 2px 12px 12px;
   display: flex;
   flex-direction: column;
+  gap: 8px;
+}
+
+.lr-accordion-body.lr-color-body {
   gap: 11px;
+}
+
+.lr-section-muted {
+  opacity: 0.45;
+  transition: opacity 0.14s ease;
 }
 
 .lr-wb-row,
